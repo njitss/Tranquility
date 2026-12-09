@@ -1,0 +1,59 @@
+[
+  {
+    "type": "started",
+    "session_id": "sess-001",
+    "total_sentences": 2,
+    "timestamp_ms": 1000
+  },
+  {
+    "type": "word",
+    "session_id": "sess-001",
+    "sentence_index": 0,
+    "word_index": 0,
+    "word": "Hello",
+    "char_start": 0,
+    "char_end": 5,
+    "timestamp_ms": 1005
+  },
+  {
+    "type": "sentence",
+    "session_id": "sess-001",
+    "sentence_index": 0,
+    "total_sentences": 2,
+    "text": "Hello world.",
+    "audio_base64": "AAAA",
+    "sample_rate": 24000,
+    "timestamp_ms": 1010
+  },
+  {
+    "type": "paused",
+    "session_id": "sess-001",
+    "sentence_index": 0,
+    "timestamp_ms": 1020
+  },
+  {
+    "type": "resumed",
+    "session_id": "sess-001",
+    "sentence_index": 0,
+    "timestamp_ms": 1030
+  },
+  {
+    "type": "completed",
+    "session_id": "sess-001",
+    "total_sentences": 2,
+    "timestamp_ms": 1040
+  },
+  {
+    "type": "cancelled",
+    "session_id": "sess-002",
+    "sentence_index": 1,
+    "timestamp_ms": 1050
+  },
+  {
+    "type": "error",
+    "session_id": "sess-003",
+    "message": "Simulated synthesis failure",
+    "recoverable": true,
+    "timestamp_ms": 1060
+  }
+]

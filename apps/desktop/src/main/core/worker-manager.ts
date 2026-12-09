@@ -1,0 +1,264 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+
+export type SpawnFn = typeof spawn;
+
+export interface WorkerManagerOptions {
+  inferenceDir: string;
+  mockMode: boolean;
+  attachUrl?: string;
+  attachToken?: string;
+  pythonBin?: string;
+  startupTimeoutMs?: number;
+  shutdownTimeoutMs?: number;
+  spawnFn?: SpawnFn;
+  allocatePortFn?: () => Promise<number>;
+  fetchFn?: typeof fetch;
+}
+
+export interface RunningWorkerInfo {
+  baseUrl: string;
+  token: string;
+  managed: boolean;
+  pid: number | null;
+}
+
+async function defaultAllocateLoopbackPort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close();
+        reject(new Error("Failed to allocate loopback port."));
+        return;
+      }
+      const { port } = address;
+      server.close((err) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(port);
+        }
+      });
+    });
+  });
+}
+
+export function resolvePythonInvocation(
+  inferenceDir: string,
+  explicitPythonBin?: string,
+): { command: string; prefixArgs: string[] } {
+  if (explicitPythonBin) {
+    return { command: explicitPythonBin, prefixArgs: [] };
+  }
+
+  const venvUnix = join(inferenceDir, ".venv", "bin", "python");
+  if (existsSync(venvUnix)) {
+    return { command: venvUnix, prefixArgs: [] };
+  }
+
+  const venvWin = join(inferenceDir, ".venv", "Scripts", "python.exe");
+  if (existsSync(venvWin)) {
+    return { command: venvWin, prefixArgs: [] };
+  }
+
+  return { command: "uv", prefixArgs: ["run", "--directory", inferenceDir, "python"] };
+}
+
+export class WorkerManager {
+  private readonly options: WorkerManagerOptions;
+  private readonly spawnFn: SpawnFn;
+  private readonly allocatePortFn: () => Promise<number>;
+  private readonly fetchFn: typeof fetch;
+  private child: ChildProcess | null = null;
+  private info: RunningWorkerInfo | null = null;
+  private stderrTail = "";
+
+  constructor(options: WorkerManagerOptions) {
+    this.options = options;
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.allocatePortFn = options.allocatePortFn ?? defaultAllocateLoopbackPort;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  getInfo(): RunningWorkerInfo | null {
+    return this.info;
+  }
+
+  async start(): Promise<RunningWorkerInfo> {
+    if (this.info) {
+      return this.info;
+    }
+
+    if (this.options.attachUrl) {
+      const token = this.options.attachToken ?? "";
+      if (!token) {
+        throw new Error("attachToken is required when attachUrl is configured.");
+      }
+      const baseUrl = this.options.attachUrl.replace(/\/+$/, "");
+      await this.waitForReady(baseUrl, token, null);
+      this.info = {
+        baseUrl,
+        token,
+        managed: false,
+        pid: null,
+      };
+      return this.info;
+    }
+
+    const port = await this.allocatePortFn();
+    const token = randomBytes(32).toString("hex");
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const { command, prefixArgs } = resolvePythonInvocation(
+      this.options.inferenceDir,
+      this.options.pythonBin,
+    );
+
+    const args = [
+      ...prefixArgs,
+      "-m",
+      "tranquility_inference",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ];
+    if (this.options.mockMode) {
+      args.push("--mock-mode");
+    }
+
+    const pythonPathEntries = [join(this.options.inferenceDir, "src")];
+    if (process.env.PYTHONPATH) {
+      pythonPathEntries.push(process.env.PYTHONPATH);
+    }
+
+    const child = this.spawnFn(command, args, {
+      cwd: this.options.inferenceDir,
+      shell: false,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: {
+        ...process.env,
+        PYTHONPATH: pythonPathEntries.join(process.platform === "win32" ? ";" : ":"),
+        TRANQUILITY_WORKER_TOKEN: token,
+        TRANQUILITY_MOCK_MODE: this.options.mockMode ? "1" : "0",
+      },
+    });
+    this.child = child;
+    this.stderrTail = "";
+
+    let spawnError: Error | null = null;
+    child.once("error", (err) => {
+      spawnError = err;
+      if (this.child === child) {
+        this.child = null;
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      this.stderrTail = (this.stderrTail + chunk.toString("utf-8")).slice(-2000);
+    });
+
+    await this.waitForReady(baseUrl, token, child, () => spawnError);
+    this.info = {
+      baseUrl,
+      token,
+      managed: true,
+      pid: child.pid ?? null,
+    };
+    return this.info;
+  }
+
+  private async waitForReady(
+    baseUrl: string,
+    token: string,
+    child: ChildProcess | null,
+    getSpawnError?: () => Error | null,
+  ): Promise<void> {
+    const deadline = Date.now() + (this.options.startupTimeoutMs ?? 15_000);
+    let exitError: Error | null = null;
+
+    if (child) {
+      child.once("exit", (code, signal) => {
+        exitError = new Error(
+          `Worker exited early (code=${String(code)}, signal=${String(signal)}): ${this.stderrTail}`,
+        );
+      });
+    }
+
+    const throwIfChildFailed = () => {
+      const spawnErr = getSpawnError?.();
+      if (spawnErr) {
+        throw spawnErr;
+      }
+      if (exitError) {
+        throw exitError;
+      }
+    };
+
+    while (Date.now() < deadline) {
+      throwIfChildFailed();
+
+      try {
+        const res = await this.fetchFn(`${baseUrl}/health`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (res.ok) {
+          return;
+        }
+      } catch {
+        // Worker still binding; retry until deadline.
+      }
+
+      throwIfChildFailed();
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    throwIfChildFailed();
+    await this.stop();
+    throw new Error(`Timed out waiting for inference worker at ${baseUrl}. ${this.stderrTail}`);
+  }
+
+  async stop(): Promise<void> {
+    const child = this.child;
+    this.child = null;
+    this.info = null;
+
+    if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+
+    const shutdownTimeoutMs = this.options.shutdownTimeoutMs ?? 3_000;
+
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      const done = () => {
+        if (!finished) {
+          finished = true;
+          clearTimeout(killTimer);
+          child.off("exit", done);
+          resolve();
+        }
+      };
+
+      child.once("exit", done);
+
+      const killTimer = setTimeout(() => {
+        if (!finished) {
+          child.kill("SIGKILL");
+          done();
+        }
+      }, shutdownTimeoutMs);
+
+      child.kill("SIGTERM");
+    });
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "load_request": {
+    "kind": "tts",
+    "provider_id": "mock-tts",
+    "model_id": "mock-tts-qwen-warm",
+    "config": {
+      "expressiveness": 0.7
+    }
+  },
+  "unload_request": {
+    "kind": "tts"
+  },
+  "state_response": {
+    "kind": "tts",
+    "provider_id": "mock-tts",
+    "model_id": "mock-tts-qwen-warm",
+    "state": "ready",
+    "error_message": null
+  }
+}

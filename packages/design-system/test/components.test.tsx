@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  Chip,
+  Field,
+  FieldLabel,
+  Input,
+  RangeSlider,
+  Select,
+  Slider,
+  Text,
+  applyDocumentTheme,
+  chipVariants,
+  cn,
+} from "../src/index.js";
+
+describe("@tranquility/design-system components", () => {
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("renders Button variants with stadium pill geometry and safe button default type", () => {
+    render(
+      <div>
+        <Button variant="primary">Apply preset</Button>
+        <Button variant="icon" aria-label="Settings">
+          ⚙
+        </Button>
+      </div>,
+    );
+
+    const primary = screen.getByRole("button", { name: "Apply preset" });
+    expect(primary).toHaveAttribute("type", "button");
+    expect(primary).toHaveClass("rounded-full", "bg-primary", "text-on-primary");
+
+    const icon = screen.getByRole("button", { name: "Settings" });
+    expect(icon).toHaveClass("rounded-full", "h-9", "w-9");
+  });
+
+  it("renders Card variants and interactive Chip states", () => {
+    const onDismiss = vi.fn();
+    render(
+      <Card variant="elevated" data-testid="glass-card">
+        <CardHeader>
+          <CardTitle>Settings</CardTitle>
+          <Chip variant="status" tone="ok">
+            ready
+          </Chip>
+        </CardHeader>
+        <CardContent>
+          <Chip variant="filter" selected>
+            Annotations
+          </Chip>
+          <Chip variant="input" onDismiss={onDismiss} dismissLabel="Remove file">
+            Voice.wav
+          </Chip>
+        </CardContent>
+      </Card>,
+    );
+
+    expect(screen.getByTestId("glass-card")).toHaveClass("tq-glass", "rounded-lg");
+    expect(screen.getByRole("button", { name: "Annotations" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove file" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders action and input Chips with text-on-surface instead of text-on-surface-variant", () => {
+    render(
+      <div>
+        <Chip variant="action">Action</Chip>
+        <Chip variant="input">Label</Chip>
+        <Chip variant="pill" tone="warn">
+          Overlay Pill
+        </Chip>
+      </div>,
+    );
+
+    const actionChip = screen.getByRole("button", { name: "Action" });
+    expect(actionChip).toHaveClass("text-on-surface");
+    expect(actionChip).not.toHaveClass("text-on-surface-variant");
+
+    const inputChip = screen.getByText("Label");
+    expect(inputChip).toHaveClass("text-on-surface");
+    expect(inputChip).not.toHaveClass("text-on-surface-variant");
+
+    expect(screen.getByText("Overlay Pill")).toHaveClass("text-status-warn");
+  });
+
+  it("applies text-on-surface-variant directly in chipVariants for status and lets tone override via cn()", () => {
+    const defaultStatus = cn(chipVariants({ variant: "status" }));
+    expect(defaultStatus.split(/\s+/)).toContain("text-on-surface-variant");
+
+    const okStatus = cn(chipVariants({ variant: "status", tone: "ok" }));
+    expect(okStatus.split(/\s+/)).toContain("text-status-ok");
+    expect(okStatus.split(/\s+/)).not.toContain("text-on-surface-variant");
+  });
+
+  it("stops propagation when clicking the dismiss button on a Chip", () => {
+    const parentClick = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <Chip variant="input" onClick={parentClick} onDismiss={onDismiss} dismissLabel="Remove label">
+        Label
+      </Chip>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove label" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
+  });
+
+  it("renders Slider, RangeSlider, Typography, and FormControls", () => {
+    const onLow = vi.fn();
+    const onHigh = vi.fn();
+    render(
+      <div>
+        <Text as="h1" variant="display-lg">
+          Quiet Attention
+        </Text>
+        <Slider
+          label="Temperature"
+          displayValue="0.70"
+          min={0}
+          max={100}
+          value={70}
+          onChange={() => {}}
+          ticks={[{ value: 50, label: "0.5" }]}
+        />
+        <RangeSlider
+          label="Context Window"
+          displayValue="16k - 128k"
+          min={4}
+          max={128}
+          lowValue={16}
+          highValue={128}
+          onLowChange={onLow}
+          onHighChange={onHigh}
+        />
+        <Field>
+          <FieldLabel htmlFor="sample-input">Preset</FieldLabel>
+          <Input id="sample-input" defaultValue="Editorial" />
+          <Select aria-label="Mode" defaultValue="light">
+            <option value="light">Light</option>
+          </Select>
+          <Checkbox id="sample-check" label="Enable focus" defaultChecked />
+        </Field>
+      </div>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Quiet Attention" })).toHaveClass("font-display");
+    expect(screen.getByText("0.70")).toHaveClass("tabular-nums");
+    fireEvent.change(screen.getByLabelText("Context Window minimum"), { target: { value: "200" } });
+    expect(onLow).toHaveBeenCalledWith(128);
+  });
+
+  it("places legend as the first direct child of RangeSlider fieldset for accessible grouping", () => {
+    render(
+      <RangeSlider
+        label="Price"
+        displayValue="$10 - $50"
+        min={0}
+        max={100}
+        lowValue={10}
+        highValue={50}
+        onLowChange={() => {}}
+        onHighChange={() => {}}
+      />,
+    );
+
+    const fieldset = screen.getByRole("group", { name: "Price" });
+    expect(fieldset.tagName).toBe("FIELDSET");
+    expect(fieldset.firstElementChild?.tagName).toBe("LEGEND");
+  });
+
+  it("synchronizes data-theme on documentElement", () => {
+    applyDocumentTheme("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    applyDocumentTheme("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    applyDocumentTheme("system");
+    expect(document.documentElement.dataset.theme).toBe("system");
+  });
+
+  it("preserves both text color and custom editorial text-size utilities in cn()", () => {
+    expect(cn("text-on-primary text-label-lg")).toBe("text-on-primary text-label-lg");
+    expect(cn("text-label-md text-label-lg")).toBe("text-label-lg");
+    expect(cn("text-on-primary text-error")).toBe("text-error");
+  });
+});

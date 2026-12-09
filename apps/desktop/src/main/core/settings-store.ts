@@ -1,0 +1,105 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type AppSettings,
+  AppSettingsSchema,
+  DEFAULT_APP_SETTINGS,
+  type PartialAppSettings,
+  PartialAppSettingsSchema,
+} from "@tranquility/shared";
+import { ZodError } from "zod";
+
+export interface SettingsStoreOptions {
+  storageDir: string;
+  fileName?: string;
+}
+
+export class SettingsStore {
+  private readonly filePath: string;
+  private readonly storageDir: string;
+  private current: AppSettings;
+  private readonly listeners = new Set<(settings: AppSettings) => void>();
+
+  constructor(options: SettingsStoreOptions) {
+    this.storageDir = options.storageDir;
+    this.filePath = join(options.storageDir, options.fileName ?? "settings.json");
+    mkdirSync(this.storageDir, { recursive: true });
+    this.current = this.loadFromDisk();
+  }
+
+  private loadFromDisk(): AppSettings {
+    if (!existsSync(this.filePath)) {
+      this.writeAtomically(DEFAULT_APP_SETTINGS);
+      return structuredClone(DEFAULT_APP_SETTINGS);
+    }
+
+    try {
+      const raw = readFileSync(this.filePath, "utf-8");
+      const parsed = JSON.parse(raw) as unknown;
+      return AppSettingsSchema.parse(parsed);
+    } catch (err) {
+      if (!(err instanceof SyntaxError || err instanceof ZodError)) {
+        throw err;
+      }
+      const corruptBackup = `${this.filePath}.corrupt.${Date.now()}.json`;
+      try {
+        renameSync(this.filePath, corruptBackup);
+      } catch {
+        // Ignore if backup rename fails; overwrite with defaults below.
+      }
+      const fallback = structuredClone(DEFAULT_APP_SETTINGS);
+      this.writeAtomically(fallback);
+      return fallback;
+    }
+  }
+
+  private writeAtomically(settings: AppSettings): void {
+    mkdirSync(this.storageDir, { recursive: true });
+    const tempPath = `${this.filePath}.${process.pid}.tmp`;
+    writeFileSync(tempPath, `${JSON.stringify(settings, null, 2)}\n`, "utf-8");
+    renameSync(tempPath, this.filePath);
+  }
+
+  get(): AppSettings {
+    return structuredClone(this.current);
+  }
+
+  update(patch: PartialAppSettings): AppSettings {
+    const validatedPatch = PartialAppSettingsSchema.parse(patch);
+    const merged: AppSettings = AppSettingsSchema.parse({
+      general: {
+        ...this.current.general,
+        ...(validatedPatch.general ?? {}),
+      },
+      stt: {
+        ...this.current.stt,
+        ...(validatedPatch.stt ?? {}),
+        providerConfig: validatedPatch.stt?.providerConfig
+          ? { ...this.current.stt.providerConfig, ...validatedPatch.stt.providerConfig }
+          : this.current.stt.providerConfig,
+      },
+      tts: {
+        ...this.current.tts,
+        ...(validatedPatch.tts ?? {}),
+        providerConfig: validatedPatch.tts?.providerConfig
+          ? { ...this.current.tts.providerConfig, ...validatedPatch.tts.providerConfig }
+          : this.current.tts.providerConfig,
+      },
+    });
+
+    this.writeAtomically(merged);
+    this.current = merged;
+    const snapshot = this.get();
+    for (const listener of this.listeners) {
+      listener(snapshot);
+    }
+    return snapshot;
+  }
+
+  subscribe(listener: (settings: AppSettings) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}

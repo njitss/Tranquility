@@ -1,0 +1,19 @@
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "pid": 12345,
+  "mock_mode": true,
+  "active_stt": {
+    "provider_id": "mock-stt",
+    "model_id": "mock-stt-base",
+    "state": "ready",
+    "error_message": null
+  },
+  "active_tts": {
+    "provider_id": null,
+    "model_id": null,
+    "state": "unloaded",
+    "error_message": null
+  },
+  "playback_state": "idle"
+}

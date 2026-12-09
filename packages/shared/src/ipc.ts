@@ -1,0 +1,66 @@
+import { z } from "zod";
+import {
+  HealthResponseSchema,
+  type LoadModelRequest,
+  type ModelStateResponse,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type UnloadModelRequest,
+} from "./api.js";
+import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
+import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
+
+export { IPC_CHANNELS } from "./ipc-channels.js";
+
+export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
+export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
+
+export const ActiveWordHighlightSchema = z.object({
+  sessionId: z.string(),
+  sentenceIndex: z.number().int().nonnegative(),
+  wordIndex: z.number().int().nonnegative(),
+  word: z.string(),
+  charStart: z.number().int().nonnegative(),
+  charEnd: z.number().int().nonnegative(),
+});
+export type ActiveWordHighlight = z.infer<typeof ActiveWordHighlightSchema>;
+
+export const OverlayViewStateSchema = z.object({
+  phase: OverlayPhaseSchema,
+  subtitle: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  sentenceIndex: z.number().int().nonnegative().nullable(),
+  totalSentences: z.number().int().nonnegative().nullable(),
+  activeWord: ActiveWordHighlightSchema.nullable().default(null),
+  errorMessage: z.string().nullable(),
+});
+export type OverlayViewState = z.infer<typeof OverlayViewStateSchema>;
+
+export const DesktopAppStateSchema = z.object({
+  workerConnected: z.boolean(),
+  workerHealth: HealthResponseSchema.nullable(),
+  providers: ProvidersResponseSchema,
+  overlay: OverlayViewStateSchema,
+  permissions: z.object({
+    microphone: PermissionStatusSchema,
+    accessibility: PermissionStatusSchema,
+  }),
+});
+export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
+
+export interface TranquilityBridge {
+  getSettings(): Promise<AppSettings>;
+  updateSettings(patch: PartialAppSettings): Promise<AppSettings>;
+  getState(): Promise<DesktopAppState>;
+  refreshWorker(): Promise<DesktopAppState>;
+  listProviders(): Promise<ProvidersResponse>;
+  loadModel(request: LoadModelRequest): Promise<ModelStateResponse>;
+  unloadModel(request: UnloadModelRequest): Promise<ModelStateResponse>;
+  speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
+  controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
+  toggleOverlay(visible?: boolean): Promise<boolean>;
+  onSettingsChanged(listener: (settings: AppSettings) => void): () => void;
+  onStateChanged(listener: (state: DesktopAppState) => void): () => void;
+}

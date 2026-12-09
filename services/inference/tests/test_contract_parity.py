@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from pydantic import TypeAdapter
+
+from tranquility_inference.schemas import (
+    HealthResponse,
+    LoadModelRequest,
+    ModelStateResponse,
+    ProvidersResponse,
+    STTTranscribeRequest,
+    STTTranscribeResponse,
+    TTSControlRequest,
+    TTSControlResponse,
+    TTSSpeakRequest,
+    TTSSpeakResponse,
+    TTSStreamEvent,
+    UnloadModelRequest,
+)
+
+FIXTURES_DIR = Path(__file__).resolve().parents[3] / "packages" / "shared" / "fixtures"
+
+
+def _load_fixture(name: str) -> object:
+    return json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
+
+
+def test_health_fixture_parity() -> None:
+    raw = _load_fixture("health.json")
+    parsed = HealthResponse.model_validate(raw)
+    assert parsed.model_dump(mode="json") == raw
+
+
+def test_providers_fixture_parity() -> None:
+    raw = _load_fixture("providers.json")
+    parsed = ProvidersResponse.model_validate(raw)
+    dumped = parsed.model_dump(mode="json")
+    # Re-validate roundtrip
+    ProvidersResponse.model_validate(dumped)
+    assert len(parsed.stt) == 1
+    assert len(parsed.tts) == 1
+
+
+def test_model_lifecycle_fixture_parity() -> None:
+    raw = _load_fixture("model-lifecycle.json")
+    assert isinstance(raw, dict)
+    LoadModelRequest.model_validate(raw["load_request"])
+    UnloadModelRequest.model_validate(raw["unload_request"])
+    state = ModelStateResponse.model_validate(raw["state_response"])
+    assert state.model_dump(mode="json") == raw["state_response"]
+
+
+def test_stt_transcribe_fixture_parity() -> None:
+    raw = _load_fixture("stt-transcribe.json")
+    assert isinstance(raw, dict)
+    req = STTTranscribeRequest.model_validate(raw["request"])
+    res = STTTranscribeResponse.model_validate(raw["response"])
+    assert req.model_dump(mode="json") == raw["request"]
+    assert res.model_dump(mode="json") == raw["response"]
+
+
+def test_tts_speak_and_control_fixture_parity() -> None:
+    raw = _load_fixture("tts-speak-and-control.json")
+    assert isinstance(raw, dict)
+    TTSSpeakRequest.model_validate(raw["speak_request"])
+    speak_res = TTSSpeakResponse.model_validate(raw["speak_response"])
+    TTSControlRequest.model_validate(raw["control_request"])
+    ctrl_res = TTSControlResponse.model_validate(raw["control_response"])
+    assert speak_res.model_dump(mode="json") == raw["speak_response"]
+    assert ctrl_res.model_dump(mode="json") == raw["control_response"]
+
+
+def test_tts_stream_events_fixture_parity() -> None:
+    raw = _load_fixture("tts-stream-events.json")
+    adapter = TypeAdapter(list[TTSStreamEvent])
+    events = adapter.validate_python(raw)
+    assert [e.type for e in events] == [
+        "started",
+        "word",
+        "sentence",
+        "paused",
+        "resumed",
+        "completed",
+        "cancelled",
+        "error",
+    ]

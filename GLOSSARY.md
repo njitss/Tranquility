@@ -1,0 +1,53 @@
+# Tranquility
+
+Tranquility is a calm desktop workspace uniting a literary EPUB reading room with local speech dictation and read-aloud controls.
+
+## Language
+
+**Library**:
+The main catalog of books available to the user, organized across **Collections** and showing reading progress and **Annotation** counts.
+_Avoid_: Library Shelf, E-Books view, Dashboard
+
+**Collection**:
+A user-defined grouping of books inside the **Library**.
+_Avoid_: Section, folder, tag, shelf
+
+**Reading Room**:
+The focused workspace for reading a book, adjusting typography and page layout, and managing **Annotations**.
+_Avoid_: Reader view, EPUB view, book viewer
+
+**Annotation**:
+Any reader-created mark attached to a book in the **Reading Room**, encompassing **Highlights**, **Notes**, and **Bookmarks**.
+_Avoid_: Markup, margin item
+
+**Highlight**:
+A colored **Passage** marked inside the **Reading Room** using one of Tranquility's five highlight colors.
+_Avoid_: Underline, swatch mark
+
+**Note**:
+A user-written margin comment attached to a **Highlight** and its **Passage**.
+_Avoid_: Comment, memo
+
+**Bookmark**:
+A saved page location in a book for quick return inside the **Reading Room**.
+_Avoid_: Saved Page, pin
+
+**Passage**:
+A contiguous span of text selected by the user inside the **Reading Room**.
+_Avoid_: Selection, excerpt, snippet
+
+**Settings**:
+The configuration workspace for inference worker status, general preferences, **Dictation**, and **Read-Aloud** parameters.
+_Avoid_: Model Deck, Preferences panel
+
+**Dictation**:
+Speech-to-text transcription of spoken audio into text.
+_Avoid_: Voice typing, STT capture
+
+**Read-Aloud**:
+Text-to-speech playback of written text.
+_Avoid_: Speech synthesis, narration
+
+**Overlay Pill**:
+The compact, non-focusable floating status capsule that displays live **Dictation** and **Read-Aloud** state over other windows.
+_Avoid_: Ambient Pill, status bar, HUD

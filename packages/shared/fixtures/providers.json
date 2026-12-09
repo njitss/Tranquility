@@ -1,0 +1,160 @@
+{
+  "stt": [
+    {
+      "id": "mock-stt",
+      "name": "Mock STT",
+      "kind": "stt",
+      "version": "0.1.0",
+      "description": "Deterministic mock speech-to-text engine for local development and tests.",
+      "capabilities": {
+        "streaming_input": true,
+        "streaming_output": false,
+        "word_timestamps": false,
+        "voice_cloning": false,
+        "offline": true
+      },
+      "supported_languages": ["auto", "en", "nl"],
+      "voices": [],
+      "settings_schema": {
+        "type": "object",
+        "properties": {
+          "temperature": {
+            "type": "number",
+            "title": "Temperature",
+            "description": "Sampling temperature",
+            "default": 0.0,
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "step": 0.1
+          },
+          "beam_size": {
+            "type": "integer",
+            "title": "Beam Size",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 10,
+            "step": 1
+          },
+          "vad_filter": {
+            "type": "boolean",
+            "title": "VAD Filter",
+            "default": true
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "models": [
+        {
+          "id": "mock-stt-base",
+          "name": "Mock Whisper Base",
+          "provider_id": "mock-stt",
+          "kind": "stt",
+          "installed": true,
+          "state": "unloaded",
+          "supported_languages": ["auto", "en", "nl"],
+          "voices": [],
+          "hardware": {
+            "cpu": true,
+            "cuda": true,
+            "mps": true,
+            "estimated_ram_mb": 128,
+            "compatible": true,
+            "reason": null
+          },
+          "settings_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "active_model_id": null,
+      "state": "unloaded",
+      "error_message": null
+    }
+  ],
+  "tts": [
+    {
+      "id": "mock-tts",
+      "name": "Mock TTS",
+      "kind": "tts",
+      "version": "0.1.0",
+      "description": "Deterministic mock text-to-speech engine emitting synthetic PCM chunks.",
+      "capabilities": {
+        "streaming_input": false,
+        "streaming_output": true,
+        "word_timestamps": true,
+        "voice_cloning": false,
+        "offline": true
+      },
+      "supported_languages": ["en", "nl"],
+      "voices": [
+        {
+          "id": "alba-en",
+          "name": "Alba (English)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "stijn-nl",
+          "name": "Stijn (Dutch)",
+          "language": "nl",
+          "gender": "male"
+        }
+      ],
+      "settings_schema": {
+        "type": "object",
+        "properties": {
+          "expressiveness": {
+            "type": "number",
+            "title": "Expressiveness",
+            "default": 0.5,
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "step": 0.1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "models": [
+        {
+          "id": "mock-tts-qwen-warm",
+          "name": "Mock Qwen TTS (Warm)",
+          "provider_id": "mock-tts",
+          "kind": "tts",
+          "installed": true,
+          "state": "unloaded",
+          "supported_languages": ["en", "nl"],
+          "voices": [
+            {
+              "id": "alba-en",
+              "name": "Alba (English)",
+              "language": "en",
+              "gender": "female"
+            }
+          ],
+          "hardware": {
+            "cpu": true,
+            "cuda": true,
+            "mps": true,
+            "estimated_ram_mb": 512,
+            "compatible": true,
+            "reason": null
+          },
+          "settings_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      ],
+      "active_model_id": null,
+      "state": "unloaded",
+      "error_message": null
+    }
+  ]
+}

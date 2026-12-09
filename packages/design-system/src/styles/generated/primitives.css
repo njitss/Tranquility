@@ -1,0 +1,141 @@
+/* AUTO-GENERATED from packages/design-system/tokens/*.tokens.json — do not edit directly */
+
+:root {
+  /* Canonical 27-color Tranquility Palette */
+  --tq-palette-greens-sage-green: #71866D;
+  --tq-palette-greens-soft-grass-green: #B9CB80;
+  --tq-palette-greens-forest-green: #597D58;
+  --tq-palette-greens-olive-green: #7F7C5B;
+  --tq-palette-greens-deep-pine: #385240;
+  --tq-palette-greens-eucalyptus: #7AA199;
+  --tq-palette-blues-sky-blue: #92C9E3;
+  --tq-palette-blues-cerulean-blue: #64B7C5;
+  --tq-palette-blues-deep-slate-blue: #56698A;
+  --tq-palette-blues-mist-blue: #A7C5D6;
+  --tq-palette-yellows-soft-yellow: #E6D285;
+  --tq-palette-yellows-golden-yellow: #F0C05A;
+  --tq-palette-yellows-pale-butter: #E6D9B2;
+  --tq-palette-pinks-blush-pink: #D98B8B;
+  --tq-palette-pinks-rose-pink: #DB7E7E;
+  --tq-palette-pinks-deep-brick-red: #8F4343;
+  --tq-palette-pinks-soft-mauve: #DDA6AC;
+  --tq-palette-purples-muted-lavender: #B5A6C9;
+  --tq-palette-purples-dusty-plum: #6E5066;
+  --tq-palette-terracottas-warm-terracotta: #C2765A;
+  --tq-palette-terracottas-sandstone: #D4B499;
+  --tq-palette-neutrals-cream: #EFEAD6;
+  --tq-palette-neutrals-soft-gray: #A0A09F;
+  --tq-palette-neutrals-warm-taupe: #8C8479;
+  --tq-palette-neutrals-charcoal-gray: #494949;
+  --tq-palette-neutrals-obsidian: #242524;
+  --tq-palette-neutrals-off-white: #F4F0E6;
+
+  /* Font Families */
+  --tq-font-serif: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-font-sans: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --tq-font-dyslexic: "OpenDyslexic", "Commissioner", Verdana, sans-serif;
+
+  /* Spatial Rhythm (4px base grid) */
+  --tq-space-gutter-xs: 4px;
+  --tq-space-gutter-sm: 8px;
+  --tq-space-gutter-md: 16px;
+  --tq-space-gutter-lg: 24px;
+  --tq-space-gutter-xl: 32px;
+  --tq-space-panel-padding: 20px;
+  --tq-space-section: 48px;
+
+  /* Continuous Squircle & Stadium Pill Radii */
+  --tq-radius-sm: 8px;
+  --tq-radius-default: 12px;
+  --tq-radius-md: 16px;
+  --tq-radius-lg: 22px;
+  --tq-radius-xl: 28px;
+  --tq-radius-full: 9999px;
+
+  /* Damped Motion Timings */
+  --tq-duration-state-change: 120ms;
+  --tq-delay-state-change: 0ms;
+  --tq-ease-state-change: cubic-bezier(0.2, 0, 0, 1);
+  --tq-duration-surface-enter: 240ms;
+  --tq-delay-surface-enter: 0ms;
+  --tq-ease-surface-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --tq-duration-surface-exit: 180ms;
+  --tq-delay-surface-exit: 0ms;
+  --tq-ease-surface-exit: cubic-bezier(0.4, 0, 1, 1);
+  --tq-duration-theme-crossfade: 280ms;
+  --tq-delay-theme-crossfade: 0ms;
+  --tq-ease-theme-crossfade: ease-in-out;
+
+  /* Proportional Editorial Typography Scale */
+  --tq-text-display-lg-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-display-lg-size: 44px;
+  --tq-text-display-lg-weight: 700;
+  --tq-text-display-lg-line-height: 50px;
+  --tq-text-display-lg-tracking: 0.4px;
+  --tq-text-display-lg-mobile-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-display-lg-mobile-size: 32px;
+  --tq-text-display-lg-mobile-weight: 700;
+  --tq-text-display-lg-mobile-line-height: 38px;
+  --tq-text-display-lg-mobile-tracking: 0.3px;
+  --tq-text-headline-lg-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-headline-lg-size: 34px;
+  --tq-text-headline-lg-weight: 700;
+  --tq-text-headline-lg-line-height: 42px;
+  --tq-text-headline-lg-tracking: 0.35px;
+  --tq-text-headline-lg-mobile-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-headline-lg-mobile-size: 28px;
+  --tq-text-headline-lg-mobile-weight: 700;
+  --tq-text-headline-lg-mobile-line-height: 34px;
+  --tq-text-headline-lg-mobile-tracking: 0.25px;
+  --tq-text-headline-md-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-headline-md-size: 24px;
+  --tq-text-headline-md-weight: 600;
+  --tq-text-headline-md-line-height: 32px;
+  --tq-text-headline-md-tracking: 0.3px;
+  --tq-text-title-lg-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-title-lg-size: 20px;
+  --tq-text-title-lg-weight: 600;
+  --tq-text-title-lg-line-height: 28px;
+  --tq-text-title-lg-tracking: 0.2px;
+  --tq-text-title-md-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-title-md-size: 16px;
+  --tq-text-title-md-weight: 600;
+  --tq-text-title-md-line-height: 22px;
+  --tq-text-title-md-tracking: 0.15px;
+  --tq-text-body-lg-family: "Gelasio", Georgia, "Times New Roman", serif;
+  --tq-text-body-lg-size: 18px;
+  --tq-text-body-lg-weight: 400;
+  --tq-text-body-lg-line-height: 30px;
+  --tq-text-body-lg-tracking: 0.1px;
+  --tq-text-ui-md-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-ui-md-size: 14px;
+  --tq-text-ui-md-weight: 400;
+  --tq-text-ui-md-line-height: 21px;
+  --tq-text-ui-md-tracking: 0px;
+  --tq-text-label-lg-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-label-lg-size: 14px;
+  --tq-text-label-lg-weight: 600;
+  --tq-text-label-lg-line-height: 20px;
+  --tq-text-label-lg-tracking: 0.15px;
+  --tq-text-label-md-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-label-md-size: 12px;
+  --tq-text-label-md-weight: 600;
+  --tq-text-label-md-line-height: 16px;
+  --tq-text-label-md-tracking: 0.25px;
+  --tq-text-label-sm-family: "Commissioner", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tq-text-label-sm-size: 12px;
+  --tq-text-label-sm-weight: 600;
+  --tq-text-label-sm-line-height: 15px;
+  --tq-text-label-sm-tracking: 0.8px;
+  --tq-text-mono-md-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --tq-text-mono-md-size: 13px;
+  --tq-text-mono-md-weight: 500;
+  --tq-text-mono-md-line-height: 18px;
+  --tq-text-mono-md-tracking: 0px;
+  --tq-text-mono-sm-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --tq-text-mono-sm-size: 12px;
+  --tq-text-mono-sm-weight: 400;
+  --tq-text-mono-sm-line-height: 16px;
+  --tq-text-mono-sm-tracking: 0.2px;
+}

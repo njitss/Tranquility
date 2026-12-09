@@ -1,0 +1,184 @@
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, nativeTheme } from "electron";
+import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
+import { AppController } from "./core/app-controller.js";
+import { DockPolicyController } from "./core/dock-policy.js";
+import { SettingsStore } from "./core/settings-store.js";
+import { InferenceWorkerClient } from "./core/worker-client.js";
+import { WorkerManager } from "./core/worker-manager.js";
+import { registerIpcHandlers } from "./ipc-handlers.js";
+import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
+import { OverlayController } from "./windows/overlay-controller.js";
+import { SettingsWindowController } from "./windows/settings-window.js";
+import { TrayController } from "./windows/tray-controller.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const appRootDir = resolve(__dirname, "../..");
+
+if (process.env.TRANQUILITY_USER_DATA_DIR) {
+  app.setPath("userData", process.env.TRANQUILITY_USER_DATA_DIR);
+}
+
+let isQuitting = false;
+let activeSettingsWindow: SettingsWindowController | null = null;
+const cleanupSteps: Array<() => Promise<void> | void> = [];
+let cleanupPromise: Promise<void> | null = null;
+
+function runCleanupSteps(): Promise<void> {
+  if (cleanupPromise) {
+    return cleanupPromise;
+  }
+  cleanupPromise = (async () => {
+    while (cleanupSteps.length > 0) {
+      const step = cleanupSteps.pop();
+      try {
+        await step?.();
+      } catch (err) {
+        process.stderr.write(`Tranquility cleanup step failed: ${String(err)}\n`);
+      }
+    }
+  })().finally(() => {
+    cleanupPromise = null;
+  });
+  return cleanupPromise;
+}
+
+async function bootstrapApplication(): Promise<void> {
+  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir);
+  const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
+  const initialSettings = settingsStore.get();
+  nativeTheme.themeSource = initialSettings.general.theme;
+  const adapters = createAdaptersForRuntime(runtime.mockMode);
+
+  const workerManager = new WorkerManager({
+    inferenceDir: runtime.inferenceDir,
+    mockMode: runtime.mockMode,
+    attachUrl: runtime.attachWorkerUrl,
+    attachToken: runtime.attachWorkerToken,
+    pythonBin: runtime.pythonBin,
+  });
+
+  cleanupSteps.push(() => workerManager.stop());
+  const workerInfo = await workerManager.start();
+  if (isQuitting) {
+    return;
+  }
+  const workerClient = new InferenceWorkerClient(workerInfo.baseUrl, workerInfo.token);
+
+  const preloadPath = join(__dirname, "../preload/index.cjs");
+  const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
+  const rendererHtmlPath = join(__dirname, "../renderer/index.html");
+  const overlayHtmlPath = join(__dirname, "../renderer/overlay.html");
+
+  const overlayController = new OverlayController({
+    preloadPath,
+    overlayHtmlPath,
+    overlayDevUrl: rendererDevUrl,
+  });
+  cleanupSteps.push(() => overlayController.destroy());
+
+  let settingsWindow: SettingsWindowController | null = null;
+
+  const dockPolicy = new DockPolicyController({
+    platform: process.platform,
+    port: createElectronDockPlatformPort(() => settingsWindow?.getWindow() ?? null),
+    initialMode: initialSettings.general.dockMode,
+    startMinimizedToTray: initialSettings.general.startMinimizedToTray,
+  });
+
+  settingsWindow = new SettingsWindowController({
+    preloadPath,
+    rendererHtmlPath,
+    rendererDevUrl,
+    skipTaskbar: dockPolicy.shouldSkipTaskbarOnCreate(),
+    onShow: () => dockPolicy.onWindowShown(),
+    onHide: () => dockPolicy.onWindowHidden(),
+    isQuitting: () => isQuitting,
+  });
+  activeSettingsWindow = settingsWindow;
+  cleanupSteps.push(() => {
+    activeSettingsWindow = null;
+    settingsWindow?.destroy();
+  });
+
+  const appController = new AppController({
+    settingsStore,
+    workerClient,
+    adapters,
+    onOverlayVisibilityChange: (visible) => {
+      overlayController.setVisible(visible);
+    },
+    onDockModeChange: (mode) => {
+      dockPolicy.setMode(mode);
+    },
+    onThemeChange: (theme) => {
+      nativeTheme.themeSource = theme;
+    },
+  });
+  cleanupSteps.push(() => appController.dispose());
+
+  const trayController = new TrayController({
+    onOpenSettings: () => {
+      void settingsWindow?.createOrShow(true);
+    },
+    onQuit: () => {
+      app.quit();
+    },
+  });
+
+  const unregisterIpc = registerIpcHandlers(appController, async (visible) => {
+    const next = visible !== undefined ? visible : !overlayController.isVisible();
+    await appController.updateSettings({ general: { showOverlay: next } });
+    return next;
+  });
+  cleanupSteps.push(() => unregisterIpc());
+
+  await appController.initialize();
+  if (isQuitting) {
+    return;
+  }
+  dockPolicy.applyStartup();
+
+  trayController.create();
+  cleanupSteps.push(() => trayController.destroy());
+
+  await overlayController.create(initialSettings.general.showOverlay);
+  if (isQuitting) {
+    return;
+  }
+  await settingsWindow.createOrShow(dockPolicy.shouldShowWindowInitially());
+}
+
+app.on("activate", () => {
+  if (isQuitting) {
+    return;
+  }
+  void activeSettingsWindow?.createOrShow(true);
+});
+
+app.on("window-all-closed", () => {
+  // Tray-resident application remains alive when windows are closed.
+});
+
+app.on("before-quit", (event) => {
+  if (isQuitting) {
+    return;
+  }
+  event.preventDefault();
+  isQuitting = true;
+  void runCleanupSteps().finally(() => {
+    app.exit(0);
+  });
+});
+
+void app.whenReady().then(async () => {
+  try {
+    await bootstrapApplication();
+  } catch (err) {
+    process.stderr.write(`Tranquility bootstrap failed: ${String(err)}\n`);
+    isQuitting = true;
+    await runCleanupSteps();
+    app.exit(1);
+  }
+});

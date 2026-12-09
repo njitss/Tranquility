@@ -1,0 +1,12 @@
+{
+  "$description": "Tranquility continuous squircle and stadium pill border radii.",
+  "radii": {
+    "$type": "dimension",
+    "sm": { "$value": "8px" },
+    "default": { "$value": "12px" },
+    "md": { "$value": "16px" },
+    "lg": { "$value": "22px" },
+    "xl": { "$value": "28px" },
+    "full": { "$value": "9999px" }
+  }
+}

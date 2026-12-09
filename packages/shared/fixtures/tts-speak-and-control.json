@@ -1,0 +1,25 @@
+{
+  "speak_request": {
+    "text": "First sentence. Second sentence.",
+    "voice_id": "alba-en",
+    "speed": 1.1,
+    "pitch": 1.0,
+    "volume": 1.0,
+    "sentence_pause_ms": 200,
+    "prefetch_sentences": 2
+  },
+  "speak_response": {
+    "session_id": "sess-001",
+    "sentence_count": 2,
+    "status": "started"
+  },
+  "control_request": {
+    "session_id": "sess-001",
+    "action": "pause"
+  },
+  "control_response": {
+    "session_id": "sess-001",
+    "status": "paused",
+    "sentence_index": 0
+  }
+}

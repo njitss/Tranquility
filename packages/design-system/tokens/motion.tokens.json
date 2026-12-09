@@ -1,0 +1,25 @@
+{
+  "$description": "Tranquility damped motion durations and timing curves.",
+  "motion": {
+    "state-change": {
+      "duration": { "$type": "duration", "$value": "120ms" },
+      "delay": { "$type": "duration", "$value": "0ms" },
+      "timingFunction": { "$type": "cubicBezier", "$value": "cubic-bezier(0.2, 0, 0, 1)" }
+    },
+    "surface-enter": {
+      "duration": { "$type": "duration", "$value": "240ms" },
+      "delay": { "$type": "duration", "$value": "0ms" },
+      "timingFunction": { "$type": "cubicBezier", "$value": "cubic-bezier(0.16, 1, 0.3, 1)" }
+    },
+    "surface-exit": {
+      "duration": { "$type": "duration", "$value": "180ms" },
+      "delay": { "$type": "duration", "$value": "0ms" },
+      "timingFunction": { "$type": "cubicBezier", "$value": "cubic-bezier(0.4, 0, 1, 1)" }
+    },
+    "theme-crossfade": {
+      "duration": { "$type": "duration", "$value": "280ms" },
+      "delay": { "$type": "duration", "$value": "0ms" },
+      "timingFunction": { "$type": "cubicBezier", "$value": "ease-in-out" }
+    }
+  }
+}

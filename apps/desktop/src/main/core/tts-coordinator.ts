@@ -1,0 +1,270 @@
+import type {
+  ActiveWordHighlight,
+  OverlayViewState,
+  TTSControlRequest,
+  TTSControlResponse,
+  TTSSpeakRequest,
+  TTSSpeakResponse,
+  TTSStreamEvent,
+} from "@tranquility/shared";
+import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
+import type { SettingsStore } from "./settings-store.js";
+import type { InferenceWorkerClientPort } from "./worker-client.js";
+
+export interface TTSQueueCoordinatorDeps {
+  settingsStore: SettingsStore;
+  workerClient: InferenceWorkerClientPort;
+  hotkeys: HotkeyAdapter;
+  selectionCapture: SelectionCaptureAdapter;
+  onOverlayUpdate: (overlay: OverlayViewState) => void;
+}
+
+export class TTSQueueCoordinator {
+  private readonly deps: TTSQueueCoordinatorDeps;
+  private unsubHotkey: (() => void) | null = null;
+  private unsubStream: (() => void) | null = null;
+  private activeSessionId: string | null = null;
+  private lastSubtitle: string | null = null;
+  private lastSentenceIndex: number | null = null;
+  private lastTotalSentences: number | null = null;
+  private lastActiveWord: ActiveWordHighlight | null = null;
+
+  constructor(deps: TTSQueueCoordinatorDeps) {
+    this.deps = deps;
+  }
+
+  start(): void {
+    if (!this.unsubStream) {
+      this.unsubStream = this.deps.workerClient.subscribeToTtsStream((event) => {
+        this.handleStreamEvent(event);
+      });
+    }
+    if (!this.unsubHotkey) {
+      this.unsubHotkey = this.deps.hotkeys.onHotkeyDown((action) => {
+        if (action === "speak_selection") {
+          void this.speakSelection();
+        }
+      });
+    }
+  }
+
+  private handleStreamEvent(event: TTSStreamEvent): void {
+    if (this.activeSessionId && event.session_id !== this.activeSessionId) {
+      return;
+    }
+
+    switch (event.type) {
+      case "started":
+        this.activeSessionId = event.session_id;
+        this.lastTotalSentences = event.total_sentences;
+        this.lastSentenceIndex = 0;
+        this.lastActiveWord = null;
+        this.deps.onOverlayUpdate({
+          phase: "speaking",
+          subtitle: this.lastSubtitle ?? "Preparing speech...",
+          sessionId: event.session_id,
+          sentenceIndex: 0,
+          totalSentences: event.total_sentences,
+          activeWord: null,
+          errorMessage: null,
+        });
+        break;
+      case "word":
+        this.activeSessionId = event.session_id;
+        this.lastSentenceIndex = event.sentence_index;
+        this.lastActiveWord = {
+          sessionId: event.session_id,
+          sentenceIndex: event.sentence_index,
+          wordIndex: event.word_index,
+          word: event.word,
+          charStart: event.char_start,
+          charEnd: event.char_end,
+        };
+        this.deps.onOverlayUpdate({
+          phase: "speaking",
+          subtitle: this.lastSubtitle,
+          sessionId: event.session_id,
+          sentenceIndex: event.sentence_index,
+          totalSentences: this.lastTotalSentences,
+          activeWord: this.lastActiveWord,
+          errorMessage: null,
+        });
+        break;
+      case "sentence":
+        this.activeSessionId = event.session_id;
+        this.lastSubtitle = event.text;
+        this.lastSentenceIndex = event.sentence_index;
+        this.lastTotalSentences = event.total_sentences;
+        if (this.lastActiveWord?.sentenceIndex !== event.sentence_index) {
+          this.lastActiveWord = null;
+        }
+        this.deps.onOverlayUpdate({
+          phase: "speaking",
+          subtitle: event.text,
+          sessionId: event.session_id,
+          sentenceIndex: event.sentence_index,
+          totalSentences: event.total_sentences,
+          activeWord: this.lastActiveWord,
+          errorMessage: null,
+        });
+        break;
+      case "paused":
+        this.deps.onOverlayUpdate({
+          phase: "paused",
+          subtitle: this.lastSubtitle,
+          sessionId: event.session_id,
+          sentenceIndex: event.sentence_index,
+          totalSentences: this.lastTotalSentences,
+          activeWord: this.lastActiveWord,
+          errorMessage: null,
+        });
+        break;
+      case "resumed":
+        this.deps.onOverlayUpdate({
+          phase: "speaking",
+          subtitle: this.lastSubtitle,
+          sessionId: event.session_id,
+          sentenceIndex: event.sentence_index,
+          totalSentences: this.lastTotalSentences,
+          activeWord: this.lastActiveWord,
+          errorMessage: null,
+        });
+        break;
+      case "completed":
+      case "cancelled":
+        this.activeSessionId = null;
+        this.lastSubtitle = null;
+        this.lastSentenceIndex = null;
+        this.lastTotalSentences = null;
+        this.lastActiveWord = null;
+        this.deps.onOverlayUpdate({
+          phase: "idle",
+          subtitle: null,
+          sessionId: null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+        break;
+      case "error":
+        this.activeSessionId = null;
+        this.lastActiveWord = null;
+        this.deps.onOverlayUpdate({
+          phase: "error",
+          subtitle: null,
+          sessionId: event.session_id,
+          sentenceIndex: this.lastSentenceIndex,
+          totalSentences: this.lastTotalSentences,
+          activeWord: null,
+          errorMessage: event.message,
+        });
+        break;
+    }
+  }
+
+  async ensureTtsModelReady(): Promise<void> {
+    const settings = this.deps.settingsStore.get();
+    const health = await this.deps.workerClient.health();
+    if (
+      health.active_tts.state !== "ready" ||
+      health.active_tts.provider_id !== settings.tts.providerId ||
+      health.active_tts.model_id !== settings.tts.modelId
+    ) {
+      await this.deps.workerClient.loadModel({
+        kind: "tts",
+        provider_id: settings.tts.providerId,
+        model_id: settings.tts.modelId,
+        config: settings.tts.providerConfig[settings.tts.providerId] ?? {},
+      });
+    }
+  }
+
+  async speakText(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
+    this.start();
+    await this.ensureTtsModelReady();
+    const settings = this.deps.settingsStore.get();
+    const response = await this.deps.workerClient.speak({
+      ...request,
+      voice_id: request.voice_id ?? settings.tts.voiceId,
+      speed: request.speed ?? settings.tts.speed,
+      pitch: request.pitch ?? settings.tts.pitch,
+      volume: request.volume ?? settings.tts.volume,
+      sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
+      options: request.options ?? settings.tts.providerConfig[settings.tts.providerId] ?? {},
+    });
+
+    this.activeSessionId = response.session_id;
+    this.lastSubtitle = request.text;
+    this.lastTotalSentences = response.sentence_count;
+    this.lastSentenceIndex = 0;
+    this.lastActiveWord = null;
+    this.deps.onOverlayUpdate({
+      phase: "speaking",
+      subtitle: request.text,
+      sessionId: response.session_id,
+      sentenceIndex: 0,
+      totalSentences: response.sentence_count,
+      activeWord: null,
+      errorMessage: null,
+    });
+    return response;
+  }
+
+  async speakSelection(): Promise<TTSSpeakResponse | null> {
+    const selected = await this.deps.selectionCapture.captureSelectedText();
+    if (!selected || !selected.trim()) {
+      return null;
+    }
+    return this.speakText({ text: selected.trim() });
+  }
+
+  async control(request: TTSControlRequest): Promise<TTSControlResponse> {
+    const res = await this.deps.workerClient.controlSpeech({
+      ...request,
+      session_id: request.session_id ?? this.activeSessionId ?? undefined,
+    });
+    if (res.status === "paused") {
+      this.deps.onOverlayUpdate({
+        phase: "paused",
+        subtitle: this.lastSubtitle,
+        sessionId: res.session_id,
+        sentenceIndex: res.sentence_index,
+        totalSentences: this.lastTotalSentences,
+        activeWord: this.lastActiveWord,
+        errorMessage: null,
+      });
+    } else if (res.status === "speaking") {
+      this.deps.onOverlayUpdate({
+        phase: "speaking",
+        subtitle: this.lastSubtitle,
+        sessionId: res.session_id,
+        sentenceIndex: res.sentence_index,
+        totalSentences: this.lastTotalSentences,
+        activeWord: this.lastActiveWord,
+        errorMessage: null,
+      });
+    } else if (res.status === "cancelled" || res.status === "idle" || res.status === "completed") {
+      this.activeSessionId = null;
+      this.lastSubtitle = null;
+      this.lastActiveWord = null;
+      this.deps.onOverlayUpdate({
+        phase: "idle",
+        subtitle: null,
+        sessionId: null,
+        sentenceIndex: null,
+        totalSentences: null,
+        activeWord: null,
+        errorMessage: null,
+      });
+    }
+    return res;
+  }
+
+  dispose(): void {
+    this.unsubHotkey?.();
+    this.unsubHotkey = null;
+    this.unsubStream?.();
+    this.unsubStream = null;
+  }
+}

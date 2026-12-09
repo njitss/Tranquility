@@ -1,0 +1,174 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  AppSettingsSchema,
+  DEFAULT_APP_SETTINGS,
+  DesktopAppStateSchema,
+  HealthResponseSchema,
+  IPC_CHANNELS,
+  LoadModelRequestSchema,
+  ModelStateResponseSchema,
+  PartialAppSettingsSchema,
+  ProvidersResponseSchema,
+  STTTranscribeRequestSchema,
+  STTTranscribeResponseSchema,
+  TTSControlRequestSchema,
+  TTSControlResponseSchema,
+  TTSSpeakRequestSchema,
+  TTSSpeakResponseSchema,
+  TTSStreamEventSchema,
+  UnloadModelRequestSchema,
+} from "../src/index.js";
+import { IPC_CHANNELS as DirectIpcChannels } from "../src/ipc-channels.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const fixturesDir = join(__dirname, "..", "fixtures");
+
+function loadFixture<T>(filename: string): T {
+  const raw = readFileSync(join(fixturesDir, filename), "utf-8");
+  return JSON.parse(raw) as T;
+}
+
+describe("@tranquility/shared contracts and fixtures", () => {
+  it("validates health fixture", () => {
+    const parsed = HealthResponseSchema.parse(loadFixture("health.json"));
+    expect(parsed.status).toBe("ok");
+    expect(parsed.active_stt.state).toBe("ready");
+    expect(parsed.active_tts.state).toBe("unloaded");
+  });
+
+  it("validates providers fixture", () => {
+    const parsed = ProvidersResponseSchema.parse(loadFixture("providers.json"));
+    expect(parsed.stt).toHaveLength(1);
+    expect(parsed.tts).toHaveLength(1);
+    expect(parsed.tts[0]?.voices).toHaveLength(2);
+  });
+
+  it("validates model lifecycle fixture", () => {
+    const fixture = loadFixture<{
+      load_request: unknown;
+      unload_request: unknown;
+      state_response: unknown;
+    }>("model-lifecycle.json");
+
+    expect(LoadModelRequestSchema.parse(fixture.load_request).provider_id).toBe("mock-tts");
+    expect(UnloadModelRequestSchema.parse(fixture.unload_request).kind).toBe("tts");
+    expect(ModelStateResponseSchema.parse(fixture.state_response).state).toBe("ready");
+  });
+
+  it("validates stt transcribe fixture", () => {
+    const fixture = loadFixture<{ request: unknown; response: unknown }>("stt-transcribe.json");
+    expect(STTTranscribeRequestSchema.parse(fixture.request).sample_rate).toBe(16000);
+    expect(STTTranscribeResponseSchema.parse(fixture.response).text).toBe(
+      "Hello from Tranquility.",
+    );
+  });
+
+  it("validates tts speak and control fixture", () => {
+    const fixture = loadFixture<{
+      speak_request: unknown;
+      speak_response: unknown;
+      control_request: unknown;
+      control_response: unknown;
+    }>("tts-speak-and-control.json");
+
+    expect(TTSSpeakRequestSchema.parse(fixture.speak_request).sentence_pause_ms).toBe(200);
+    expect(TTSSpeakResponseSchema.parse(fixture.speak_response).sentence_count).toBe(2);
+    expect(TTSControlRequestSchema.parse(fixture.control_request).action).toBe("pause");
+    expect(TTSControlResponseSchema.parse(fixture.control_response).status).toBe("paused");
+  });
+
+  it("validates all eight tts stream event variants", () => {
+    const events = loadFixture<unknown[]>("tts-stream-events.json");
+    const parsed = events.map((event) => TTSStreamEventSchema.parse(event));
+    expect(parsed.map((e) => e.type)).toEqual([
+      "started",
+      "word",
+      "sentence",
+      "paused",
+      "resumed",
+      "completed",
+      "cancelled",
+      "error",
+    ]);
+  });
+
+  it("validates settings fixture and default settings", () => {
+    const parsed = AppSettingsSchema.parse(loadFixture("settings.json"));
+    expect(parsed).toEqual(DEFAULT_APP_SETTINGS);
+  });
+
+  it("validates desktop app state schema", () => {
+    const providers = ProvidersResponseSchema.parse(loadFixture("providers.json"));
+    const health = HealthResponseSchema.parse(loadFixture("health.json"));
+    const state = DesktopAppStateSchema.parse({
+      workerConnected: true,
+      workerHealth: health,
+      providers,
+      overlay: {
+        phase: "idle",
+        subtitle: null,
+        sessionId: null,
+        sentenceIndex: null,
+        totalSentences: null,
+        errorMessage: null,
+      },
+      permissions: {
+        microphone: "granted",
+        accessibility: "prompt",
+      },
+    });
+    expect(state.workerConnected).toBe(true);
+  });
+
+  it("rejects malformed payloads cleanly", () => {
+    expect(() => TTSSpeakRequestSchema.parse({ text: "   " })).toThrow();
+    expect(() => TTSSpeakRequestSchema.parse({ text: "hi", speed: 10 })).toThrow();
+    expect(() =>
+      TTSStreamEventSchema.parse({
+        type: "unknown_event",
+        session_id: "s1",
+        timestamp_ms: 0,
+      }),
+    ).toThrow();
+    expect(() =>
+      AppSettingsSchema.parse({
+        ...DEFAULT_APP_SETTINGS,
+        tts: { ...DEFAULT_APP_SETTINGS.tts, volume: 9.9 },
+      }),
+    ).toThrow();
+  });
+
+  it("exports IPC_CHANNELS from the ./ipc-channels subpath", () => {
+    expect(DirectIpcChannels).toEqual(IPC_CHANNELS);
+    expect(DirectIpcChannels.SETTINGS_GET).toBe("tranquility:settings:get");
+    expect(DirectIpcChannels.OVERLAY_TOGGLE).toBe("tranquility:overlay:toggle");
+
+    const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")) as {
+      exports?: Record<string, unknown>;
+    };
+    expect(pkg.exports?.["./ipc-channels"]).toEqual({
+      types: "./dist/ipc-channels.d.ts",
+      import: "./dist/ipc-channels.js",
+      default: "./dist/ipc-channels.js",
+    });
+  });
+
+  it("strips undefined entries in PartialAppSettingsSchema and defaults omitted AppSettingsSchema sections", () => {
+    const partial = PartialAppSettingsSchema.parse({
+      general: { theme: "dark", launchAtLogin: undefined },
+    });
+    expect(partial.general).toEqual({ theme: "dark" });
+    expect("launchAtLogin" in (partial.general ?? {})).toBe(false);
+
+    const topLevelUndefined = PartialAppSettingsSchema.parse({ general: undefined });
+    expect(topLevelUndefined).toEqual({});
+    expect("general" in topLevelUndefined).toBe(false);
+
+    expect(AppSettingsSchema.parse(undefined)).toEqual(DEFAULT_APP_SETTINGS);
+    expect(AppSettingsSchema.parse({})).toEqual(DEFAULT_APP_SETTINGS);
+    expect(AppSettingsSchema.parse({ general: {} })).toEqual(DEFAULT_APP_SETTINGS);
+  });
+});

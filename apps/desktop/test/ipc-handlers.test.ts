@@ -1,0 +1,249 @@
+import { IPC_CHANNELS } from "@tranquility/shared";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const electronMocks = vi.hoisted(() => {
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+  const handle = vi.fn(
+    (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => {
+      handlers.set(channel, handler);
+    },
+  );
+  const removeHandler = vi.fn((channel: string) => {
+    handlers.delete(channel);
+  });
+  const windows: Array<{
+    isDestroyed: () => boolean;
+    webContents: { send: ReturnType<typeof vi.fn> };
+  }> = [];
+  const getAllWindows = vi.fn(() => windows);
+
+  return {
+    handlers,
+    handle,
+    removeHandler,
+    windows,
+    getAllWindows,
+  };
+});
+
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: electronMocks.handle,
+    removeHandler: electronMocks.removeHandler,
+  },
+  BrowserWindow: {
+    getAllWindows: electronMocks.getAllWindows,
+  },
+}));
+
+import type { AppController } from "../src/main/core/app-controller.js";
+import { registerIpcHandlers } from "../src/main/ipc-handlers.js";
+
+function createFakeController() {
+  const settingsListeners = new Set<(settings: unknown) => void>();
+  const stateListeners = new Set<(state: unknown) => void>();
+  const unsubSettings = vi.fn((listener: (settings: unknown) => void) => {
+    settingsListeners.delete(listener);
+  });
+  const unsubState = vi.fn((listener: (state: unknown) => void) => {
+    stateListeners.delete(listener);
+  });
+
+  const controller = {
+    getSettings: vi.fn(() => ({ general: { theme: "system" } })),
+    updateSettings: vi.fn(async (patch: unknown) => ({ updated: patch })),
+    getState: vi.fn(() => ({ workerConnected: true })),
+    refreshWorker: vi.fn(async () => ({ workerConnected: true })),
+    listProviders: vi.fn(async () => ({ stt: [], tts: [] })),
+    loadModel: vi.fn(async (req: unknown) => ({ loaded: req })),
+    unloadModel: vi.fn(async (req: unknown) => ({ unloaded: req })),
+    speak: vi.fn(async (req: unknown) => ({ session_id: "s1", req })),
+    controlSpeech: vi.fn(async (req: unknown) => ({ status: "paused", req })),
+    onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
+      settingsListeners.add(listener);
+      return () => unsubSettings(listener);
+    }),
+    onStateChanged: vi.fn((listener: (state: unknown) => void) => {
+      stateListeners.add(listener);
+      return () => unsubState(listener);
+    }),
+  };
+
+  return {
+    controller,
+    emitSettings: (settings: unknown) => {
+      for (const listener of settingsListeners) {
+        listener(settings);
+      }
+    },
+    emitState: (state: unknown) => {
+      for (const listener of stateListeners) {
+        listener(state);
+      }
+    },
+    unsubSettings,
+    unsubState,
+  };
+}
+
+function invoke(channel: string, ...args: unknown[]) {
+  const handler = electronMocks.handlers.get(channel);
+  if (!handler) {
+    throw new Error(`Missing handler for ${channel}`);
+  }
+  return handler({}, ...args);
+}
+
+describe("registerIpcHandlers", () => {
+  beforeEach(() => {
+    electronMocks.handlers.clear();
+    electronMocks.handle.mockClear();
+    electronMocks.removeHandler.mockClear();
+    electronMocks.windows.length = 0;
+    electronMocks.getAllWindows.mockClear();
+  });
+
+  it("rejects invalid payloads via Zod validation before delegating", () => {
+    const { controller } = createFakeController();
+    const onToggleOverlay = vi.fn(async () => true);
+
+    registerIpcHandlers(controller as unknown as AppController, onToggleOverlay);
+
+    expect(() => invoke(IPC_CHANNELS.SETTINGS_UPDATE, { tts: { speed: 99 } })).toThrow();
+    expect(controller.updateSettings).not.toHaveBeenCalled();
+
+    expect(() =>
+      invoke(IPC_CHANNELS.MODEL_LOAD, { kind: "stt", provider_id: "", model_id: "m1" }),
+    ).toThrow();
+    expect(controller.loadModel).not.toHaveBeenCalled();
+
+    expect(() => invoke(IPC_CHANNELS.MODEL_UNLOAD, { kind: "invalid-kind" })).toThrow();
+    expect(controller.unloadModel).not.toHaveBeenCalled();
+
+    expect(() => invoke(IPC_CHANNELS.TTS_SPEAK, { text: "   " })).toThrow();
+    expect(controller.speak).not.toHaveBeenCalled();
+
+    expect(() => invoke(IPC_CHANNELS.TTS_CONTROL, { action: "unknown-action" })).toThrow();
+    expect(controller.controlSpeech).not.toHaveBeenCalled();
+
+    expect(() => invoke(IPC_CHANNELS.OVERLAY_TOGGLE, "not-a-boolean")).toThrow();
+    expect(onToggleOverlay).not.toHaveBeenCalled();
+  });
+
+  it("delegates valid IPC handler invocations to AppController and onToggleOverlay", async () => {
+    const { controller } = createFakeController();
+    const onToggleOverlay = vi.fn(async (visible?: boolean) => visible ?? true);
+
+    registerIpcHandlers(controller as unknown as AppController, onToggleOverlay);
+
+    expect(invoke(IPC_CHANNELS.SETTINGS_GET)).toEqual({ general: { theme: "system" } });
+    expect(controller.getSettings).toHaveBeenCalledTimes(1);
+
+    await expect(
+      invoke(IPC_CHANNELS.SETTINGS_UPDATE, { general: { theme: "dark" } }),
+    ).resolves.toEqual({ updated: { general: { theme: "dark" } } });
+    expect(controller.updateSettings).toHaveBeenCalledWith({ general: { theme: "dark" } });
+
+    expect(invoke(IPC_CHANNELS.STATE_GET)).toEqual({ workerConnected: true });
+    expect(controller.getState).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.WORKER_REFRESH)).resolves.toEqual({ workerConnected: true });
+    expect(controller.refreshWorker).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PROVIDERS_LIST)).resolves.toEqual({ stt: [], tts: [] });
+    expect(controller.listProviders).toHaveBeenCalledTimes(1);
+
+    await expect(
+      invoke(IPC_CHANNELS.MODEL_LOAD, { kind: "stt", provider_id: "p1", model_id: "m1" }),
+    ).resolves.toEqual({
+      loaded: { kind: "stt", provider_id: "p1", model_id: "m1", config: {} },
+    });
+    expect(controller.loadModel).toHaveBeenCalledWith({
+      kind: "stt",
+      provider_id: "p1",
+      model_id: "m1",
+      config: {},
+    });
+
+    await expect(invoke(IPC_CHANNELS.MODEL_UNLOAD, { kind: "tts" })).resolves.toEqual({
+      unloaded: { kind: "tts" },
+    });
+    expect(controller.unloadModel).toHaveBeenCalledWith({ kind: "tts" });
+
+    await expect(invoke(IPC_CHANNELS.TTS_SPEAK, { text: "Hello world" })).resolves.toEqual({
+      session_id: "s1",
+      req: { text: "Hello world" },
+    });
+    expect(controller.speak).toHaveBeenCalledWith({ text: "Hello world" });
+
+    await expect(invoke(IPC_CHANNELS.TTS_CONTROL, { action: "pause" })).resolves.toEqual({
+      status: "paused",
+      req: { action: "pause" },
+    });
+    expect(controller.controlSpeech).toHaveBeenCalledWith({ action: "pause" });
+
+    await expect(invoke(IPC_CHANNELS.OVERLAY_TOGGLE, false)).resolves.toBe(false);
+    await expect(invoke(IPC_CHANNELS.OVERLAY_TOGGLE)).resolves.toBe(true);
+    expect(onToggleOverlay).toHaveBeenNthCalledWith(1, false);
+    expect(onToggleOverlay).toHaveBeenNthCalledWith(2, undefined);
+  });
+
+  it("broadcasts settings and state changes only to non-destroyed windows", () => {
+    const { controller, emitSettings, emitState } = createFakeController();
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    const destroyedWin = {
+      isDestroyed: () => true,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin, destroyedWin);
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    const newSettings = { general: { theme: "dark" } };
+    emitSettings(newSettings);
+    expect(aliveWin.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.SETTINGS_CHANGED,
+      newSettings,
+    );
+    expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
+
+    const newState = { workerConnected: false };
+    emitState(newState);
+    expect(aliveWin.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.STATE_CHANGED, newState);
+    expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("unsubscribes listeners and removes all IPC_CHANNELS handlers on unregister", () => {
+    const { controller, emitSettings, emitState, unsubSettings, unsubState } =
+      createFakeController();
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin);
+
+    const unregister = registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    unregister();
+
+    expect(unsubSettings).toHaveBeenCalledTimes(1);
+    expect(unsubState).toHaveBeenCalledTimes(1);
+    for (const channel of Object.values(IPC_CHANNELS)) {
+      expect(electronMocks.removeHandler).toHaveBeenCalledWith(channel);
+    }
+    expect(electronMocks.handlers.size).toBe(0);
+
+    emitSettings({ general: { theme: "light" } });
+    emitState({ workerConnected: true });
+    expect(aliveWin.webContents.send).not.toHaveBeenCalled();
+  });
+});

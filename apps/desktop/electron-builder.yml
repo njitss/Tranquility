@@ -1,0 +1,17 @@
+appId: dev.tranquility.app
+productName: Tranquility
+directories:
+  output: dist
+files:
+  - out/**
+mac:
+  category: public.app-category.productivity
+  extendInfo:
+    LSUIElement: true
+    NSMicrophoneUsageDescription: "Tranquility needs microphone access for offline dictation."
+win:
+  target:
+    - nsis
+linux:
+  target:
+    - AppImage

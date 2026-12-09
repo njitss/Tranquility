@@ -1,0 +1,73 @@
+import { z } from "zod";
+
+export const DictationModeSchema = z.enum(["hold", "toggle"]);
+export type DictationMode = z.infer<typeof DictationModeSchema>;
+
+export const DockModeSchema = z.enum(["menu-bar-only", "show-when-open", "always"]);
+export type DockMode = z.infer<typeof DockModeSchema>;
+
+export const AppThemeSchema = z.enum(["system", "light", "dark"]);
+export type AppTheme = z.infer<typeof AppThemeSchema>;
+
+export const OverlayPhaseSchema = z.enum([
+  "idle",
+  "recording",
+  "transcribing",
+  "speaking",
+  "paused",
+  "error",
+]);
+export type OverlayPhase = z.infer<typeof OverlayPhaseSchema>;
+
+export const GeneralSettingsSchema = z.object({
+  launchAtLogin: z.boolean().default(false),
+  showOverlay: z.boolean().default(true),
+  startMinimizedToTray: z.boolean().default(false),
+  dockMode: DockModeSchema.default("menu-bar-only"),
+  theme: AppThemeSchema.default("system"),
+});
+
+export const STTSettingsSchema = z.object({
+  providerId: z.string().min(1).default("mock-stt"),
+  modelId: z.string().min(1).default("mock-stt-base"),
+  language: z.string().min(1).default("auto"),
+  activationMode: DictationModeSchema.default("hold"),
+  providerConfig: z.record(z.record(z.unknown())).default({}),
+});
+
+export const TTSSettingsSchema = z.object({
+  providerId: z.string().min(1).default("mock-tts"),
+  modelId: z.string().min(1).default("mock-tts-qwen-warm"),
+  voiceId: z.string().min(1).default("alba-en"),
+  speed: z.number().min(0.25).max(4.0).default(1.0),
+  pitch: z.number().min(0.5).max(2.0).default(1.0),
+  volume: z.number().min(0.0).max(1.5).default(1.0),
+  sentencePauseMs: z.number().int().min(0).max(5000).default(200),
+  providerConfig: z.record(z.record(z.unknown())).default({}),
+});
+
+const stripUndefined = <T extends Record<string, unknown>>(obj: T): T =>
+  Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
+
+const partialSection = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
+  schema.partial().transform(stripUndefined).optional();
+
+export const AppSettingsSchema = z
+  .object({
+    general: GeneralSettingsSchema.default({}),
+    stt: STTSettingsSchema.default({}),
+    tts: TTSSettingsSchema.default({}),
+  })
+  .default({});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+
+export const PartialAppSettingsSchema = z
+  .object({
+    general: partialSection(GeneralSettingsSchema),
+    stt: partialSection(STTSettingsSchema),
+    tts: partialSection(TTSSettingsSchema),
+  })
+  .transform(stripUndefined);
+export type PartialAppSettings = z.infer<typeof PartialAppSettingsSchema>;
+
+export const DEFAULT_APP_SETTINGS: AppSettings = AppSettingsSchema.parse({});

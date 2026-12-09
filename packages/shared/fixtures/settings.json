@@ -1,0 +1,26 @@
+{
+  "general": {
+    "launchAtLogin": false,
+    "showOverlay": true,
+    "startMinimizedToTray": false,
+    "dockMode": "menu-bar-only",
+    "theme": "system"
+  },
+  "stt": {
+    "providerId": "mock-stt",
+    "modelId": "mock-stt-base",
+    "language": "auto",
+    "activationMode": "hold",
+    "providerConfig": {}
+  },
+  "tts": {
+    "providerId": "mock-tts",
+    "modelId": "mock-tts-qwen-warm",
+    "voiceId": "alba-en",
+    "speed": 1.0,
+    "pitch": 1.0,
+    "volume": 1.0,
+    "sentencePauseMs": 200,
+    "providerConfig": {}
+  }
+}

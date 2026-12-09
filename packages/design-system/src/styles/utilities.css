@@ -1,0 +1,62 @@
+@utility tq-glass {
+  background-color: var(--tq-glass-surface);
+  backdrop-filter: blur(32px) saturate(1.35);
+  -webkit-backdrop-filter: blur(32px) saturate(1.35);
+  box-shadow: var(--tq-glass-specular), var(--tq-shadow-ambient);
+}
+
+@utility tq-pill-glass {
+  background-color: var(--tq-glass-pill-surface);
+  backdrop-filter: blur(32px) saturate(1.35);
+  -webkit-backdrop-filter: blur(32px) saturate(1.35);
+  box-shadow: var(--tq-glass-specular), var(--tq-shadow-ambient);
+}
+
+@utility duration-state-change {
+  transition-duration: var(--tq-duration-state-change);
+}
+
+@utility duration-surface-enter {
+  transition-duration: var(--tq-duration-surface-enter);
+}
+
+@utility duration-surface-exit {
+  transition-duration: var(--tq-duration-surface-exit);
+}
+
+@utility duration-theme-crossfade {
+  transition-duration: var(--tq-duration-theme-crossfade);
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    background-color: var(--tq-background);
+    color: var(--tq-on-surface);
+    font-family: var(--tq-font-sans);
+    transition:
+      background-color var(--tq-duration-theme-crossfade) var(--tq-ease-theme-crossfade),
+      color var(--tq-duration-theme-crossfade) var(--tq-ease-theme-crossfade);
+  }
+
+  body.overlay-body {
+    background: transparent;
+    overflow: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.tq-slider {
+  accent-color: var(--tq-primary);
+}

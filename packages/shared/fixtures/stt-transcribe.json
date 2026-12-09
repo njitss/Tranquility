@@ -1,0 +1,17 @@
+{
+  "request": {
+    "audio_base64": "AAAA",
+    "sample_rate": 16000,
+    "language": "en",
+    "options": {
+      "temperature": 0.0
+    }
+  },
+  "response": {
+    "text": "Hello from Tranquility.",
+    "language": "en",
+    "duration_ms": 42,
+    "provider_id": "mock-stt",
+    "model_id": "mock-stt-base"
+  }
+}

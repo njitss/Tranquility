@@ -1,0 +1,53 @@
+{
+  "$description": "Canonical 27-color Tranquility editorial palette (W3C DTCG primitive tokens).",
+  "palette": {
+    "greens": {
+      "$type": "color",
+      "sage-green": { "$value": "#71866D" },
+      "soft-grass-green": { "$value": "#B9CB80" },
+      "forest-green": { "$value": "#597D58" },
+      "olive-green": { "$value": "#7F7C5B" },
+      "deep-pine": { "$value": "#385240" },
+      "eucalyptus": { "$value": "#7AA199" }
+    },
+    "blues": {
+      "$type": "color",
+      "sky-blue": { "$value": "#92C9E3" },
+      "cerulean-blue": { "$value": "#64B7C5" },
+      "deep-slate-blue": { "$value": "#56698A" },
+      "mist-blue": { "$value": "#A7C5D6" }
+    },
+    "yellows": {
+      "$type": "color",
+      "soft-yellow": { "$value": "#E6D285" },
+      "golden-yellow": { "$value": "#F0C05A" },
+      "pale-butter": { "$value": "#E6D9B2" }
+    },
+    "pinks": {
+      "$type": "color",
+      "blush-pink": { "$value": "#D98B8B" },
+      "rose-pink": { "$value": "#DB7E7E" },
+      "deep-brick-red": { "$value": "#8F4343" },
+      "soft-mauve": { "$value": "#DDA6AC" }
+    },
+    "purples": {
+      "$type": "color",
+      "muted-lavender": { "$value": "#B5A6C9" },
+      "dusty-plum": { "$value": "#6E5066" }
+    },
+    "terracottas": {
+      "$type": "color",
+      "warm-terracotta": { "$value": "#C2765A" },
+      "sandstone": { "$value": "#D4B499" }
+    },
+    "neutrals": {
+      "$type": "color",
+      "cream": { "$value": "#EFEAD6" },
+      "soft-gray": { "$value": "#A0A09F" },
+      "warm-taupe": { "$value": "#8C8479" },
+      "charcoal-gray": { "$value": "#494949" },
+      "obsidian": { "$value": "#242524" },
+      "off-white": { "$value": "#F4F0E6" }
+    }
+  }
+}
