@@ -553,8 +553,10 @@ export class SqliteLibraryRepository implements LibraryRepository {
 
     if (bookRow.cover_sha256 && bookRow.cover_ext) {
       const refRow = this.db
-        .prepare("SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND deleted_at IS NULL")
-        .get(bookRow.cover_sha256) as { cnt: number };
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
+        )
+        .get(bookRow.cover_sha256, bookRow.cover_ext) as { cnt: number };
       this.blobStore.deleteIfUnreferenced(
         "cover",
         bookRow.cover_sha256,
@@ -633,20 +635,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   async resetReaderFormatting(): Promise<ReaderFormatting> {
-    const next = { ...DEFAULT_READER_FORMATTING };
-    const now = this.nowIso();
-    this.db
-      .prepare(`
-        INSERT INTO reader_formatting (id, formatting_json, updated_at, deleted_at, device_id)
-        VALUES ('default', ?, ?, NULL, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          formatting_json = excluded.formatting_json,
-          updated_at = excluded.updated_at,
-          deleted_at = NULL,
-          device_id = excluded.device_id
-      `)
-      .run(JSON.stringify(next), now, this.deviceId);
-    return next;
+    return this.updateReaderFormatting(DEFAULT_READER_FORMATTING);
   }
 
   async listAnnotations(bookId: string): Promise<Annotation[]> {
@@ -757,21 +746,47 @@ export class SqliteLibraryRepository implements LibraryRepository {
     };
   }
 
-  async deleteHighlight(highlightId: string): Promise<void> {
-    const now = this.nowIso();
+  private softDeleteRow(
+    table: "highlights" | "notes" | "bookmarks",
+    id: string,
+    label: string,
+    now: string,
+  ): void {
     const result = this.db
       .prepare(
-        "UPDATE highlights SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL`,
       )
-      .run(now, now, this.deviceId, highlightId);
+      .run(now, now, this.deviceId, id);
     if (result.changes === 0) {
-      throw new Error(`Highlight not found: ${highlightId}`);
+      throw new Error(`${label} not found: ${id}`);
     }
+  }
+
+  async deleteHighlight(highlightId: string): Promise<void> {
+    const now = this.nowIso();
+    const tx = this.db.transaction(() => {
+      this.softDeleteRow("highlights", highlightId, "Highlight", now);
+      this.db
+        .prepare(
+          "UPDATE notes SET deleted_at = ?, updated_at = ?, device_id = ? WHERE highlight_id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, highlightId);
+    });
+    tx();
   }
 
   async createNote(input: CreateNoteInput): Promise<Note> {
     const parsed = CreateNoteInputSchema.parse(input);
     this.requireActiveBookRow(parsed.bookId);
+    const highlight = this.db
+      .prepare("SELECT book_id FROM highlights WHERE id = ? AND deleted_at IS NULL")
+      .get(parsed.highlightId) as { book_id: string } | undefined;
+    if (!highlight) {
+      throw new Error(`Highlight not found: ${parsed.highlightId}`);
+    }
+    if (highlight.book_id !== parsed.bookId) {
+      throw new Error(`Highlight ${parsed.highlightId} does not belong to book ${parsed.bookId}`);
+    }
     const id = `note-${randomUUID()}`;
     const now = this.nowIso();
 
@@ -820,15 +835,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   async deleteNote(noteId: string): Promise<void> {
-    const now = this.nowIso();
-    const result = this.db
-      .prepare(
-        "UPDATE notes SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
-      )
-      .run(now, now, this.deviceId, noteId);
-    if (result.changes === 0) {
-      throw new Error(`Note not found: ${noteId}`);
-    }
+    this.softDeleteRow("notes", noteId, "Note", this.nowIso());
   }
 
   async createBookmark(input: CreateBookmarkInput): Promise<Bookmark> {
@@ -888,15 +895,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   async deleteBookmark(bookmarkId: string): Promise<void> {
-    const now = this.nowIso();
-    const result = this.db
-      .prepare(
-        "UPDATE bookmarks SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
-      )
-      .run(now, now, this.deviceId, bookmarkId);
-    if (result.changes === 0) {
-      throw new Error(`Bookmark not found: ${bookmarkId}`);
-    }
+    this.softDeleteRow("bookmarks", bookmarkId, "Bookmark", this.nowIso());
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

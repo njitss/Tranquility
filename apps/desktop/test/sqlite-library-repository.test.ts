@@ -135,6 +135,45 @@ describe("SqliteLibraryRepository", () => {
     expect(remainingIds).not.toContain(note.id);
     expect(remainingIds).not.toContain(bm.id);
 
+    // Deleting a highlight with an active note cascades to the note, and createNote rejects invalid highlights
+    const otherBook = books[1];
+    if (!otherBook) {
+      throw new Error("Expected at least two seeded books");
+    }
+    const hlWithNote = await repo2.createHighlight({
+      bookId: targetBook.id,
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        chapterId: firstChapterId,
+        pageNumber: 12,
+      },
+      color: "cerulean",
+    });
+    const attachedNote = await repo2.createNote({
+      bookId: targetBook.id,
+      highlightId: hlWithNote.id,
+      body: "Attached note",
+    });
+    await expect(
+      repo2.createNote({
+        bookId: targetBook.id,
+        highlightId: "missing-highlight",
+        body: "Should fail",
+      }),
+    ).rejects.toThrow(/not found/i);
+    await expect(
+      repo2.createNote({
+        bookId: otherBook.id,
+        highlightId: hlWithNote.id,
+        body: "Wrong book",
+      }),
+    ).rejects.toThrow(/does not belong/i);
+
+    await repo2.deleteHighlight(hlWithNote.id);
+    const afterCascadeIds = (await repo2.listAnnotations(targetBook.id)).map((a) => a.id);
+    expect(afterCascadeIds).not.toContain(hlWithNote.id);
+    expect(afterCascadeIds).not.toContain(attachedNote.id);
+
     const resetFmt = await repo2.resetReaderFormatting();
     expect(resetFmt.fontSizePx).toBe(18);
   });
