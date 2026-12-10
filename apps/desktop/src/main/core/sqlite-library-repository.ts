@@ -45,6 +45,7 @@ import {
   UpdateNoteInputSchema,
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
+  compareByRecent,
   nextCoverTone,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
@@ -208,9 +209,6 @@ CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, deleted_at
 CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 `;
-
-const compareByRecent = (a: Book, b: Book): number =>
-  (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
 
 function hashFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -424,12 +422,20 @@ export class SqliteLibraryRepository implements LibraryRepository {
     return row.total;
   }
 
-  private toBook(row: BookRow): Book {
-    const colRows = this.db
-      .prepare(
-        "SELECT collection_id FROM book_collections WHERE book_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
-      )
-      .all(row.id) as Array<{ collection_id: string }>;
+  private toBook(
+    row: BookRow,
+    preloadedCollectionIds?: string[],
+    preloadedAnnotationCount?: number,
+  ): Book {
+    const collectionIds =
+      preloadedCollectionIds ??
+      (
+        this.db
+          .prepare(
+            "SELECT collection_id FROM book_collections WHERE book_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
+          )
+          .all(row.id) as Array<{ collection_id: string }>
+      ).map((c) => c.collection_id);
 
     return {
       id: row.id,
@@ -440,14 +446,14 @@ export class SqliteLibraryRepository implements LibraryRepository {
       epubSha256: row.epub_sha256,
       coverSha256: row.cover_sha256,
       coverExt: row.cover_ext,
-      collectionIds: colRows.map((c) => c.collection_id),
+      collectionIds,
       totalPages: row.total_pages,
       currentPage: row.current_page,
       progressPercent: row.progress_percent,
       currentChapterId: row.current_chapter_id,
       currentCfi: row.current_cfi,
       ...(row.resume_quote ? { resumeQuote: row.resume_quote } : {}),
-      annotationCount: this.countAnnotations(row.id),
+      annotationCount: preloadedAnnotationCount ?? this.countAnnotations(row.id),
       chapters: JSON.parse(row.chapters_json) as Chapter[],
       addedAt: row.added_at,
       lastOpenedAt: row.last_opened_at,
@@ -466,7 +472,41 @@ export class SqliteLibraryRepository implements LibraryRepository {
           .all(parsed.collectionId) as BookRow[])
       : (this.db.prepare("SELECT * FROM books WHERE deleted_at IS NULL").all() as BookRow[]);
 
-    const books = rows.map((row) => this.toBook(row));
+    const collectionsByBook = new Map<string, string[]>();
+    const allColRows = this.db
+      .prepare(
+        "SELECT book_id, collection_id FROM book_collections WHERE deleted_at IS NULL ORDER BY created_at ASC",
+      )
+      .all() as Array<{ book_id: string; collection_id: string }>;
+    for (const colRow of allColRows) {
+      const list = collectionsByBook.get(colRow.book_id) ?? [];
+      list.push(colRow.collection_id);
+      collectionsByBook.set(colRow.book_id, list);
+    }
+
+    const annotationCountsByBook = new Map<string, number>();
+    const allCountRows = this.db
+      .prepare(`
+        SELECT book_id, SUM(cnt) AS cnt FROM (
+          SELECT book_id, COUNT(*) AS cnt FROM highlights WHERE deleted_at IS NULL GROUP BY book_id
+          UNION ALL
+          SELECT book_id, COUNT(*) AS cnt FROM notes WHERE deleted_at IS NULL GROUP BY book_id
+          UNION ALL
+          SELECT book_id, COUNT(*) AS cnt FROM bookmarks WHERE deleted_at IS NULL GROUP BY book_id
+        ) GROUP BY book_id
+      `)
+      .all() as Array<{ book_id: string; cnt: number }>;
+    for (const countRow of allCountRows) {
+      annotationCountsByBook.set(countRow.book_id, countRow.cnt);
+    }
+
+    const books = rows.map((row) =>
+      this.toBook(
+        row,
+        collectionsByBook.get(row.id) ?? [],
+        annotationCountsByBook.get(row.id) ?? 0,
+      ),
+    );
     const sortBy = parsed.sortBy ?? "recent";
     books.sort((a, b) => {
       switch (sortBy) {
@@ -955,7 +995,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
     let epubBlob: ReturnType<BookBlobStore["putEpubFromFile"]>;
     let coverBlob: ReturnType<BookBlobStore["putCover"]> | null;
     try {
-      epubBlob = this.blobStore.putEpubFromFile(targetPath);
+      epubBlob = this.blobStore.putEpubFromFile(targetPath, epubSha256);
       coverBlob = parsed.cover
         ? this.blobStore.putCover(parsed.cover.bytes, parsed.cover.ext)
         : null;

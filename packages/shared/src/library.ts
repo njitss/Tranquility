@@ -359,7 +359,7 @@ export const LibraryChangeEventSchema = z.object({
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
 
-const compareByRecent = (a: Book, b: Book): number =>
+export const compareByRecent = (a: Book, b: Book): number =>
   (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
 
 const requireById = <T extends { id: string }>(

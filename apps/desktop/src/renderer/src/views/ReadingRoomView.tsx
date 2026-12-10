@@ -23,7 +23,6 @@ import {
   type LibraryRepository,
   type Note,
   type PartialReaderFormatting,
-  type ReaderFontFamily,
   type ReaderFormatting,
   type ReaderMargins,
   type ReaderSurfaceTheme,
@@ -49,15 +48,9 @@ import {
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
+import { FONT_FAMILY_MAP } from "./reading-room/foliate-helpers.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
-
-const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
-  gelasio: tokens.fontFamily.serif,
-  commissioner: tokens.fontFamily.sans,
-  "open-dyslexic": tokens.fontFamily.dyslexic,
-  "red-hat-mono": tokens.fontFamily.mono,
-};
 
 const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
   tight: "max(2.5rem, 4vw)",
@@ -466,7 +459,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   }, [canvasNode]);
 
   const spreads = useMemo(
-    () => (book ? buildSpreads(book.chapters, formatting, canvasSize) : []),
+    () => (book && !book.epubSha256 ? buildSpreads(book.chapters, formatting, canvasSize) : []),
     [book, formatting, canvasSize],
   );
   useEffect(() => {

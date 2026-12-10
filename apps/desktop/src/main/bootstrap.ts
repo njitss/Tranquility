@@ -1,9 +1,6 @@
 import { resolve } from "node:path";
 import type { PlatformAdapterSet } from "./adapters/interfaces.js";
 import { createMockAdapters } from "./adapters/mocks.js";
-import { createDarwinPlatformAdapters } from "./adapters/platform/darwin.js";
-import { createLinuxPlatformAdapters } from "./adapters/platform/linux.js";
-import { createWin32PlatformAdapters } from "./adapters/platform/win32.js";
 
 export interface RuntimeConfig {
   mockMode: boolean;
@@ -34,17 +31,8 @@ export function resolveRuntimeConfig(
 }
 
 export function createAdaptersForRuntime(
-  mockMode: boolean,
-  platform = process.platform,
+  _mockMode: boolean,
+  _platform = process.platform,
 ): PlatformAdapterSet {
-  if (mockMode) {
-    return createMockAdapters();
-  }
-  if (platform === "darwin") {
-    return createDarwinPlatformAdapters();
-  }
-  if (platform === "win32") {
-    return createWin32PlatformAdapters();
-  }
-  return createLinuxPlatformAdapters();
+  return createMockAdapters();
 }

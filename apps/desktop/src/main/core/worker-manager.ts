@@ -157,6 +157,13 @@ export class WorkerManager {
       spawnError = err;
       if (this.child === child) {
         this.child = null;
+        this.info = null;
+      }
+    });
+    child.once("exit", () => {
+      if (this.child === child) {
+        this.child = null;
+        this.info = null;
       }
     });
 
