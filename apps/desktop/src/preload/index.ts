@@ -1,4 +1,5 @@
 import type {
+  AppRoute,
   AppSettings,
   DesktopAppState,
   LoadModelRequest,
@@ -38,6 +39,13 @@ const bridge: TranquilityBridge = {
     };
     ipcRenderer.on(IPC_CHANNELS.STATE_CHANGED, handler);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.STATE_CHANGED, handler);
+  },
+  onNavigate: (listener: (route: AppRoute) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, route: AppRoute) => {
+      listener(route);
+    };
+    ipcRenderer.on(IPC_CHANNELS.NAVIGATE, handler);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE, handler);
   },
 };
 

@@ -120,7 +120,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const trayController = new TrayController({
     onOpenSettings: () => {
-      void settingsWindow?.createOrShow(true);
+      void settingsWindow?.openRoute("settings");
     },
     onQuit: () => {
       app.quit();

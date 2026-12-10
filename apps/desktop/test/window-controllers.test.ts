@@ -8,6 +8,9 @@ const electronMocks = vi.hoisted(() => {
   class MockBrowserWindow {
     destroyed = false;
     handlers: Record<string, (...args: unknown[]) => void> = {};
+    webContents = {
+      send: vi.fn(),
+    };
     show = vi.fn();
     focus = vi.fn();
     hide = vi.fn();
@@ -51,6 +54,7 @@ vi.mock("electron", () => ({
   },
 }));
 
+import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { OverlayController } from "../src/main/windows/overlay-controller.js";
 import { SettingsWindowController } from "../src/main/windows/settings-window.js";
 
@@ -167,5 +171,64 @@ describe("Window Controllers", () => {
     await overlayController.create(false);
     expect(overlayController.isVisible()).toBe(false);
     expect(win?.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("SettingsWindowController.openRoute shows and navigates an existing loaded window", async () => {
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+    });
+
+    await settingsController.createOrShow(false);
+    const win = electronMocks.instances[0];
+    expect(win?.show).not.toHaveBeenCalled();
+
+    await settingsController.openRoute("settings");
+
+    expect(win?.show).toHaveBeenCalledTimes(1);
+    expect(win?.focus).toHaveBeenCalledTimes(1);
+    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.NAVIGATE, "settings");
+  });
+
+  it("SettingsWindowController.openRoute defers navigation until initial load finishes", async () => {
+    const resolveLoadFile = createDeferredLoadFile();
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+    });
+
+    const initialLoad = settingsController.createOrShow(false);
+    const win = electronMocks.instances[0];
+
+    const openSettings = settingsController.openRoute("settings");
+    expect(win?.webContents.send).not.toHaveBeenCalled();
+
+    resolveLoadFile();
+    await Promise.all([initialLoad, openSettings]);
+
+    expect(win?.show).toHaveBeenCalledTimes(1);
+    expect(win?.focus).toHaveBeenCalledTimes(1);
+    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.NAVIGATE, "settings");
+  });
+
+  it("SettingsWindowController.openRoute skips show and navigate if destroyed while loading", async () => {
+    const resolveLoadFile = createDeferredLoadFile();
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+    });
+
+    const openSettings = settingsController.openRoute("settings");
+    const win = electronMocks.instances[0];
+
+    settingsController.destroy();
+    resolveLoadFile();
+    await openSettings;
+
+    expect(win?.show).not.toHaveBeenCalled();
+    expect(win?.webContents.send).not.toHaveBeenCalled();
   });
 });

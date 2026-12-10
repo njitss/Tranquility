@@ -11,4 +11,5 @@ export const IPC_CHANNELS = {
   TTS_CONTROL: "tranquility:tts:control",
   WORKER_REFRESH: "tranquility:worker:refresh",
   OVERLAY_TOGGLE: "tranquility:overlay:toggle",
+  NAVIGATE: "tranquility:window:navigate",
 } as const;

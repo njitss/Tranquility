@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  AppRouteSchema,
   AppSettingsSchema,
   DEFAULT_APP_SETTINGS,
   DesktopAppStateSchema,
@@ -145,6 +146,10 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(DirectIpcChannels).toEqual(IPC_CHANNELS);
     expect(DirectIpcChannels.SETTINGS_GET).toBe("tranquility:settings:get");
     expect(DirectIpcChannels.OVERLAY_TOGGLE).toBe("tranquility:overlay:toggle");
+    expect(DirectIpcChannels.NAVIGATE).toBe("tranquility:window:navigate");
+    expect(AppRouteSchema.parse("library")).toBe("library");
+    expect(AppRouteSchema.parse("settings")).toBe("settings");
+    expect(() => AppRouteSchema.parse("unknown")).toThrow();
 
     const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")) as {
       exports?: Record<string, unknown>;

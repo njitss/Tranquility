@@ -14,6 +14,9 @@ import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from ".
 
 export { IPC_CHANNELS } from "./ipc-channels.js";
 
+export const AppRouteSchema = z.enum(["library", "settings"]);
+export type AppRoute = z.infer<typeof AppRouteSchema>;
+
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
 
@@ -63,4 +66,5 @@ export interface TranquilityBridge {
   toggleOverlay(visible?: boolean): Promise<boolean>;
   onSettingsChanged(listener: (settings: AppSettings) => void): () => void;
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
+  onNavigate(listener: (route: AppRoute) => void): () => void;
 }

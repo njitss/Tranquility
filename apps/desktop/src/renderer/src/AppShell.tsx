@@ -1,22 +1,46 @@
+import { Card, Text, useSyncTheme } from "@tranquility/design-system";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  Checkbox,
-  Field,
-  FieldLabel,
-  Select,
-  Text,
-  useSyncTheme,
-} from "@tranquility/design-system";
-import type { AppSettings, AppTheme, DockMode, PartialAppSettings } from "@tranquility/shared";
-import { useEffect, useRef, useState } from "react";
+  type AppRoute,
+  type AppSettings,
+  type AppTheme,
+  type Book,
+  type Collection,
+  InMemoryLibraryRepository,
+  type LibraryRepository,
+  type PartialAppSettings,
+} from "@tranquility/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LibrarySidebar } from "./components/LibrarySidebar.js";
+import { LibraryView } from "./views/LibraryView.js";
+import { ReadingRoomView } from "./views/ReadingRoomView.js";
+import { SettingsView } from "./views/SettingsView.js";
 
-export function AppShell() {
+const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
+
+type ShellRoute = AppRoute | "reading-room";
+
+export interface AppShellProps {
+  repository?: LibraryRepository;
+}
+
+/**
+ * Top-level desktop application shell routing between Library, Reading Room, and Settings.
+ */
+export function AppShell({ repository }: AppShellProps) {
+  const defaultRepository = useMemo(() => new InMemoryLibraryRepository(), []);
+  const activeRepository = repository ?? defaultRepository;
+
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [books, setBooks] = useState<Book[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [route, setRoute] = useState<ShellRoute>("library");
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
+  const [activeBookId, setActiveBookId] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const updateSeqRef = useRef(0);
 
-  useSyncTheme(settings?.general.theme ?? "system");
+  const currentTheme = settings?.general.theme ?? "system";
+  useSyncTheme(currentTheme);
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -39,11 +63,44 @@ export function AppShell() {
       updateSeqRef.current += 1;
       setSettings(next);
     });
+    const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
+      setRoute(nextRoute);
+    });
     return () => {
       active = false;
       unsubSettings();
+      unsubNavigate?.();
     };
   }, []);
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const [nextBooks, nextCollections] = await Promise.all([
+        activeRepository.listBooks(),
+        activeRepository.listCollections(),
+      ]);
+      setBooks(nextBooks);
+      setCollections(nextCollections);
+    } catch {
+      // Preserve last known Library snapshot if repository refresh fails.
+    }
+  }, [activeRepository]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([activeRepository.listBooks(), activeRepository.listCollections()])
+      .then(([nextBooks, nextCollections]) => {
+        if (active) {
+          setBooks(nextBooks);
+          setCollections(nextCollections);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [activeRepository]);
 
   const handleUpdateSettings = async (patch: PartialAppSettings) => {
     if (!window.tranquility) {
@@ -60,90 +117,76 @@ export function AppShell() {
     }
   };
 
+  const handleCycleTheme = () => {
+    const index = THEME_CYCLE.indexOf(currentTheme);
+    const nextTheme = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? "system";
+    void handleUpdateSettings({ general: { theme: nextTheme } });
+  };
+
+  const handleCreateCollection = async (name: string) => {
+    const created = await activeRepository.createCollection({ name });
+    setCollections((prev) => [...prev, created]);
+  };
+
+  const handleOpenBook = (bookId: string) => {
+    setActiveBookId(bookId);
+    setRoute("reading-room");
+  };
+
+  const handleBackToLibrary = () => {
+    setRoute("library");
+    void refreshLibrary();
+  };
+
+  const sidebarRoute: AppRoute = route === "settings" ? "settings" : "library";
+
   return (
-    <div className="min-h-screen flex flex-col bg-background text-on-surface">
-      <main className="w-full max-w-4xl mx-auto px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md">
-        {!settings ? (
-          <Card>
-            <Text variant="ui-md" tone="muted">
-              Connecting to Tranquility core...
-            </Text>
-          </Card>
+    <div className="min-h-screen flex bg-background text-on-surface">
+      {route !== "reading-room" ? (
+        <LibrarySidebar
+          books={books}
+          collections={collections}
+          activeRoute={sidebarRoute}
+          activeCollectionId={activeCollectionId}
+          theme={currentTheme}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
+          onSelectCollection={(collectionId) => {
+            setActiveCollectionId(collectionId);
+            setRoute("library");
+          }}
+          onCreateCollection={handleCreateCollection}
+          onCycleTheme={handleCycleTheme}
+          onOpenSettings={() => setRoute("settings")}
+        />
+      ) : null}
+      <main className="flex-1 min-w-0 px-gutter-lg py-gutter-lg overflow-y-auto">
+        {route === "reading-room" && activeBookId ? (
+          <ReadingRoomView
+            repository={activeRepository}
+            bookId={activeBookId}
+            onBackToLibrary={handleBackToLibrary}
+          />
+        ) : route === "settings" ? (
+          settings ? (
+            <SettingsView
+              bridge={window.tranquility}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+            />
+          ) : (
+            <Card>
+              <Text variant="ui-md" tone="muted">
+                Connecting to Tranquility core...
+              </Text>
+            </Card>
+          )
         ) : (
-          <Card data-testid="general-section">
-            <CardHeader>
-              <CardTitle>General Preferences</CardTitle>
-            </CardHeader>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-              <Field>
-                <FieldLabel htmlFor="general-dock-mode">Dock / Taskbar Visibility</FieldLabel>
-                <Select
-                  id="general-dock-mode"
-                  data-testid="general-dock-mode"
-                  value={settings.general.dockMode}
-                  onChange={(e) =>
-                    void handleUpdateSettings({
-                      general: { dockMode: e.target.value as DockMode },
-                    })
-                  }
-                >
-                  <option value="menu-bar-only">Menu bar / tray only (Hide Dock icon)</option>
-                  <option value="show-when-open">Show Dock icon when window is open</option>
-                  <option value="always">Always show Dock / taskbar icon</option>
-                </Select>
-              </Field>
-
-              <Field>
-                <FieldLabel htmlFor="general-theme-select">Appearance Theme</FieldLabel>
-                <Select
-                  id="general-theme-select"
-                  data-testid="general-theme-select"
-                  value={settings.general.theme}
-                  onChange={(e) =>
-                    void handleUpdateSettings({
-                      general: { theme: e.target.value as AppTheme },
-                    })
-                  }
-                >
-                  <option value="system">Match macOS / System</option>
-                  <option value="light">Light (Daylight Reading Room)</option>
-                  <option value="dark">Dark (Nocturnal Studio)</option>
-                </Select>
-              </Field>
-
-              <Checkbox
-                id="general-start-minimized"
-                data-testid="general-start-minimized"
-                checked={settings.general.startMinimizedToTray}
-                onChange={(e) =>
-                  void handleUpdateSettings({
-                    general: { startMinimizedToTray: e.target.checked },
-                  })
-                }
-                label="Start minimized to menu bar"
-              />
-
-              <Checkbox
-                id="general-show-overlay"
-                data-testid="general-show-overlay"
-                checked={settings.general.showOverlay}
-                onChange={(e) =>
-                  void handleUpdateSettings({ general: { showOverlay: e.target.checked } })
-                }
-                label="Show floating status overlay"
-              />
-
-              <Checkbox
-                id="general-launch-login"
-                data-testid="general-launch-login"
-                checked={settings.general.launchAtLogin}
-                onChange={(e) =>
-                  void handleUpdateSettings({ general: { launchAtLogin: e.target.checked } })
-                }
-                label="Launch at login"
-              />
-            </div>
-          </Card>
+          <LibraryView
+            repository={activeRepository}
+            activeCollectionId={activeCollectionId}
+            onOpenBook={handleOpenBook}
+          />
         )}
       </main>
     </div>

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  type AppRoute,
+  type AppSettings,
+  type Collection,
+  DEFAULT_APP_SETTINGS,
+  InMemoryLibraryRepository,
+  type LibraryRepository,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 
@@ -9,12 +16,14 @@ function installBridgeMock(overrides?: {
   getSettings?: () => Promise<AppSettings>;
   updateSettings?: (patch: unknown) => Promise<AppSettings>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
+  onNavigate?: (listener: (route: AppRoute) => void) => () => void;
 }) {
   const original = window.tranquility;
   const mockBridge = {
     getSettings: overrides?.getSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     updateSettings: overrides?.updateSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
+    onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
   };
 
   Object.defineProperty(window, "tranquility", {
@@ -39,43 +48,139 @@ describe("AppShell", () => {
     delete document.documentElement.dataset.theme;
   });
 
-  it("renders only the General Preferences section with no header or removed sections", async () => {
+  it("renders Library route by default and filters books by Collection and All Books", async () => {
+    const repository = new InMemoryLibraryRepository();
     const { restore } = installBridgeMock();
 
     try {
-      const { container } = render(<AppShell />);
-      const generalSection = await screen.findByTestId("general-section");
+      render(<AppShell repository={repository} />);
 
-      expect(container.querySelector("header")).toBeNull();
-      expect(container.querySelector("nav")).toBeNull();
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      expect(within(nav).getByText("Tranquility")).toBeInTheDocument();
+      expect(within(nav).getByText("Reading Room")).toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /E-Books/i })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
 
-      const main = container.querySelector("main");
-      expect(main).not.toBeNull();
-      expect(main?.children).toHaveLength(1);
-      expect(main?.firstElementChild).toBe(generalSection);
+      const allBooksButton = within(nav).getByRole("button", { name: /All Books/i });
+      expect(allBooksButton).toHaveTextContent("6");
 
-      expect(screen.getByTestId("general-dock-mode")).toHaveValue("menu-bar-only");
-      expect(screen.getByTestId("general-theme-select")).toHaveValue("system");
-      expect(screen.getByTestId("general-start-minimized")).not.toBeChecked();
-      expect(screen.getByTestId("general-show-overlay")).toBeChecked();
-      expect(screen.getByTestId("general-launch-login")).not.toBeChecked();
+      const fictionButton = await within(nav).findByRole("button", {
+        name: /Fiction & Classics/i,
+      });
+      expect(fictionButton).toHaveTextContent("2");
 
-      expect(screen.queryByTestId("stt-section")).toBeNull();
-      expect(screen.queryByTestId("tts-section")).toBeNull();
+      expect(await screen.findByText("The Poetics of Space")).toBeInTheDocument();
+      expect(screen.getByText("Invisible Cities")).toBeInTheDocument();
+
+      fireEvent.click(fictionButton);
+
+      expect(await screen.findByText("Invisible Cities")).toBeInTheDocument();
+      expect(screen.queryByText("The Poetics of Space")).not.toBeInTheDocument();
+
+      fireEvent.click(allBooksButton);
+
+      expect(await screen.findByText("The Poetics of Space")).toBeInTheDocument();
     } finally {
       restore();
     }
   });
 
-  it("loads settings from bridge and updates on onSettingsChanged", async () => {
-    let settingsListener: ((next: AppSettings) => void) | null = null;
+  it("collapses and expands LibrarySidebar while preserving navigation toggle", async () => {
+    const repository = new InMemoryLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("The Poetics of Space");
+
+      const collapseBtn = screen.getByRole("button", { name: /Collapse sidebar/i });
+      expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+
+      fireEvent.click(collapseBtn);
+
+      const expandBtn = screen.getByRole("button", { name: /Expand sidebar/i });
+      expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("button", { name: /E-Books/i })).not.toBeInTheDocument();
+
+      fireEvent.click(expandBtn);
+
+      expect(screen.getByRole("button", { name: /Collapse sidebar/i })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: /All Books/i })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("shows empty Collection state and creates a Collection from Add and inline + form", async () => {
+    const baseRepo = new InMemoryLibraryRepository();
+    const emptyCollections: Collection[] = [];
+    const emptyRepo: LibraryRepository = {
+      ...baseRepo,
+      listBooks: (query) => baseRepo.listBooks(query),
+      getBook: (bookId) => baseRepo.getBook(bookId),
+      listCollections: vi.fn(async () => [...emptyCollections]),
+      createCollection: vi.fn(async ({ name }) => {
+        const created: Collection = {
+          id: `col-${emptyCollections.length + 1}`,
+          name: name.trim(),
+          createdAt: "2026-12-10T10:00:00.000Z",
+        };
+        emptyCollections.push(created);
+        return created;
+      }),
+    };
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={emptyRepo} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+
+      expect(await within(nav).findByText("No sections yet")).toBeInTheDocument();
+      fireEvent.click(within(nav).getByRole("button", { name: /^Add$/i }));
+
+      const input = within(nav).getByLabelText("Collection name");
+      fireEvent.change(input, { target: { value: "   " } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      expect(emptyRepo.createCollection).not.toHaveBeenCalled();
+
+      fireEvent.change(input, { target: { value: "Architecture" } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+      const createdBtn = await within(nav).findByRole("button", { name: /Architecture/i });
+      expect(createdBtn).toHaveTextContent("0");
+      expect(within(nav).queryByText("No sections yet")).not.toBeInTheDocument();
+      expect(emptyRepo.createCollection).toHaveBeenCalledWith({ name: "Architecture" });
+
+      fireEvent.click(within(nav).getByRole("button", { name: /New collection/i }));
+      const nextInput = within(nav).getByLabelText("Collection name");
+      fireEvent.change(nextInput, { target: { value: "Poetry" } });
+      fireEvent.submit(nextInput.closest("form") as HTMLFormElement);
+
+      expect(await within(nav).findByRole("button", { name: /Poetry/i })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("cycles Appearance theme via bridge and respects onSettingsChanged ordering", async () => {
+    const repository = new InMemoryLibraryRepository();
     const initial = structuredClone(DEFAULT_APP_SETTINGS);
-    const updated = structuredClone(DEFAULT_APP_SETTINGS);
-    updated.general.dockMode = "always";
-    updated.general.theme = "light";
+    const light = structuredClone(initial);
+    light.general.theme = "light";
+    const dark = structuredClone(initial);
+    dark.general.theme = "dark";
+
+    let settingsListener: ((next: AppSettings) => void) | null = null;
+    const updateSettingsMock = vi.fn().mockResolvedValueOnce(light).mockResolvedValueOnce(dark);
 
     const { restore } = installBridgeMock({
       getSettings: vi.fn().mockResolvedValue(initial),
+      updateSettings: updateSettingsMock,
       onSettingsChanged: vi.fn().mockImplementation((listener) => {
         settingsListener = listener;
         return () => {};
@@ -83,168 +188,128 @@ describe("AppShell", () => {
     });
 
     try {
-      render(<AppShell />);
-      expect(screen.getByText("Connecting to Tranquility core...")).toBeInTheDocument();
+      render(<AppShell repository={repository} />);
+      await screen.findByText("The Poetics of Space");
+      expect(document.documentElement.dataset.theme).toBe("system");
 
-      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
-      expect(screen.getByTestId("general-dock-mode")).toHaveValue("menu-bar-only");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Appearance/i }));
+      });
+      expect(updateSettingsMock).toHaveBeenNthCalledWith(1, { general: { theme: "light" } });
+      expect(document.documentElement.dataset.theme).toBe("light");
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Appearance/i }));
+      });
+      expect(updateSettingsMock).toHaveBeenNthCalledWith(2, { general: { theme: "dark" } });
+      expect(document.documentElement.dataset.theme).toBe("dark");
 
       act(() => {
-        settingsListener?.(updated);
+        settingsListener?.(initial);
       });
-
-      expect(screen.getByTestId("general-dock-mode")).toHaveValue("always");
-      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.dataset.theme).toBe("system");
     } finally {
       restore();
     }
   });
 
-  it("synchronizes document theme and emits general settings updates", async () => {
-    const darkSettings = structuredClone(DEFAULT_APP_SETTINGS);
-    darkSettings.general.theme = "dark";
-    const nextSettings = structuredClone(darkSettings);
-    nextSettings.general.theme = "light";
+  it("switches to Settings via sidebar and bridge.onNavigate while keeping sidebar navigation", async () => {
+    const repository = new InMemoryLibraryRepository();
+    let navigateListener: ((route: AppRoute) => void) | null = null;
+    const updated = structuredClone(DEFAULT_APP_SETTINGS);
+    updated.general.dockMode = "always";
+    const updateSettingsMock = vi.fn().mockResolvedValue(updated);
 
-    const updateSettingsMock = vi.fn().mockResolvedValue(nextSettings);
     const { restore } = installBridgeMock({
-      getSettings: vi.fn().mockResolvedValue(darkSettings),
       updateSettings: updateSettingsMock,
+      onNavigate: vi.fn().mockImplementation((listener) => {
+        navigateListener = listener;
+        return () => {};
+      }),
     });
 
     try {
-      render(<AppShell />);
-      await screen.findByTestId("general-section");
-      expect(document.documentElement.dataset.theme).toBe("dark");
+      render(<AppShell repository={repository} />);
+      await screen.findByText("The Poetics of Space");
 
-      await act(async () => {
-        fireEvent.change(screen.getByTestId("general-theme-select"), {
-          target: { value: "light" },
-        });
-      });
-      expect(updateSettingsMock).toHaveBeenCalledWith({ general: { theme: "light" } });
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.queryByText("The Poetics of Space")).not.toBeInTheDocument();
+      expect(screen.getByRole("navigation", { name: /library/i })).toBeInTheDocument();
 
       await act(async () => {
         fireEvent.change(screen.getByTestId("general-dock-mode"), {
-          target: { value: "show-when-open" },
+          target: { value: "always" },
         });
       });
-      expect(updateSettingsMock).toHaveBeenCalledWith({
-        general: { dockMode: "show-when-open" },
-      });
+      expect(updateSettingsMock).toHaveBeenCalledWith({ general: { dockMode: "always" } });
 
-      await act(async () => {
-        fireEvent.click(screen.getByTestId("general-start-minimized"));
-      });
-      expect(updateSettingsMock).toHaveBeenCalledWith({
-        general: { startMinimizedToTray: true },
-      });
+      fireEvent.click(screen.getByRole("button", { name: /All Books/i }));
+      expect(await screen.findByText("The Poetics of Space")).toBeInTheDocument();
 
-      await act(async () => {
-        fireEvent.click(screen.getByTestId("general-show-overlay"));
+      act(() => {
+        navigateListener?.("settings");
       });
-      expect(updateSettingsMock).toHaveBeenCalledWith({
-        general: { showOverlay: false },
-      });
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
 
-      await act(async () => {
-        fireEvent.click(screen.getByTestId("general-launch-login"));
+      act(() => {
+        navigateListener?.("library");
       });
-      expect(updateSettingsMock).toHaveBeenCalledWith({
-        general: { launchAtLogin: true },
-      });
+      expect(await screen.findByText("The Poetics of Space")).toBeInTheDocument();
     } finally {
       restore();
     }
   });
 
-  it("ignores stale updateSettings responses when a newer toggle or onSettingsChanged arrives", async () => {
-    const initial = structuredClone(DEFAULT_APP_SETTINGS);
-    initial.general.showOverlay = true;
-    initial.general.launchAtLogin = false;
-
-    const staleFirstResponse = structuredClone(initial);
-    staleFirstResponse.general.launchAtLogin = true;
-    staleFirstResponse.general.showOverlay = true;
-
-    const secondResponse = structuredClone(initial);
-    secondResponse.general.launchAtLogin = true;
-    secondResponse.general.showOverlay = false;
-
-    const pushedUpdate = structuredClone(secondResponse);
-    pushedUpdate.general.theme = "dark";
-
-    let resolveFirst: ((value: AppSettings) => void) | undefined;
-    let resolveSecond: ((value: AppSettings) => void) | undefined;
-    let settingsListener: ((next: AppSettings) => void) | null = null;
-
-    const updateSettingsMock = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<AppSettings>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<AppSettings>((resolve) => {
-            resolveSecond = resolve;
-          }),
-      );
-
+  it("opens Reading Room when selecting a book, hides sidebar, and returns to Library", async () => {
+    const repository = new InMemoryLibraryRepository();
+    let navigateListener: ((route: AppRoute) => void) | null = null;
     const { restore } = installBridgeMock({
-      getSettings: vi.fn().mockResolvedValue(initial),
-      updateSettings: updateSettingsMock,
-      onSettingsChanged: vi.fn().mockImplementation((listener) => {
-        settingsListener = listener;
+      onNavigate: vi.fn().mockImplementation((listener) => {
+        navigateListener = listener;
         return () => {};
       }),
     });
 
     try {
-      render(<AppShell />);
-      await screen.findByTestId("general-section");
+      render(<AppShell repository={repository} />);
 
-      fireEvent.click(screen.getByTestId("general-launch-login"));
-      fireEvent.click(screen.getByTestId("general-show-overlay"));
+      const bookButton = await screen.findByRole("button", { name: /The Poetics of Space/i });
+      fireEvent.click(bookButton);
 
-      await act(async () => {
-        resolveSecond?.(secondResponse);
-      });
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
+      const readingRoom = await screen.findByRole("region", { name: /Reading Room/i });
+      expect(within(readingRoom).getByText("The Poetics of Space")).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: /library/i })).not.toBeInTheDocument();
 
-      await act(async () => {
-        resolveFirst?.(staleFirstResponse);
-      });
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
+      fireEvent.click(within(readingRoom).getByRole("button", { name: /Library/i }));
+
+      expect(await screen.findByRole("navigation", { name: /library/i })).toBeInTheDocument();
+      expect(await screen.findByText("Invisible Cities")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /The Poetics of Space/i }));
+      await screen.findByRole("region", { name: /Reading Room/i });
 
       act(() => {
-        settingsListener?.(pushedUpdate);
+        navigateListener?.("settings");
       });
-      expect(screen.getByTestId("general-theme-select")).toHaveValue("dark");
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.getByRole("navigation", { name: /library/i })).toBeInTheDocument();
     } finally {
       restore();
     }
   });
 
-  it("ignores stale updateSettings response after an onSettingsChanged push and handles rejections", async () => {
+  it("ignores stale updateSettings responses and keeps footer controls working when collapsed", async () => {
+    const repository = new InMemoryLibraryRepository();
     const initial = structuredClone(DEFAULT_APP_SETTINGS);
-    initial.general.showOverlay = true;
-    initial.general.launchAtLogin = false;
-
     const staleResponse = structuredClone(initial);
-    staleResponse.general.launchAtLogin = true;
-    staleResponse.general.showOverlay = true;
-
+    staleResponse.general.theme = "light";
     const pushedUpdate = structuredClone(initial);
-    pushedUpdate.general.launchAtLogin = true;
-    pushedUpdate.general.showOverlay = false;
+    pushedUpdate.general.theme = "dark";
 
     let resolveFirst: ((value: AppSettings) => void) | undefined;
     let settingsListener: ((next: AppSettings) => void) | null = null;
-
     const updateSettingsMock = vi
       .fn()
       .mockImplementationOnce(
@@ -265,25 +330,27 @@ describe("AppShell", () => {
     });
 
     try {
-      render(<AppShell />);
-      await screen.findByTestId("general-section");
+      render(<AppShell repository={repository} />);
+      await screen.findByText("The Poetics of Space");
 
-      fireEvent.click(screen.getByTestId("general-launch-login"));
+      fireEvent.click(screen.getByRole("button", { name: /Collapse sidebar/i }));
 
+      fireEvent.click(screen.getByRole("button", { name: /Appearance/i }));
       act(() => {
         settingsListener?.(pushedUpdate);
       });
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
-
       await act(async () => {
         resolveFirst?.(staleResponse);
       });
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
+      expect(document.documentElement.dataset.theme).toBe("dark");
 
       await act(async () => {
-        fireEvent.click(screen.getByTestId("general-show-overlay"));
+        fireEvent.click(screen.getByRole("button", { name: /Appearance/i }));
       });
-      expect(screen.getByTestId("general-show-overlay")).not.toBeChecked();
+      expect(document.documentElement.dataset.theme).toBe("dark");
+
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
     } finally {
       restore();
     }

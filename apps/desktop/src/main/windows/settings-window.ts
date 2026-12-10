@@ -1,3 +1,5 @@
+import type { AppRoute } from "@tranquility/shared";
+import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { BrowserWindow } from "electron";
 
 export interface SettingsWindowOptions {
@@ -12,6 +14,9 @@ export interface SettingsWindowOptions {
 
 export class SettingsWindowController {
   private window: BrowserWindow | null = null;
+  private loadPromise: Promise<void> | null = null;
+  private isLoaded = false;
+  private pendingRoute: AppRoute | null = null;
   private readonly options: SettingsWindowOptions;
 
   constructor(options: SettingsWindowOptions) {
@@ -24,11 +29,15 @@ export class SettingsWindowController {
 
   async createOrShow(showImmediately = true): Promise<BrowserWindow> {
     if (this.window && !this.window.isDestroyed()) {
-      if (showImmediately) {
-        this.window.show();
-        this.window.focus();
+      const existing = this.window;
+      if (this.loadPromise && !this.isLoaded) {
+        await this.loadPromise;
       }
-      return this.window;
+      if (showImmediately && !existing.isDestroyed()) {
+        existing.show();
+        existing.focus();
+      }
+      return existing;
     }
 
     const win = new BrowserWindow({
@@ -75,25 +84,47 @@ export class SettingsWindowController {
     win.on("closed", () => {
       if (this.window === win) {
         this.window = null;
+        this.loadPromise = null;
+        this.isLoaded = false;
+        this.pendingRoute = null;
       }
     });
 
     this.window = win;
+    this.isLoaded = false;
 
-    if (this.options.rendererDevUrl) {
-      const base = this.options.rendererDevUrl.replace(/\/+$/, "");
-      await win.loadURL(`${base}/index.html`);
-    } else {
-      await win.loadFile(this.options.rendererHtmlPath);
-    }
+    const loadTask = this.options.rendererDevUrl
+      ? win.loadURL(`${this.options.rendererDevUrl.replace(/\/+$/, "")}/index.html`)
+      : win.loadFile(this.options.rendererHtmlPath);
+
+    this.loadPromise = loadTask.then(() => {
+      if (!win.isDestroyed()) {
+        this.isLoaded = true;
+      }
+    });
+    await this.loadPromise;
 
     if (!win.isDestroyed() && showImmediately) {
       win.show();
+      win.focus();
     }
     return win;
   }
 
+  async openRoute(route: AppRoute): Promise<void> {
+    this.pendingRoute = route;
+    const win = await this.createOrShow(true);
+    if (!win.isDestroyed() && this.isLoaded && this.pendingRoute !== null) {
+      const target = this.pendingRoute;
+      this.pendingRoute = null;
+      win.webContents.send(IPC_CHANNELS.NAVIGATE, target);
+    }
+  }
+
   destroy(): void {
+    this.loadPromise = null;
+    this.isLoaded = false;
+    this.pendingRoute = null;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }
