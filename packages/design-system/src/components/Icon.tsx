@@ -1,0 +1,93 @@
+import type { LucideIcon, LucideProps } from "lucide-react";
+import { cn } from "../utils/cn.js";
+
+export const iconSizes = {
+  xs: 14,
+  sm: 16,
+  md: 18,
+  lg: 20,
+  xl: 24,
+} as const;
+
+export type IconSize = keyof typeof iconSizes;
+
+export interface IconProps extends Omit<LucideProps, "size"> {
+  icon: LucideIcon;
+  size?: IconSize | number;
+}
+
+/**
+ * Lightweight Lucide icon helper applying Tranquility's default optical stroke and sizing.
+ */
+export function Icon({
+  icon: LucideComponent,
+  size = "md",
+  strokeWidth = 1.75,
+  className,
+  "aria-label": ariaLabel,
+  "aria-hidden": ariaHidden,
+  ...props
+}: IconProps) {
+  const resolvedSize = typeof size === "number" ? size : iconSizes[size];
+  return (
+    <LucideComponent
+      size={resolvedSize}
+      strokeWidth={strokeWidth}
+      aria-label={ariaLabel}
+      aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}
+      className={cn("shrink-0", className)}
+      {...props}
+    />
+  );
+}
+
+export {
+  ArrowLeft,
+  ArrowRight,
+  Book,
+  BookOpen,
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Cpu,
+  Download,
+  FileText,
+  Folder,
+  FolderOpen,
+  Headphones,
+  Highlighter,
+  Library,
+  List,
+  Maximize2,
+  Menu,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minus,
+  Moon,
+  MoreHorizontal,
+  Palette,
+  Pause,
+  PenLine,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  StickyNote,
+  Sun,
+  Trash2,
+  Type,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+  type LucideIcon,
+  type LucideProps,
+} from "lucide-react";

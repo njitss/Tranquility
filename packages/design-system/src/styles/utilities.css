@@ -60,3 +60,15 @@
 .tq-slider {
   accent-color: var(--tq-primary);
 }
+
+[data-reader-surface="warm"],
+.tq-reader-warm {
+  --tq-background: var(--tq-reader-warm-surface);
+  --tq-surface: var(--tq-reader-warm-surface);
+  --tq-surface-container-low: var(--tq-reader-warm-surface-elevated);
+  --tq-on-surface: var(--tq-reader-warm-on-surface);
+  --tq-on-surface-variant: var(--tq-reader-warm-on-surface-variant);
+  --tq-outline-variant: var(--tq-reader-warm-border);
+  background-color: var(--tq-reader-warm-surface);
+  color: var(--tq-reader-warm-on-surface);
+}

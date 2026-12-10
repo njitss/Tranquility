@@ -64,6 +64,23 @@ describe("@tranquility/design-system tokens", () => {
     expect(tokens.dark.primary).toBe("#A9D1A6");
   });
 
+  it("exposes Warm reader surface tokens aligned with the canonical palette", () => {
+    expect(tokens.light["reader-warm-surface"]).toBe("#EFEAD6");
+    expect(tokens.light["reader-warm-surface-elevated"]).toBe("#F4F0E6");
+    expect(tokens.light["reader-warm-on-surface"]).toBe("#242524");
+    expect(tokens.light["reader-warm-on-surface-variant"]).toBe("#494949");
+    expect(tokens.light["reader-warm-border"]).toBe("#D8D0B8");
+    expect(tokens.dark["reader-warm-surface"]).toBe("#EFEAD6");
+
+    const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    expect(themesCss).toContain("--tq-reader-warm-surface: #EFEAD6;");
+    expect(themesCss).toContain("--tq-reader-warm-on-surface: #242524;");
+    expect(themesCss).toContain("--tq-reader-warm-border: #D8D0B8;");
+
+    const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).toContain('[data-reader-surface="warm"]');
+  });
+
   it("defines typography, spacing, radii, and motion token scales", () => {
     expect(Object.keys(tokens.typography)).toHaveLength(14);
     expect(Object.keys(tokens.spacing)).toHaveLength(7);

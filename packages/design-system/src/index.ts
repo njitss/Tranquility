@@ -1,4 +1,10 @@
 export {
+  Badge,
+  type BadgeProps,
+  type BadgeVariantProps,
+  badgeVariants,
+} from "./components/Badge.js";
+export {
   Button,
   type ButtonProps,
   type ButtonVariantProps,
@@ -17,6 +23,10 @@ export {
 } from "./components/Card.js";
 export { Chip, type ChipProps, type ChipVariantProps, chipVariants } from "./components/Chip.js";
 export {
+  CollapsibleSection,
+  type CollapsibleSectionProps,
+} from "./components/CollapsibleSection.js";
+export {
   Checkbox,
   type CheckboxProps,
   Field,
@@ -26,12 +36,85 @@ export {
   Select,
 } from "./components/FormControls.js";
 export {
+  ArrowLeft,
+  ArrowRight,
+  Book,
+  BookOpen,
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Cpu,
+  Download,
+  FileText,
+  Folder,
+  FolderOpen,
+  Headphones,
+  Highlighter,
+  Icon,
+  type IconProps,
+  type IconSize,
+  iconSizes,
+  Library,
+  List,
+  type LucideIcon,
+  type LucideProps,
+  Maximize2,
+  Menu,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minus,
+  Moon,
+  MoreHorizontal,
+  Palette,
+  Pause,
+  PenLine,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  StickyNote,
+  Sun,
+  Trash2,
+  Type,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from "./components/Icon.js";
+export { Popover, type PopoverProps } from "./components/Popover.js";
+export { ProgressBar, type ProgressBarProps } from "./components/ProgressBar.js";
+export {
+  SegmentedControl,
+  type SegmentedControlOption,
+  type SegmentedControlProps,
+} from "./components/SegmentedControl.js";
+export {
   RangeSlider,
   type RangeSliderProps,
   Slider,
   type SliderProps,
   type SliderTick,
 } from "./components/Slider.js";
+export { Stepper, type StepperProps } from "./components/Stepper.js";
+export { Switch, type SwitchProps } from "./components/Switch.js";
+export {
+  Tab,
+  TabList,
+  type TabListProps,
+  TabPanel,
+  type TabPanelProps,
+  type TabProps,
+  Tabs,
+  type TabsProps,
+} from "./components/Tabs.js";
 export {
   Text,
   type TextProps,

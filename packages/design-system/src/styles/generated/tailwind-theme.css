@@ -43,6 +43,11 @@
   --color-status-err: var(--tq-status-err);
   --color-glass-surface: var(--tq-glass-surface);
   --color-glass-pill-surface: var(--tq-glass-pill-surface);
+  --color-reader-warm-surface: var(--tq-reader-warm-surface);
+  --color-reader-warm-surface-elevated: var(--tq-reader-warm-surface-elevated);
+  --color-reader-warm-on-surface: var(--tq-reader-warm-on-surface);
+  --color-reader-warm-on-surface-variant: var(--tq-reader-warm-on-surface-variant);
+  --color-reader-warm-border: var(--tq-reader-warm-border);
 
   /* Named Tranquility Palette Colors */
   --color-tq-sage-green: var(--tq-palette-greens-sage-green);

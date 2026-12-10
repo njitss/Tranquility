@@ -44,7 +44,18 @@
       "glass-surface": { "$type": "color", "$value": "rgba(40, 41, 40, 0.86)" },
       "glass-pill-surface": { "$type": "color", "$value": "rgba(50, 51, 50, 0.90)" },
       "glass-specular": { "$type": "shadow", "$value": "inset 0 1px 0 rgba(255, 255, 255, 0.07)" },
-      "shadow-ambient": { "$type": "shadow", "$value": "0 18px 44px -10px rgba(0, 0, 0, 0.50)" }
+      "shadow-ambient": { "$type": "shadow", "$value": "0 18px 44px -10px rgba(0, 0, 0, 0.50)" },
+      "reader-warm-surface": { "$type": "color", "$value": "{palette.neutrals.cream}" },
+      "reader-warm-surface-elevated": {
+        "$type": "color",
+        "$value": "{palette.neutrals.off-white}"
+      },
+      "reader-warm-on-surface": { "$type": "color", "$value": "{palette.neutrals.obsidian}" },
+      "reader-warm-on-surface-variant": {
+        "$type": "color",
+        "$value": "{palette.neutrals.charcoal-gray}"
+      },
+      "reader-warm-border": { "$type": "color", "$value": "#D8D0B8" }
     }
   }
 }

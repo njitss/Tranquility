@@ -87,7 +87,12 @@ export const tokens = {
     "glass-surface": "rgba(250, 249, 246, 0.88)",
     "glass-pill-surface": "rgba(255, 255, 255, 0.90)",
     "glass-specular": "inset 0 1px 0 rgba(255, 255, 255, 0.65)",
-    "shadow-ambient": "0 14px 36px -10px rgba(29, 29, 31, 0.08)"
+    "shadow-ambient": "0 14px 36px -10px rgba(29, 29, 31, 0.08)",
+    "reader-warm-surface": "#EFEAD6",
+    "reader-warm-surface-elevated": "#F4F0E6",
+    "reader-warm-on-surface": "#242524",
+    "reader-warm-on-surface-variant": "#494949",
+    "reader-warm-border": "#D8D0B8"
   },
   "dark": {
     "primary": "#A9D1A6",
@@ -132,7 +137,12 @@ export const tokens = {
     "glass-surface": "rgba(40, 41, 40, 0.86)",
     "glass-pill-surface": "rgba(50, 51, 50, 0.90)",
     "glass-specular": "inset 0 1px 0 rgba(255, 255, 255, 0.07)",
-    "shadow-ambient": "0 18px 44px -10px rgba(0, 0, 0, 0.50)"
+    "shadow-ambient": "0 18px 44px -10px rgba(0, 0, 0, 0.50)",
+    "reader-warm-surface": "#EFEAD6",
+    "reader-warm-surface-elevated": "#F4F0E6",
+    "reader-warm-on-surface": "#242524",
+    "reader-warm-on-surface-variant": "#494949",
+    "reader-warm-border": "#D8D0B8"
   },
   "fontFamily": {
     "serif": "\"Gelasio\", Georgia, \"Times New Roman\", serif",
