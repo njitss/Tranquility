@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -29,24 +29,44 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-async function waitForWindowByUrlSuffix(
+async function waitForWindowByUrl(
   electronApp: ElectronApplication,
-  suffix: string,
+  predicate: (url: string) => boolean,
+  description: string,
 ): Promise<Page> {
   let matched: Page | undefined;
   await expect
     .poll(
       () => {
-        matched = electronApp.windows().find((win) => win.url().endsWith(suffix));
+        matched = electronApp.windows().find((win) => predicate(win.url()));
         return Boolean(matched);
       },
       { timeout: 15_000 },
     )
     .toBe(true);
   if (!matched) {
-    throw new Error(`Expected Electron window ending with "${suffix}" to exist.`);
+    throw new Error(`Expected Electron window (${description}) to exist.`);
   }
   return matched;
+}
+
+async function assertSidebarLockedToViewport(page: Page): Promise<void> {
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
+  const sidebar = page.locator('aside[aria-label="Library sidebar"]');
+  await expect(sidebar).toBeVisible();
+  const box = await sidebar.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.y).toBe(0);
+  expect(Math.abs((box?.height ?? 0) - viewportHeight)).toBeLessThanOrEqual(1);
+}
+
+async function captureScreenshotIfEnabled(page: Page, filename: string): Promise<void> {
+  const screenshotDir = process.env.TRANQUILITY_E2E_SCREENSHOT_DIR;
+  if (!screenshotDir) {
+    return;
+  }
+  mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: join(screenshotDir, filename) });
 }
 
 async function launchTranquilityApp(userDataDir: string): Promise<{
@@ -68,8 +88,16 @@ async function launchTranquilityApp(userDataDir: string): Promise<{
     .poll(() => electronApp.windows().length, { timeout: 15_000 })
     .toBeGreaterThanOrEqual(2);
 
-  const mainPage = await waitForWindowByUrlSuffix(electronApp, "index.html");
-  const overlayPage = await waitForWindowByUrlSuffix(electronApp, "overlay.html");
+  const mainPage = await waitForWindowByUrl(
+    electronApp,
+    (url) => url.endsWith("index.html"),
+    'ending with "index.html"',
+  );
+  const overlayPage = await waitForWindowByUrl(
+    electronApp,
+    (url) => url.endsWith("overlay.html"),
+    'ending with "overlay.html"',
+  );
   return { electronApp, mainPage, overlayPage };
 }
 
@@ -106,6 +134,7 @@ async function closeAndVerifyWorkerShutdown(
 }
 
 test("Tranquility Electron E2E smoke test in mock mode", async () => {
+  test.setTimeout(60_000);
   const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-e2e-"));
   let activeApp: ElectronApplication | null = null;
   let activeWorkerPid: number | null = null;
@@ -115,7 +144,15 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     activeApp = firstSession.electronApp;
     const { mainPage, overlayPage } = firstSession;
 
-    // Verify Library launches as the default dashboard with LibrarySidebar and Continue Reading.
+    // Verify main window native title is "Tranquility" and Library is the default view.
+    const mainWindowTitle = await activeApp.evaluate(({ BrowserWindow }) => {
+      const mainWin = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("index.html"),
+      );
+      return mainWin?.getTitle() ?? null;
+    });
+    expect(mainWindowTitle).toBe("Tranquility");
+
     const sidebarNav = mainPage.getByRole("navigation", { name: "Library navigation" });
     await expect(sidebarNav).toBeVisible({ timeout: 15_000 });
     await expect(sidebarNav.getByRole("button", { name: /All Books/i })).toHaveAttribute(
@@ -129,42 +166,102 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(continueReading).toBeVisible();
     await expect(continueReading.getByText("The Poetics of Space")).toBeVisible();
 
-    // Open a book into Reading Room, advance a spread, toggle Bookmark and Formatting (Aa), and return to Library.
+    const bookCovers = librarySection.getByRole("region", { name: "Book covers" });
+    await expect(bookCovers).toBeVisible();
+    await expect(bookCovers).toHaveClass(/lg:grid-cols-5/);
+    await expect(bookCovers.getByRole("article", { name: "The Poetics of Space" })).toBeVisible();
+
+    // Verify LibrarySidebar is locked at 100% viewport height before and after scrolling <main>.
+    await assertSidebarLockedToViewport(mainPage);
+    await mainPage.locator("main").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await assertSidebarLockedToViewport(mainPage);
+    await mainPage.locator("main").evaluate((el) => {
+      el.scrollTop = 0;
+    });
+
+    await captureScreenshotIfEnabled(mainPage, "library.png");
+
+    // Open a book into a separate Reading Room window while keeping the Library window open.
     await continueReading.getByRole("button", { name: "Resume The Poetics of Space" }).click();
 
-    const readingRoom = mainPage.getByRole("region", { name: "Reading Room" });
-    await expect(readingRoom).toBeVisible();
-    await expect(readingRoom.getByRole("heading", { name: "The Poetics of Space" })).toBeVisible();
-    await expect(readingRoom.locator("#reader-footer").getByText("142 / 143")).toBeVisible();
+    const readerPage = await waitForWindowByUrl(
+      activeApp,
+      (url) => url.includes("view=reader"),
+      'containing "view=reader"',
+    );
+    await expect(librarySection).toBeVisible();
 
-    await readingRoom.getByRole("button", { name: "Next spread" }).click();
-    await expect(
-      readingRoom.locator("#reader-header").getByText("VIII. Intimate Immensity"),
-    ).toBeVisible();
-    await expect(readingRoom.locator("#reader-footer").getByText("183")).toBeVisible();
+    const readerWindowTitle = await activeApp.evaluate(({ BrowserWindow }) => {
+      const readerWin = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().includes("view=reader"),
+      );
+      return readerWin?.getTitle() ?? null;
+    });
+    expect(readerWindowTitle).toBe("The Poetics of Space");
 
-    const bookmarkBtn = readingRoom.getByRole("button", { name: "Bookmark" });
-    await expect(bookmarkBtn).toHaveAttribute("aria-pressed", "false");
-    await bookmarkBtn.click();
-    await expect(bookmarkBtn).toHaveAttribute("aria-pressed", "true");
+    const readingRoom = readerPage.getByRole("region", { name: "Reading Room" });
+    await expect(readingRoom).toBeVisible({ timeout: 15_000 });
+    await expect(readingRoom.getByTestId("reader-spread-grid")).toBeVisible({ timeout: 15_000 });
 
-    const formattingBtn = readingRoom.getByRole("button", { name: "Formatting (Aa)" });
+    const readerHeader = readingRoom.locator("#reader-header");
+    const readerFooter = readingRoom.locator("#reader-footer");
+    await expect(readerHeader).toHaveAttribute("data-visible", "false");
+    await expect(readerFooter).toHaveAttribute("data-visible", "false");
+    await captureScreenshotIfEnabled(readerPage, "reading-room-idle.png");
+
+    // Hover top zone to reveal #reader-header and verify Library/Focus buttons are absent.
+    await readingRoom.getByTestId("reader-header-zone").hover();
+    await expect(readerHeader).toHaveAttribute("data-visible", "true");
+    await expect(readerHeader.getByRole("button", { name: "Library" })).toHaveCount(0);
+    await expect(readerHeader.getByRole("button", { name: /Focus/i })).toHaveCount(0);
+
+    // Open Formatting (Aa), verify Zen Mode is absent, and verify header stays pinned when pointer leaves.
+    const formattingBtn = readerHeader.getByRole("button", { name: "Formatting (Aa)" });
     await formattingBtn.click();
-    const formattingDialog = mainPage.getByRole("dialog", { name: "Themes and Settings" });
+    const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
     await expect(formattingDialog).toBeVisible();
+    await expect(formattingDialog.getByText(/Zen Mode/i)).toHaveCount(0);
+    await readingRoom.getByTestId("reader-canvas").hover({ position: { x: 200, y: 200 } });
+    await expect(readerHeader).toHaveAttribute("data-visible", "true");
     await formattingBtn.click();
     await expect(formattingDialog).not.toBeVisible();
+    await readerPage.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-    await readingRoom.locator("#reader-header").getByRole("button", { name: "Library" }).click();
+    // Hover bottom zone to reveal #reader-footer, capture screenshot, and advance a spread.
+    await readingRoom.getByTestId("reader-footer-zone").hover();
+    await expect(readerFooter).toHaveAttribute("data-visible", "true");
+    await readerFooter.getByRole("button", { name: "Next spread" }).focus();
+    await expect(readerFooter).toHaveCSS("opacity", "1");
+    await expect(readerFooter.getByText("142 / 143")).toBeVisible();
+    await captureScreenshotIfEnabled(readerPage, "reading-room-hover.png");
+
+    await readerFooter.getByRole("button", { name: "Next spread" }).click();
+    await expect(readerFooter.getByText("183")).toBeVisible();
+    await expect(continueReading.getByText(/p\. 183 of/)).toBeVisible({ timeout: 15_000 });
+
+    // Close the Reading Room window cleanly while main Library window remains open.
+    await readerPage.close();
+    await expect
+      .poll(() => activeApp?.windows().some((win) => win.url().includes("view=reader")) ?? false, {
+        timeout: 10_000,
+      })
+      .toBe(false);
     await expect(librarySection).toBeVisible();
     await expect(sidebarNav).toBeVisible();
 
-    // Navigate via LibrarySidebar to Settings, verify live Python worker status, and update a General setting.
+    // Navigate via LibrarySidebar to Settings, verify sidebar height after scrolling, and check worker status.
     await mainPage.getByRole("button", { name: "Settings", exact: true }).click();
     const settingsSection = mainPage.getByRole("region", { name: "Settings" });
     await expect(settingsSection).toBeVisible({ timeout: 15_000 });
     await expect(mainPage.getByTestId("general-section")).toBeVisible();
     await expect(mainPage.locator("header")).toHaveCount(0);
+
+    await mainPage.locator("main").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await assertSidebarLockedToViewport(mainPage);
 
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
     await expect(settingsSection.getByText("Connected", { exact: true })).toBeVisible();
