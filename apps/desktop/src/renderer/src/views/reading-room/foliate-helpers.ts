@@ -83,12 +83,16 @@ export function buildFoliatePaginatorAttributes(
   viewportWidth: number,
 ): FoliatePaginatorAttributes {
   const isSingleColumn = viewportWidth > 0 && viewportWidth < 760;
-  const marginPx = formatting.margins === "tight" ? 40 : formatting.margins === "wide" ? 72 : 56;
+  const marginPx = formatting.margins === "tight" ? 32 : formatting.margins === "wide" ? 64 : 48;
   const maxInlineSize =
-    formatting.margins === "tight" ? "820px" : formatting.margins === "wide" ? "580px" : "680px";
+    formatting.margins === "tight" ? "760px" : formatting.margins === "wide" ? "540px" : "680px";
+  const gapPercent =
+    viewportWidth > 0
+      ? Math.min(12, Math.max(2, Math.round((formatting.columnGapPx / viewportWidth) * 100)))
+      : 5;
 
   return {
-    gap: `${formatting.columnGapPx}px`,
+    gap: `${gapPercent}%`,
     margin: `${marginPx}px`,
     maxInlineSize,
     maxColumnCount: isSingleColumn ? "1" : "2",

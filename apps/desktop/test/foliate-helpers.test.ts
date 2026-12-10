@@ -35,8 +35,8 @@ describe("foliate-helpers", () => {
     expect(pubCss).not.toContain("font-family:");
 
     const attrs = buildFoliatePaginatorAttributes(formatting, 1100);
-    expect(attrs.gap).toBe("64px");
-    expect(attrs.margin).toBe("72px");
+    expect(attrs.gap).toBe("6%");
+    expect(attrs.margin).toBe("64px");
     expect(attrs.maxColumnCount).toBe("2");
 
     const narrowAttrs = buildFoliatePaginatorAttributes(formatting, 680);
