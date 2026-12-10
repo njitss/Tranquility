@@ -18,6 +18,7 @@ import {
   LibraryRpcRequestSchema,
   NoteSchema,
   ReaderFormattingSchema,
+  nextCoverTone,
 } from "../src/index.js";
 
 describe("Library domain schemas", () => {
@@ -487,6 +488,126 @@ describe("Library domain schemas", () => {
     expect(BookSchema.parse(book)).toMatchObject({
       id: "book-roman-emperor",
       author: "Donald J. Robertson",
+    });
+  });
+
+  it("defaults epubSha256, coverSha256, and coverExt to null on BookSchema and accepts asset hashes", () => {
+    const baseBook = {
+      id: "book-asset-test",
+      title: "Meditations",
+      author: "Marcus Aurelius",
+      category: "Philosophy",
+      totalPages: 100,
+      chapters: [
+        {
+          id: "ch-1",
+          title: "Book One",
+          order: 1,
+          startPage: 1,
+          endPage: 100,
+          pages: [
+            {
+              pageNumber: 1,
+              cfi: "epubcfi(/6/2!/4/2/1:0)",
+              paragraphs: ["From my grandfather Verus."],
+            },
+          ],
+        },
+      ],
+      addedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    const withDefaults = BookSchema.parse(baseBook);
+    expect(withDefaults.epubSha256).toBeNull();
+    expect(withDefaults.coverSha256).toBeNull();
+    expect(withDefaults.coverExt).toBeNull();
+
+    const withAssets = BookSchema.parse({
+      ...baseBook,
+      epubSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      coverSha256: "a1b2c3d4",
+      coverExt: "jpg",
+    });
+    expect(withAssets.epubSha256).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    expect(withAssets.coverSha256).toBe("a1b2c3d4");
+    expect(withAssets.coverExt).toBe("jpg");
+  });
+
+  it("removes a book and its annotations via removeBook and validates removeBook RPC", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const initialBooks = await repo.listBooks();
+    const target = initialBooks[0];
+    if (!target) {
+      throw new Error("Expected at least one seeded book");
+    }
+
+    await repo.removeBook(target.id);
+
+    expect(await repo.getBook(target.id)).toBeNull();
+    expect((await repo.listBooks()).some((b) => b.id === target.id)).toBe(false);
+    await expect(repo.listAnnotations(target.id)).rejects.toThrow(/not found/i);
+    await expect(repo.removeBook("missing-book")).rejects.toThrow(/not found/i);
+
+    expect(LibraryRpcRequestSchema.parse({ method: "removeBook", bookId: "book-1" })).toEqual({
+      method: "removeBook",
+      bookId: "book-1",
+    });
+    expect(() => LibraryRpcRequestSchema.parse({ method: "removeBook", bookId: "" })).toThrow();
+  });
+
+  it("cycles BookCoverTone deterministically via nextCoverTone without repeating the previous tone", () => {
+    expect(nextCoverTone([])).toBe("sage");
+    expect(nextCoverTone([{ coverTone: "sage" }])).toBe("slate");
+    expect(nextCoverTone([{ coverTone: "slate" }])).toBe("terracotta");
+    expect(nextCoverTone([{ coverTone: "terracotta" }])).toBe("plum");
+    expect(nextCoverTone([{ coverTone: "plum" }])).toBe("ochre");
+    expect(nextCoverTone([{ coverTone: "ochre" }])).toBe("pine");
+    expect(nextCoverTone([{ coverTone: "pine" }])).toBe("sage");
+    expect(nextCoverTone([{ coverTone: "sage" }, { coverTone: "ochre" }])).toBe("pine");
+  });
+
+  it("validates structured ImportEpubResultSchema statuses for imported, duplicate, restored, cancelled, and error", async () => {
+    const repo = new InMemoryLibraryRepository();
+    const [sampleBook] = await repo.listBooks();
+    if (!sampleBook) {
+      throw new Error("Expected at least one seeded book");
+    }
+
+    for (const status of ["imported", "duplicate", "restored"] as const) {
+      const parsed = ImportEpubResultSchema.parse({
+        status,
+        book: sampleBook,
+        filePath: "/tmp/book.epub",
+        message: `Book ${status}`,
+      });
+      expect(parsed.status).toBe(status);
+      if ("book" in parsed) {
+        expect(parsed.book.id).toBe(sampleBook.id);
+      }
+    }
+
+    expect(
+      ImportEpubResultSchema.parse({
+        status: "cancelled",
+        message: "Import cancelled.",
+      }),
+    ).toEqual({
+      status: "cancelled",
+      message: "Import cancelled.",
+    });
+
+    expect(
+      ImportEpubResultSchema.parse({
+        status: "error",
+        filePath: "/tmp/corrupt.epub",
+        message: "Invalid EPUB archive.",
+      }),
+    ).toEqual({
+      status: "error",
+      filePath: "/tmp/corrupt.epub",
+      message: "Invalid EPUB archive.",
     });
   });
 });

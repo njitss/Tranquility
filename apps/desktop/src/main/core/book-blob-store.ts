@@ -1,0 +1,118 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+const SHA256_RE = /^[a-f0-9]{64}$/;
+const ALLOWED_COVER_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "svg", "avif"]);
+
+function assertSha256(sha256: string): string {
+  const normalized = sha256.toLowerCase();
+  if (!SHA256_RE.test(normalized)) {
+    throw new Error(`Invalid SHA-256 digest: ${sha256}`);
+  }
+  return normalized;
+}
+
+export function normalizeCoverExt(ext: string): string {
+  const normalized = ext.trim().replace(/^\./, "").toLowerCase();
+  if (!ALLOWED_COVER_EXTS.has(normalized)) {
+    throw new Error(`Unsupported cover extension: ${ext}`);
+  }
+  return normalized;
+}
+
+function sha256Hex(data: Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function writeAtomic(targetPath: string, data: Uint8Array): void {
+  if (existsSync(targetPath)) {
+    return;
+  }
+  const tempPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tempPath, data);
+    renameSync(tempPath, targetPath);
+  } catch (err) {
+    try {
+      if (existsSync(tempPath)) {
+        unlinkSync(tempPath);
+      }
+    } catch {
+      // Best-effort cleanup of temp file on failure.
+    }
+    throw err;
+  }
+}
+
+/**
+ * Content-addressed binary store under userData/blobs/{epubs,covers} with atomic writes.
+ */
+export class BookBlobStore {
+  readonly epubsDir: string;
+  readonly coversDir: string;
+
+  constructor(userDataDir: string) {
+    this.epubsDir = join(userDataDir, "blobs", "epubs");
+    this.coversDir = join(userDataDir, "blobs", "covers");
+    mkdirSync(this.epubsDir, { recursive: true });
+    mkdirSync(this.coversDir, { recursive: true });
+  }
+
+  getEpubPath(sha256: string): string {
+    return join(this.epubsDir, `${assertSha256(sha256)}.epub`);
+  }
+
+  getCoverPath(sha256: string, ext: string): string {
+    return join(this.coversDir, `${assertSha256(sha256)}.${normalizeCoverExt(ext)}`);
+  }
+
+  hasEpub(sha256: string): boolean {
+    return existsSync(this.getEpubPath(sha256));
+  }
+
+  hasCover(sha256: string, ext: string): boolean {
+    return existsSync(this.getCoverPath(sha256, ext));
+  }
+
+  putEpubFromFile(sourcePath: string): { sha256: string; path: string } {
+    const bytes = readFileSync(sourcePath);
+    const sha256 = sha256Hex(bytes);
+    const path = this.getEpubPath(sha256);
+    writeAtomic(path, bytes);
+    return { sha256, path };
+  }
+
+  putCover(bytes: Uint8Array, ext: string): { sha256: string; ext: string; path: string } {
+    const normalizedExt = normalizeCoverExt(ext);
+    const sha256 = sha256Hex(bytes);
+    const path = this.getCoverPath(sha256, normalizedExt);
+    writeAtomic(path, bytes);
+    return { sha256, ext: normalizedExt, path };
+  }
+
+  deleteIfUnreferenced(
+    kind: "epub" | "cover",
+    sha256: string,
+    isReferenced: boolean,
+    ext?: string,
+  ): boolean {
+    if (isReferenced) {
+      return false;
+    }
+    const targetPath =
+      kind === "epub" ? this.getEpubPath(sha256) : this.getCoverPath(sha256, ext ?? "");
+    if (!existsSync(targetPath)) {
+      return false;
+    }
+    unlinkSync(targetPath);
+    return true;
+  }
+}

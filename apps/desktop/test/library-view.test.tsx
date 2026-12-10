@@ -25,6 +25,7 @@ function createFakeRepository() {
     listCollections,
     createCollection: (input) => inner.createCollection(input),
     assignBookToCollection,
+    removeBook: (bookId) => inner.removeBook(bookId),
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
     updateReaderFormatting: (patch) => inner.updateReaderFormatting(patch),

@@ -24,6 +24,10 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.assignBookToCollection(req.bookId, req.collectionId),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
   },
+  removeBook: {
+    execute: (repo, req) => repo.removeBook(req.bookId),
+    changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
+  },
   updateReadingProgress: {
     execute: (repo, req) => repo.updateReadingProgress(req.bookId, req.progress),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),

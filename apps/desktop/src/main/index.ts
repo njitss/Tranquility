@@ -1,11 +1,13 @@
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
-import { app, nativeTheme } from "electron";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { net, app, nativeTheme, protocol } from "electron";
 import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
+import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
+import { BookBlobStore } from "./core/book-blob-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { SettingsStore } from "./core/settings-store.js";
+import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import { registerIpcHandlers } from "./ipc-handlers.js";
@@ -21,6 +23,18 @@ const appRootDir = resolve(__dirname, "../..");
 if (process.env.TRANQUILITY_USER_DATA_DIR) {
   app.setPath("userData", process.env.TRANQUILITY_USER_DATA_DIR);
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "tranquility-blob",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 let isQuitting = false;
 let activeSettingsWindow: SettingsWindowController | null = null;
@@ -120,7 +134,23 @@ async function bootstrapApplication(): Promise<void> {
   });
   cleanupSteps.push(() => appController.dispose());
 
-  const libraryRepository = new InMemoryLibraryRepository();
+  const blobStore = new BookBlobStore(runtime.userDataDir);
+  protocol.handle("tranquility-blob", (request) => {
+    const resolved = resolveBlobProtocolRequest(request.url, blobStore);
+    if (!resolved.ok) {
+      return new Response(null, { status: resolved.status });
+    }
+    return net.fetch(pathToFileURL(resolved.filePath).toString());
+  });
+  cleanupSteps.push(() => {
+    protocol.unhandle("tranquility-blob");
+  });
+
+  const libraryRepository = new SqliteLibraryRepository({
+    userDataDir: runtime.userDataDir,
+    blobStore,
+  });
+  cleanupSteps.push(() => libraryRepository.close());
   const readerWindowManager = new ReaderWindowManager({
     preloadPath,
     rendererHtmlPath,

@@ -76,9 +76,11 @@ describe("createIpcLibraryRepository", () => {
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
     expect((await repo.lookupDefinition("haven")).term).toBe("haven");
+    await repo.removeBook(firstBookId);
+    expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(21);
-    expect(emittedEvents.length).toBe(14);
+    expect(libraryCall).toHaveBeenCalledTimes(23);
+    expect(emittedEvents.length).toBe(15);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {

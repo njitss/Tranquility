@@ -1,0 +1,919 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type Annotation,
+  AnnotationAnchorSchema,
+  type Book,
+  BookCoverToneSchema,
+  type Bookmark,
+  type Chapter,
+  type Collection,
+  type CreateBookmarkInput,
+  CreateBookmarkInputSchema,
+  type CreateCollectionInput,
+  CreateCollectionInputSchema,
+  type CreateHighlightInput,
+  CreateHighlightInputSchema,
+  type CreateNoteInput,
+  CreateNoteInputSchema,
+  DEFAULT_READER_FORMATTING,
+  type DefinitionLookupResult,
+  DefinitionLookupResultSchema,
+  type Highlight,
+  HighlightColorSchema,
+  type ImportEpubResult,
+  ImportEpubResultSchema,
+  type LibraryRepository,
+  type ListBooksQuery,
+  ListBooksQuerySchema,
+  type Note,
+  type PartialReaderFormatting,
+  PartialReaderFormattingSchema,
+  type ReaderFormatting,
+  ReaderFormattingSchema,
+  SEED_BOOKMARKS,
+  SEED_BOOKS,
+  SEED_COLLECTIONS,
+  SEED_HIGHLIGHTS,
+  SEED_NOTES,
+  type UpdateBookmarkInput,
+  UpdateBookmarkInputSchema,
+  type UpdateHighlightInput,
+  UpdateHighlightInputSchema,
+  type UpdateNoteInput,
+  UpdateNoteInputSchema,
+  type UpdateReadingProgressInput,
+  UpdateReadingProgressInputSchema,
+} from "@tranquility/shared";
+import Database from "better-sqlite3";
+import { z } from "zod";
+import type { BookBlobStore } from "./book-blob-store.js";
+
+export interface SqliteLibraryRepositoryOptions {
+  userDataDir: string;
+  blobStore: BookBlobStore;
+  dbFileName?: string;
+}
+
+interface BookRow {
+  id: string;
+  title: string;
+  author: string;
+  category: string;
+  cover_tone: string;
+  epub_sha256: string | null;
+  cover_sha256: string | null;
+  cover_ext: string | null;
+  total_pages: number;
+  current_page: number;
+  progress_percent: number;
+  current_chapter_id: string | null;
+  current_cfi: string | null;
+  resume_quote: string | null;
+  chapters_json: string;
+  added_at: string;
+  last_opened_at: string | null;
+}
+
+interface CollectionRow {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+interface HighlightRow {
+  id: string;
+  book_id: string;
+  anchor_json: string;
+  color: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface NoteRow {
+  id: string;
+  book_id: string;
+  highlight_id: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface BookmarkRow {
+  id: string;
+  book_id: string;
+  anchor_json: string;
+  label: string | null;
+  created_at: string;
+}
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS books (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  author TEXT NOT NULL,
+  category TEXT NOT NULL,
+  cover_tone TEXT NOT NULL,
+  epub_sha256 TEXT,
+  cover_sha256 TEXT,
+  cover_ext TEXT,
+  total_pages INTEGER NOT NULL,
+  current_page INTEGER NOT NULL,
+  progress_percent REAL NOT NULL,
+  current_chapter_id TEXT,
+  current_cfi TEXT,
+  resume_quote TEXT,
+  chapters_json TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  last_opened_at TEXT,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS collections (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS book_collections (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL,
+  collection_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL,
+  UNIQUE(book_id, collection_id)
+);
+
+CREATE TABLE IF NOT EXISTS highlights (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL,
+  anchor_json TEXT NOT NULL,
+  color TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL,
+  highlight_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL,
+  anchor_json TEXT NOT NULL,
+  label TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reader_formatting (
+  id TEXT PRIMARY KEY,
+  formatting_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_epub_sha256 ON books(epub_sha256);
+CREATE INDEX IF NOT EXISTS idx_book_collections_book ON book_collections(book_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
+`;
+
+const compareByRecent = (a: Book, b: Book): number =>
+  (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
+
+/**
+ * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
+ */
+export class SqliteLibraryRepository implements LibraryRepository {
+  private readonly db: Database.Database;
+  private readonly blobStore: BookBlobStore;
+  private readonly deviceId: string;
+  private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
+
+  constructor(options: SqliteLibraryRepositoryOptions) {
+    mkdirSync(options.userDataDir, { recursive: true });
+    const dbPath = join(options.userDataDir, options.dbFileName ?? "library.db");
+    this.blobStore = options.blobStore;
+    this.db = new Database(dbPath);
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.db.exec(SCHEMA_SQL);
+    this.deviceId = this.ensureDeviceId();
+    this.seedIfNeeded();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private nowIso(): string {
+    this.lastTimestampMs = Math.max(Date.now(), this.lastTimestampMs + 1);
+    return new Date(this.lastTimestampMs).toISOString();
+  }
+
+  private ensureDeviceId(): string {
+    const existing = this.db.prepare("SELECT value FROM meta WHERE key = 'device_id'").get() as
+      | { value: string }
+      | undefined;
+    if (existing) {
+      return existing.value;
+    }
+    const deviceId = randomUUID();
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('device_id', ?)").run(deviceId);
+    return deviceId;
+  }
+
+  private seedIfNeeded(): void {
+    const seeded = this.db.prepare("SELECT value FROM meta WHERE key = 'seeded_v1'").get() as
+      | { value: string }
+      | undefined;
+    if (seeded) {
+      return;
+    }
+
+    const now = this.nowIso();
+    const tx = this.db.transaction(() => {
+      const insertCollection = this.db.prepare(`
+        INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, NULL, ?)
+      `);
+      for (const col of SEED_COLLECTIONS) {
+        insertCollection.run(col.id, col.name, col.createdAt, now, this.deviceId);
+      }
+
+      const insertBook = this.db.prepare(`
+        INSERT INTO books (
+          id, title, author, category, cover_tone, epub_sha256, cover_sha256, cover_ext,
+          total_pages, current_page, progress_percent, current_chapter_id, current_cfi,
+          resume_quote, chapters_json, added_at, last_opened_at, updated_at, deleted_at, device_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+      `);
+      const insertBookCollection = this.db.prepare(`
+        INSERT INTO book_collections (
+          id, book_id, collection_id, created_at, updated_at, deleted_at, device_id
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?)
+      `);
+
+      for (const book of SEED_BOOKS) {
+        insertBook.run(
+          book.id,
+          book.title,
+          book.author,
+          book.category,
+          book.coverTone,
+          book.epubSha256,
+          book.coverSha256,
+          book.coverExt,
+          book.totalPages,
+          book.currentPage,
+          book.progressPercent,
+          book.currentChapterId,
+          book.currentCfi,
+          book.resumeQuote ?? null,
+          JSON.stringify(book.chapters),
+          book.addedAt,
+          book.lastOpenedAt,
+          now,
+          this.deviceId,
+        );
+        for (const collectionId of book.collectionIds) {
+          insertBookCollection.run(
+            `${book.id}::${collectionId}`,
+            book.id,
+            collectionId,
+            book.addedAt,
+            now,
+            this.deviceId,
+          );
+        }
+      }
+
+      const insertHighlight = this.db.prepare(`
+        INSERT INTO highlights (id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `);
+      for (const hl of SEED_HIGHLIGHTS) {
+        insertHighlight.run(
+          hl.id,
+          hl.bookId,
+          JSON.stringify(hl.anchor),
+          hl.color,
+          hl.createdAt,
+          hl.updatedAt,
+          this.deviceId,
+        );
+      }
+
+      const insertNote = this.db.prepare(`
+        INSERT INTO notes (id, book_id, highlight_id, body, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `);
+      for (const note of SEED_NOTES) {
+        insertNote.run(
+          note.id,
+          note.bookId,
+          note.highlightId,
+          note.body,
+          note.createdAt,
+          note.updatedAt,
+          this.deviceId,
+        );
+      }
+
+      const insertBookmark = this.db.prepare(`
+        INSERT INTO bookmarks (id, book_id, anchor_json, label, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `);
+      for (const bm of SEED_BOOKMARKS) {
+        insertBookmark.run(
+          bm.id,
+          bm.bookId,
+          JSON.stringify(bm.anchor),
+          bm.label ?? null,
+          bm.createdAt,
+          now,
+          this.deviceId,
+        );
+      }
+
+      this.db
+        .prepare(`
+          INSERT INTO reader_formatting (id, formatting_json, updated_at, deleted_at, device_id)
+          VALUES ('default', ?, ?, NULL, ?)
+        `)
+        .run(JSON.stringify(DEFAULT_READER_FORMATTING), now, this.deviceId);
+
+      this.db.prepare("INSERT INTO meta (key, value) VALUES ('seeded_v1', '1')").run();
+    });
+
+    tx();
+  }
+
+  private requireActiveBookRow(bookId: string): BookRow {
+    const row = this.db
+      .prepare("SELECT * FROM books WHERE id = ? AND deleted_at IS NULL")
+      .get(bookId) as BookRow | undefined;
+    if (!row) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+    return row;
+  }
+
+  private requireActiveCollectionRow(collectionId: string): CollectionRow {
+    const row = this.db
+      .prepare("SELECT * FROM collections WHERE id = ? AND deleted_at IS NULL")
+      .get(collectionId) as CollectionRow | undefined;
+    if (!row) {
+      throw new Error(`Collection not found: ${collectionId}`);
+    }
+    return row;
+  }
+
+  private countAnnotations(bookId: string): number {
+    const row = this.db
+      .prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM highlights WHERE book_id = ? AND deleted_at IS NULL) +
+          (SELECT COUNT(*) FROM notes WHERE book_id = ? AND deleted_at IS NULL) +
+          (SELECT COUNT(*) FROM bookmarks WHERE book_id = ? AND deleted_at IS NULL) AS total
+      `)
+      .get(bookId, bookId, bookId) as { total: number };
+    return row.total;
+  }
+
+  private toBook(row: BookRow): Book {
+    const colRows = this.db
+      .prepare(
+        "SELECT collection_id FROM book_collections WHERE book_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
+      )
+      .all(row.id) as Array<{ collection_id: string }>;
+
+    return {
+      id: row.id,
+      title: row.title,
+      author: row.author,
+      category: row.category,
+      coverTone: BookCoverToneSchema.parse(row.cover_tone),
+      epubSha256: row.epub_sha256,
+      coverSha256: row.cover_sha256,
+      coverExt: row.cover_ext,
+      collectionIds: colRows.map((c) => c.collection_id),
+      totalPages: row.total_pages,
+      currentPage: row.current_page,
+      progressPercent: row.progress_percent,
+      currentChapterId: row.current_chapter_id,
+      currentCfi: row.current_cfi,
+      ...(row.resume_quote ? { resumeQuote: row.resume_quote } : {}),
+      annotationCount: this.countAnnotations(row.id),
+      chapters: JSON.parse(row.chapters_json) as Chapter[],
+      addedAt: row.added_at,
+      lastOpenedAt: row.last_opened_at,
+    };
+  }
+
+  async listBooks(query?: ListBooksQuery): Promise<Book[]> {
+    const parsed = query ? ListBooksQuerySchema.parse(query) : {};
+    const rows = parsed.collectionId
+      ? (this.db
+          .prepare(`
+            SELECT b.* FROM books b
+            INNER JOIN book_collections bc ON bc.book_id = b.id
+            WHERE b.deleted_at IS NULL AND bc.deleted_at IS NULL AND bc.collection_id = ?
+          `)
+          .all(parsed.collectionId) as BookRow[])
+      : (this.db.prepare("SELECT * FROM books WHERE deleted_at IS NULL").all() as BookRow[]);
+
+    const books = rows.map((row) => this.toBook(row));
+    const sortBy = parsed.sortBy ?? "recent";
+    books.sort((a, b) => {
+      switch (sortBy) {
+        case "recent":
+          return compareByRecent(a, b);
+        case "title":
+          return a.title.localeCompare(b.title);
+        case "author":
+          return a.author.localeCompare(b.author);
+        case "progress":
+          return b.progressPercent - a.progressPercent || compareByRecent(a, b);
+      }
+    });
+    return books;
+  }
+
+  async getBook(bookId: string): Promise<Book | null> {
+    const row = this.db
+      .prepare("SELECT * FROM books WHERE id = ? AND deleted_at IS NULL")
+      .get(bookId) as BookRow | undefined;
+    return row ? this.toBook(row) : null;
+  }
+
+  async listCollections(): Promise<Collection[]> {
+    const rows = this.db
+      .prepare(
+        "SELECT id, name, created_at FROM collections WHERE deleted_at IS NULL ORDER BY created_at ASC",
+      )
+      .all() as CollectionRow[];
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at,
+    }));
+  }
+
+  async createCollection(input: CreateCollectionInput): Promise<Collection> {
+    const parsed = CreateCollectionInputSchema.parse(input);
+    const id = `col-${randomUUID()}`;
+    const now = this.nowIso();
+    this.db
+      .prepare(`
+        INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, NULL, ?)
+      `)
+      .run(id, parsed.name, now, now, this.deviceId);
+    return {
+      id,
+      name: parsed.name,
+      createdAt: now,
+    };
+  }
+
+  async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
+    const bookRow = this.requireActiveBookRow(bookId);
+    this.requireActiveCollectionRow(collectionId);
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        INSERT INTO book_collections (id, book_id, collection_id, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, NULL, ?)
+        ON CONFLICT(book_id, collection_id) DO UPDATE SET
+          deleted_at = NULL,
+          updated_at = excluded.updated_at,
+          device_id = excluded.device_id
+      `)
+      .run(`${bookId}::${collectionId}`, bookId, collectionId, now, now, this.deviceId);
+
+    return this.toBook(bookRow);
+  }
+
+  async removeBook(bookId: string): Promise<void> {
+    const bookRow = this.requireActiveBookRow(bookId);
+    const now = this.nowIso();
+
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE books SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, bookId);
+
+      for (const table of ["book_collections", "highlights", "notes", "bookmarks"]) {
+        this.db
+          .prepare(
+            `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE book_id = ? AND deleted_at IS NULL`,
+          )
+          .run(now, now, this.deviceId, bookId);
+      }
+    });
+    tx();
+
+    if (bookRow.epub_sha256) {
+      const refRow = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM books WHERE epub_sha256 = ? AND deleted_at IS NULL")
+        .get(bookRow.epub_sha256) as { cnt: number };
+      this.blobStore.deleteIfUnreferenced("epub", bookRow.epub_sha256, refRow.cnt > 0);
+    }
+
+    if (bookRow.cover_sha256 && bookRow.cover_ext) {
+      const refRow = this.db
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
+        )
+        .get(bookRow.cover_sha256, bookRow.cover_ext) as { cnt: number };
+      this.blobStore.deleteIfUnreferenced(
+        "cover",
+        bookRow.cover_sha256,
+        refRow.cnt > 0,
+        bookRow.cover_ext,
+      );
+    }
+  }
+
+  async updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book> {
+    const parsed = UpdateReadingProgressInputSchema.parse(progress);
+    const row = this.requireActiveBookRow(bookId);
+
+    const clampedPage = Math.min(parsed.currentPage, row.total_pages);
+    const progressPercent = Math.min(
+      100,
+      Math.max(0, Math.round((clampedPage / row.total_pages) * 100)),
+    );
+    const currentChapterId =
+      parsed.currentChapterId !== undefined ? parsed.currentChapterId : row.current_chapter_id;
+    const currentCfi = parsed.currentCfi !== undefined ? parsed.currentCfi : row.current_cfi;
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        UPDATE books
+        SET current_page = ?, progress_percent = ?, current_chapter_id = ?, current_cfi = ?,
+            last_opened_at = ?, updated_at = ?, device_id = ?
+        WHERE id = ? AND deleted_at IS NULL
+      `)
+      .run(
+        clampedPage,
+        progressPercent,
+        currentChapterId,
+        currentCfi,
+        now,
+        now,
+        this.deviceId,
+        bookId,
+      );
+
+    return this.toBook(this.requireActiveBookRow(bookId));
+  }
+
+  async getReaderFormatting(): Promise<ReaderFormatting> {
+    const row = this.db
+      .prepare(
+        "SELECT formatting_json FROM reader_formatting WHERE id = 'default' AND deleted_at IS NULL",
+      )
+      .get() as { formatting_json: string } | undefined;
+    if (!row) {
+      return { ...DEFAULT_READER_FORMATTING };
+    }
+    return ReaderFormattingSchema.parse(JSON.parse(row.formatting_json));
+  }
+
+  async updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting> {
+    const parsed = PartialReaderFormattingSchema.parse(patch);
+    const current = await this.getReaderFormatting();
+    const next = ReaderFormattingSchema.parse({ ...current, ...parsed });
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        INSERT INTO reader_formatting (id, formatting_json, updated_at, deleted_at, device_id)
+        VALUES ('default', ?, ?, NULL, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          formatting_json = excluded.formatting_json,
+          updated_at = excluded.updated_at,
+          deleted_at = NULL,
+          device_id = excluded.device_id
+      `)
+      .run(JSON.stringify(next), now, this.deviceId);
+
+    return next;
+  }
+
+  async resetReaderFormatting(): Promise<ReaderFormatting> {
+    return this.updateReaderFormatting(DEFAULT_READER_FORMATTING);
+  }
+
+  async listAnnotations(bookId: string): Promise<Annotation[]> {
+    this.requireActiveBookRow(bookId);
+
+    const highlights = (
+      this.db
+        .prepare("SELECT * FROM highlights WHERE book_id = ? AND deleted_at IS NULL")
+        .all(bookId) as HighlightRow[]
+    ).map(
+      (row): Highlight => ({
+        id: row.id,
+        type: "highlight",
+        bookId: row.book_id,
+        anchor: AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json)),
+        color: HighlightColorSchema.parse(row.color),
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }),
+    );
+
+    const notes = (
+      this.db
+        .prepare("SELECT * FROM notes WHERE book_id = ? AND deleted_at IS NULL")
+        .all(bookId) as NoteRow[]
+    ).map(
+      (row): Note => ({
+        id: row.id,
+        type: "note",
+        bookId: row.book_id,
+        highlightId: row.highlight_id,
+        body: row.body,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }),
+    );
+
+    const bookmarks = (
+      this.db
+        .prepare("SELECT * FROM bookmarks WHERE book_id = ? AND deleted_at IS NULL")
+        .all(bookId) as BookmarkRow[]
+    ).map(
+      (row): Bookmark => ({
+        id: row.id,
+        type: "bookmark",
+        bookId: row.book_id,
+        anchor: AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json)),
+        ...(row.label ? { label: row.label } : {}),
+        createdAt: row.created_at,
+      }),
+    );
+
+    return [...highlights, ...notes, ...bookmarks].sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    );
+  }
+
+  async createHighlight(input: CreateHighlightInput): Promise<Highlight> {
+    const parsed = CreateHighlightInputSchema.parse(input);
+    this.requireActiveBookRow(parsed.bookId);
+    const id = `hl-${randomUUID()}`;
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        INSERT INTO highlights (id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `)
+      .run(id, parsed.bookId, JSON.stringify(parsed.anchor), parsed.color, now, now, this.deviceId);
+
+    return {
+      id,
+      type: "highlight",
+      bookId: parsed.bookId,
+      anchor: parsed.anchor,
+      color: parsed.color,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  async updateHighlight(highlightId: string, patch: UpdateHighlightInput): Promise<Highlight> {
+    const parsed = UpdateHighlightInputSchema.parse(patch);
+    const row = this.db
+      .prepare("SELECT * FROM highlights WHERE id = ? AND deleted_at IS NULL")
+      .get(highlightId) as HighlightRow | undefined;
+    if (!row) {
+      throw new Error(`Highlight not found: ${highlightId}`);
+    }
+
+    const nextColor = parsed.color ?? row.color;
+    const nextAnchor = parsed.anchor ?? AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json));
+    const now = this.nowIso();
+    this.db
+      .prepare(
+        "UPDATE highlights SET color = ?, anchor_json = ?, updated_at = ?, device_id = ? WHERE id = ?",
+      )
+      .run(nextColor, JSON.stringify(nextAnchor), now, this.deviceId, highlightId);
+
+    return {
+      id: row.id,
+      type: "highlight",
+      bookId: row.book_id,
+      anchor: nextAnchor,
+      color: HighlightColorSchema.parse(nextColor),
+      createdAt: row.created_at,
+      updatedAt: now,
+    };
+  }
+
+  private softDeleteRow(
+    table: "highlights" | "notes" | "bookmarks",
+    id: string,
+    label: string,
+    now: string,
+  ): void {
+    const result = this.db
+      .prepare(
+        `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL`,
+      )
+      .run(now, now, this.deviceId, id);
+    if (result.changes === 0) {
+      throw new Error(`${label} not found: ${id}`);
+    }
+  }
+
+  async deleteHighlight(highlightId: string): Promise<void> {
+    const now = this.nowIso();
+    const tx = this.db.transaction(() => {
+      this.softDeleteRow("highlights", highlightId, "Highlight", now);
+      this.db
+        .prepare(
+          "UPDATE notes SET deleted_at = ?, updated_at = ?, device_id = ? WHERE highlight_id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, highlightId);
+    });
+    tx();
+  }
+
+  async createNote(input: CreateNoteInput): Promise<Note> {
+    const parsed = CreateNoteInputSchema.parse(input);
+    this.requireActiveBookRow(parsed.bookId);
+    const highlight = this.db
+      .prepare("SELECT book_id FROM highlights WHERE id = ? AND deleted_at IS NULL")
+      .get(parsed.highlightId) as { book_id: string } | undefined;
+    if (!highlight) {
+      throw new Error(`Highlight not found: ${parsed.highlightId}`);
+    }
+    if (highlight.book_id !== parsed.bookId) {
+      throw new Error(`Highlight ${parsed.highlightId} does not belong to book ${parsed.bookId}`);
+    }
+    const id = `note-${randomUUID()}`;
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        INSERT INTO notes (id, book_id, highlight_id, body, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `)
+      .run(id, parsed.bookId, parsed.highlightId, parsed.body, now, now, this.deviceId);
+
+    return {
+      id,
+      type: "note",
+      bookId: parsed.bookId,
+      highlightId: parsed.highlightId,
+      body: parsed.body,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  async updateNote(noteId: string, patch: UpdateNoteInput): Promise<Note> {
+    const parsed = UpdateNoteInputSchema.parse(patch);
+    const row = this.db
+      .prepare("SELECT * FROM notes WHERE id = ? AND deleted_at IS NULL")
+      .get(noteId) as NoteRow | undefined;
+    if (!row) {
+      throw new Error(`Note not found: ${noteId}`);
+    }
+
+    const nextBody = parsed.body ?? row.body;
+    const now = this.nowIso();
+    this.db
+      .prepare("UPDATE notes SET body = ?, updated_at = ?, device_id = ? WHERE id = ?")
+      .run(nextBody, now, this.deviceId, noteId);
+
+    return {
+      id: row.id,
+      type: "note",
+      bookId: row.book_id,
+      highlightId: row.highlight_id,
+      body: nextBody,
+      createdAt: row.created_at,
+      updatedAt: now,
+    };
+  }
+
+  async deleteNote(noteId: string): Promise<void> {
+    this.softDeleteRow("notes", noteId, "Note", this.nowIso());
+  }
+
+  async createBookmark(input: CreateBookmarkInput): Promise<Bookmark> {
+    const parsed = CreateBookmarkInputSchema.parse(input);
+    this.requireActiveBookRow(parsed.bookId);
+    const id = `bm-${randomUUID()}`;
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        INSERT INTO bookmarks (id, book_id, anchor_json, label, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `)
+      .run(
+        id,
+        parsed.bookId,
+        JSON.stringify(parsed.anchor),
+        parsed.label ?? null,
+        now,
+        now,
+        this.deviceId,
+      );
+
+    return {
+      id,
+      type: "bookmark",
+      bookId: parsed.bookId,
+      anchor: parsed.anchor,
+      ...(parsed.label !== undefined ? { label: parsed.label } : {}),
+      createdAt: now,
+    };
+  }
+
+  async updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark> {
+    const parsed = UpdateBookmarkInputSchema.parse(patch);
+    const row = this.db
+      .prepare("SELECT * FROM bookmarks WHERE id = ? AND deleted_at IS NULL")
+      .get(bookmarkId) as BookmarkRow | undefined;
+    if (!row) {
+      throw new Error(`Bookmark not found: ${bookmarkId}`);
+    }
+
+    const nextLabel = parsed.label ?? row.label;
+    const now = this.nowIso();
+    this.db
+      .prepare("UPDATE bookmarks SET label = ?, updated_at = ?, device_id = ? WHERE id = ?")
+      .run(nextLabel, now, this.deviceId, bookmarkId);
+
+    return {
+      id: row.id,
+      type: "bookmark",
+      bookId: row.book_id,
+      anchor: AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json)),
+      ...(nextLabel ? { label: nextLabel } : {}),
+      createdAt: row.created_at,
+    };
+  }
+
+  async deleteBookmark(bookmarkId: string): Promise<void> {
+    this.softDeleteRow("bookmarks", bookmarkId, "Bookmark", this.nowIso());
+  }
+
+  async importEpub(filePath?: string): Promise<ImportEpubResult> {
+    return ImportEpubResultSchema.parse({
+      status: "stub",
+      supportedInSprint: 2,
+      ...(filePath !== undefined ? { filePath } : {}),
+      message: "EPUB file import is stubbed until #31.",
+    });
+  }
+
+  async lookupDefinition(term: string): Promise<DefinitionLookupResult> {
+    const normalized = z.string().trim().min(1).parse(term);
+    return DefinitionLookupResultSchema.parse({
+      status: "stub",
+      term: normalized,
+      definition: null,
+      message: "Dictionary lookup is deferred (#23).",
+    });
+  }
+}
