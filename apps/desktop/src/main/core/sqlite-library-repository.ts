@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Annotation,
@@ -45,15 +45,18 @@ import {
   UpdateNoteInputSchema,
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
+  nextCoverTone,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
+import { parseEpubFile } from "./epub-parser.js";
 
 export interface SqliteLibraryRepositoryOptions {
   userDataDir: string;
   blobStore: BookBlobStore;
   dbFileName?: string;
+  pickEpubFile?: () => Promise<string | null>;
 }
 
 interface BookRow {
@@ -74,6 +77,7 @@ interface BookRow {
   chapters_json: string;
   added_at: string;
   last_opened_at: string | null;
+  deleted_at: string | null;
 }
 
 interface CollectionRow {
@@ -208,6 +212,16 @@ CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 const compareByRecent = (a: Book, b: Book): number =>
   (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
 
+function hashFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
 /**
  * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
  */
@@ -215,12 +229,14 @@ export class SqliteLibraryRepository implements LibraryRepository {
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
   private readonly deviceId: string;
+  private readonly pickEpubFile?: () => Promise<string | null>;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
   constructor(options: SqliteLibraryRepositoryOptions) {
     mkdirSync(options.userDataDir, { recursive: true });
     const dbPath = join(options.userDataDir, options.dbFileName ?? "library.db");
     this.blobStore = options.blobStore;
+    this.pickEpubFile = options.pickEpubFile;
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
@@ -899,12 +915,143 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {
+    const targetPath = filePath ?? (this.pickEpubFile ? await this.pickEpubFile() : null);
+    if (!targetPath) {
+      return ImportEpubResultSchema.parse({
+        status: "cancelled",
+        message: "EPUB import cancelled.",
+      });
+    }
+
+    let parsed: Awaited<ReturnType<typeof parseEpubFile>>;
+    try {
+      parsed = await parseEpubFile(targetPath);
+    } catch (err) {
+      return ImportEpubResultSchema.parse({
+        status: "error",
+        filePath: targetPath,
+        message: err instanceof Error ? err.message : "Unable to parse EPUB file.",
+      });
+    }
+
+    const epubSha256 = await hashFileSha256(targetPath);
+    const existing = this.db
+      .prepare("SELECT * FROM books WHERE epub_sha256 = ? ORDER BY added_at DESC LIMIT 1")
+      .get(epubSha256) as BookRow | undefined;
+
+    if (existing && existing.deleted_at === null) {
+      const book = this.toBook(existing);
+      return ImportEpubResultSchema.parse({
+        status: "duplicate",
+        book,
+        filePath: targetPath,
+        message: `"${book.title}" is already in your Library.`,
+      });
+    }
+
+    const epubBlob = this.blobStore.putEpubFromFile(targetPath);
+    const coverBlob = parsed.cover
+      ? this.blobStore.putCover(parsed.cover.bytes, parsed.cover.ext)
+      : null;
+    const now = this.nowIso();
+
+    if (existing && existing.deleted_at !== null) {
+      const existingTone = BookCoverToneSchema.safeParse(existing.cover_tone);
+      const coverTone = existingTone.success ? existingTone.data : this.pickNextCoverTone();
+      this.db
+        .prepare(`
+          UPDATE books
+          SET deleted_at = NULL, title = ?, author = ?, category = ?, cover_tone = ?,
+              epub_sha256 = ?, cover_sha256 = ?, cover_ext = ?, updated_at = ?, device_id = ?
+          WHERE id = ?
+        `)
+        .run(
+          parsed.title,
+          parsed.author,
+          parsed.category,
+          coverTone,
+          epubBlob.sha256,
+          coverBlob?.sha256 ?? null,
+          coverBlob?.ext ?? null,
+          now,
+          this.deviceId,
+          existing.id,
+        );
+      const restored = this.requireActiveBookRow(existing.id);
+      return ImportEpubResultSchema.parse({
+        status: "restored",
+        book: this.toBook(restored),
+        filePath: targetPath,
+        message: `Restored "${parsed.title}" to your Library.`,
+      });
+    }
+
+    const id = `book-${randomUUID()}`;
+    const coverTone = this.pickNextCoverTone();
+    const chapters: Chapter[] = [
+      {
+        id: "ch-1",
+        title: parsed.title,
+        order: 0,
+        startPage: 1,
+        endPage: 1,
+        parentChapterId: null,
+        pages: [
+          {
+            pageNumber: 1,
+            cfi: "epubcfi(/6/2!/4/2/1:0)",
+            paragraphs: ["Open in Reading Room to read this EPUB."],
+          },
+        ],
+      },
+    ];
+    this.db
+      .prepare(`
+        INSERT INTO books (
+          id, title, author, category, cover_tone, epub_sha256, cover_sha256, cover_ext,
+          total_pages, current_page, progress_percent, current_chapter_id, current_cfi,
+          resume_quote, chapters_json, added_at, last_opened_at, updated_at, deleted_at, device_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+      `)
+      .run(
+        id,
+        parsed.title,
+        parsed.author,
+        parsed.category,
+        coverTone,
+        epubBlob.sha256,
+        coverBlob?.sha256 ?? null,
+        coverBlob?.ext ?? null,
+        1,
+        1,
+        0,
+        "ch-1",
+        null,
+        null,
+        JSON.stringify(chapters),
+        now,
+        null,
+        now,
+        this.deviceId,
+      );
+
+    const inserted = this.requireActiveBookRow(id);
     return ImportEpubResultSchema.parse({
-      status: "stub",
-      supportedInSprint: 2,
-      ...(filePath !== undefined ? { filePath } : {}),
-      message: "EPUB file import is stubbed until #31.",
+      status: "imported",
+      book: this.toBook(inserted),
+      filePath: targetPath,
+      message: `Imported "${parsed.title}".`,
     });
+  }
+
+  private pickNextCoverTone() {
+    const rows = this.db
+      .prepare("SELECT cover_tone FROM books WHERE deleted_at IS NULL ORDER BY added_at ASC")
+      .all() as Array<{ cover_tone: string }>;
+    const existingBooks = rows.map((row) => ({
+      coverTone: BookCoverToneSchema.catch("sage").parse(row.cover_tone),
+    }));
+    return nextCoverTone(existingBooks);
   }
 
   async lookupDefinition(term: string): Promise<DefinitionLookupResult> {

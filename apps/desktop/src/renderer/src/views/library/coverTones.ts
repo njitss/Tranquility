@@ -1,4 +1,4 @@
-import type { BookCoverTone } from "@tranquility/shared";
+import type { Book, BookCoverTone } from "@tranquility/shared";
 
 export interface CoverToneStyle {
   background: string;
@@ -51,4 +51,11 @@ export const COVER_TONE_STYLES: Record<BookCoverTone, CoverToneStyle> = {
 
 export function formatAnnotationCount(count: number): string {
   return `${count} ${count === 1 ? "Annotation" : "Annotations"}`;
+}
+
+export function getBookCoverUrl(book: Pick<Book, "coverSha256" | "coverExt">): string | null {
+  if (!book.coverSha256 || !book.coverExt) {
+    return null;
+  }
+  return `tranquility-blob://covers/${book.coverSha256}.${book.coverExt}`;
 }

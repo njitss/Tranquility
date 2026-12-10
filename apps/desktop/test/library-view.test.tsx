@@ -17,6 +17,7 @@ function createFakeRepository() {
   const assignBookToCollection = vi.fn((bookId: string, collectionId: string) =>
     inner.assignBookToCollection(bookId, collectionId),
   );
+  const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
 
   const repository: LibraryRepository = {
@@ -25,7 +26,7 @@ function createFakeRepository() {
     listCollections,
     createCollection: (input) => inner.createCollection(input),
     assignBookToCollection,
-    removeBook: (bookId) => inner.removeBook(bookId),
+    removeBook,
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
     updateReaderFormatting: (patch) => inner.updateReaderFormatting(patch),
@@ -50,6 +51,7 @@ function createFakeRepository() {
       listBooks,
       listCollections,
       assignBookToCollection,
+      removeBook,
       importEpub,
     },
   };
@@ -308,5 +310,90 @@ describe("LibraryView", () => {
         value: original,
       });
     }
+  });
+
+  it("renders tranquility-blob://covers/... when coverSha256 is set and handles import error/duplicate/cancelled", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected at least one book");
+    }
+    const withCover = {
+      ...first,
+      coverSha256: "a".repeat(64),
+      coverExt: "png",
+    };
+    spies.listBooks.mockResolvedValue([withCover, ...baseBooks.slice(1)]);
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: withCover.title });
+    const img = within(card).getByRole("img", { name: new RegExp(withCover.title, "i") });
+    expect(img).toHaveAttribute("src", `tranquility-blob://covers/${"a".repeat(64)}.png`);
+
+    const hero = screen.getByRole("region", { name: /Continue Reading/i });
+    const heroImg = within(hero).getByRole("img", { name: new RegExp(withCover.title, "i") });
+    expect(heroImg).toHaveAttribute("src", `tranquility-blob://covers/${"a".repeat(64)}.png`);
+
+    // Error -> alert banner
+    spies.importEpub.mockResolvedValueOnce({
+      status: "error",
+      filePath: "/tmp/corrupt.epub",
+      message: "Corrupt EPUB archive",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Corrupt EPUB archive");
+
+    // Duplicate -> opens existing book
+    spies.importEpub.mockResolvedValueOnce({
+      status: "duplicate",
+      book: withCover,
+      message: `"${withCover.title}" is already in your Library.`,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    await vi.waitFor(() => {
+      expect(onOpenBook).toHaveBeenCalledWith(withCover.id);
+    });
+
+    // Cancelled -> no alert/status banner
+    spies.importEpub.mockResolvedValueOnce({
+      status: "cancelled",
+      message: "EPUB import cancelled.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    await vi.waitFor(() => {
+      expect(spies.importEpub).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {
+    const { repository, spies } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Invisible Cities" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+
+    const removeMenuBtn = await screen.findByRole("button", { name: /Remove Book/i });
+    fireEvent.click(removeMenuBtn);
+
+    const confirmDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /^Remove$/i }));
+
+    await vi.waitFor(() => {
+      expect(spies.removeBook).toHaveBeenCalledWith("book-invisible-cities");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Invisible Cities" })).not.toBeInTheDocument();
+    });
   });
 });

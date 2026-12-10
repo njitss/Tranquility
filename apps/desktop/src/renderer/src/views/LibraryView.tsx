@@ -26,6 +26,7 @@ type ViewMode = "grid" | "list";
 
 interface ImportFeedback {
   tone: "info" | "error";
+  badge: string;
   message: string;
 }
 
@@ -146,6 +147,11 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
     setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
   };
 
+  const handleRemoveBook = async (bookId: string) => {
+    await repository.removeBook(bookId);
+    setBooks((prev) => prev.filter((book) => book.id !== bookId));
+  };
+
   const handleImportEpub = async () => {
     if (importing) {
       return;
@@ -153,10 +159,27 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
     setImporting(true);
     try {
       const result = await repository.importEpub();
-      setImportFeedback({ tone: "info", message: result.message });
+      if (result.status === "cancelled") {
+        setImportFeedback(null);
+      } else if (result.status === "error") {
+        setImportFeedback({ tone: "error", badge: "Error", message: result.message });
+      } else if (result.status === "duplicate") {
+        setImportFeedback(null);
+        onOpenBook(result.book.id);
+      } else if (result.status === "imported" || result.status === "restored") {
+        setImportFeedback({
+          tone: "info",
+          badge: result.status === "restored" ? "Restored" : "Imported",
+          message: result.message,
+        });
+        loadBooks(false);
+      } else {
+        setImportFeedback({ tone: "info", badge: "Sprint 2", message: result.message });
+      }
     } catch {
       setImportFeedback({
         tone: "error",
+        badge: "Error",
         message: "Unable to start EPUB import.",
       });
     } finally {
@@ -268,7 +291,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
           >
             <div className="flex items-center gap-gutter-sm min-w-0">
               <Badge variant="status" tone={importFeedback.tone === "error" ? "err" : "warn"}>
-                {importFeedback.tone === "error" ? "Error" : "Sprint 2"}
+                {importFeedback.badge}
               </Badge>
               <Text variant="ui-md" tone={importFeedback.tone === "error" ? "error" : "default"}>
                 {importFeedback.message}
@@ -310,6 +333,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
                 collections={collections}
                 onOpenBook={onOpenBook}
                 onAssignCollection={handleAssignCollection}
+                onRemoveBook={handleRemoveBook}
               />
             ))}
           </section>
@@ -329,6 +353,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
                   collections={collections}
                   onOpenBook={onOpenBook}
                   onAssignCollection={handleAssignCollection}
+                  onRemoveBook={handleRemoveBook}
                 />
               ))}
             </ul>
