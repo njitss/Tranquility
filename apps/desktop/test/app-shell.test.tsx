@@ -65,7 +65,9 @@ describe("AppShell", () => {
 
       const shellRoot = container.firstElementChild as HTMLElement;
       expect(shellRoot).toHaveClass("h-screen", "overflow-hidden");
-      expect(screen.queryByTestId("window-titlebar")).not.toBeInTheDocument();
+      const titlebar = screen.getByTestId("window-titlebar");
+      expect(titlebar).toHaveClass("bg-transparent");
+      expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();
 
       const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
       expect(sidebar).toHaveClass("h-full");

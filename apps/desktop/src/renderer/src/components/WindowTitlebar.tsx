@@ -1,5 +1,5 @@
 export interface WindowTitlebarProps {
-  title: string;
+  title?: string;
 }
 
 /**
@@ -11,9 +11,11 @@ export function WindowTitlebar({ title }: WindowTitlebarProps) {
       data-testid="window-titlebar"
       className="pointer-events-none select-none absolute top-0 inset-x-0 h-[38px] z-30 flex items-center justify-center px-20 bg-transparent [-webkit-app-region:drag]"
     >
-      <span className="truncate font-label text-label-md font-medium text-on-surface-variant">
-        {title}
-      </span>
+      {title ? (
+        <span className="truncate font-label text-label-md font-medium text-on-surface-variant">
+          {title}
+        </span>
+      ) : null}
     </div>
   );
 }
