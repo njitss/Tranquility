@@ -247,6 +247,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     expect(actionsDrag).toBe("no-drag");
 
     // Open Formatting (Aa), verify Zen Mode is absent, and verify header stays pinned when pointer leaves.
+    await formattingBtn.focus();
     await formattingBtn.click();
     const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
     await expect(formattingDialog).toBeVisible();
@@ -436,6 +437,22 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
     await expect(readerFooter.getByText(/1 \//)).toBeVisible({ timeout: 15_000 });
+
+    // Verify strict renderer CSP meta tag and non-collapsed foliate-view column geometry
+    const readerChecks = await readerPage.evaluate(() => {
+      const csp =
+        document
+          .querySelector('meta[http-equiv="Content-Security-Policy"]')
+          ?.getAttribute("content") ?? "";
+      const view = document.querySelector("foliate-view") as {
+        renderer?: { getContents?: () => Array<{ doc?: Document }> };
+      } | null;
+      const bodyWidth =
+        view?.renderer?.getContents?.()?.[0]?.doc?.body?.getBoundingClientRect().width ?? 0;
+      return { csp, bodyWidth };
+    });
+    expect(readerChecks.csp).toContain("script-src 'self'");
+    expect(readerChecks.bodyWidth).toBeGreaterThan(200);
 
     // Jump to Chapter Two via TOC (cross-chapter navigation) and verify book-wide page updates
     await readerPage.getByTestId("reader-header-zone").hover();
