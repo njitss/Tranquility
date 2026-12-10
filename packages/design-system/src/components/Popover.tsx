@@ -30,6 +30,8 @@ export function Popover({
   const dismissedOnPointerDownRef = useRef(false);
 
   useEffect(() => {
+    pointerDownInsideRef.current = false;
+    dismissedOnPointerDownRef.current = false;
     if (!open) {
       return;
     }
@@ -87,6 +89,8 @@ export function Popover({
     document.addEventListener("click", handleClick);
 
     return () => {
+      pointerDownInsideRef.current = false;
+      dismissedOnPointerDownRef.current = false;
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleMouseDown);
       document.removeEventListener("click", handleClick);

@@ -316,4 +316,43 @@ describe("@tranquility/design-system primitives", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("dismisses Popover on synthetic click outside after a prior mouseDown-dismiss and reopen", () => {
+    const onOpenChange = vi.fn();
+
+    const { rerender } = render(
+      <div>
+        <button type="button">Outside</button>
+        <Popover open={true} onOpenChange={onOpenChange} aria-label="Reader Formatting">
+          <span>Content</span>
+        </Popover>
+      </div>,
+    );
+
+    const outside = screen.getByRole("button", { name: "Outside" });
+    fireEvent.mouseDown(outside);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    rerender(
+      <div>
+        <button type="button">Outside</button>
+        <Popover open={false} onOpenChange={onOpenChange} aria-label="Reader Formatting">
+          <span>Content</span>
+        </Popover>
+      </div>,
+    );
+
+    onOpenChange.mockClear();
+    rerender(
+      <div>
+        <button type="button">Outside</button>
+        <Popover open={true} onOpenChange={onOpenChange} aria-label="Reader Formatting">
+          <span>Content</span>
+        </Popover>
+      </div>,
+    );
+
+    fireEvent.click(outside);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });
