@@ -21,3 +21,8 @@ These rules apply to the main agent and every subagent or swarm worker operating
 - **Ponytail discipline**: Ship the smallest complete change that solves the ticket. No speculative abstractions, wrappers, config knobs, or unrequested features. Keep existing package boundaries and conventions.
 - **Verification**: Run targeted tests and `pnpm typecheck` while iterating, and run the full workspace test suite before committing a completed ticket.
 - **Cold review gate**: Never self-approve completed work. Have a separate cold reviewer run `code-review` (Standards + Spec) and `ponytail-review` against the diff and ticket before merging; reviewers report findings and authors fix them. Never push to `origin` without explicit user approval.
+
+### Environment gotchas
+
+- **Apple Silicon Node/pnpm:** Prefix Node/pnpm commands with `PATH="/opt/homebrew/bin:$PATH"` so arm64 native binaries (`@biomejs/cli-darwin-arm64`, `@rollup/rollup-darwin-arm64`) resolve instead of x64 Rosetta binaries.
+- **Workspace build dependency:** `@tranquility/shared` exports `./dist/*.js`; run `pnpm --filter @tranquility/shared build` after editing `packages/shared/src` so `apps/desktop` sees the changes.

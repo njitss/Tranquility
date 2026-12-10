@@ -205,6 +205,21 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(readingRoom).toBeVisible({ timeout: 15_000 });
     await expect(readingRoom.getByTestId("reader-spread-grid")).toBeVisible({ timeout: 15_000 });
 
+    // Verify Reading Room canvas never overflows vertically and titlebar center remains draggable.
+    const layoutMetrics = await readerPage.evaluate(() => {
+      const canvas = document.querySelector("[data-testid='reader-canvas']") as HTMLElement;
+      const titlebar = document.querySelector("[data-testid='window-titlebar']") as HTMLElement;
+      const titlebarStyle = window.getComputedStyle(titlebar) as CSSStyleDeclaration & {
+        webkitAppRegion?: string;
+      };
+      return {
+        overflowY: canvas.scrollHeight > canvas.clientHeight,
+        titlebarDrag: titlebarStyle.webkitAppRegion ?? "",
+      };
+    });
+    expect(layoutMetrics.overflowY).toBe(false);
+    expect(layoutMetrics.titlebarDrag).toBe("drag");
+
     const readerHeader = readingRoom.locator("#reader-header");
     const readerFooter = readingRoom.locator("#reader-footer");
     await expect(readerHeader).toHaveAttribute("data-visible", "false");
@@ -212,13 +227,25 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await captureScreenshotIfEnabled(readerPage, "reading-room-idle.png");
 
     // Hover top zone to reveal #reader-header and verify Library/Focus buttons are absent.
-    await readingRoom.getByTestId("reader-header-zone").hover();
+    await readingRoom.getByTestId("reader-header-zone").hover({ position: { x: 128, y: 44 } });
     await expect(readerHeader).toHaveAttribute("data-visible", "true");
     await expect(readerHeader.getByRole("button", { name: "Library" })).toHaveCount(0);
     await expect(readerHeader.getByRole("button", { name: /Focus/i })).toHaveCount(0);
 
-    // Open Formatting (Aa), verify Zen Mode is absent, and verify header stays pinned when pointer leaves.
+    // Verify revealed header actions are marked no-drag for reliable clicking.
     const formattingBtn = readerHeader.getByRole("button", { name: "Formatting (Aa)" });
+    const actionsDrag = await readerPage.evaluate(() => {
+      const actions = document.querySelector(
+        "[data-testid='reader-header-actions']",
+      ) as HTMLElement;
+      const style = window.getComputedStyle(actions) as CSSStyleDeclaration & {
+        webkitAppRegion?: string;
+      };
+      return style.webkitAppRegion ?? "";
+    });
+    expect(actionsDrag).toBe("no-drag");
+
+    // Open Formatting (Aa), verify Zen Mode is absent, and verify header stays pinned when pointer leaves.
     await formattingBtn.click();
     const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
     await expect(formattingDialog).toBeVisible();
