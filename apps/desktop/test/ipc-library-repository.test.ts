@@ -1,0 +1,88 @@
+import { InMemoryLibraryRepository, type LibraryRpcRequest } from "@tranquility/shared";
+import { describe, expect, it, vi } from "vitest";
+import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
+import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
+
+describe("createIpcLibraryRepository", () => {
+  it("forwards all LibraryRepository operations over bridge.libraryCall with end-to-end RPC dispatch", async () => {
+    const hostRepo = new InMemoryLibraryRepository();
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const books = await repo.listBooks({ sortBy: "recent" });
+    expect(books.length).toBeGreaterThanOrEqual(4);
+    const firstBookId = books[0]?.id ?? "book-poetics-of-space";
+    expect((await repo.getBook(firstBookId))?.id).toBe(firstBookId);
+
+    const collection = await repo.createCollection({ name: "Architecture" });
+    expect(collection.name).toBe("Architecture");
+    expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(true);
+
+    const assigned = await repo.assignBookToCollection(firstBookId, collection.id);
+    expect(assigned.collectionIds).toContain(collection.id);
+
+    const progressed = await repo.updateReadingProgress(firstBookId, { currentPage: 25 });
+    expect(progressed.currentPage).toBe(25);
+
+    const formatting = await repo.updateReaderFormatting({ fontSizePx: 22 });
+    expect(formatting.fontSizePx).toBe(22);
+    expect((await repo.getReaderFormatting()).fontSizePx).toBe(22);
+    expect((await repo.resetReaderFormatting()).fontSizePx).toBe(18);
+
+    const hl = await repo.createHighlight({
+      bookId: firstBookId,
+      color: "botanical-sage",
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
+        chapterId: "poetics-ch-01",
+        pageNumber: 25,
+        quote: "space",
+      },
+    });
+    expect((await repo.updateHighlight(hl.id, { color: "coral-rose" })).color).toBe("coral-rose");
+
+    const note = await repo.createNote({
+      bookId: firstBookId,
+      highlightId: hl.id,
+      body: "Initial note",
+    });
+    expect((await repo.updateNote(note.id, { body: "Edited note" })).body).toBe("Edited note");
+
+    const bm = await repo.createBookmark({
+      bookId: firstBookId,
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/10/1:0)",
+        chapterId: "poetics-ch-01",
+        pageNumber: 25,
+      },
+      label: "Page 25",
+    });
+    expect((await repo.updateBookmark(bm.id, { label: "Updated" })).label).toBe("Updated");
+
+    const annotations = await repo.listAnnotations(firstBookId);
+    expect(annotations.some((a) => a.id === hl.id)).toBe(true);
+    expect(annotations.some((a) => a.id === note.id)).toBe(true);
+    expect(annotations.some((a) => a.id === bm.id)).toBe(true);
+
+    await repo.deleteBookmark(bm.id);
+    await repo.deleteNote(note.id);
+    await repo.deleteHighlight(hl.id);
+
+    expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
+    expect((await repo.lookupDefinition("haven")).term).toBe("haven");
+
+    expect(libraryCall).toHaveBeenCalledTimes(21);
+    expect(emittedEvents.length).toBe(14);
+  });
+
+  it("rejects cleanly when bridge.libraryCall is unavailable", async () => {
+    const repo = createIpcLibraryRepository({});
+    await expect(repo.listBooks()).rejects.toThrow(/libraryCall/i);
+  });
+});

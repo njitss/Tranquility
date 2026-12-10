@@ -12,4 +12,6 @@ export const IPC_CHANNELS = {
   WORKER_REFRESH: "tranquility:worker:refresh",
   OVERLAY_TOGGLE: "tranquility:overlay:toggle",
   NAVIGATE: "tranquility:window:navigate",
+  LIBRARY_CALL: "tranquility:library:call",
+  LIBRARY_CHANGED: "tranquility:library:changed",
 } as const;

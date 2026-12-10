@@ -102,7 +102,6 @@ export const ReaderFormattingSchema = z.object({
   publisherFont: z.boolean().default(false),
   showPageNumbers: z.boolean().default(true),
   matchSystemTheme: z.boolean().default(false),
-  zenMode: z.boolean().default(false),
 });
 export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
 
@@ -260,6 +259,59 @@ export interface LibraryRepository {
   importEpub(filePath?: string): Promise<ImportEpubResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
+
+const NonEmptyIdSchema = z.string().min(1);
+
+export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
+  z.object({ method: z.literal("listBooks"), query: ListBooksQuerySchema.optional() }),
+  z.object({ method: z.literal("getBook"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("listCollections") }),
+  z.object({ method: z.literal("createCollection"), input: CreateCollectionInputSchema }),
+  z.object({
+    method: z.literal("assignBookToCollection"),
+    bookId: NonEmptyIdSchema,
+    collectionId: NonEmptyIdSchema,
+  }),
+  z.object({
+    method: z.literal("updateReadingProgress"),
+    bookId: NonEmptyIdSchema,
+    progress: UpdateReadingProgressInputSchema,
+  }),
+  z.object({ method: z.literal("getReaderFormatting") }),
+  z.object({ method: z.literal("updateReaderFormatting"), patch: PartialReaderFormattingSchema }),
+  z.object({ method: z.literal("resetReaderFormatting") }),
+  z.object({ method: z.literal("listAnnotations"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("createHighlight"), input: CreateHighlightInputSchema }),
+  z.object({
+    method: z.literal("updateHighlight"),
+    highlightId: NonEmptyIdSchema,
+    patch: UpdateHighlightInputSchema,
+  }),
+  z.object({ method: z.literal("deleteHighlight"), highlightId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("createNote"), input: CreateNoteInputSchema }),
+  z.object({
+    method: z.literal("updateNote"),
+    noteId: NonEmptyIdSchema,
+    patch: UpdateNoteInputSchema,
+  }),
+  z.object({ method: z.literal("deleteNote"), noteId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("createBookmark"), input: CreateBookmarkInputSchema }),
+  z.object({
+    method: z.literal("updateBookmark"),
+    bookmarkId: NonEmptyIdSchema,
+    patch: UpdateBookmarkInputSchema,
+  }),
+  z.object({ method: z.literal("deleteBookmark"), bookmarkId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
+  z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
+]);
+export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
+
+export const LibraryChangeEventSchema = z.object({
+  kind: z.enum(["library", "formatting", "annotations"]),
+  bookId: NonEmptyIdSchema.optional(),
+});
+export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
 
 const compareByRecent = (a: Book, b: Book): number =>
   (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);

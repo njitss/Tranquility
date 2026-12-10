@@ -1,5 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { InMemoryLibraryRepository } from "@tranquility/shared";
 import { app, nativeTheme } from "electron";
 import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
@@ -127,11 +128,17 @@ async function bootstrapApplication(): Promise<void> {
     },
   });
 
-  const unregisterIpc = registerIpcHandlers(appController, async (visible) => {
-    const next = visible !== undefined ? visible : !overlayController.isVisible();
-    await appController.updateSettings({ general: { showOverlay: next } });
-    return next;
-  });
+  const libraryRepository = new InMemoryLibraryRepository();
+
+  const unregisterIpc = registerIpcHandlers(
+    appController,
+    async (visible) => {
+      const next = visible !== undefined ? visible : !overlayController.isVisible();
+      await appController.updateSettings({ general: { showOverlay: next } });
+      return next;
+    },
+    libraryRepository,
+  );
   cleanupSteps.push(() => unregisterIpc());
 
   await appController.initialize();

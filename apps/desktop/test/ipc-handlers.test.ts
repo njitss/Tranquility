@@ -1,4 +1,4 @@
-import { IPC_CHANNELS } from "@tranquility/shared";
+import { IPC_CHANNELS, InMemoryLibraryRepository } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMocks = vi.hoisted(() => {
@@ -244,6 +244,112 @@ describe("registerIpcHandlers", () => {
 
     emitSettings({ general: { theme: "light" } });
     emitState({ workerConnected: true });
+    expect(aliveWin.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("validates LIBRARY_CALL requests, delegates to LibraryRepository, and broadcasts LIBRARY_CHANGED on mutations", async () => {
+    const { controller } = createFakeController();
+    const libraryRepository = new InMemoryLibraryRepository();
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    const destroyedWin = {
+      isDestroyed: () => true,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin, destroyedWin);
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      libraryRepository,
+    );
+
+    expect(() => invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "unknownMethod" })).toThrow();
+    expect(() => invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getBook", bookId: "" })).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "updateReaderFormatting",
+        patch: { brightness: 10 },
+      }),
+    ).toThrow();
+
+    // Read operations do not broadcast LIBRARY_CHANGED
+    const books = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "listBooks",
+      query: { sortBy: "recent" },
+    })) as Array<{ id: string }>;
+    expect(books.length).toBeGreaterThanOrEqual(4);
+    expect(aliveWin.webContents.send).not.toHaveBeenCalled();
+
+    const formatting = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateReaderFormatting",
+      patch: { fontSizePx: 21 },
+    })) as { fontSizePx: number };
+    expect(formatting.fontSizePx).toBe(21);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "formatting",
+    });
+    expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
+
+    const bookId = books[0]?.id ?? "book-poetics-of-space";
+    const updatedBook = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateReadingProgress",
+      bookId,
+      progress: { currentPage: 12 },
+    })) as { currentPage: number };
+    expect(updatedBook.currentPage).toBe(12);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+      bookId,
+    });
+
+    const createdHighlight = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createHighlight",
+      input: {
+        bookId,
+        color: "botanical-sage",
+        anchor: {
+          cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
+          chapterId: "poetics-ch-01",
+          pageNumber: 12,
+          quote: "house",
+        },
+      },
+    })) as { id: string; bookId: string };
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "annotations",
+      bookId,
+    });
+
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateHighlight",
+      highlightId: createdHighlight.id,
+      patch: { color: "cerulean" },
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "annotations",
+      bookId,
+    });
+
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deleteHighlight",
+      highlightId: createdHighlight.id,
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "annotations",
+    });
+
+    // Failed mutations do not broadcast LIBRARY_CHANGED
+    aliveWin.webContents.send.mockClear();
+    await expect(
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "updateReadingProgress",
+        bookId: "missing-book",
+        progress: { currentPage: 1 },
+      }),
+    ).rejects.toThrow();
     expect(aliveWin.webContents.send).not.toHaveBeenCalled();
   });
 });

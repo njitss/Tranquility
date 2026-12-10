@@ -1,5 +1,7 @@
 import {
   IPC_CHANNELS,
+  InMemoryLibraryRepository,
+  type LibraryRepository,
   LoadModelRequestSchema,
   PartialAppSettingsSchema,
   TTSControlRequestSchema,
@@ -9,12 +11,14 @@ import {
 import { BrowserWindow, ipcMain } from "electron";
 import { z } from "zod";
 import type { AppController } from "./core/app-controller.js";
+import { dispatchLibraryRpc } from "./core/library-ipc.js";
 
 const OverlayToggleVisibleSchema = z.boolean().optional();
 
 export function registerIpcHandlers(
   controller: AppController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
+  libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
 ): () => void {
   const broadcast = (channel: string, payload: unknown): void => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -58,6 +62,12 @@ export function registerIpcHandlers(
     const visible = OverlayToggleVisibleSchema.parse(rawVisible);
     return onToggleOverlay(visible);
   });
+
+  ipcMain.handle(IPC_CHANNELS.LIBRARY_CALL, (_event, rawRequest: unknown) =>
+    dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
+      broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
+    }),
+  );
 
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);

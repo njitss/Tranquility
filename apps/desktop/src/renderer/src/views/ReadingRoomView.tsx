@@ -178,6 +178,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
+  const [zenMode, setZenMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -384,10 +385,6 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
   };
 
   const handleUpdateFormatting = (patch: PartialReaderFormatting) => {
-    if (patch.zenMode) {
-      setActivePopover(null);
-      setSelectionState(null);
-    }
     setFormatting((prev) => ({ ...prev, ...patch }));
     const seq = ++formattingSeqRef.current;
     void repository
@@ -414,7 +411,11 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
   };
 
   const handleToggleZenMode = (nextZenMode: boolean) => {
-    handleUpdateFormatting({ zenMode: nextZenMode });
+    if (nextZenMode) {
+      setActivePopover(null);
+      setSelectionState(null);
+    }
+    setZenMode(nextZenMode);
   };
 
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
@@ -710,7 +711,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
       data-theme={readerThemeOverride}
       className="min-h-full max-w-6xl mx-auto rounded-lg px-gutter-md py-gutter-sm bg-background text-on-surface flex flex-col justify-between gap-gutter-lg transition-colors duration-theme-crossfade"
     >
-      {formatting.zenMode ? (
+      {zenMode ? (
         <Button
           variant="secondary"
           size="sm"
@@ -850,7 +851,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
               variant="secondary"
               size="sm"
               aria-label="Focus"
-              aria-pressed={formatting.zenMode}
+              aria-pressed={zenMode}
               onClick={() => handleToggleZenMode(true)}
             >
               <Icon icon={Maximize2} size="sm" />
@@ -923,7 +924,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
         />
       ) : null}
 
-      {!formatting.zenMode ? (
+      {!zenMode ? (
         <footer
           id="reader-footer"
           className="flex items-center justify-between gap-gutter-md py-gutter-sm border-t border-outline-variant"

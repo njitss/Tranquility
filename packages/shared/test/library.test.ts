@@ -13,7 +13,9 @@ import {
   HighlightSchema,
   ImportEpubResultSchema,
   InMemoryLibraryRepository,
+  LibraryChangeEventSchema,
   type LibraryRepository,
+  LibraryRpcRequestSchema,
   NoteSchema,
   ReaderFormattingSchema,
 } from "../src/index.js";
@@ -109,8 +111,8 @@ describe("Library domain schemas", () => {
       publisherFont: false,
       showPageNumbers: true,
       matchSystemTheme: false,
-      zenMode: false,
     });
+    expect("zenMode" in initial).toBe(false);
 
     const updated = await repo.updateReaderFormatting({
       brightness: 80,
@@ -127,10 +129,10 @@ describe("Library domain schemas", () => {
       publisherFont: true,
       showPageNumbers: false,
       matchSystemTheme: true,
-      zenMode: true,
     });
     expect(updated.surfaceTheme).toBe("obsidian");
-    expect(updated.zenMode).toBe(true);
+    expect(updated.showPageNumbers).toBe(false);
+    expect("zenMode" in updated).toBe(false);
     expect(await repo.getReaderFormatting()).toEqual(updated);
 
     await expect(repo.updateReaderFormatting({ brightness: 25 })).rejects.toThrow();
@@ -412,5 +414,69 @@ describe("Library domain schemas", () => {
     expect(lookup.message).toContain("Sprint 1");
 
     await expect(repo.lookupDefinition("   ")).rejects.toThrow();
+  });
+
+  it("validates LibraryRpcRequestSchema and LibraryChangeEventSchema payloads", () => {
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "listBooks",
+        query: { sortBy: "recent" },
+      }),
+    ).toEqual({
+      method: "listBooks",
+      query: { sortBy: "recent" },
+    });
+
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateReaderFormatting",
+        patch: { fontSizePx: 20, showPageNumbers: false },
+      }),
+    ).toEqual({
+      method: "updateReaderFormatting",
+      patch: { fontSizePx: 20, showPageNumbers: false },
+    });
+
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "createHighlight",
+        input: {
+          bookId: "book-1",
+          color: "botanical-sage",
+          anchor: {
+            cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
+            chapterId: "ch-1",
+            pageNumber: 1,
+            quote: "Hello",
+          },
+        },
+      }),
+    ).toMatchObject({ method: "createHighlight" });
+
+    expect(() => LibraryRpcRequestSchema.parse({ method: "unknownMethod" })).toThrow();
+    expect(() => LibraryRpcRequestSchema.parse({ method: "getBook", bookId: "" })).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "updateReaderFormatting",
+        patch: { brightness: 10 },
+      }),
+    ).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({ method: "lookupDefinition", term: "   " }),
+    ).toThrow();
+
+    expect(LibraryChangeEventSchema.parse({ kind: "library", bookId: "book-1" })).toEqual({
+      kind: "library",
+      bookId: "book-1",
+    });
+    expect(LibraryChangeEventSchema.parse({ kind: "formatting" })).toEqual({
+      kind: "formatting",
+    });
+    expect(LibraryChangeEventSchema.parse({ kind: "annotations", bookId: "book-1" })).toEqual({
+      kind: "annotations",
+      bookId: "book-1",
+    });
+    expect(() => LibraryChangeEventSchema.parse({ kind: "unknown" })).toThrow();
+    expect(() => LibraryChangeEventSchema.parse({ kind: "library", bookId: "" })).toThrow();
   });
 });

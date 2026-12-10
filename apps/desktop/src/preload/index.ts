@@ -2,6 +2,8 @@ import type {
   AppRoute,
   AppSettings,
   DesktopAppState,
+  LibraryChangeEvent,
+  LibraryRpcRequest,
   LoadModelRequest,
   PartialAppSettings,
   TTSControlRequest,
@@ -11,6 +13,14 @@ import type {
 } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { contextBridge, ipcRenderer } from "electron";
+
+function subscribeChannel<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, payload: T) => {
+    listener(payload);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
 
 const bridge: TranquilityBridge = {
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
@@ -26,27 +36,16 @@ const bridge: TranquilityBridge = {
   controlSpeech: (request: TTSControlRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_CONTROL, request),
   toggleOverlay: (visible?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.OVERLAY_TOGGLE, visible),
-  onSettingsChanged: (listener: (settings: AppSettings) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, settings: AppSettings) => {
-      listener(settings);
-    };
-    ipcRenderer.on(IPC_CHANNELS.SETTINGS_CHANGED, handler);
-    return () => ipcRenderer.removeListener(IPC_CHANNELS.SETTINGS_CHANGED, handler);
-  },
-  onStateChanged: (listener: (state: DesktopAppState) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, state: DesktopAppState) => {
-      listener(state);
-    };
-    ipcRenderer.on(IPC_CHANNELS.STATE_CHANGED, handler);
-    return () => ipcRenderer.removeListener(IPC_CHANNELS.STATE_CHANGED, handler);
-  },
-  onNavigate: (listener: (route: AppRoute) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, route: AppRoute) => {
-      listener(route);
-    };
-    ipcRenderer.on(IPC_CHANNELS.NAVIGATE, handler);
-    return () => ipcRenderer.removeListener(IPC_CHANNELS.NAVIGATE, handler);
-  },
+  onSettingsChanged: (listener: (settings: AppSettings) => void) =>
+    subscribeChannel(IPC_CHANNELS.SETTINGS_CHANGED, listener),
+  onStateChanged: (listener: (state: DesktopAppState) => void) =>
+    subscribeChannel(IPC_CHANNELS.STATE_CHANGED, listener),
+  onNavigate: (listener: (route: AppRoute) => void) =>
+    subscribeChannel(IPC_CHANNELS.NAVIGATE, listener),
+  libraryCall: (request: LibraryRpcRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
+  onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
+    subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

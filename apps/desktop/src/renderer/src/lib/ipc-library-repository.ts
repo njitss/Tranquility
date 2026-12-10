@@ -1,0 +1,73 @@
+import type {
+  Annotation,
+  Book,
+  Bookmark,
+  Collection,
+  CreateBookmarkInput,
+  CreateCollectionInput,
+  CreateHighlightInput,
+  CreateNoteInput,
+  DefinitionLookupResult,
+  Highlight,
+  ImportEpubResult,
+  LibraryRepository,
+  LibraryRpcRequest,
+  ListBooksQuery,
+  Note,
+  PartialReaderFormatting,
+  ReaderFormatting,
+  TranquilityBridge,
+  UpdateBookmarkInput,
+  UpdateHighlightInput,
+  UpdateNoteInput,
+  UpdateReadingProgressInput,
+} from "@tranquility/shared";
+
+export type LibraryIpcBridge = Pick<TranquilityBridge, "libraryCall" | "onLibraryChanged">;
+
+/**
+ * Constructs a renderer-side LibraryRepository adapter backed by the Electron preload IPC bridge.
+ */
+export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRepository {
+  const call = <T>(request: LibraryRpcRequest): Promise<T> => {
+    if (!bridge.libraryCall) {
+      return Promise.reject(new Error("TranquilityBridge.libraryCall is unavailable"));
+    }
+    return bridge.libraryCall(request) as Promise<T>;
+  };
+
+  return {
+    listBooks: (query?: ListBooksQuery) => call<Book[]>({ method: "listBooks", query }),
+    getBook: (bookId: string) => call<Book | null>({ method: "getBook", bookId }),
+    listCollections: () => call<Collection[]>({ method: "listCollections" }),
+    createCollection: (input: CreateCollectionInput) =>
+      call<Collection>({ method: "createCollection", input }),
+    assignBookToCollection: (bookId: string, collectionId: string) =>
+      call<Book>({ method: "assignBookToCollection", bookId, collectionId }),
+    updateReadingProgress: (bookId: string, progress: UpdateReadingProgressInput) =>
+      call<Book>({ method: "updateReadingProgress", bookId, progress }),
+    getReaderFormatting: () => call<ReaderFormatting>({ method: "getReaderFormatting" }),
+    updateReaderFormatting: (patch: PartialReaderFormatting) =>
+      call<ReaderFormatting>({ method: "updateReaderFormatting", patch }),
+    resetReaderFormatting: () => call<ReaderFormatting>({ method: "resetReaderFormatting" }),
+    listAnnotations: (bookId: string) => call<Annotation[]>({ method: "listAnnotations", bookId }),
+    createHighlight: (input: CreateHighlightInput) =>
+      call<Highlight>({ method: "createHighlight", input }),
+    updateHighlight: (highlightId: string, patch: UpdateHighlightInput) =>
+      call<Highlight>({ method: "updateHighlight", highlightId, patch }),
+    deleteHighlight: (highlightId: string) =>
+      call<void>({ method: "deleteHighlight", highlightId }),
+    createNote: (input: CreateNoteInput) => call<Note>({ method: "createNote", input }),
+    updateNote: (noteId: string, patch: UpdateNoteInput) =>
+      call<Note>({ method: "updateNote", noteId, patch }),
+    deleteNote: (noteId: string) => call<void>({ method: "deleteNote", noteId }),
+    createBookmark: (input: CreateBookmarkInput) =>
+      call<Bookmark>({ method: "createBookmark", input }),
+    updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
+      call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
+    deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
+    importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
+    lookupDefinition: (term: string) =>
+      call<DefinitionLookupResult>({ method: "lookupDefinition", term }),
+  };
+}

@@ -249,7 +249,6 @@ describe("ReadingRoomView", () => {
 
   it("toggles Focus Zen mode, dismisses open popovers, hides chrome, and restores via Show UI pill", async () => {
     const repository = new InMemoryLibraryRepository();
-    const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
     render(
       <ReadingRoomView
@@ -270,7 +269,6 @@ describe("ReadingRoomView", () => {
     expect(screen.queryByRole("dialog", { name: /Table of Contents/i })).not.toBeInTheDocument();
     expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
     expect(region.querySelector("#reader-footer")).not.toBeInTheDocument();
-    expect(updateFormattingSpy).toHaveBeenLastCalledWith({ zenMode: true });
 
     const showUiButton = within(region).getByRole("button", { name: /Show UI/i });
     expect(showUiButton).toBeInTheDocument();
@@ -280,7 +278,6 @@ describe("ReadingRoomView", () => {
     expect(region.querySelector("#reader-header")).toBeInTheDocument();
     expect(region.querySelector("#reader-footer")).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
-    expect(updateFormattingSpy).toHaveBeenLastCalledWith({ zenMode: false });
   });
 
   it("applies ReaderFormatting surface, typography, layout, and page number visibility to the canvas", async () => {

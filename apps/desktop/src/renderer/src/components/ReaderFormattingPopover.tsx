@@ -76,7 +76,6 @@ const BOOLEAN_TOGGLE_OPTIONS = [
   ["publisherFont", "Publisher Font"],
   ["showPageNumbers", "Page Numbers"],
   ["matchSystemTheme", "Match macOS"],
-  ["zenMode", "Zen Mode (Hide UI)"],
 ] as const;
 
 /**

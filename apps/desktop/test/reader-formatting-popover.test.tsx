@@ -301,7 +301,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ columnGapPx: 80 });
   });
 
-  it("toggles Justify Text, Auto-Hyphenation, Page Numbers, Zen Mode (Hide UI), and Reset to Defaults", async () => {
+  it("toggles Justify Text, Auto-Hyphenation, Page Numbers, and Reset to Defaults without Zen Mode", async () => {
     const repository = new InMemoryLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
     const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
@@ -318,7 +318,7 @@ describe("ReaderFormattingPopover", () => {
     await within(region).findByText("The Poetics of Space");
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
-    let dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
     const getProseContainer = () =>
       within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
@@ -375,26 +375,8 @@ describe("ReaderFormattingPopover", () => {
     expect(hyphenSwitch).toHaveAttribute("aria-checked", "true");
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "true");
 
-    // Zen Mode (Hide UI) hides chrome and dismisses popover, then Show UI restores it
-    const zenSwitch = within(dialog).getByRole("switch", { name: /Zen Mode \(Hide UI\)/i });
-    expect(zenSwitch).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(zenSwitch);
-
-    expect(updateFormattingSpy).toHaveBeenLastCalledWith({ zenMode: true });
-    expect(screen.queryByRole("dialog", { name: "Themes and Settings" })).not.toBeInTheDocument();
-    expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
-    expect(region.querySelector("#reader-footer")).not.toBeInTheDocument();
-
-    fireEvent.click(within(region).getByRole("button", { name: /Show UI/i }));
-    expect(region.querySelector("#reader-header")).toBeInTheDocument();
-    expect(region.querySelector("#reader-footer")).toBeInTheDocument();
-
-    // Reopen popover and verify Zen Mode switch reflects false
-    fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
-    dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    expect(within(dialog).getByRole("switch", { name: /Zen Mode \(Hide UI\)/i })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
+    expect(
+      within(dialog).queryByRole("switch", { name: /Zen Mode \(Hide UI\)/i }),
+    ).not.toBeInTheDocument();
   });
 });

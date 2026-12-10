@@ -9,6 +9,7 @@ import {
   type TTSSpeakResponse,
   type UnloadModelRequest,
 } from "./api.js";
+import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 
@@ -67,4 +68,6 @@ export interface TranquilityBridge {
   onSettingsChanged(listener: (settings: AppSettings) => void): () => void;
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
+  libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
+  onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
 }
