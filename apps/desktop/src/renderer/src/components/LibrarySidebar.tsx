@@ -212,7 +212,7 @@ export function LibrarySidebar({
                   {collections.length === 0 && !creatingCollection ? (
                     <div className="px-gutter-sm py-1.5 rounded-sm border border-dashed border-outline-variant flex items-center justify-between gap-gutter-xs">
                       <span className="font-label text-label-md text-on-surface-variant">
-                        No sections yet
+                        No collections yet
                       </span>
                       <button
                         type="button"

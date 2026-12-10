@@ -159,7 +159,7 @@ describe("AppShell", () => {
       render(<AppShell repository={emptyRepo} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
-      expect(await within(nav).findByText("No sections yet")).toBeInTheDocument();
+      expect(await within(nav).findByText("No collections yet")).toBeInTheDocument();
       fireEvent.click(within(nav).getByRole("button", { name: /^Add$/i }));
 
       const input = within(nav).getByLabelText("Collection name");
@@ -172,7 +172,7 @@ describe("AppShell", () => {
 
       const createdBtn = await within(nav).findByRole("button", { name: /Architecture/i });
       expect(createdBtn).toHaveTextContent("0");
-      expect(within(nav).queryByText("No sections yet")).not.toBeInTheDocument();
+      expect(within(nav).queryByText("No collections yet")).not.toBeInTheDocument();
       expect(emptyRepo.createCollection).toHaveBeenCalledWith({ name: "Architecture" });
 
       fireEvent.click(within(nav).getByRole("button", { name: /New collection/i }));

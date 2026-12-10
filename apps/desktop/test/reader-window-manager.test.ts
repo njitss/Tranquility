@@ -228,4 +228,61 @@ describe("ReaderWindowManager", () => {
     expect(manager.getOpenBookIds()).toEqual([]);
     expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
   });
+
+  it("destroys and removes the window if loadFile rejects, allowing a fresh openBook afterwards", async () => {
+    electronMocks.setNextLoadFileImpl(() => Promise.reject(new Error("load failed")));
+
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+    });
+
+    await expect(manager.openBook("book-poetics-of-space")).rejects.toThrow("load failed");
+
+    const failedWin = electronMocks.instances[0];
+    expect(failedWin?.destroy).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+
+    electronMocks.setNextLoadFileImpl(null);
+    const freshWin = await manager.openBook("book-poetics-of-space");
+
+    expect(electronMocks.instances).toHaveLength(2);
+    expect(freshWin).not.toBe(failedWin);
+    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space"]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(1);
+  });
+
+  it("does not create a BrowserWindow if destroyAll is called while getBook is in flight", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const realBook = await libraryRepository.getBook("book-poetics-of-space");
+    let resolveGetBook: ((book: typeof realBook) => void) | undefined;
+    vi.spyOn(libraryRepository, "getBook").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGetBook = resolve;
+        }),
+    );
+
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    const openPromise = manager.openBook("book-poetics-of-space");
+    await vi.waitFor(() => {
+      expect(resolveGetBook).toBeDefined();
+    });
+
+    manager.destroyAll();
+    resolveGetBook?.(realBook);
+
+    await expect(openPromise).rejects.toThrow(/destroyed/i);
+    expect(electronMocks.instances).toHaveLength(0);
+    expect(manager.getOpenBookIds()).toEqual([]);
+  });
 });

@@ -16,6 +16,7 @@ export class ReaderWindowManager {
   private readonly windows = new Map<string, BrowserWindow>();
   private readonly pendingOpens = new Map<string, Promise<BrowserWindow>>();
   private readonly options: ReaderWindowManagerOptions;
+  private destroyed = false;
 
   constructor(options: ReaderWindowManagerOptions) {
     this.options = options;
@@ -47,7 +48,14 @@ export class ReaderWindowManager {
   }
 
   private async openBookInternal(bookId: string): Promise<BrowserWindow> {
+    if (this.destroyed) {
+      throw new Error("ReaderWindowManager has been destroyed");
+    }
+
     const book = await this.options.libraryRepository.getBook(bookId);
+    if (this.destroyed) {
+      throw new Error("ReaderWindowManager has been destroyed");
+    }
     if (!book) {
       throw new Error(`Book not found: ${bookId}`);
     }
@@ -101,7 +109,18 @@ export class ReaderWindowManager {
           query: { view: "reader", bookId },
         });
 
-    await loadTask;
+    try {
+      await loadTask;
+    } catch (error) {
+      if (this.windows.get(bookId) === win) {
+        this.windows.delete(bookId);
+        this.notifyWindowCountChange();
+      }
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+      throw error;
+    }
 
     if (win.isDestroyed()) {
       if (this.windows.get(bookId) === win) {
@@ -119,6 +138,7 @@ export class ReaderWindowManager {
   }
 
   destroyAll(): void {
+    this.destroyed = true;
     const activeWindows = [...this.windows.values()];
     this.windows.clear();
     for (const win of activeWindows) {
