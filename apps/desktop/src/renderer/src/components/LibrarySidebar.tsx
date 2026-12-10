@@ -2,9 +2,9 @@ import {
   Badge,
   BookOpen,
   Button,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CollapsibleSection,
   Folder,
   Icon,
   Input,
@@ -62,6 +62,7 @@ export function LibrarySidebar({
   onCycleTheme,
   onOpenSettings,
 }: LibrarySidebarProps) {
+  const [ebooksOpen, setEbooksOpen] = useState(true);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [collectionName, setCollectionName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -90,179 +91,208 @@ export function LibrarySidebar({
       setSubmitting(false);
     }
   };
+
   return (
     <aside
+      aria-label="Library sidebar"
       className={cn(
-        "shrink-0 border-r border-outline-variant bg-surface-container-low flex flex-col justify-between transition-all duration-state-change ease-state-change",
+        "h-full shrink-0 border-r border-outline-variant bg-surface flex flex-col justify-between overflow-hidden transition-all duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
+      <div
+        className={cn(
+          "shrink-0 border-b border-outline-variant flex items-center gap-gutter-sm",
+          collapsed
+            ? "flex-col px-gutter-sm py-gutter-md"
+            : "justify-between px-gutter-md py-gutter-md",
+        )}
+      >
+        <div className="flex items-center gap-gutter-sm min-w-0">
+          <div className="w-9 h-9 rounded-sm bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <Icon icon={BookOpen} size="lg" />
+          </div>
+          {!collapsed && (
+            <div className="flex flex-col min-w-0">
+              <Text as="p" variant="title-md" className="truncate">
+                Tranquility
+              </Text>
+              <Text as="p" variant="label-md" tone="muted" className="truncate">
+                Reading Room
+              </Text>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="w-7 h-7 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={collapsed ? ChevronRight : ChevronLeft} size="sm" />
+        </button>
+      </div>
+
       <nav
         aria-label="Library navigation"
         className={cn(
-          "flex flex-col gap-gutter-md",
-          collapsed ? "p-gutter-sm items-center" : "p-gutter-md",
+          "flex-1 min-h-0 overflow-y-auto p-gutter-sm flex flex-col gap-gutter-xs",
+          collapsed && "items-center",
         )}
       >
-        <div
-          className={cn(
-            "flex items-center gap-gutter-sm py-1",
-            collapsed ? "flex-col" : "justify-between px-gutter-sm",
-          )}
-        >
-          <div className="flex items-center gap-gutter-sm min-w-0">
-            <div className="h-8 w-8 rounded-default bg-primary/12 text-primary flex items-center justify-center shrink-0">
-              <Icon icon={BookOpen} size="md" />
-            </div>
-            {!collapsed && (
-              <div className="min-w-0">
-                <Text as="p" variant="title-md" className="truncate leading-tight">
-                  Tranquility
-                </Text>
-                <Text as="p" variant="label-sm" tone="muted" className="truncate">
-                  Reading Room
-                </Text>
-              </div>
-            )}
-          </div>
-          <Button
-            variant="icon"
-            size="icon"
-            onClick={onToggleCollapsed}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="h-8 w-8 shrink-0"
-          >
-            <Icon icon={collapsed ? ChevronRight : ChevronLeft} size="sm" />
-          </Button>
-        </div>
-
         {!collapsed ? (
-          <CollapsibleSection title="E-Books" defaultOpen>
-            <div className="flex flex-col gap-gutter-xs">
-              <button
-                type="button"
-                onClick={() => onSelectCollection(null)}
-                aria-current={
-                  activeRoute === "library" && activeCollectionId === null ? "page" : undefined
-                }
-                className={cn(
-                  "w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-2 text-left",
-                  "font-ui text-ui-md transition-colors duration-state-change ease-state-change cursor-pointer",
-                  "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                  activeRoute === "library" && activeCollectionId === null
-                    ? "bg-primary-container text-on-primary-container"
-                    : "text-on-surface hover:bg-surface-container",
-                )}
-              >
-                <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                  <Icon icon={Library} size="sm" />
-                  <span className="truncate">All Books</span>
-                </span>
-                <Badge
-                  variant="count"
-                  tone={
-                    activeRoute === "library" && activeCollectionId === null ? "primary" : "neutral"
+          <div className="flex flex-col gap-gutter-xs">
+            <button
+              type="button"
+              onClick={() => setEbooksOpen((prev) => !prev)}
+              aria-expanded={ebooksOpen}
+              className={cn(
+                "w-full px-gutter-sm py-2 rounded-default flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                activeRoute === "library"
+                  ? "bg-primary text-on-primary"
+                  : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
+              )}
+            >
+              <span className="flex items-center gap-gutter-sm min-w-0">
+                <Icon icon={Library} size="md" />
+                <span className="font-label text-label-lg truncate">E-Books</span>
+              </span>
+              <Icon icon={ebooksOpen ? ChevronDown : ChevronRight} size="md" />
+            </button>
+
+            {ebooksOpen ? (
+              <div className="pl-gutter-xs pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
+                <button
+                  type="button"
+                  onClick={() => onSelectCollection(null)}
+                  aria-current={
+                    activeRoute === "library" && activeCollectionId === null ? "page" : undefined
                   }
+                  className={cn(
+                    "w-full px-gutter-sm py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                    activeRoute === "library" && activeCollectionId === null
+                      ? "bg-surface-container text-on-surface"
+                      : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
+                  )}
                 >
-                  {books.length}
-                </Badge>
-              </button>
-
-              <div className="pt-gutter-sm flex flex-col gap-gutter-xs">
-                <div className="flex items-center justify-between px-gutter-sm">
-                  <Text as="p" variant="label-sm" tone="muted">
-                    Collections
-                  </Text>
-                  <button
-                    type="button"
-                    aria-label="New collection"
-                    onClick={openCreationForm}
-                    className="h-6 w-6 inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon icon={Plus} size="xs" />
-                  </button>
-                </div>
-
-                {collections.length === 0 && !creatingCollection ? (
-                  <div className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-default bg-surface-container/60">
-                    <Text as="span" variant="ui-md" tone="muted">
-                      No sections yet
-                    </Text>
-                    <Button variant="tertiary" size="sm" onClick={openCreationForm}>
-                      Add
-                    </Button>
-                  </div>
-                ) : null}
-
-                {collections.map((collection) => {
-                  const count = books.filter((book) =>
-                    book.collectionIds.includes(collection.id),
-                  ).length;
-                  const isActive =
-                    activeRoute === "library" && activeCollectionId === collection.id;
-                  return (
-                    <button
-                      key={collection.id}
-                      type="button"
-                      onClick={() => onSelectCollection(collection.id)}
-                      aria-current={isActive ? "page" : undefined}
-                      className={cn(
-                        "w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-2 text-left",
-                        "font-ui text-ui-md transition-colors duration-state-change ease-state-change cursor-pointer",
-                        "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                        isActive
-                          ? "bg-primary-container text-on-primary-container"
-                          : "text-on-surface hover:bg-surface-container",
-                      )}
-                    >
-                      <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                        <Icon icon={Folder} size="sm" />
-                        <span className="truncate">{collection.name}</span>
-                      </span>
-                      <Badge variant="count" tone={isActive ? "primary" : "neutral"}>
-                        {count}
-                      </Badge>
-                    </button>
-                  );
-                })}
-
-                {creatingCollection ? (
-                  <form
-                    onSubmit={(event) => void handleSubmit(event)}
-                    className="flex flex-col gap-gutter-xs pt-gutter-xs px-gutter-sm"
-                  >
-                    <Input
-                      aria-label="Collection name"
-                      placeholder="Collection name"
-                      value={collectionName}
-                      onChange={(event) => setCollectionName(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") {
-                          closeCreationForm();
-                        }
-                      }}
-                      autoFocus
-                      disabled={submitting}
+                  <span className="flex items-center gap-gutter-sm min-w-0">
+                    <Icon
+                      icon={Library}
+                      size="sm"
+                      className={
+                        activeRoute === "library" && activeCollectionId === null
+                          ? "text-primary"
+                          : undefined
+                      }
                     />
-                    <div className="flex items-center justify-end gap-gutter-xs">
-                      <Button variant="tertiary" size="sm" onClick={closeCreationForm}>
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        disabled={submitting || !collectionName.trim()}
+                    <span className="font-ui text-ui-md truncate">All Books</span>
+                  </span>
+                  <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                    {books.length}
+                  </span>
+                </button>
+
+                <div className="pt-gutter-xs flex flex-col gap-0.5">
+                  <div className="px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs">
+                    <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                      Collections
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="New collection"
+                      onClick={openCreationForm}
+                      className="w-6 h-6 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Icon icon={Plus} size="sm" />
+                    </button>
+                  </div>
+
+                  {collections.length === 0 && !creatingCollection ? (
+                    <div className="px-gutter-sm py-1.5 rounded-sm border border-dashed border-outline-variant flex items-center justify-between gap-gutter-xs">
+                      <span className="font-label text-label-md text-on-surface-variant">
+                        No sections yet
+                      </span>
+                      <button
+                        type="button"
+                        onClick={openCreationForm}
+                        className="font-label text-label-md text-primary hover:underline cursor-pointer"
                       >
-                        Create
-                      </Button>
+                        Add
+                      </button>
                     </div>
-                  </form>
-                ) : null}
+                  ) : null}
+
+                  {collections.map((collection) => {
+                    const count = books.filter((book) =>
+                      book.collectionIds.includes(collection.id),
+                    ).length;
+                    const isActive =
+                      activeRoute === "library" && activeCollectionId === collection.id;
+                    return (
+                      <button
+                        key={collection.id}
+                        type="button"
+                        onClick={() => onSelectCollection(collection.id)}
+                        aria-current={isActive ? "page" : undefined}
+                        className={cn(
+                          "w-full px-gutter-sm py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                          isActive
+                            ? "bg-surface-container text-on-surface"
+                            : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
+                        )}
+                      >
+                        <span className="flex items-center gap-gutter-sm min-w-0">
+                          <Icon
+                            icon={Folder}
+                            size="sm"
+                            className={isActive ? "text-primary" : undefined}
+                          />
+                          <span className="font-ui text-ui-md truncate">{collection.name}</span>
+                        </span>
+                        <span className="font-mono text-mono-sm tabular-nums">{count}</span>
+                      </button>
+                    );
+                  })}
+
+                  {creatingCollection ? (
+                    <form
+                      onSubmit={(event) => void handleSubmit(event)}
+                      className="flex flex-col gap-gutter-xs pt-gutter-xs px-gutter-xs"
+                    >
+                      <Input
+                        aria-label="Collection name"
+                        placeholder="Collection name"
+                        value={collectionName}
+                        onChange={(event) => setCollectionName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            closeCreationForm();
+                          }
+                        }}
+                        autoFocus
+                        disabled={submitting}
+                      />
+                      <div className="flex items-center justify-end gap-gutter-xs">
+                        <Button variant="tertiary" size="sm" onClick={closeCreationForm}>
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="sm"
+                          disabled={submitting || !collectionName.trim()}
+                        >
+                          Create
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          </CollapsibleSection>
+            ) : null}
+          </div>
         ) : (
           <Button
             variant="icon"
@@ -280,8 +310,8 @@ export function LibrarySidebar({
 
       <div
         className={cn(
-          "border-t border-outline-variant flex flex-col gap-gutter-xs",
-          collapsed ? "p-gutter-sm items-center" : "p-gutter-md",
+          "shrink-0 p-gutter-sm border-t border-outline-variant flex flex-col gap-gutter-xs",
+          collapsed && "items-center",
         )}
       >
         <button
@@ -289,13 +319,13 @@ export function LibrarySidebar({
           onClick={onCycleTheme}
           aria-label={collapsed ? `Appearance (${THEME_LABELS[theme]})` : undefined}
           className={cn(
-            "flex items-center gap-gutter-sm rounded-default text-left font-ui text-ui-md text-on-surface hover:bg-surface-container transition-colors duration-state-change ease-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+            "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
             collapsed ? "h-9 w-9 justify-center p-0" : "w-full justify-between px-gutter-sm py-2",
           )}
         >
           <span className="inline-flex items-center gap-gutter-sm min-w-0">
-            <Icon icon={THEME_ICONS[theme]} size="sm" />
-            {!collapsed && <span>Appearance</span>}
+            <Icon icon={THEME_ICONS[theme]} size="md" />
+            {!collapsed && <span className="truncate">Appearance</span>}
           </span>
           {!collapsed && <Badge variant="status">{THEME_LABELS[theme]}</Badge>}
         </button>
@@ -306,15 +336,15 @@ export function LibrarySidebar({
           aria-label={collapsed ? "Settings" : undefined}
           aria-current={activeRoute === "settings" ? "page" : undefined}
           className={cn(
-            "flex items-center gap-gutter-sm rounded-default text-left font-ui text-ui-md transition-colors duration-state-change ease-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+            "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
             collapsed ? "h-9 w-9 justify-center p-0" : "w-full px-gutter-sm py-2",
             activeRoute === "settings"
-              ? "bg-primary-container text-on-primary-container"
-              : "text-on-surface hover:bg-surface-container",
+              ? "bg-primary text-on-primary"
+              : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
           )}
         >
-          <Icon icon={Settings} size="sm" />
-          {!collapsed && <span>Settings</span>}
+          <Icon icon={Settings} size="md" />
+          {!collapsed && <span className="truncate">Settings</span>}
         </button>
       </div>
     </aside>

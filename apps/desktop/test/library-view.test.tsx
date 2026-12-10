@@ -67,16 +67,16 @@ describe("LibraryView", () => {
     );
 
     const hero = await screen.findByRole("region", { name: /Continue Reading/i });
-    expect(within(hero).getByText("The Poetics of Space")).toBeInTheDocument();
-    expect(within(hero).getByText("Gaston Bachelard")).toBeInTheDocument();
+    expect(within(hero).getByText("The Poetics of Space — Gaston Bachelard")).toBeInTheDocument();
     expect(within(hero).getByText(/IV\. Corners · p\. 142 of 210/)).toBeInTheDocument();
     expect(
       within(hero).getByText(/Every corner in a house, every angle in a room/i),
     ).toBeInTheDocument();
     expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "68");
     expect(within(hero).getByText("68%")).toBeInTheDocument();
+    expect(within(hero).queryByText("TP")).not.toBeInTheDocument();
 
-    fireEvent.click(within(hero).getByRole("button", { name: /Resume/i }));
+    fireEvent.click(within(hero).getByRole("button", { name: "Resume The Poetics of Space" }));
     expect(onOpenBook).toHaveBeenCalledTimes(1);
     expect(onOpenBook).toHaveBeenCalledWith("book-poetics-of-space");
   });
@@ -93,6 +93,9 @@ describe("LibraryView", () => {
     expect(screen.getByText("6 volumes")).toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenCalledWith({ sortBy: "recent" });
 
+    const grid = screen.getByRole("region", { name: "Book covers" });
+    expect(grid).toHaveClass("lg:grid-cols-5");
+
     const sortSelect = screen.getByLabelText(/Sort books/i);
     fireEvent.change(sortSelect, { target: { value: "title" } });
 
@@ -106,6 +109,7 @@ describe("LibraryView", () => {
       "Letters to a Young Poet",
       "On Photography",
       "The Architecture of Happiness",
+      "The Poetics of Space",
     ]);
 
     fireEvent.change(sortSelect, { target: { value: "progress" } });
@@ -142,11 +146,26 @@ describe("LibraryView", () => {
       <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
     );
 
-    const rilkeCard = await screen.findByRole("article", { name: "Letters to a Young Poet" });
+    const poeticsCard = await screen.findByRole("article", { name: "The Poetics of Space" });
+    expect(within(poeticsCard).getByText("Philosophy")).toBeInTheDocument();
+    expect(within(poeticsCard).getByText("Gaston Bachelard")).toBeInTheDocument();
+    expect(within(poeticsCard).getByText("68%")).toBeInTheDocument();
+    expect(within(poeticsCard).getByLabelText("5 Annotations")).toBeInTheDocument();
+
+    const rilkeCard = screen.getByRole("article", { name: "Letters to a Young Poet" });
     expect(within(rilkeCard).getByText("Essays")).toBeInTheDocument();
     expect(within(rilkeCard).getByText("Rainer Maria Rilke")).toBeInTheDocument();
     expect(within(rilkeCard).getByText("NEW")).toBeInTheDocument();
-    expect(within(rilkeCard).getByLabelText("0 Annotations")).toBeInTheDocument();
+    expect(within(rilkeCard).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
+    expect(within(rilkeCard).queryByText("LT")).not.toBeInTheDocument();
+
+    const coverButton = within(rilkeCard).getByRole("button", {
+      name: "Letters to a Young Poet by Rainer Maria Rilke",
+    });
+    expect(coverButton).toHaveClass("aspect-[2/3]");
+
+    const grid = screen.getByRole("region", { name: "Book covers" });
+    expect(within(grid).queryByRole("progressbar")).not.toBeInTheDocument();
 
     const calvinoCard = screen.getByRole("article", { name: "Invisible Cities" });
     expect(within(calvinoCard).getByText("Fiction")).toBeInTheDocument();
@@ -184,20 +203,23 @@ describe("LibraryView", () => {
 
     await screen.findByRole("article", { name: "Invisible Cities" });
 
-    const listToggle = screen.getByRole("radio", { name: /List view/i });
+    const listToggle = screen.getByRole("radio", { name: "Editorial list view" });
     fireEvent.click(listToggle);
     expect(listToggle).toBeChecked();
 
     const list = screen.getByRole("list", { name: /Editorial list/i });
+    const poeticsRow = within(list).getByRole("listitem", { name: "The Poetics of Space" });
+    expect(within(poeticsRow).getByLabelText("5 Annotations")).toBeInTheDocument();
+
     const shadowsRow = within(list).getByRole("listitem", { name: "In Praise of Shadows" });
     expect(within(shadowsRow).getByText("Jun'ichiro Tanizaki · Essays")).toBeInTheDocument();
-    expect(within(shadowsRow).getByLabelText("0 Annotations")).toBeInTheDocument();
+    expect(within(shadowsRow).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
     expect(within(shadowsRow).getByText("39%")).toBeInTheDocument();
 
     fireEvent.click(within(shadowsRow).getByRole("button", { name: /In Praise of Shadows/i }));
     expect(onOpenBook).toHaveBeenCalledWith("book-in-praise-of-shadows");
 
-    const gridToggle = screen.getByRole("radio", { name: /Grid view/i });
+    const gridToggle = screen.getByRole("radio", { name: "Cover grid view" });
     fireEvent.click(gridToggle);
     expect(gridToggle).toBeChecked();
     expect(screen.getByRole("article", { name: "In Praise of Shadows" })).toBeInTheDocument();
@@ -212,6 +234,7 @@ describe("LibraryView", () => {
     );
 
     const importBtn = await screen.findByRole("button", { name: /Import EPUB/i });
+    expect(importBtn).toHaveClass("w-8", "h-8", "rounded-full");
     fireEvent.click(importBtn);
 
     expect(spies.importEpub).toHaveBeenCalledTimes(1);

@@ -53,15 +53,26 @@ describe("AppShell", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      const { container } = render(<AppShell repository={repository} />);
 
-      const nav = await screen.findByRole("navigation", { name: /library/i });
-      expect(within(nav).getByText("Tranquility")).toBeInTheDocument();
-      expect(within(nav).getByText("Reading Room")).toBeInTheDocument();
+      const shellRoot = container.firstElementChild as HTMLElement;
+      expect(shellRoot).toHaveClass("h-screen", "overflow-hidden");
+
+      const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
+      expect(sidebar).toHaveClass("h-full");
+      expect(within(sidebar).getByText("Tranquility")).toBeInTheDocument();
+      expect(within(sidebar).getByText("Reading Room")).toBeInTheDocument();
+
+      const nav = within(sidebar).getByRole("navigation", { name: /library/i });
+      expect(nav).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
+      expect(within(nav).queryByText("Tranquility")).not.toBeInTheDocument();
       expect(within(nav).getByRole("button", { name: /E-Books/i })).toHaveAttribute(
         "aria-expanded",
         "true",
       );
+
+      const main = screen.getByRole("main");
+      expect(main).toHaveClass("h-full", "overflow-y-auto");
 
       const allBooksButton = within(nav).getByRole("button", { name: /All Books/i });
       expect(allBooksButton).toHaveTextContent("6");
@@ -275,7 +286,7 @@ describe("AppShell", () => {
     try {
       render(<AppShell repository={repository} />);
 
-      const bookButton = await screen.findByRole("button", { name: /The Poetics of Space/i });
+      const bookButton = await screen.findByRole("button", { name: /^The Poetics of Space/i });
       fireEvent.click(bookButton);
 
       const readingRoom = await screen.findByRole("region", { name: /Reading Room/i });
@@ -287,7 +298,7 @@ describe("AppShell", () => {
       expect(await screen.findByRole("navigation", { name: /library/i })).toBeInTheDocument();
       expect(await screen.findByText("Invisible Cities")).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: /The Poetics of Space/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^The Poetics of Space/i }));
       await screen.findByRole("region", { name: /Reading Room/i });
 
       act(() => {

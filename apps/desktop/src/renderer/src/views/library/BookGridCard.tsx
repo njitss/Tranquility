@@ -1,8 +1,8 @@
-import { Badge, Bookmark, Card, Icon, ProgressBar, Text } from "@tranquility/design-system";
+import { Icon, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
-import { COVER_TONE_STYLES, formatAnnotationCount, getBookInitials } from "./coverTones.js";
+import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, formatAnnotationCount } from "./coverTones.js";
 
 export interface BookGridCardProps {
   book: Book;
@@ -12,7 +12,7 @@ export interface BookGridCardProps {
 }
 
 /**
- * Cover Grid card displaying book cover presentation, category, status, progress, and options.
+ * Portrait 2:3 book-spine cover card with quiet status metadata and options menu underneath.
  */
 export function BookGridCard({
   book,
@@ -24,54 +24,42 @@ export function BookGridCard({
   const annotationLabel = formatAnnotationCount(book.annotationCount);
 
   return (
-    <Card
-      variant="interactive"
-      as="article"
-      aria-label={book.title}
-      className="p-0 overflow-visible flex flex-col"
-    >
+    <article aria-label={book.title} className="flex flex-col gap-gutter-sm group">
       <button
         type="button"
         onClick={() => onOpenBook(book.id)}
-        className="w-full text-left p-panel-padding pb-gutter-sm flex-1 flex flex-col gap-gutter-md cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-t-lg"
+        aria-label={`${book.title} by ${book.author}`}
+        className={cn(
+          "aspect-[2/3] w-full rounded-sm p-gutter-md flex flex-col justify-between text-left border cursor-pointer",
+          "group-hover:-translate-y-1 transition-transform duration-state-change ease-state-change",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+          tone.isLight
+            ? "border-outline-variant/60 dark:border-outline-variant/40"
+            : "border-outline-variant/40",
+          BOOK_SPINE_SHADOW_CLASS,
+        )}
+        style={{ backgroundColor: tone.background, color: tone.foreground }}
       >
-        <div
-          className="w-full h-36 rounded-md p-gutter-md flex flex-col justify-between relative overflow-hidden border border-outline-variant/40"
-          style={{ backgroundColor: tone.background, color: tone.foreground }}
-        >
-          <div className="flex items-start justify-between gap-gutter-sm">
-            <span className="inline-flex items-center rounded-full px-2 py-0.5 font-label text-label-sm uppercase tracking-wider bg-black/15">
-              {book.category}
-            </span>
-          </div>
-          <span
-            aria-hidden="true"
-            className="font-display text-headline-lg tracking-tight leading-none opacity-90"
-          >
-            {getBookInitials(book.title)}
-          </span>
+        <span className="font-label text-label-sm uppercase opacity-90">{book.category}</span>
+        <div className="flex flex-col gap-1">
+          <h2 className="m-0 font-headline text-body-lg font-medium leading-snug">{book.title}</h2>
+          <span className="font-ui text-label-md opacity-90">{book.author}</span>
         </div>
-
-        <div className="flex flex-col gap-gutter-xs min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-gutter-sm">
-            <Text as="h2" variant="title-md" className="line-clamp-2 min-w-0">
-              {book.title}
-            </Text>
-            <BookStatusBadge book={book} />
-          </div>
-          <Text variant="ui-md" tone="muted" className="truncate">
-            {book.author}
-          </Text>
-        </div>
-
-        <ProgressBar value={book.progressPercent} aria-label={`${book.title} progress`} />
       </button>
 
-      <div className="px-panel-padding py-gutter-sm border-t border-outline-variant flex items-center justify-between gap-gutter-sm">
-        <Badge variant="count" aria-label={annotationLabel}>
-          <Icon icon={Bookmark} size="xs" />
-          <span>{book.annotationCount}</span>
-        </Badge>
+      <div className="flex items-center justify-between px-0.5">
+        <div className="flex items-center gap-gutter-sm">
+          <BookStatusBadge book={book} />
+          {book.annotationCount > 0 ? (
+            <span
+              aria-label={annotationLabel}
+              className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
+            >
+              <Icon icon={PenLine} size={13} />
+              <span>{book.annotationCount}</span>
+            </span>
+          ) : null}
+        </div>
         <BookOptionsMenu
           book={book}
           collections={collections}
@@ -79,6 +67,6 @@ export function BookGridCard({
           onAssignCollection={onAssignCollection}
         />
       </div>
-    </Card>
+    </article>
   );
 }

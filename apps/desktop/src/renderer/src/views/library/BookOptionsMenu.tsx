@@ -6,8 +6,6 @@ import {
   MoreHorizontal,
   Popover,
   Text,
-  buttonVariants,
-  cn,
 } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { useRef, useState } from "react";
@@ -54,9 +52,9 @@ export function BookOptionsMenu({
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((prev) => !prev)}
-        className={cn(buttonVariants({ variant: "icon", size: "icon" }), "h-8 w-8")}
+        className="inline-flex items-center justify-center h-6 w-6 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
       >
-        <Icon icon={MoreHorizontal} size="sm" />
+        <Icon icon={MoreHorizontal} size="md" />
       </button>
 
       <Popover

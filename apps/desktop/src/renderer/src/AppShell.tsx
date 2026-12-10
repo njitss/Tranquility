@@ -141,7 +141,7 @@ export function AppShell({ repository }: AppShellProps) {
   const sidebarRoute: AppRoute = route === "settings" ? "settings" : "library";
 
   return (
-    <div className="min-h-screen flex bg-background text-on-surface">
+    <div className="h-screen overflow-hidden flex bg-background text-on-surface">
       {route !== "reading-room" ? (
         <LibrarySidebar
           books={books}
@@ -160,7 +160,7 @@ export function AppShell({ repository }: AppShellProps) {
           onOpenSettings={() => setRoute("settings")}
         />
       ) : null}
-      <main className="flex-1 min-w-0 px-gutter-lg py-gutter-lg overflow-y-auto">
+      <main className="flex-1 min-w-0 h-full px-gutter-lg py-gutter-lg overflow-y-auto">
         {route === "reading-room" && activeBookId ? (
           <ReadingRoomView
             repository={activeRepository}

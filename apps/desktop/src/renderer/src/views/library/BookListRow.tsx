@@ -1,4 +1,4 @@
-import { Badge, Book as BookIcon, Bookmark, Icon, Text } from "@tranquility/design-system";
+import { Book as BookIcon, Icon, PenLine } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -12,7 +12,7 @@ export interface BookListRowProps {
 }
 
 /**
- * Compact Editorial List row displaying icon, title, author + category, annotations, and progress.
+ * Compact Editorial List row displaying cover swatch, title, author + category, annotations, and status.
  */
 export function BookListRow({
   book,
@@ -26,12 +26,12 @@ export function BookListRow({
   return (
     <li
       aria-label={book.title}
-      className="flex items-center justify-between gap-gutter-md px-panel-padding py-gutter-sm hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+      className="px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change"
     >
       <button
         type="button"
         onClick={() => onOpenBook(book.id)}
-        className="flex-1 min-w-0 flex items-center justify-between gap-gutter-md text-left cursor-pointer rounded-default py-1 focus-visible:outline-2 focus-visible:outline-primary"
+        className="flex-1 min-w-0 flex items-center justify-between gap-gutter-md text-left cursor-pointer rounded-sm py-0.5 focus-visible:outline-2 focus-visible:outline-primary"
       >
         <div className="flex items-center gap-gutter-md min-w-0">
           <div
@@ -41,21 +41,26 @@ export function BookListRow({
           >
             <Icon icon={BookIcon} size="sm" />
           </div>
-          <div className="min-w-0">
-            <Text as="h2" variant="title-md" className="truncate">
+          <div className="flex flex-col min-w-0">
+            <h2 className="m-0 font-headline text-title-md text-on-surface truncate">
               {book.title}
-            </Text>
-            <Text variant="ui-md" tone="muted" className="truncate">
+            </h2>
+            <span className="font-ui text-label-md text-on-surface-variant truncate">
               {book.author} · {book.category}
-            </Text>
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-gutter-sm shrink-0">
-          <Badge variant="count" aria-label={annotationLabel}>
-            <Icon icon={Bookmark} size="xs" />
-            <span>{book.annotationCount}</span>
-          </Badge>
+        <div className="flex items-center gap-gutter-lg shrink-0">
+          {book.annotationCount > 0 ? (
+            <span
+              aria-label={annotationLabel}
+              className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
+            >
+              <Icon icon={PenLine} size={13} />
+              <span>{book.annotationCount}</span>
+            </span>
+          ) : null}
           <BookStatusBadge book={book} />
         </div>
       </button>

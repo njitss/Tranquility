@@ -19,13 +19,20 @@ export function BookStatusBadge({ book }: BookStatusBadgeProps) {
 
   if (book.progressPercent >= 100) {
     return (
-      <Badge variant="status" tone="ok" aria-label="100% Completed">
-        <Icon icon={Check} size="xs" />
+      <span
+        aria-label="100% Completed"
+        className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-on-primary-container dark:text-primary"
+      >
+        <Icon icon={Check} size={14} />
         <span>100%</span>
         <span className="sr-only">Completed</span>
-      </Badge>
+      </span>
     );
   }
 
-  return <Badge variant="count">{book.progressPercent}%</Badge>;
+  return (
+    <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+      {book.progressPercent}%
+    </span>
+  );
 }
