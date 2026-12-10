@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,15 +23,25 @@ describe("resolveBlobProtocolRequest", () => {
     }
   });
 
-  it("resolves existing cover blobs and rejects invalid, missing, or non-cover URLs", () => {
-    const store = new BookBlobStore(createTempDir());
+  it("resolves existing cover and epub blobs and rejects invalid, missing, or unknown-host URLs", () => {
+    const dir = createTempDir();
+    const store = new BookBlobStore(dir);
     const cover = store.putCover(Buffer.from("png-data"), "png");
+    const epubSource = join(dir, "book.epub");
+    writeFileSync(epubSource, Buffer.from("PK\x03\x04epub-data"));
+    const epub = store.putEpubFromFile(epubSource);
 
-    const valid = resolveBlobProtocolRequest(
+    const validCover = resolveBlobProtocolRequest(
       `tranquility-blob://covers/${cover.sha256}.${cover.ext}`,
       store,
     );
-    expect(valid).toEqual({ ok: true, filePath: cover.path });
+    expect(validCover).toEqual({ ok: true, filePath: cover.path });
+
+    const validEpub = resolveBlobProtocolRequest(
+      `tranquility-blob://epubs/${epub.sha256}.epub`,
+      store,
+    );
+    expect(validEpub).toEqual({ ok: true, filePath: epub.path });
 
     const missing = resolveBlobProtocolRequest(
       `tranquility-blob://covers/${"0".repeat(64)}.png`,
@@ -40,10 +50,16 @@ describe("resolveBlobProtocolRequest", () => {
     expect(missing).toEqual({ ok: false, status: 404 });
 
     const wrongHost = resolveBlobProtocolRequest(
-      `tranquility-blob://epubs/${cover.sha256}.epub`,
+      `tranquility-blob://secrets/${cover.sha256}.png`,
       store,
     );
     expect(wrongHost).toEqual({ ok: false, status: 403 });
+
+    const invalidEpubExt = resolveBlobProtocolRequest(
+      `tranquility-blob://epubs/${epub.sha256}.zip`,
+      store,
+    );
+    expect(invalidEpubExt).toEqual({ ok: false, status: 400 });
 
     const traversal = resolveBlobProtocolRequest("tranquility-blob://covers/../secret.png", store);
     expect(traversal).toEqual({ ok: false, status: 400 });

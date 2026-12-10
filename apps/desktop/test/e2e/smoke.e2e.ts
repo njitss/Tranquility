@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -10,6 +10,7 @@ import {
   expect,
   test,
 } from "@playwright/test";
+import { createZipBuffer } from "../helpers/zip-test-helper.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(__dirname, "../..");
@@ -345,6 +346,116 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(relaunchedPage.getByTestId("general-dock-mode")).toHaveValue("show-when-open");
 
     activeWorkerPid = await waitForLiveWorkerPid(relaunchedPage);
+  } finally {
+    if (activeApp) {
+      await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+    }
+    rmSync(tempUserData, { recursive: true, force: true });
+  }
+});
+
+test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and removal", async () => {
+  const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-epub-e2e-"));
+  const epubPath = join(tempUserData, "e2e-stoic.epub");
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+  const opfXml = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>E2E Stoic Notes</dc:title>
+    <dc:creator>Zeno</dc:creator>
+    <dc:subject>Philosophy</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+</package>`;
+  const navXhtml = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+  <body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Chapter One</a></li><li><a href="ch2.xhtml">Chapter Two</a></li></ol></nav></body>
+</html>`;
+  const para = "Tranquility begins with attention to the present moment. ".repeat(120);
+  const ch1Xhtml = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body><h1>Chapter One</h1><p>${para}</p></body>
+</html>`;
+  const ch2Xhtml = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body><h1>Chapter Two</h1><p>${para}</p></body>
+</html>`;
+  writeFileSync(
+    epubPath,
+    createZipBuffer([
+      { name: "META-INF/container.xml", data: containerXml },
+      { name: "content.opf", data: opfXml },
+      { name: "nav.xhtml", data: navXhtml },
+      { name: "ch1.xhtml", data: ch1Xhtml },
+      { name: "ch2.xhtml", data: ch2Xhtml },
+    ]),
+  );
+
+  let activeApp: ElectronApplication | null = null;
+  let activeWorkerPid: number | null = null;
+
+  try {
+    const first = await launchTranquilityApp(tempUserData);
+    activeApp = first.electronApp;
+    const { mainPage } = first;
+
+    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const importRes = await mainPage.evaluate(
+      (path) => window.tranquility.libraryCall({ method: "importEpub", filePath: path }),
+      epubPath,
+    );
+    expect((importRes as { status: string }).status).toBe("imported");
+
+    const importedCard = mainPage.getByRole("article", { name: "E2E Stoic Notes" });
+    await expect(importedCard).toBeVisible({ timeout: 10_000 });
+
+    const readerWindowPromise = activeApp.waitForEvent("window", {
+      predicate: (win) => win.url().includes("view=reader"),
+    });
+    await importedCard.getByRole("button", { name: /E2E Stoic Notes/i }).click();
+    const readerPage = await readerWindowPromise;
+    await readerPage.waitForLoadState("domcontentloaded");
+
+    const foliateHost = readerPage.getByTestId("foliate-host");
+    await expect(foliateHost).toBeVisible({ timeout: 15_000 });
+    await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
+
+    // Wait for foliate-view to paginate and emit relocate (page counter appears in footer)
+    const readerFooter = readerPage.locator("#reader-footer");
+    await readerPage.getByTestId("reader-footer-zone").hover();
+    await expect(readerFooter.getByText(/1 \//)).toBeVisible({ timeout: 15_000 });
+
+    // Advance page via Next button and toggle Bookmark
+    await readerFooter.getByRole("button", { name: "Next spread" }).click();
+    await expect(readerFooter.getByText(/^2 \//)).toBeVisible({ timeout: 10_000 });
+
+    await readerPage.getByTestId("reader-header-zone").hover();
+    const bookmarkBtn = readerPage.getByRole("button", { name: "Bookmark" });
+    await bookmarkBtn.click();
+    await expect(bookmarkBtn).toHaveAttribute("aria-pressed", "true");
+
+    await readerPage.close();
+
+    // Remove the imported book via BookOptionsMenu confirmation dialog
+    await importedCard.getByRole("button", { name: "Book options" }).click();
+    await mainPage.getByRole("button", { name: /Remove Book/i }).click();
+    const confirmDialog = mainPage.getByRole("alertdialog", { name: /Remove Book/i });
+    await confirmDialog.getByRole("button", { name: /^Remove$/i }).click();
+    await expect(importedCard).toHaveCount(0, { timeout: 10_000 });
+
+    activeWorkerPid = await waitForLiveWorkerPid(mainPage);
   } finally {
     if (activeApp) {
       await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);

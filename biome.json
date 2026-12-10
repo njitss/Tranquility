@@ -17,7 +17,8 @@
       "playwright-report",
       "packages/design-system/src/styles",
       "packages/design-system/src/generated",
-      "apps/desktop/src/renderer/src/styles.css"
+      "apps/desktop/src/renderer/src/styles.css",
+      "apps/desktop/src/renderer/src/vendor"
     ]
   },
   "formatter": {

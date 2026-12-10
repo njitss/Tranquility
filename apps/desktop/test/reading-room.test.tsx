@@ -525,4 +525,32 @@ describe("ReadingRoomView", () => {
       "Another invasion could mean the end of the northern frontier.",
     ]);
   });
+
+  it("mounts FoliateReaderCanvas instead of seed spread grid when book.epubSha256 is set", async () => {
+    const repo = new InMemoryLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const epubBook = {
+      ...seedBook,
+      id: "book-imported-epub",
+      title: "Dopamine Nation",
+      epubSha256: "b".repeat(64),
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
+
+    render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    expect(foliateHost).toBeInTheDocument();
+    expect(screen.queryByTestId("reader-spread-grid")).not.toBeInTheDocument();
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveClass("overflow-hidden");
+    expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
+    expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
+  });
 });

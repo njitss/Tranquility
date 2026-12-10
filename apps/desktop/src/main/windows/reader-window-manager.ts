@@ -15,6 +15,8 @@ export interface ReaderWindowManagerOptions {
 export class ReaderWindowManager {
   private readonly windows = new Map<string, BrowserWindow>();
   private readonly pendingOpens = new Map<string, Promise<BrowserWindow>>();
+  private readonly webContentsIds = new Set<number>();
+  private cspHooked = false;
   private readonly options: ReaderWindowManagerOptions;
   private destroyed = false;
 
@@ -87,6 +89,11 @@ export class ReaderWindowManager {
     });
 
     this.windows.set(bookId, win);
+    const webContentsId = win.webContents?.id;
+    if (webContentsId !== undefined) {
+      this.webContentsIds.add(webContentsId);
+    }
+    this.ensureCspHeaderHook(win);
 
     win.on("page-title-updated", (event) => {
       event.preventDefault();
@@ -96,6 +103,9 @@ export class ReaderWindowManager {
     });
 
     win.on("closed", () => {
+      if (webContentsId !== undefined) {
+        this.webContentsIds.delete(webContentsId);
+      }
       if (this.windows.get(bookId) === win) {
         this.windows.delete(bookId);
         this.notifyWindowCountChange();
@@ -148,6 +158,28 @@ export class ReaderWindowManager {
       }
     }
     this.notifyWindowCountChange();
+  }
+
+  private ensureCspHeaderHook(win: BrowserWindow): void {
+    const webRequest = win.webContents?.session?.webRequest;
+    if (this.cspHooked || this.options.rendererDevUrl || !webRequest) {
+      return;
+    }
+    this.cspHooked = true;
+    webRequest.onHeadersReceived((details, callback) => {
+      if (details.webContentsId === undefined || !this.webContentsIds.has(details.webContentsId)) {
+        callback({ responseHeaders: details.responseHeaders });
+        return;
+      }
+      const responseHeaders: Record<string, string[]> = {};
+      for (const [key, value] of Object.entries(details.responseHeaders ?? {})) {
+        if (key.toLowerCase() !== "content-security-policy") {
+          responseHeaders[key] = value;
+        }
+      }
+      responseHeaders["Content-Security-Policy"] = ["script-src 'self'; object-src 'none';"];
+      callback({ responseHeaders });
+    });
   }
 
   private notifyWindowCountChange(): void {

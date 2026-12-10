@@ -586,11 +586,12 @@ export class SqliteLibraryRepository implements LibraryRepository {
     const parsed = UpdateReadingProgressInputSchema.parse(progress);
     const row = this.requireActiveBookRow(bookId);
 
-    const clampedPage = Math.min(parsed.currentPage, row.total_pages);
-    const progressPercent = Math.min(
-      100,
-      Math.max(0, Math.round((clampedPage / row.total_pages) * 100)),
-    );
+    const nextTotalPages = parsed.totalPages ?? row.total_pages;
+    const clampedPage = Math.min(parsed.currentPage, nextTotalPages);
+    const progressPercent =
+      parsed.progressPercent !== undefined
+        ? Math.min(100, Math.max(0, Math.round(parsed.progressPercent)))
+        : Math.min(100, Math.max(0, Math.round((clampedPage / nextTotalPages) * 100)));
     const currentChapterId =
       parsed.currentChapterId !== undefined ? parsed.currentChapterId : row.current_chapter_id;
     const currentCfi = parsed.currentCfi !== undefined ? parsed.currentCfi : row.current_cfi;
@@ -599,11 +600,12 @@ export class SqliteLibraryRepository implements LibraryRepository {
     this.db
       .prepare(`
         UPDATE books
-        SET current_page = ?, progress_percent = ?, current_chapter_id = ?, current_cfi = ?,
+        SET total_pages = ?, current_page = ?, progress_percent = ?, current_chapter_id = ?, current_cfi = ?,
             last_opened_at = ?, updated_at = ?, device_id = ?
         WHERE id = ? AND deleted_at IS NULL
       `)
       .run(
+        nextTotalPages,
         clampedPage,
         progressPercent,
         currentChapterId,
