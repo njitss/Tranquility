@@ -142,12 +142,25 @@ export type Chapter = z.infer<typeof ChapterSchema>;
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
 export type BookCoverTone = z.infer<typeof BookCoverToneSchema>;
 
+/**
+ * Cycles through BookCoverTone values deterministically without repeating the previous book's tone.
+ */
+export function nextCoverTone(existingBooks: readonly Pick<Book, "coverTone">[]): BookCoverTone {
+  const tones = BookCoverToneSchema.options;
+  const lastTone = existingBooks.at(-1)?.coverTone;
+  const lastIndex = lastTone ? tones.indexOf(lastTone) : -1;
+  return tones[(lastIndex + 1) % tones.length]!;
+}
+
 export const BookSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   author: z.string().min(1),
   category: z.string().min(1),
   coverTone: BookCoverToneSchema.default("sage"),
+  epubSha256: z.string().nullable().default(null),
+  coverSha256: z.string().nullable().default(null),
+  coverExt: z.string().nullable().default(null),
   collectionIds: z.array(z.string().min(1)).default([]),
   totalPages: z.number().int().positive(),
   currentPage: z.number().int().positive().default(1),
@@ -220,12 +233,41 @@ export const UpdateBookmarkInputSchema = z.object({
 });
 export type UpdateBookmarkInput = z.infer<typeof UpdateBookmarkInputSchema>;
 
-export const ImportEpubResultSchema = z.object({
-  status: z.literal("stub"),
-  supportedInSprint: z.literal(2),
+const ImportEpubBookResultFields = {
+  book: BookSchema,
   filePath: z.string().optional(),
   message: z.string().min(1),
-});
+};
+
+export const ImportEpubResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("imported"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("duplicate"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("restored"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("cancelled"),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("error"),
+    filePath: z.string().optional(),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("stub"),
+    supportedInSprint: z.literal(2),
+    filePath: z.string().optional(),
+    message: z.string().min(1),
+  }),
+]);
 export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
 
 export const DefinitionLookupResultSchema = z.object({
@@ -242,6 +284,7 @@ export interface LibraryRepository {
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
+  removeBook(bookId: string): Promise<void>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
   getReaderFormatting(): Promise<ReaderFormatting>;
   updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
@@ -272,6 +315,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     bookId: NonEmptyIdSchema,
     collectionId: NonEmptyIdSchema,
   }),
+  z.object({ method: z.literal("removeBook"), bookId: NonEmptyIdSchema }),
   z.object({
     method: z.literal("updateReadingProgress"),
     bookId: NonEmptyIdSchema,
@@ -562,6 +606,13 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async deleteBookmark(bookmarkId: string): Promise<void> {
     deleteById(this.bookmarks, bookmarkId, "Bookmark");
+  }
+
+  async removeBook(bookId: string): Promise<void> {
+    deleteById(this.books, bookId, "Book");
+    this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
+    this.notes = this.notes.filter((item) => item.bookId !== bookId);
+    this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {
