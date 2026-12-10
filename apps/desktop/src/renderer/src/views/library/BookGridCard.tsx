@@ -2,13 +2,19 @@ import { Icon, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
-import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, formatAnnotationCount } from "./coverTones.js";
+import {
+  BOOK_SPINE_SHADOW_CLASS,
+  COVER_TONE_STYLES,
+  formatAnnotationCount,
+  getBookCoverUrl,
+} from "./coverTones.js";
 
 export interface BookGridCardProps {
   book: Book;
   collections: readonly Collection[];
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
+  onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
 /**
@@ -19,8 +25,10 @@ export function BookGridCard({
   collections,
   onOpenBook,
   onAssignCollection,
+  onRemoveBook,
 }: BookGridCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
+  const coverUrl = getBookCoverUrl(book);
   const annotationLabel = formatAnnotationCount(book.annotationCount);
 
   return (
@@ -30,7 +38,8 @@ export function BookGridCard({
         onClick={() => onOpenBook(book.id)}
         aria-label={`${book.title} by ${book.author}`}
         className={cn(
-          "aspect-[2/3] w-full rounded-sm p-gutter-md flex flex-col justify-between text-left border cursor-pointer",
+          "aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
+          coverUrl ? "p-0" : "p-gutter-md",
           "group-hover:-translate-y-1 transition-transform duration-state-change ease-state-change",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           tone.isLight
@@ -38,13 +47,21 @@ export function BookGridCard({
             : "border-outline-variant/40",
           BOOK_SPINE_SHADOW_CLASS,
         )}
-        style={{ backgroundColor: tone.background, color: tone.foreground }}
+        style={coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }}
       >
-        <span className="font-label text-label-sm uppercase opacity-90">{book.category}</span>
-        <div className="flex flex-col gap-1">
-          <h2 className="m-0 font-headline text-body-lg font-medium leading-snug">{book.title}</h2>
-          <span className="font-ui text-label-md opacity-90">{book.author}</span>
-        </div>
+        {coverUrl ? (
+          <img src={coverUrl} alt={`${book.title} cover`} className="w-full h-full object-cover" />
+        ) : (
+          <>
+            <span className="font-label text-label-sm uppercase opacity-90">{book.category}</span>
+            <div className="flex flex-col gap-1">
+              <h2 className="m-0 font-headline text-body-lg font-medium leading-snug">
+                {book.title}
+              </h2>
+              <span className="font-ui text-label-md opacity-90">{book.author}</span>
+            </div>
+          </>
+        )}
       </button>
 
       <div className="flex items-center justify-between px-0.5">
@@ -65,6 +82,7 @@ export function BookGridCard({
           collections={collections}
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
+          onRemoveBook={onRemoveBook}
         />
       </div>
     </article>

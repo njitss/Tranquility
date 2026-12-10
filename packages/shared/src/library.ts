@@ -191,6 +191,8 @@ export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
 export const UpdateReadingProgressInputSchema = z.object({
   currentPage: z.number().int().positive(),
+  totalPages: z.number().int().positive().optional(),
+  progressPercent: z.number().min(0).max(100).optional(),
   currentChapterId: z.string().min(1).nullable().optional(),
   currentCfi: EpubCfiSchema.nullable().optional(),
 });
@@ -465,13 +467,18 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   async updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book> {
     const parsed = UpdateReadingProgressInputSchema.parse(progress);
     const book = requireById(this.books, bookId, "Book");
+    if (parsed.totalPages !== undefined) {
+      book.totalPages = parsed.totalPages;
+    }
     if (parsed.currentPage > book.totalPages) {
       throw new Error(
         `Page ${parsed.currentPage} exceeds totalPages (${book.totalPages}) for book ${bookId}`,
       );
     }
     book.currentPage = parsed.currentPage;
-    book.progressPercent = Math.min(100, Math.round((parsed.currentPage / book.totalPages) * 100));
+    book.progressPercent =
+      parsed.progressPercent ??
+      Math.min(100, Math.round((parsed.currentPage / book.totalPages) * 100));
     if (parsed.currentChapterId !== undefined) {
       book.currentChapterId = parsed.currentChapterId;
     }

@@ -1,6 +1,6 @@
 import { BookOpen, Button, Icon, ProgressBar, cn } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
-import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES } from "./coverTones.js";
+import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, getBookCoverUrl } from "./coverTones.js";
 
 export interface ContinueReadingCardProps {
   book: Book;
@@ -18,6 +18,7 @@ function formatChapterProgress(book: Book): string {
  */
 export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
+  const coverUrl = getBookCoverUrl(book);
 
   return (
     <section
@@ -26,22 +27,35 @@ export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps
     >
       <div className="flex items-center gap-gutter-lg min-w-0 flex-1">
         <div
-          aria-hidden="true"
+          aria-hidden={!coverUrl}
           className={cn(
-            "w-16 h-24 rounded-sm shrink-0 border p-2 flex flex-col justify-between",
+            "w-16 h-24 rounded-sm overflow-hidden shrink-0 border flex flex-col justify-between",
+            coverUrl ? "p-0" : "p-2",
             tone.isLight
               ? "border-outline-variant/60 dark:border-outline-variant/40"
               : "border-outline-variant/40",
             BOOK_SPINE_SHADOW_CLASS,
           )}
-          style={{ backgroundColor: tone.background, color: tone.foreground }}
+          style={
+            coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }
+          }
         >
-          <span className="w-5 h-0.5 rounded-full bg-current opacity-80" />
-          <div className="flex flex-col gap-1">
-            <span className="w-full h-0.5 rounded-full bg-current opacity-90" />
-            <span className="w-3/4 h-0.5 rounded-full bg-current opacity-75" />
-            <span className="w-1/2 h-0.5 rounded-full bg-current opacity-60" />
-          </div>
+          {coverUrl ? (
+            <img
+              src={coverUrl}
+              alt={`${book.title} cover`}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <>
+              <span className="w-5 h-0.5 rounded-full bg-current opacity-80" />
+              <div className="flex flex-col gap-1">
+                <span className="w-full h-0.5 rounded-full bg-current opacity-90" />
+                <span className="w-3/4 h-0.5 rounded-full bg-current opacity-75" />
+                <span className="w-1/2 h-0.5 rounded-full bg-current opacity-60" />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex flex-col gap-1 min-w-0 max-w-xl">

@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { net, app, nativeTheme, protocol } from "electron";
+import { net, app, dialog, nativeTheme, protocol } from "electron";
 import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
@@ -149,6 +149,21 @@ async function bootstrapApplication(): Promise<void> {
   const libraryRepository = new SqliteLibraryRepository({
     userDataDir: runtime.userDataDir,
     blobStore,
+    pickEpubFile: async () => {
+      const parent = settingsWindow?.getWindow() ?? undefined;
+      const options = {
+        title: "Import EPUB",
+        filters: [{ name: "EPUB Books", extensions: ["epub"] }],
+        properties: ["openFile" as const],
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0] ?? null;
+    },
   });
   cleanupSteps.push(() => libraryRepository.close());
   const readerWindowManager = new ReaderWindowManager({

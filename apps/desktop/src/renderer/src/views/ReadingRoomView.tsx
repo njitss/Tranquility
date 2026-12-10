@@ -17,6 +17,7 @@ import {
   type Chapter,
   type ChapterPage,
   DEFAULT_READER_FORMATTING,
+  type EpubCfi,
   type Highlight,
   type HighlightColor,
   type LibraryRepository,
@@ -41,6 +42,12 @@ import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopov
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
+import {
+  type FoliateLocationUpdate,
+  FoliateReaderCanvas,
+  type FoliateReaderHandle,
+  type FoliateTextSelection,
+} from "./reading-room/FoliateReaderCanvas.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
@@ -340,6 +347,11 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
+  const [initialFoliateCfi, setInitialFoliateCfi] = useState<EpubCfi | null>(null);
+  const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
+  const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
+  const [foliateLocation, setFoliateLocation] = useState<FoliateLocationUpdate | null>(null);
+  const foliateRef = useRef<FoliateReaderHandle | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
@@ -366,6 +378,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           return;
         }
         setBook(loaded);
+        setInitialFoliateCfi(loaded?.currentCfi ?? null);
+        setFoliateChapters(null);
+        setFoliateHrefMap(new Map());
+        setFoliateLocation(null);
         setHighlights(annotations.filter((item): item is Highlight => item.type === "highlight"));
         setNotes(annotations.filter((item): item is Note => item.type === "note"));
         setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
@@ -470,8 +486,11 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
 
-  const canGoPrev = spreadIndex > 0;
-  const canGoNext = spreadIndex < spreads.length - 1;
+  const isFoliateBook = Boolean(book?.epubSha256);
+  const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
+  const canGoNext = isFoliateBook
+    ? (foliateLocation?.canGoNext ?? true)
+    : spreadIndex < spreads.length - 1;
 
   const navigateToSpread = useCallback(
     (nextIndex: number) => {
@@ -502,8 +521,24 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     [book, repository, spreadIndex, spreads],
   );
 
+  const navigateStep = useCallback(
+    (delta: -1 | 1) => {
+      if (isFoliateBook) {
+        setSelectionState(null);
+        if (delta < 0) {
+          void foliateRef.current?.prev();
+        } else {
+          void foliateRef.current?.next();
+        }
+        return;
+      }
+      navigateToSpread(spreadIndex + delta);
+    },
+    [isFoliateBook, navigateToSpread, spreadIndex],
+  );
+
   useEffect(() => {
-    if (!book || spreads.length === 0) {
+    if (!book || (!isFoliateBook && spreads.length === 0)) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -516,12 +551,12 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       if (event.key === "ArrowLeft") {
         if (canGoPrev) {
           event.preventDefault();
-          navigateToSpread(spreadIndex - 1);
+          navigateStep(-1);
         }
       } else if (event.key === "ArrowRight") {
         if (canGoNext) {
           event.preventDefault();
-          navigateToSpread(spreadIndex + 1);
+          navigateStep(1);
         }
       }
     };
@@ -529,13 +564,17 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [book, spreads.length, canGoPrev, canGoNext, spreadIndex, navigateToSpread]);
+  }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
-  const spreadPageLabel = leftPage
-    ? rightPage
-      ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
-      : `${leftPage.pageNumber}`
-    : "";
+  const spreadPageLabel = isFoliateBook
+    ? foliateLocation
+      ? `${foliateLocation.currentPage} / ${foliateLocation.totalPages}`
+      : ""
+    : leftPage
+      ? rightPage
+        ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
+        : `${leftPage.pageNumber}`
+      : "";
 
   const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
     setSelectionState(null);
@@ -543,6 +582,13 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   };
 
   const handleSelectChapter = (chapterId: string) => {
+    if (isFoliateBook) {
+      const targetHref = foliateHrefMap.get(chapterId);
+      if (targetHref) {
+        void foliateRef.current?.goTo(targetHref);
+      }
+      return;
+    }
     const targetIndex = spreads.findIndex((spread) => spread.chapter.id === chapterId);
     if (targetIndex !== -1) {
       navigateToSpread(targetIndex);
@@ -552,10 +598,18 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const handleSelectAnnotationLocation = ({
     chapterId,
     pageNumber,
+    cfi,
   }: {
     chapterId: string;
     pageNumber: number;
+    cfi?: string;
   }) => {
+    if (isFoliateBook) {
+      if (cfi) {
+        void foliateRef.current?.goTo(cfi);
+      }
+      return;
+    }
     const byPage = spreads.findIndex((spread) =>
       spread.pages.some((page) => page.pageNumber === pageNumber),
     );
@@ -567,6 +621,12 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   };
 
   const activeBookmark = useMemo(() => {
+    if (isFoliateBook) {
+      if (!foliateLocation) {
+        return null;
+      }
+      return bookmarks.find((bm) => bm.anchor.cfi === foliateLocation.cfi) ?? null;
+    }
     if (!currentSpread) {
       return null;
     }
@@ -575,10 +635,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         currentSpread.pages.some((page) => page.pageNumber === bm.anchor.pageNumber),
       ) ?? null
     );
-  }, [bookmarks, currentSpread]);
+  }, [bookmarks, currentSpread, foliateLocation, isFoliateBook]);
 
   const handleToggleBookmark = () => {
-    if (!book || !currentSpread || !leftPage) {
+    if (!book) {
       return;
     }
     if (activeBookmark) {
@@ -590,13 +650,27 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       return;
     }
 
+    let anchor: Bookmark["anchor"] | null = null;
+    let label = "";
+    if (isFoliateBook && foliateLocation) {
+      anchor = {
+        cfi: foliateLocation.cfi,
+        chapterId: foliateLocation.chapterId ?? "ch-1",
+        pageNumber: foliateLocation.currentPage,
+      };
+      label = `${foliateLocation.chapterTitle} · p. ${foliateLocation.currentPage}`;
+    } else if (currentSpread && leftPage) {
+      anchor = {
+        cfi: leftPage.cfi,
+        chapterId: currentSpread.chapter.id,
+        pageNumber: leftPage.pageNumber,
+      };
+      label = `${currentSpread.chapter.title} · p. ${leftPage.pageNumber}`;
+    }
+    if (!anchor) {
+      return;
+    }
     const tempId = `pending-bm-${Date.now()}-${Math.random()}`;
-    const anchor = {
-      cfi: leftPage.cfi,
-      chapterId: currentSpread.chapter.id,
-      pageNumber: leftPage.pageNumber,
-    };
-    const label = `${currentSpread.chapter.title} · p. ${leftPage.pageNumber}`;
     const optimistic: Bookmark = {
       id: tempId,
       type: "bookmark",
@@ -641,6 +715,74 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       })
       .catch(() => {});
   };
+
+  const handleFoliateRelocate = useCallback(
+    (loc: FoliateLocationUpdate) => {
+      setFoliateLocation(loc);
+      if (!book) {
+        return;
+      }
+      const seq = ++progressSeqRef.current;
+      void repository
+        .updateReadingProgress(book.id, {
+          currentPage: loc.currentPage,
+          totalPages: loc.totalPages,
+          progressPercent: loc.progressPercent,
+          currentChapterId: loc.chapterId ?? undefined,
+          currentCfi: loc.cfi,
+        })
+        .then((updated) => {
+          if (progressSeqRef.current === seq && updated) {
+            setBook(updated);
+          }
+        })
+        .catch(() => {});
+    },
+    [book, repository],
+  );
+
+  const handleFoliateTextSelected = useCallback((sel: FoliateTextSelection) => {
+    setActivePopover(null);
+    setSelectionState({
+      quote: sel.quote,
+      cfi: sel.cfi,
+      chapterId: sel.chapterId,
+      chapterTitle: sel.chapterTitle,
+      pageNumber: sel.pageNumber,
+      textOffset: 0,
+      highlightId: null,
+    });
+  }, []);
+
+  const handleFoliateSelectHighlight = useCallback(
+    (highlight: Highlight) => {
+      const chapterTitle =
+        (foliateChapters ?? book?.chapters ?? []).find((c) => c.id === highlight.anchor.chapterId)
+          ?.title ??
+        foliateLocation?.chapterTitle ??
+        book?.title ??
+        "";
+      setActivePopover(null);
+      setSelectionState({
+        quote: highlight.anchor.quote ?? "",
+        cfi: highlight.anchor.cfi,
+        chapterId: highlight.anchor.chapterId,
+        chapterTitle,
+        pageNumber: highlight.anchor.pageNumber,
+        textOffset: highlight.anchor.textOffset ?? 0,
+        highlightId: highlight.id,
+      });
+    },
+    [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
+  );
+
+  const resolvedFoliateTheme: "light" | "dark" = formatting.matchSystemTheme
+    ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light"
+    : formatting.surfaceTheme === "obsidian"
+      ? "dark"
+      : "light";
 
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
   const readerThemeOverride = formatting.matchSystemTheme
@@ -1002,8 +1144,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
                     setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
                   }
                   anchorRef={tocAnchorRef}
-                  chapters={book.chapters}
-                  activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
+                  chapters={foliateChapters ?? book.chapters}
+                  activeChapterId={
+                    foliateLocation?.chapterId ?? currentSpread?.chapter.id ?? book.currentChapterId
+                  }
                   progressPercent={book.progressPercent}
                   onSelectChapter={handleSelectChapter}
                 />
@@ -1058,7 +1202,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
                   }
                   anchorRef={annotationsAnchorRef}
                   bookTitle={book.title}
-                  chapters={book.chapters}
+                  chapters={foliateChapters ?? book.chapters}
                   highlights={highlights}
                   notes={notes}
                   bookmarks={bookmarks}
@@ -1101,26 +1245,46 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           data-reader-margins={formatting.margins}
           style={{
             filter: `brightness(${formatting.brightness / 100})`,
-            paddingInline: MARGIN_INLINE_MAP[formatting.margins],
+            paddingInline: book.epubSha256 ? 0 : MARGIN_INLINE_MAP[formatting.margins],
           }}
           className="flex-1 min-h-0 overflow-hidden flex flex-col pt-14 pb-14"
         >
-          <div
-            data-testid="reader-spread-grid"
-            onMouseUp={handleSpreadMouseUp}
-            style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
-            className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
-          >
-            {leftPage ? renderSpreadPage(leftPage, 0) : null}
-            {rightPage ? (
-              renderSpreadPage(rightPage, 1)
-            ) : (
-              <div
-                aria-hidden="true"
-                className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
-              />
-            )}
-          </div>
+          {book.epubSha256 ? (
+            <FoliateReaderCanvas
+              ref={foliateRef}
+              epubSha256={book.epubSha256}
+              bookTitle={book.title}
+              initialCfi={initialFoliateCfi}
+              formatting={formatting}
+              resolvedTheme={resolvedFoliateTheme}
+              viewportWidth={canvasSize.width}
+              highlights={highlights}
+              onTocLoaded={(chapters, hrefMap) => {
+                setFoliateChapters(chapters);
+                setFoliateHrefMap(hrefMap);
+              }}
+              onRelocate={handleFoliateRelocate}
+              onTextSelected={handleFoliateTextSelected}
+              onSelectHighlight={handleFoliateSelectHighlight}
+            />
+          ) : (
+            <div
+              data-testid="reader-spread-grid"
+              onMouseUp={handleSpreadMouseUp}
+              style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
+              className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
+            >
+              {leftPage ? renderSpreadPage(leftPage, 0) : null}
+              {rightPage ? (
+                renderSpreadPage(rightPage, 1)
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
+                />
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1140,7 +1304,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
                   aria-label={label}
                   data-visible={isVisible ? "true" : "false"}
                   disabled={!enabled}
-                  onClick={() => navigateToSpread(spreadIndex + delta)}
+                  onClick={() => navigateStep(delta as -1 | 1)}
                   onFocus={() => setFocusedEdge(edge)}
                   onBlur={() => setFocusedEdge((prev) => (prev === edge ? null : prev))}
                   className={cn(
@@ -1205,7 +1369,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
             size="sm"
             aria-label="Previous spread"
             disabled={!canGoPrev}
-            onClick={() => navigateToSpread(spreadIndex - 1)}
+            onClick={() => navigateStep(-1)}
           >
             <Icon icon={ChevronLeft} size="sm" />
             <span>Previous</span>
@@ -1227,7 +1391,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
             size="sm"
             aria-label="Next spread"
             disabled={!canGoNext}
-            onClick={() => navigateToSpread(spreadIndex + 1)}
+            onClick={() => navigateStep(1)}
           >
             <span>Next</span>
             <Icon icon={ChevronRight} size="sm" />

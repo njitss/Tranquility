@@ -37,7 +37,7 @@ export interface AnnotationOverviewPopoverProps {
   highlights: readonly Highlight[];
   notes: readonly Note[];
   bookmarks: readonly Bookmark[];
-  onSelectLocation: (location: { chapterId: string; pageNumber: number }) => void;
+  onSelectLocation: (location: { chapterId: string; pageNumber: number; cfi?: string }) => void;
 }
 
 interface OverviewHighlightItem {
@@ -258,6 +258,7 @@ export function AnnotationOverviewPopover({
                           onSelectLocation({
                             chapterId: item.chapterId,
                             pageNumber: item.pageNumber,
+                            cfi: item.highlight.anchor.cfi,
                           });
                           onOpenChange(false);
                         }}
@@ -310,6 +311,7 @@ export function AnnotationOverviewPopover({
                         onSelectLocation({
                           chapterId: item.chapterId,
                           pageNumber: item.pageNumber,
+                          cfi: item.bookmark.anchor.cfi,
                         });
                         onOpenChange(false);
                       }}

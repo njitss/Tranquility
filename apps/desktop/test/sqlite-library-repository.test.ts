@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
 describe("SqliteLibraryRepository", () => {
   const tempDirs: string[] = [];
@@ -247,4 +248,90 @@ describe("SqliteLibraryRepository", () => {
       inspectDb.close();
     }
   });
+
+  it("imports valid EPUBs, deduplicates active imports, restores soft-deleted ones, and rejects invalid files atomically", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    let pickedPath: string | null = null;
+    const repo = new SqliteLibraryRepository({
+      userDataDir,
+      blobStore,
+      pickEpubFile: async () => pickedPath,
+    });
+    openRepos.push(repo);
+
+    // 1. Cancelled picker
+    expect(await repo.importEpub()).toMatchObject({ status: "cancelled" });
+
+    // 2. Invalid file -> error, no DB/blob changes
+    const badPath = join(userDataDir, "bad.epub");
+    writeFileSync(badPath, "not-an-epub");
+    const beforeCount = (await repo.listBooks()).length;
+    const errRes = await repo.importEpub(badPath);
+    expect(errRes.status).toBe("error");
+    expect((await repo.listBooks()).length).toBe(beforeCount);
+
+    // 3. Valid EPUB import via picker
+    const validPath = join(userDataDir, "stoic.epub");
+    writeFileSync(validPath, createMinimalEpubBuffer("Discourses", "Epictetus", "Philosophy"));
+    pickedPath = validPath;
+    const imported = await repo.importEpub();
+    expect(imported.status).toBe("imported");
+    if (imported.status !== "imported") {
+      throw new Error("Expected imported");
+    }
+    expect(imported.book.title).toBe("Discourses");
+    expect(imported.book.author).toBe("Epictetus");
+    expect(imported.book.category).toBe("Philosophy");
+    if (!imported.book.epubSha256) {
+      throw new Error("Expected epubSha256");
+    }
+    expect(blobStore.hasEpub(imported.book.epubSha256)).toBe(true);
+
+    // 4. Active duplicate -> returns existing book without duplicating
+    const dup = await repo.importEpub(validPath);
+    expect(dup.status).toBe("duplicate");
+    if (dup.status !== "duplicate") {
+      throw new Error("Expected duplicate");
+    }
+    expect(dup.book.id).toBe(imported.book.id);
+
+    // 5. Soft-delete then re-import -> restored
+    await repo.removeBook(imported.book.id);
+    expect(await repo.getBook(imported.book.id)).toBeNull();
+    const restored = await repo.importEpub(validPath);
+    expect(restored.status).toBe("restored");
+    if (restored.status !== "restored") {
+      throw new Error("Expected restored");
+    }
+    expect(restored.book.id).toBe(imported.book.id);
+    expect(await repo.getBook(imported.book.id)).not.toBeNull();
+  });
 });
+
+function createMinimalEpubBuffer(title: string, author: string, subject: string): Buffer {
+  const container = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+  const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>${title}</dc:title>
+    <dc:creator>${author}</dc:creator>
+    <dc:subject>${subject}</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+  return createZipBuffer([
+    { name: "META-INF/container.xml", data: container },
+    { name: "content.opf", data: opf },
+    { name: "nav.xhtml", data: "<html/>" },
+    { name: "ch1.xhtml", data: "<html/>" },
+  ]);
+}

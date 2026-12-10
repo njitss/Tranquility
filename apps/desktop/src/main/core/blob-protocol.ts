@@ -6,7 +6,8 @@ export type BlobProtocolResolution =
   | { ok: false; status: 400 | 403 | 404 };
 
 /**
- * Resolves tranquility-blob://covers/<sha256>.<ext> requests to safe local cover paths.
+ * Resolves tranquility-blob://covers/<sha256>.<ext> and tranquility-blob://epubs/<sha256>.epub
+ * requests to safe local blob paths.
  */
 export function resolveBlobProtocolRequest(
   rawUrl: string,
@@ -22,7 +23,7 @@ export function resolveBlobProtocolRequest(
   if (parsed.protocol !== "tranquility-blob:") {
     return { ok: false, status: 400 };
   }
-  if (parsed.hostname !== "covers") {
+  if (parsed.hostname !== "covers" && parsed.hostname !== "epubs") {
     return { ok: false, status: 403 };
   }
 
@@ -34,8 +35,15 @@ export function resolveBlobProtocolRequest(
     return { ok: false, status: 400 };
   }
 
+  if (parsed.hostname === "epubs" && ext.toLowerCase() !== "epub") {
+    return { ok: false, status: 400 };
+  }
+
   try {
-    const filePath = blobStore.getCoverPath(sha256, ext);
+    const filePath =
+      parsed.hostname === "epubs"
+        ? blobStore.getEpubPath(sha256)
+        : blobStore.getCoverPath(sha256, ext);
     if (!existsSync(filePath)) {
       return { ok: false, status: 404 };
     }
