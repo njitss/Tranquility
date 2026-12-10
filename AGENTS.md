@@ -20,7 +20,8 @@ These rules apply to the main agent and every subagent or swarm worker operating
 - **TDD (vertical slices)**: Read and follow the `tdd` skill. Write one failing test at a locked public seam, implement the minimal code to pass, and repeat. Never dump horizontal test suites ahead of implementation or couple tests to internals.
 - **Ponytail discipline**: Ship the smallest complete change that solves the ticket. No speculative abstractions, wrappers, config knobs, or unrequested features. Keep existing package boundaries and conventions.
 - **Verification**: Run targeted tests and `pnpm typecheck` while iterating, and run the full workspace test suite before committing a completed ticket.
-- **Cold review gate**: Never self-approve completed work. Have a separate cold reviewer run `code-review` (Standards + Spec) and `ponytail-review` against the diff and ticket before merging; reviewers report findings and authors fix them. Never push to `origin` without explicit user approval.
+- **Cold review gate**: Never self-approve completed work. Have a separate cold reviewer run `code-review` (Standards + Spec) and `ponytail-review` against the diff and ticket before merging; reviewers report findings and authors fix them.
+- **Git & PR workflow**: Implement each issue on a dedicated branch off `ready-for-release` (e.g. `feat/issue-<number>`). After verification and cold review pass, push the issue branch and open a Pull Request targeting `ready-for-release`. Never push or merge directly into `main`; the user merges `ready-for-release` into `main` manually.
 
 ### Environment gotchas
 
