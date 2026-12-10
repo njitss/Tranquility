@@ -52,11 +52,15 @@ const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
   "red-hat-mono": tokens.fontFamily.mono,
 };
 
-const MARGIN_PADDING_MAP: Record<ReaderMargins, string> = {
-  tight: "px-gutter-md sm:px-gutter-lg",
-  standard: "px-gutter-lg sm:px-gutter-xl",
-  wide: "px-gutter-xl sm:px-section",
+const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
+  tight: "max(2.5rem, 4vw)",
+  standard: "max(3rem, 9vw)",
+  wide: "max(3.5rem, 16vw)",
 };
+
+function pxToRel(px: number, unit: "rem" | "em"): string {
+  return `${Number((px / 16).toFixed(3))}${unit}`;
+}
 
 const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined> = {
   paper: "light",
@@ -69,17 +73,166 @@ export interface ReadingRoomViewProps {
   bookId: string;
 }
 
+interface ViewportSize {
+  width: number;
+  height: number;
+}
+
 interface ReaderSpread {
   chapter: Chapter;
   pages: readonly ChapterPage[];
 }
 
-function buildSpreads(chapters: readonly Chapter[]): ReaderSpread[] {
+function splitLongParagraph(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) {
+    return [text];
+  }
+  const chunks: string[] = [];
+  let remaining = text.trim();
+  while (remaining.length > maxChars) {
+    let splitAt = remaining.lastIndexOf(". ", maxChars);
+    if (splitAt < maxChars * 0.45) {
+      splitAt = remaining.lastIndexOf(" ", maxChars);
+    } else {
+      splitAt += 1;
+    }
+    if (splitAt <= 0) {
+      splitAt = maxChars;
+    }
+    chunks.push(remaining.slice(0, splitAt).trim());
+    remaining = remaining.slice(splitAt).trim();
+  }
+  if (remaining) {
+    chunks.push(remaining);
+  }
+  return chunks;
+}
+
+function paginateChapterForViewport(
+  pages: readonly ChapterPage[],
+  availableHeight: number,
+  charsPerLine: number,
+  lineHeightPx: number,
+  paragraphSpacingPx: number,
+): ChapterPage[] {
+  const maxLinesPerPage = Math.max(3, Math.floor(availableHeight / lineHeightPx));
+  const maxCharsPerChunk = Math.max(120, Math.floor(maxLinesPerPage * charsPerLine * 0.95));
+
+  // Stitch mid-sentence print-page splits while preserving natural page boundaries.
+  const stitched: ChapterPage[] = pages.map((p) => ({ ...p, paragraphs: [...p.paragraphs] }));
+  for (let i = 0; i < stitched.length - 1; i += 1) {
+    const curr = stitched[i];
+    const next = stitched[i + 1];
+    if (!curr || !next || curr.paragraphs.length === 0 || next.paragraphs.length === 0) {
+      continue;
+    }
+    const lastIdx = curr.paragraphs.length - 1;
+    const lastPara = curr.paragraphs[lastIdx] ?? "";
+    const firstNext = next.paragraphs[0] ?? "";
+    if (/[a-z,]$/.test(lastPara) && /^[a-z]/.test(firstNext)) {
+      curr.paragraphs[lastIdx] = `${lastPara} ${firstNext}`;
+      next.paragraphs.shift();
+    }
+  }
+  const nonEmptyPages = stitched.filter((p) => p.paragraphs.length > 0);
+
+  const measurePara = (text: string, hasPrev: boolean) =>
+    Math.max(1, Math.ceil(text.length / charsPerLine)) * lineHeightPx +
+    (hasPrev ? paragraphSpacingPx : 0);
+
+  const measurePage = (paragraphs: readonly string[]) =>
+    paragraphs.reduce((sum, text, idx) => sum + measurePara(text, idx > 0), 0);
+
+  const chunks: ChapterPage[] = [];
+  let current: string[] = [];
+  let currentMeta: { pageNumber: number; cfi: ChapterPage["cfi"] } | null = null;
+  let usedHeight = 0;
+
+  const flush = () => {
+    if (current.length > 0 && currentMeta) {
+      chunks.push({
+        pageNumber: currentMeta.pageNumber,
+        cfi: currentMeta.cfi,
+        paragraphs: current,
+      });
+    }
+    current = [];
+    currentMeta = null;
+    usedHeight = 0;
+  };
+
+  for (const page of nonEmptyPages) {
+    const expanded = page.paragraphs.flatMap((p) => splitLongParagraph(p, maxCharsPerChunk));
+    if (current.length === 0 && measurePage(expanded) <= availableHeight) {
+      chunks.push({ pageNumber: page.pageNumber, cfi: page.cfi, paragraphs: expanded });
+      continue;
+    }
+
+    for (const text of expanded) {
+      const paraHeight = measurePara(text, current.length > 0);
+      if (current.length > 0 && usedHeight + paraHeight > availableHeight) {
+        flush();
+      }
+      current.push(text);
+      currentMeta ??= { pageNumber: page.pageNumber, cfi: page.cfi };
+      usedHeight += current.length === 1 ? measurePara(text, false) : paraHeight;
+    }
+
+    if (usedHeight >= availableHeight * 0.75) {
+      flush();
+    }
+  }
+  flush();
+  return chunks;
+}
+
+export function buildSpreads(
+  chapters: readonly Chapter[],
+  formatting: ReaderFormatting = DEFAULT_READER_FORMATTING,
+  viewport?: ViewportSize,
+): ReaderSpread[] {
   const ordered = [...chapters].sort((a, b) => a.order - b.order);
+  const activeViewport = viewport && viewport.width > 0 && viewport.height > 0 ? viewport : null;
+  const isSingleColumn =
+    activeViewport !== null && (activeViewport.width < 960 || activeViewport.height < 580);
+  const pagesPerSpread = isSingleColumn ? 1 : 2;
+
+  let availableHeight = 0;
+  let charsPerLine = 60;
+  let lineHeightPx = formatting.fontSizePx * formatting.lineHeight;
+
+  if (activeViewport) {
+    const marginRatio =
+      formatting.margins === "tight" ? 0.04 : formatting.margins === "wide" ? 0.16 : 0.09;
+    const minMargin = formatting.margins === "tight" ? 40 : formatting.margins === "wide" ? 56 : 48;
+    const marginPx = Math.max(minMargin, activeViewport.width * marginRatio);
+    const contentWidth = Math.max(240, activeViewport.width - marginPx * 2);
+    const columnWidth = isSingleColumn
+      ? contentWidth
+      : Math.max(200, (contentWidth - formatting.columnGapPx) / 2);
+    const charWidth =
+      formatting.fontSizePx *
+      (formatting.fontFamily === "red-hat-mono" && !formatting.publisherFont ? 0.6 : 0.45);
+    charsPerLine = Math.max(20, Math.floor(columnWidth / charWidth));
+    lineHeightPx = formatting.fontSizePx * formatting.lineHeight;
+    // Account for pt-14 (56px) + pb-14 (56px)
+    availableHeight = Math.max(160, activeViewport.height - 116);
+  }
+
   const spreads: ReaderSpread[] = [];
   for (const chapter of ordered) {
-    for (let index = 0; index < chapter.pages.length; index += 2) {
-      const slice = chapter.pages.slice(index, index + 2);
+    const chapterPages = activeViewport
+      ? paginateChapterForViewport(
+          chapter.pages,
+          availableHeight,
+          charsPerLine,
+          lineHeightPx,
+          formatting.paragraphSpacingPx,
+        )
+      : chapter.pages;
+
+    for (let index = 0; index < chapterPages.length; index += pagesPerSpread) {
+      const slice = chapterPages.slice(index, index + pagesPerSpread);
       if (slice.length > 0) {
         spreads.push({ chapter, pages: slice });
       }
@@ -182,6 +335,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [headerFocused, setHeaderFocused] = useState(false);
   const [footerHovered, setFooterHovered] = useState(false);
   const [footerFocused, setFooterFocused] = useState(false);
+  const [hoveredEdge, setHoveredEdge] = useState<"prev" | "next" | null>(null);
+  const [focusedEdge, setFocusedEdge] = useState<"prev" | "next" | null>(null);
+  const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
+  const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
@@ -271,7 +428,34 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     };
   }, [repository, bookId]);
 
-  const spreads = useMemo(() => (book ? buildSpreads(book.chapters) : []), [book]);
+  useEffect(() => {
+    if (!canvasNode || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const updateSize = () => {
+      const nextWidth = Math.round(canvasNode.clientWidth);
+      const nextHeight = Math.round(canvasNode.clientHeight);
+      setCanvasSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight },
+      );
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(canvasNode);
+    return () => observer.disconnect();
+  }, [canvasNode]);
+
+  const spreads = useMemo(
+    () => (book ? buildSpreads(book.chapters, formatting, canvasSize) : []),
+    [book, formatting, canvasSize],
+  );
+  useEffect(() => {
+    if (spreads.length > 0 && spreadIndex >= spreads.length) {
+      setSpreadIndex(spreads.length - 1);
+    }
+  }, [spreads.length, spreadIndex]);
   const currentSpread = spreads[spreadIndex] ?? spreads[0] ?? null;
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
@@ -457,10 +641,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     fontFamily: formatting.publisherFont
       ? tokens.fontFamily.serif
       : FONT_FAMILY_MAP[formatting.fontFamily],
-    fontSize: `${formatting.fontSizePx}px`,
+    fontSize: pxToRel(formatting.fontSizePx, "rem"),
     fontWeight: formatting.fontWeight === "medium" ? 500 : 400,
     lineHeight: String(formatting.lineHeight),
-    rowGap: `${formatting.paragraphSpacingPx}px`,
+    rowGap: pxToRel(formatting.paragraphSpacingPx, "em"),
     textAlign: formatting.justifyText ? "justify" : "left",
     hyphens: formatting.autoHyphenation ? "auto" : "none",
   };
@@ -675,14 +859,14 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     return parts;
   };
 
-  const renderSpreadPage = (page: ChapterPage) => {
+  const renderSpreadPage = (page: ChapterPage, slot: number) => {
     const pageHighlights = highlights.filter((hl) => hl.anchor.pageNumber === page.pageNumber);
     const chapter = currentSpread?.chapter;
     return (
       <article
-        key={page.pageNumber}
+        key={`${page.pageNumber}-${slot}`}
         data-page-number={page.pageNumber}
-        className="flex flex-col justify-between gap-gutter-lg min-h-64"
+        className="flex flex-col justify-between gap-gutter-lg"
       >
         <div lang="en" style={proseStyle} className="flex flex-col">
           {page.paragraphs.map((paragraph, pIndex) => {
@@ -731,12 +915,39 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
   const footerVisible = footerHovered || footerFocused;
+  const floatingNavButtons = [
+    {
+      edge: "prev" as const,
+      zoneTestId: "reader-prev-zone",
+      label: "Previous page",
+      icon: ChevronLeft,
+      enabled: canGoPrev,
+      delta: -1,
+      zoneClass: "left-0 justify-start pl-3 sm:pl-4",
+    },
+    {
+      edge: "next" as const,
+      zoneTestId: "reader-next-zone",
+      label: "Next page",
+      icon: ChevronRight,
+      enabled: canGoNext,
+      delta: 1,
+      zoneClass: "right-0 justify-end pr-3 sm:pr-4",
+    },
+  ];
 
   return (
     <section
       aria-label="Reading Room"
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
+      onMouseMove={(event) => {
+        if (event.clientY <= 56 && event.clientX >= window.innerWidth - 256) {
+          if (!headerHovered) {
+            setHeaderHovered(true);
+          }
+        }
+      }}
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
       <WindowTitlebar title={book?.title ?? "Reading Room"} />
@@ -750,114 +961,117 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
             setHeaderFocused(false);
           }
         }}
-        className="absolute top-0 inset-x-0 h-14 z-30"
+        className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
       >
         <header
           id="reader-header"
           data-visible={headerVisible ? "true" : "false"}
           className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-end gap-gutter-xs bg-transparent transition-opacity duration-state-change",
-            headerVisible
-              ? "opacity-100 pointer-events-auto [-webkit-app-region:no-drag]"
-              : "opacity-0 pointer-events-none",
+            "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
+            headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
           )}
         >
-          <div className="relative">
-            <span ref={tocAnchorRef} className="inline-flex">
-              <Button
-                variant="icon"
-                size="icon"
-                aria-label="TOC"
-                aria-haspopup="dialog"
-                aria-expanded={activePopover === "toc"}
-                onClick={() => togglePopover("toc")}
-              >
-                <Icon icon={List} size="sm" />
-              </Button>
-            </span>
-            {book ? (
-              <TocPopover
-                open={activePopover === "toc"}
-                onOpenChange={(open) =>
-                  setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
-                }
-                anchorRef={tocAnchorRef}
-                chapters={book.chapters}
-                activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
-                progressPercent={book.progressPercent}
-                onSelectChapter={handleSelectChapter}
-              />
-            ) : null}
-          </div>
-          <div className="relative">
-            <span ref={formattingAnchorRef} className="inline-flex">
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Formatting (Aa)"
-                aria-haspopup="dialog"
-                aria-expanded={activePopover === "formatting"}
-                onClick={() => togglePopover("formatting")}
-              >
-                <span>Aa</span>
-              </Button>
-            </span>
-            <ReaderFormattingPopover
-              open={activePopover === "formatting"}
-              onOpenChange={(open) =>
-                setActivePopover((prev) =>
-                  open ? "formatting" : prev === "formatting" ? null : prev,
-                )
-              }
-              anchorRef={formattingAnchorRef}
-              formatting={formatting}
-              onUpdateFormatting={handleUpdateFormatting}
-              onResetFormatting={handleResetFormatting}
-            />
-          </div>
-          <div className="relative">
-            <span ref={annotationsAnchorRef} className="inline-flex">
-              <Button
-                variant="icon"
-                size="icon"
-                aria-label="Annotations"
-                aria-haspopup="dialog"
-                aria-expanded={activePopover === "annotations"}
-                onClick={() => togglePopover("annotations")}
-              >
-                <Icon icon={Highlighter} size="sm" />
-              </Button>
-            </span>
-            {book ? (
-              <AnnotationOverviewPopover
-                open={activePopover === "annotations"}
+          <div
+            data-testid="reader-header-actions"
+            className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
+          >
+            <div className="relative">
+              <span ref={tocAnchorRef} className="inline-flex">
+                <Button
+                  variant="icon"
+                  size="icon"
+                  aria-label="TOC"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "toc"}
+                  onClick={() => togglePopover("toc")}
+                >
+                  <Icon icon={List} size="sm" />
+                </Button>
+              </span>
+              {book ? (
+                <TocPopover
+                  open={activePopover === "toc"}
+                  onOpenChange={(open) =>
+                    setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+                  }
+                  anchorRef={tocAnchorRef}
+                  chapters={book.chapters}
+                  activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
+                  progressPercent={book.progressPercent}
+                  onSelectChapter={handleSelectChapter}
+                />
+              ) : null}
+            </div>
+            <div className="relative">
+              <span ref={formattingAnchorRef} className="inline-flex">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Formatting (Aa)"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "formatting"}
+                  onClick={() => togglePopover("formatting")}
+                >
+                  <span>Aa</span>
+                </Button>
+              </span>
+              <ReaderFormattingPopover
+                open={activePopover === "formatting"}
                 onOpenChange={(open) =>
                   setActivePopover((prev) =>
-                    open ? "annotations" : prev === "annotations" ? null : prev,
+                    open ? "formatting" : prev === "formatting" ? null : prev,
                   )
                 }
-                anchorRef={annotationsAnchorRef}
-                bookTitle={book.title}
-                chapters={book.chapters}
-                highlights={highlights}
-                notes={notes}
-                bookmarks={bookmarks}
-                onSelectLocation={handleSelectAnnotationLocation}
+                anchorRef={formattingAnchorRef}
+                formatting={formatting}
+                onUpdateFormatting={handleUpdateFormatting}
+                onResetFormatting={handleResetFormatting}
               />
-            ) : null}
+            </div>
+            <div className="relative">
+              <span ref={annotationsAnchorRef} className="inline-flex">
+                <Button
+                  variant="icon"
+                  size="icon"
+                  aria-label="Annotations"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "annotations"}
+                  onClick={() => togglePopover("annotations")}
+                >
+                  <Icon icon={Highlighter} size="sm" />
+                </Button>
+              </span>
+              {book ? (
+                <AnnotationOverviewPopover
+                  open={activePopover === "annotations"}
+                  onOpenChange={(open) =>
+                    setActivePopover((prev) =>
+                      open ? "annotations" : prev === "annotations" ? null : prev,
+                    )
+                  }
+                  anchorRef={annotationsAnchorRef}
+                  bookTitle={book.title}
+                  chapters={book.chapters}
+                  highlights={highlights}
+                  notes={notes}
+                  bookmarks={bookmarks}
+                  onSelectLocation={handleSelectAnnotationLocation}
+                />
+              ) : null}
+            </div>
+            <Button
+              variant="icon"
+              size="icon"
+              aria-label="Bookmark"
+              aria-pressed={Boolean(activeBookmark)}
+              onClick={handleToggleBookmark}
+              className={cn(
+                activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
+              )}
+            >
+              <Icon icon={BookmarkIcon} size="sm" />
+            </Button>
           </div>
-          <Button
-            variant="icon"
-            size="icon"
-            aria-label="Bookmark"
-            aria-pressed={Boolean(activeBookmark)}
-            onClick={handleToggleBookmark}
-            className={cn(
-              activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
-            )}
-          >
-            <Icon icon={BookmarkIcon} size="sm" />
-          </Button>
         </header>
       </div>
 
@@ -875,29 +1089,64 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         </div>
       ) : (
         <div
+          ref={setCanvasNode}
           data-testid="reader-canvas"
           data-reader-margins={formatting.margins}
-          style={{ filter: `brightness(${formatting.brightness / 100})` }}
-          className={cn(
-            "flex-1 min-h-0 overflow-y-auto flex flex-col justify-center py-gutter-xl",
-            MARGIN_PADDING_MAP[formatting.margins],
-          )}
+          style={{
+            filter: `brightness(${formatting.brightness / 100})`,
+            paddingInline: MARGIN_INLINE_MAP[formatting.margins],
+          }}
+          className="flex-1 min-h-0 overflow-hidden flex flex-col pt-14 pb-14"
         >
           <div
             data-testid="reader-spread-grid"
             onMouseUp={handleSpreadMouseUp}
-            style={{ columnGap: `${formatting.columnGapPx}px` }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-y-gutter-xl w-full max-w-6xl mx-auto"
+            style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
+            className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
           >
-            {leftPage ? renderSpreadPage(leftPage) : null}
+            {leftPage ? renderSpreadPage(leftPage, 0) : null}
             {rightPage ? (
-              renderSpreadPage(rightPage)
+              renderSpreadPage(rightPage, 1)
             ) : (
-              <div aria-hidden="true" className="hidden md:block" />
+              <div
+                aria-hidden="true"
+                className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
+              />
             )}
           </div>
         </div>
       )}
+
+      {!loading && book
+        ? floatingNavButtons.map(({ edge, zoneTestId, label, icon, enabled, delta, zoneClass }) => {
+            const isVisible = enabled && (hoveredEdge === edge || focusedEdge === edge);
+            return (
+              <div
+                key={edge}
+                data-testid={zoneTestId}
+                onMouseEnter={() => setHoveredEdge(edge)}
+                onMouseLeave={() => setHoveredEdge((prev) => (prev === edge ? null : prev))}
+                className={cn("absolute inset-y-14 w-16 sm:w-20 z-20 flex items-center", zoneClass)}
+              >
+                <button
+                  type="button"
+                  aria-label={label}
+                  data-visible={isVisible ? "true" : "false"}
+                  disabled={!enabled}
+                  onClick={() => navigateToSpread(spreadIndex + delta)}
+                  onFocus={() => setFocusedEdge(edge)}
+                  onBlur={() => setFocusedEdge((prev) => (prev === edge ? null : prev))}
+                  className={cn(
+                    "w-10 h-14 flex items-center justify-center rounded-full bg-transparent text-ink-muted hover:text-on-surface hover:bg-surface-hover/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-state-change cursor-pointer disabled:opacity-0 disabled:pointer-events-none",
+                    isVisible ? "opacity-85 hover:opacity-100" : "opacity-0",
+                  )}
+                >
+                  <Icon icon={icon} size="xl" strokeWidth={1.5} />
+                </button>
+              </div>
+            );
+          })
+        : null}
 
       {selectionState ? (
         <TextSelectionPopover

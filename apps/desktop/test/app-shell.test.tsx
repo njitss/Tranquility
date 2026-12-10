@@ -85,8 +85,8 @@ describe("AppShell", () => {
       const main = screen.getByRole("main");
       expect(main).toHaveClass("h-full", "overflow-y-auto");
 
-      const allBooksButton = await within(nav).findByRole("button", { name: /All Books.*6/i });
-      expect(allBooksButton).toHaveTextContent("6");
+      const allBooksButton = await within(nav).findByRole("button", { name: /All Books.*7/i });
+      expect(allBooksButton).toHaveTextContent("7");
 
       const fictionButton = await within(nav).findByRole("button", {
         name: /Fiction & Classics/i,

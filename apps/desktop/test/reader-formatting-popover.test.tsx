@@ -91,7 +91,7 @@ describe("ReaderFormattingPopover", () => {
     const paragraph = within(screen.getByTestId("reader-canvas")).getByText(
       /Every corner in a house/i,
     );
-    expect((paragraph.parentElement as HTMLElement).style.fontSize).toBe("19px");
+    expect((paragraph.parentElement as HTMLElement).style.fontSize).toBe("1.188rem");
 
     fireEvent.click(decreaseFont);
     expect(within(dialog).getByText("18 px")).toBeInTheDocument();
@@ -238,7 +238,7 @@ describe("ReaderFormattingPopover", () => {
 
     fireEvent.change(paragraphSpacingSlider, { target: { value: "28" } });
     expect(within(dialog).getByText("28 px")).toBeInTheDocument();
-    expect(getProseContainer().style.rowGap).toBe("28px");
+    expect(getProseContainer().style.rowGap).toBe("1.75em");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ paragraphSpacingPx: 28 });
 
     // Margins SegmentedControl (Tight, Std, Wide)
@@ -267,7 +267,7 @@ describe("ReaderFormattingPopover", () => {
 
     fireEvent.change(columnGapSlider, { target: { value: "80" } });
     expect(within(dialog).getByText("80 px")).toBeInTheDocument();
-    expect(screen.getByTestId("reader-spread-grid").style.columnGap).toBe("80px");
+    expect(screen.getByTestId("reader-spread-grid").style.columnGap).toBe("5em");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ columnGapPx: 80 });
   });
 

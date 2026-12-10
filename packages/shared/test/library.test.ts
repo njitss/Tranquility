@@ -479,4 +479,14 @@ describe("Library domain schemas", () => {
     expect(() => LibraryChangeEventSchema.parse({ kind: "unknown" })).toThrow();
     expect(() => LibraryChangeEventSchema.parse({ kind: "library", bookId: "" })).toThrow();
   });
+
+  it("includes the seeded Roman Emperor EPUB book conforming to BookSchema", async () => {
+    const repo = new InMemoryLibraryRepository();
+    const book = await repo.getBook("book-roman-emperor");
+    expect(book).not.toBeNull();
+    expect(BookSchema.parse(book)).toMatchObject({
+      id: "book-roman-emperor",
+      author: "Donald J. Robertson",
+    });
+  });
 });

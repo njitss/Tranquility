@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
+import { DEFAULT_READER_FORMATTING, InMemoryLibraryRepository } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
 
 describe("ReadingRoomView", () => {
   afterEach(() => {
@@ -63,7 +63,15 @@ describe("ReadingRoomView", () => {
 
     const headerZone = screen.getByTestId("reader-header-zone");
     const header = region.querySelector("#reader-header") as HTMLElement;
-    expect(headerZone).toHaveClass("absolute", "top-0", "inset-x-0", "h-14", "z-30");
+    expect(headerZone).toHaveClass(
+      "absolute",
+      "top-0",
+      "right-0",
+      "w-64",
+      "h-14",
+      "z-30",
+      "[-webkit-app-region:no-drag]",
+    );
     expect(header).toHaveClass("bg-transparent");
     expect(header).toHaveAttribute("data-visible", "false");
     expect(header).toHaveClass("opacity-0", "pointer-events-none");
@@ -72,6 +80,10 @@ describe("ReadingRoomView", () => {
     fireEvent.mouseEnter(headerZone);
     expect(header).toHaveAttribute("data-visible", "true");
     expect(header).toHaveClass("opacity-100", "pointer-events-auto");
+    expect(header).not.toHaveClass("[-webkit-app-region:no-drag]");
+    expect(within(header).getByTestId("reader-header-actions")).toHaveClass(
+      "[-webkit-app-region:no-drag]",
+    );
 
     fireEvent.mouseLeave(headerZone);
     expect(header).toHaveAttribute("data-visible", "false");
@@ -212,6 +224,29 @@ describe("ReadingRoomView", () => {
 
     // Previous button goes back to ch-01-sub (p. 17)
     fireEvent.click(prevButton);
+    expect(
+      await within(region).findByText(/Verticality is ensured by the polarity/i),
+    ).toBeInTheDocument();
+
+    // Floating Apple Books-style edge zones stay hidden at rest and reveal on border hover
+    const prevZone = screen.getByTestId("reader-prev-zone");
+    const nextZone = screen.getByTestId("reader-next-zone");
+    const floatingNext = within(nextZone).getByRole("button", { name: /Next page/i });
+    const floatingPrev = within(prevZone).getByRole("button", { name: /Previous page/i });
+    expect(floatingPrev).toHaveAttribute("data-visible", "false");
+    expect(floatingNext).toHaveAttribute("data-visible", "false");
+
+    fireEvent.mouseEnter(nextZone);
+    expect(floatingNext).toHaveAttribute("data-visible", "true");
+    expect(floatingPrev).toHaveAttribute("data-visible", "false");
+    fireEvent.mouseLeave(nextZone);
+    expect(floatingNext).toHaveAttribute("data-visible", "false");
+
+    fireEvent.click(floatingNext);
+    expect(
+      await within(region).findByText(/Every corner in a house, every angle in a room/i),
+    ).toBeInTheDocument();
+    fireEvent.click(floatingPrev);
     expect(
       await within(region).findByText(/Verticality is ensured by the polarity/i),
     ).toBeInTheDocument();
@@ -366,15 +401,19 @@ describe("ReadingRoomView", () => {
     const canvas = screen.getByTestId("reader-canvas");
     expect(canvas).toHaveAttribute("data-reader-margins", "wide");
     expect(canvas.style.filter).toBe("brightness(0.8)");
+    expect(canvas.style.paddingInline).toBe("max(3.5rem, 16vw)");
+    expect(canvas).toHaveClass("overflow-hidden");
+    expect(canvas).not.toHaveClass("justify-center", "overflow-y-auto");
 
     const spreadGrid = screen.getByTestId("reader-spread-grid");
-    expect(spreadGrid.style.columnGap).toBe("72px");
+    expect(spreadGrid.style.columnGap).toBe("4.5em");
+    expect(spreadGrid).toHaveClass("my-auto");
 
     const paragraph = within(canvas).getByText(/Every corner in a house/i);
     const proseContainer = paragraph.parentElement as HTMLElement;
-    expect(proseContainer.style.rowGap).toBe("24px");
+    expect(proseContainer.style.rowGap).toBe("1.5em");
     expect(proseContainer.style.fontFamily).toContain("Commissioner");
-    expect(proseContainer.style.fontSize).toBe("22px");
+    expect(proseContainer.style.fontSize).toBe("1.375rem");
     expect(proseContainer.style.fontWeight).toBe("500");
     expect(proseContainer.style.lineHeight).toBe("1.85");
     expect(proseContainer.style.textAlign).toBe("left");
@@ -413,5 +452,77 @@ describe("ReadingRoomView", () => {
     render(<ReadingRoomView repository={repository} bookId="book-does-not-exist" />);
 
     expect(await screen.findByText("Book not found.")).toBeInTheDocument();
+  });
+
+  it("paginates dense chapters to fit viewport height and collapses to single-page spreads on small viewports", () => {
+    const longParagraph =
+      "Marcus Aurelius practiced Stoic philosophy daily to remain calm under pressure. ".repeat(6);
+    const chapters = [
+      {
+        id: "ch-dense",
+        title: "Dense Chapter",
+        order: 1,
+        startPage: 1,
+        endPage: 1,
+        parentChapterId: null,
+        pages: [
+          {
+            pageNumber: 1,
+            cfi: "epubcfi(/6/2!/4/1/1:0)" as const,
+            paragraphs: [longParagraph, longParagraph, longParagraph, longParagraph],
+          },
+        ],
+      },
+    ];
+
+    const wideSpreads = buildSpreads(chapters, DEFAULT_READER_FORMATTING, {
+      width: 1200,
+      height: 620,
+    });
+    expect(wideSpreads.length).toBeGreaterThan(1);
+    for (const spread of wideSpreads) {
+      expect(spread.pages.length).toBeLessThanOrEqual(2);
+    }
+
+    const narrowSpreads = buildSpreads(chapters, DEFAULT_READER_FORMATTING, {
+      width: 800,
+      height: 620,
+    });
+    expect(narrowSpreads.length).toBeGreaterThan(1);
+    for (const spread of narrowSpreads) {
+      expect(spread.pages).toHaveLength(1);
+    }
+
+    // Stitches mid-sentence print-page breaks and flows paragraphs continuously across chapter pages
+    const splitChapter = [
+      {
+        id: "ch-split",
+        title: "Split Chapter",
+        order: 1,
+        startPage: 1,
+        endPage: 2,
+        parentChapterId: null,
+        pages: [
+          {
+            pageNumber: 1,
+            cfi: "epubcfi(/6/2!/4/1/1:0)" as const,
+            paragraphs: ["Another invasion could mean the"],
+          },
+          {
+            pageNumber: 2,
+            cfi: "epubcfi(/6/2!/4/2/1:0)" as const,
+            paragraphs: ["end of the northern frontier."],
+          },
+        ],
+      },
+    ];
+    const flowedSpreads = buildSpreads(splitChapter, DEFAULT_READER_FORMATTING, {
+      width: 1200,
+      height: 700,
+    });
+    expect(flowedSpreads).toHaveLength(1);
+    expect(flowedSpreads[0]?.pages[0]?.paragraphs).toEqual([
+      "Another invasion could mean the end of the northern frontier.",
+    ]);
   });
 });

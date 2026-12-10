@@ -1,3 +1,4 @@
+import { ROMAN_EMPEROR_BOOK } from "./library-seed-roman-emperor.js";
 import type { Book, Bookmark, Collection, Highlight, Note } from "./library.js";
 
 export const SEED_COLLECTIONS: readonly Collection[] = [
@@ -373,6 +374,7 @@ export const SEED_BOOKS: readonly Book[] = [
       },
     ],
   },
+  ROMAN_EMPEROR_BOOK,
 ];
 
 export const SEED_HIGHLIGHTS: readonly Highlight[] = [

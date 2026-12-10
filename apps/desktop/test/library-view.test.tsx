@@ -91,7 +91,7 @@ describe("LibraryView", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
-    expect(screen.getByText("6 volumes")).toBeInTheDocument();
+    expect(screen.getByText("7 volumes")).toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenCalledWith({ sortBy: "recent" });
 
     const grid = screen.getByRole("region", { name: "Book covers" });
@@ -105,6 +105,7 @@ describe("LibraryView", () => {
 
     const cardsByTitle = screen.getAllByRole("article").map((el) => el.getAttribute("aria-label"));
     expect(cardsByTitle).toEqual([
+      "How to Think Like a Roman Emperor",
       "In Praise of Shadows",
       "Invisible Cities",
       "Letters to a Young Poet",
