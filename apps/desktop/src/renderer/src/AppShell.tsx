@@ -171,7 +171,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setRoute("settings")}
       />
-      <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
+      <main className="relative z-20 flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
         {route === "settings" ? (
           settings ? (
             <SettingsView

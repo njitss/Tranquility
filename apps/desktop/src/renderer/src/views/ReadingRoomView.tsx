@@ -750,28 +750,29 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
             setHeaderFocused(false);
           }
         }}
-        className="absolute top-0 inset-x-0 h-14 z-20"
+        className="absolute top-0 inset-x-0 h-14 z-30"
       >
         <header
           id="reader-header"
           data-visible={headerVisible ? "true" : "false"}
           className={cn(
             "w-full h-full px-gutter-lg flex items-center justify-end gap-gutter-xs bg-transparent transition-opacity duration-state-change",
-            headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+            headerVisible
+              ? "opacity-100 pointer-events-auto [-webkit-app-region:no-drag]"
+              : "opacity-0 pointer-events-none",
           )}
         >
           <div className="relative">
             <span ref={tocAnchorRef} className="inline-flex">
               <Button
-                variant="secondary"
-                size="sm"
+                variant="icon"
+                size="icon"
                 aria-label="TOC"
                 aria-haspopup="dialog"
                 aria-expanded={activePopover === "toc"}
                 onClick={() => togglePopover("toc")}
               >
                 <Icon icon={List} size="sm" />
-                <span>TOC</span>
               </Button>
             </span>
             {book ? (

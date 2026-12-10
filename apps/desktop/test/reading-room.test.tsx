@@ -31,7 +31,9 @@ describe("ReadingRoomView", () => {
     expect(header).toBeInTheDocument();
     expect(footer).toBeInTheDocument();
 
-    expect(within(header).getByRole("button", { name: /TOC/i })).toBeInTheDocument();
+    const tocButton = within(header).getByRole("button", { name: /TOC/i });
+    expect(tocButton).toBeInTheDocument();
+    expect(within(tocButton).queryByText("TOC")).not.toBeInTheDocument();
     expect(within(header).getByRole("button", { name: /Aa/i })).toBeInTheDocument();
     expect(within(header).getByRole("button", { name: /Annotations/i })).toBeInTheDocument();
     expect(within(header).getByRole("button", { name: /Bookmark/i })).toBeInTheDocument();
@@ -42,7 +44,7 @@ describe("ReadingRoomView", () => {
     expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
     expect(within(header).queryByText("The Poetics of Space")).not.toBeInTheDocument();
     const titlebar = screen.getByTestId("window-titlebar");
-    expect(titlebar).toHaveClass("bg-transparent");
+    expect(titlebar).toHaveClass("bg-transparent", "z-10");
     expect(within(titlebar).getByText("The Poetics of Space")).toBeInTheDocument();
     expect(within(canvas).queryByText("142")).not.toBeInTheDocument();
     expect(within(canvas).queryByText("143")).not.toBeInTheDocument();
@@ -61,7 +63,7 @@ describe("ReadingRoomView", () => {
 
     const headerZone = screen.getByTestId("reader-header-zone");
     const header = region.querySelector("#reader-header") as HTMLElement;
-    expect(headerZone).toHaveClass("absolute", "top-0", "inset-x-0", "h-14");
+    expect(headerZone).toHaveClass("absolute", "top-0", "inset-x-0", "h-14", "z-30");
     expect(header).toHaveClass("bg-transparent");
     expect(header).toHaveAttribute("data-visible", "false");
     expect(header).toHaveClass("opacity-0", "pointer-events-none");

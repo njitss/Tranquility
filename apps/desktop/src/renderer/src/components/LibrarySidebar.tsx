@@ -96,7 +96,7 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "h-full shrink-0 border-r border-outline-variant bg-surface flex flex-col justify-between overflow-hidden transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface flex flex-col justify-between overflow-hidden transition-all duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
