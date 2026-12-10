@@ -1,0 +1,416 @@
+import { describe, expect, it } from "vitest";
+import {
+  AnnotationAnchorSchema,
+  AnnotationSchema,
+  BookSchema,
+  BookmarkSchema,
+  CollectionSchema,
+  DEFAULT_READER_FORMATTING,
+  DefinitionLookupResultSchema,
+  EpubCfiSchema,
+  HIGHLIGHT_COLORS,
+  HighlightColorSchema,
+  HighlightSchema,
+  ImportEpubResultSchema,
+  InMemoryLibraryRepository,
+  type LibraryRepository,
+  NoteSchema,
+  ReaderFormattingSchema,
+} from "../src/index.js";
+
+describe("Library domain schemas", () => {
+  it("validates EPUB CFI strings, AnnotationAnchor, and Annotation union variants", () => {
+    expect(EpubCfiSchema.parse("epubcfi(/6/4!/4/10/1:0)")).toBe("epubcfi(/6/4!/4/10/1:0)");
+    expect(() => EpubCfiSchema.parse("not-a-cfi")).toThrow();
+    expect(() => EpubCfiSchema.parse("epubcfi()")).toThrow();
+
+    expect(HIGHLIGHT_COLORS).toEqual([
+      "botanical-sage",
+      "seafoam-teal",
+      "cerulean",
+      "iris-plum",
+      "coral-rose",
+    ]);
+    expect(HighlightColorSchema.options).toEqual(HIGHLIGHT_COLORS);
+
+    const highlightAnchor = AnnotationAnchorSchema.parse({
+      cfi: "epubcfi(/6/4!/4/10,/1:0,/1:14)",
+      chapterId: "ch-01",
+      pageNumber: 3,
+      textOffset: 0,
+      quote: "Call me Ishmael",
+    });
+    expect(highlightAnchor.quote).toBe("Call me Ishmael");
+
+    const bookmarkAnchor = AnnotationAnchorSchema.parse({
+      cfi: "epubcfi(/6/4!/4/10/1:0)",
+      chapterId: "ch-01",
+      pageNumber: 3,
+    });
+    expect(bookmarkAnchor.quote).toBeUndefined();
+
+    const highlight = HighlightSchema.parse({
+      id: "hl-1",
+      type: "highlight",
+      bookId: "book-1",
+      color: "botanical-sage",
+      anchor: highlightAnchor,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      updatedAt: "2026-12-10T10:00:00.000Z",
+    });
+
+    const note = NoteSchema.parse({
+      id: "note-1",
+      type: "note",
+      bookId: "book-1",
+      highlightId: "hl-1",
+      body: "Opening line sets the contemplative voice.",
+      createdAt: "2026-12-10T10:01:00.000Z",
+      updatedAt: "2026-12-10T10:01:00.000Z",
+    });
+
+    const bookmark = BookmarkSchema.parse({
+      id: "bm-1",
+      type: "bookmark",
+      bookId: "book-1",
+      anchor: bookmarkAnchor,
+      label: "Ch. I · p. 3",
+      createdAt: "2026-12-10T10:02:00.000Z",
+    });
+
+    expect(AnnotationSchema.parse(highlight).type).toBe("highlight");
+    expect(AnnotationSchema.parse(note).type).toBe("note");
+    expect(AnnotationSchema.parse(bookmark).type).toBe("bookmark");
+    expect(() =>
+      AnnotationAnchorSchema.parse({
+        cfi: "epubcfi(/6/4!/4/10/1:0)",
+        chapterId: "ch-01",
+        pageNumber: 0,
+      }),
+    ).toThrow();
+  });
+
+  it("manages ReaderFormatting defaults, partial updates, validation bounds, and reset", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const initial = await repo.getReaderFormatting();
+    expect(initial).toEqual(DEFAULT_READER_FORMATTING);
+    expect(initial).toEqual({
+      brightness: 100,
+      fontSizePx: 18,
+      surfaceTheme: "paper",
+      fontFamily: "gelasio",
+      fontWeight: "regular",
+      lineHeight: 1.65,
+      paragraphSpacingPx: 16,
+      margins: "standard",
+      columnGapPx: 56,
+      justifyText: true,
+      autoHyphenation: true,
+      publisherFont: false,
+      showPageNumbers: true,
+      matchSystemTheme: false,
+      zenMode: false,
+    });
+
+    const updated = await repo.updateReaderFormatting({
+      brightness: 80,
+      fontSizePx: 22,
+      surfaceTheme: "obsidian",
+      fontFamily: "commissioner",
+      fontWeight: "medium",
+      lineHeight: 1.85,
+      paragraphSpacingPx: 24,
+      margins: "wide",
+      columnGapPx: 72,
+      justifyText: false,
+      autoHyphenation: false,
+      publisherFont: true,
+      showPageNumbers: false,
+      matchSystemTheme: true,
+      zenMode: true,
+    });
+    expect(updated.surfaceTheme).toBe("obsidian");
+    expect(updated.zenMode).toBe(true);
+    expect(await repo.getReaderFormatting()).toEqual(updated);
+
+    await expect(repo.updateReaderFormatting({ brightness: 25 })).rejects.toThrow();
+    expect(() => ReaderFormattingSchema.parse({ lineHeight: 2.5 })).toThrow();
+
+    const reset = await repo.resetReaderFormatting();
+    expect(reset).toEqual(DEFAULT_READER_FORMATTING);
+    expect(await repo.getReaderFormatting()).toEqual(DEFAULT_READER_FORMATTING);
+  });
+
+  it("lists, sorts, and filters seeded Library books and Collections", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const collections = await repo.listCollections();
+    expect(collections.length).toBeGreaterThanOrEqual(2);
+    for (const collection of collections) {
+      expect(() => CollectionSchema.parse(collection)).not.toThrow();
+    }
+
+    const recentBooks = await repo.listBooks({ sortBy: "recent" });
+    expect(recentBooks.length).toBeGreaterThanOrEqual(4);
+    for (const book of recentBooks) {
+      expect(() => BookSchema.parse(book)).not.toThrow();
+    }
+    // Most recently read book is The Poetics of Space, matching Continue Reading hero
+    expect(recentBooks[0]?.title).toBe("The Poetics of Space");
+    expect(recentBooks[0]?.author).toBe("Gaston Bachelard");
+    expect(recentBooks[0]?.currentPage).toBe(142);
+    expect(recentBooks[0]?.totalPages).toBe(210);
+    expect(recentBooks[0]?.chapters.some((c) => c.pages.length >= 2)).toBe(true);
+    expect(recentBooks[0]?.chapters.some((c) => c.parentChapterId !== null)).toBe(true);
+
+    // Includes NEW (unopened) and 100% completed books
+    expect(recentBooks.some((b) => b.progressPercent === 0 && b.lastOpenedAt === null)).toBe(true);
+    expect(recentBooks.some((b) => b.progressPercent === 100)).toBe(true);
+
+    const byTitle = await repo.listBooks({ sortBy: "title" });
+    expect(byTitle.map((b) => b.title)).toEqual(
+      [...byTitle.map((b) => b.title)].sort((a, b) => a.localeCompare(b)),
+    );
+
+    const byAuthor = await repo.listBooks({ sortBy: "author" });
+    expect(byAuthor.map((b) => b.author)).toEqual(
+      [...byAuthor.map((b) => b.author)].sort((a, b) => a.localeCompare(b)),
+    );
+
+    const byProgress = await repo.listBooks({ sortBy: "progress" });
+    expect(byProgress[0]?.progressPercent).toBe(100);
+    expect(byProgress[byProgress.length - 1]?.progressPercent).toBe(0);
+
+    const firstCollection = collections[0];
+    if (!firstCollection) throw new Error("Expected seeded collection");
+    const filtered = await repo.listBooks({ collectionId: firstCollection.id });
+    expect(filtered.length).toBeGreaterThanOrEqual(2);
+    expect(filtered.every((b) => b.collectionIds.includes(firstCollection.id))).toBe(true);
+
+    const poetics = await repo.getBook(recentBooks[0].id);
+    expect(poetics?.title).toBe("The Poetics of Space");
+    expect(await repo.getBook("missing-book-id")).toBeNull();
+  });
+
+  it("creates Collections and assigns books idempotently", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const created = await repo.createCollection({ name: "  Winter Reading  " });
+    expect(created.name).toBe("Winter Reading");
+    expect(created.id).toBeTruthy();
+
+    const collections = await repo.listCollections();
+    expect(collections.some((c) => c.id === created.id && c.name === "Winter Reading")).toBe(true);
+
+    const books = await repo.listBooks();
+    const targetBook = books[0];
+    if (!targetBook) throw new Error("Expected seeded book");
+
+    const assigned = await repo.assignBookToCollection(targetBook.id, created.id);
+    expect(assigned.collectionIds).toContain(created.id);
+
+    const assignedAgain = await repo.assignBookToCollection(targetBook.id, created.id);
+    expect(assignedAgain.collectionIds.filter((id) => id === created.id)).toHaveLength(1);
+
+    const inNewCollection = await repo.listBooks({ collectionId: created.id });
+    expect(inNewCollection.map((b) => b.id)).toEqual([targetBook.id]);
+
+    await expect(repo.createCollection({ name: "   " })).rejects.toThrow();
+    await expect(repo.assignBookToCollection("missing-book", created.id)).rejects.toThrow();
+    await expect(repo.assignBookToCollection(targetBook.id, "missing-col")).rejects.toThrow();
+  });
+
+  it("updates reading progress, recalculates percentage, and promotes book in recent sort", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const initialRecent = await repo.listBooks({ sortBy: "recent" });
+    const unreadBook = initialRecent.find((b) => b.progressPercent === 0);
+    if (!unreadBook) throw new Error("Expected an unread book");
+
+    const updated = await repo.updateReadingProgress(unreadBook.id, {
+      currentPage: 48,
+      currentChapterId: unreadBook.chapters[0]?.id ?? null,
+      currentCfi: "epubcfi(/6/2!/4/4/1:0)",
+    });
+
+    expect(updated.currentPage).toBe(48);
+    expect(updated.progressPercent).toBe(Math.round((48 / unreadBook.totalPages) * 100));
+    expect(updated.currentCfi).toBe("epubcfi(/6/2!/4/4/1:0)");
+    expect(updated.lastOpenedAt).not.toBeNull();
+
+    const afterRecent = await repo.listBooks({ sortBy: "recent" });
+    expect(afterRecent[0]?.id).toBe(unreadBook.id);
+
+    await expect(
+      repo.updateReadingProgress(unreadBook.id, { currentPage: unreadBook.totalPages + 1 }),
+    ).rejects.toThrow();
+    await expect(repo.updateReadingProgress("missing-book", { currentPage: 1 })).rejects.toThrow();
+  });
+
+  it("supports seeded Annotations and full CRUD for Highlights, Notes, and Bookmarks", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const poetics = await repo.getBook("book-poetics-of-space");
+    if (!poetics) throw new Error("Expected seeded Poetics of Space book");
+
+    const seededAnnotations = await repo.listAnnotations(poetics.id);
+    const seededHighlights = seededAnnotations.filter((a) => a.type === "highlight");
+    const seededNotes = seededAnnotations.filter((a) => a.type === "note");
+    const seededBookmarks = seededAnnotations.filter((a) => a.type === "bookmark");
+
+    expect(seededHighlights.length).toBeGreaterThanOrEqual(2);
+    expect(seededNotes.length).toBeGreaterThanOrEqual(1);
+    expect(seededBookmarks.length).toBeGreaterThanOrEqual(1);
+    expect(poetics.annotationCount).toBe(seededAnnotations.length);
+
+    // Seeded highlights use range CFIs (with comma) and quotes; bookmarks use point CFIs without quotes
+    for (const hl of seededHighlights) {
+      expect(hl.anchor.cfi).toContain(",");
+      expect(hl.anchor.quote).toBeTruthy();
+    }
+    for (const bm of seededBookmarks) {
+      expect(bm.anchor.cfi).not.toContain(",");
+      expect(bm.anchor.quote).toBeUndefined();
+    }
+
+    // Create + recolor Highlight
+    const createdHl = await repo.createHighlight({
+      bookId: poetics.id,
+      color: "seafoam-teal",
+      anchor: {
+        cfi: "epubcfi(/6/8!/4/2,/1:185,/1:242)",
+        chapterId: "poetics-ch-04",
+        pageNumber: 142,
+        textOffset: 185,
+        quote: "A corner is a haven that ensures us one of the things we prize",
+      },
+    });
+    expect(createdHl.type).toBe("highlight");
+    expect(createdHl.color).toBe("seafoam-teal");
+
+    const recoloredHl = await repo.updateHighlight(createdHl.id, {
+      color: "coral-rose",
+      anchor: {
+        ...createdHl.anchor,
+        quote: "A corner is a haven that ensures us",
+      },
+    });
+    expect(recoloredHl.color).toBe("coral-rose");
+    expect(recoloredHl.anchor.quote).toBe("A corner is a haven that ensures us");
+
+    // Create + update + delete Note attached to Highlight
+    const createdNote = await repo.createNote({
+      bookId: poetics.id,
+      highlightId: createdHl.id,
+      body: "  Immobility as a spatial anchor.  ",
+    });
+    expect(createdNote.body).toBe("Immobility as a spatial anchor.");
+
+    const updatedNote = await repo.updateNote(createdNote.id, {
+      body: "Immobility as a spatial anchor for daydreaming.",
+    });
+    expect(updatedNote.body).toBe("Immobility as a spatial anchor for daydreaming.");
+
+    // Create + update + delete Bookmark
+    const createdBm = await repo.createBookmark({
+      bookId: poetics.id,
+      anchor: {
+        cfi: "epubcfi(/6/8!/4/4/1:0)",
+        chapterId: "poetics-ch-04",
+        pageNumber: 143,
+      },
+      label: "IV. Corners · p. 143",
+    });
+    expect(createdBm.type).toBe("bookmark");
+    const updatedBm = await repo.updateBookmark(createdBm.id, { label: "Corners spread" });
+    expect(updatedBm.label).toBe("Corners spread");
+
+    const bmWithoutLabel = await repo.createBookmark({
+      bookId: poetics.id,
+      anchor: {
+        cfi: "epubcfi(/6/12!/4/2/1:0)",
+        chapterId: "poetics-ch-08",
+        pageNumber: 183,
+      },
+    });
+    expect(bmWithoutLabel.label).toBeUndefined();
+    await repo.deleteBookmark(bmWithoutLabel.id);
+
+    const afterCreates = await repo.getBook(poetics.id);
+    expect(afterCreates?.annotationCount).toBe(seededAnnotations.length + 3);
+
+    // Deleting a Highlight cascades attached Notes
+    const secondNote = await repo.createNote({
+      bookId: poetics.id,
+      highlightId: createdHl.id,
+      body: "Note to cascade-delete.",
+    });
+    await repo.deleteNote(createdNote.id);
+    await repo.deleteHighlight(createdHl.id);
+    await repo.deleteBookmark(createdBm.id);
+
+    const finalAnnotations = await repo.listAnnotations(poetics.id);
+    expect(finalAnnotations.some((a) => a.id === createdHl.id)).toBe(false);
+    expect(finalAnnotations.some((a) => a.id === secondNote.id)).toBe(false);
+    expect(finalAnnotations.some((a) => a.id === createdBm.id)).toBe(false);
+    expect((await repo.getBook(poetics.id))?.annotationCount).toBe(seededAnnotations.length);
+
+    // Error guards
+    await expect(repo.listAnnotations("missing-book")).rejects.toThrow();
+    await expect(
+      repo.createHighlight({
+        bookId: "missing-book",
+        color: "cerulean",
+        anchor: {
+          cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+          chapterId: "ch-1",
+          pageNumber: 1,
+        },
+      }),
+    ).rejects.toThrow();
+    await expect(repo.updateHighlight("missing-hl", { color: "cerulean" })).rejects.toThrow();
+    await expect(repo.deleteHighlight("missing-hl")).rejects.toThrow();
+    await expect(
+      repo.createNote({ bookId: poetics.id, highlightId: "missing-hl", body: "orphan" }),
+    ).rejects.toThrow();
+    await expect(
+      repo.createNote({
+        bookId: "book-invisible-cities",
+        highlightId: seededHighlights[0]?.id ?? "hl-poetics-1",
+        body: "wrong book",
+      }),
+    ).rejects.toThrow();
+    await expect(repo.updateNote("missing-note", { body: "nope" })).rejects.toThrow();
+    await expect(repo.deleteNote("missing-note")).rejects.toThrow();
+    await expect(
+      repo.createBookmark({
+        bookId: "missing-book",
+        anchor: { cfi: "epubcfi(/6/2!/4/2/1:0)", chapterId: "ch-1", pageNumber: 1 },
+      }),
+    ).rejects.toThrow();
+    await expect(repo.updateBookmark("missing-bm", { label: "nope" })).rejects.toThrow();
+    await expect(repo.deleteBookmark("missing-bm")).rejects.toThrow();
+  });
+
+  it("returns explicit Sprint 1 stub results for importEpub and lookupDefinition", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository();
+
+    const importWithoutPath = ImportEpubResultSchema.parse(await repo.importEpub());
+    expect(importWithoutPath.status).toBe("stub");
+    expect(importWithoutPath.supportedInSprint).toBe(2);
+    expect(importWithoutPath.filePath).toBeUndefined();
+    expect(importWithoutPath.message).toContain("Sprint 2");
+
+    const importWithPath = ImportEpubResultSchema.parse(
+      await repo.importEpub("/Users/stijn/Books/sample.epub"),
+    );
+    expect(importWithPath.status).toBe("stub");
+    expect(importWithPath.filePath).toBe("/Users/stijn/Books/sample.epub");
+
+    const lookup = DefinitionLookupResultSchema.parse(
+      await repo.lookupDefinition("  immobility  "),
+    );
+    expect(lookup.status).toBe("stub");
+    expect(lookup.term).toBe("immobility");
+    expect(lookup.definition).toBeNull();
+    expect(lookup.message).toContain("Sprint 1");
+
+    await expect(repo.lookupDefinition("   ")).rejects.toThrow();
+  });
+});

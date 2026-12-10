@@ -1,0 +1,533 @@
+import { z } from "zod";
+import {
+  SEED_BOOKMARKS,
+  SEED_BOOKS,
+  SEED_COLLECTIONS,
+  SEED_HIGHLIGHTS,
+  SEED_NOTES,
+} from "./library-seed.js";
+
+export const EpubCfiSchema = z
+  .string()
+  .regex(/^epubcfi\(.+\)$/, "Must be a valid epubcfi(...) expression");
+export type EpubCfi = z.infer<typeof EpubCfiSchema>;
+
+export const AnnotationAnchorSchema = z.object({
+  cfi: EpubCfiSchema,
+  chapterId: z.string().min(1),
+  pageNumber: z.number().int().positive(),
+  textOffset: z.number().int().nonnegative().optional(),
+  quote: z.string().min(1).optional(),
+});
+export type AnnotationAnchor = z.infer<typeof AnnotationAnchorSchema>;
+
+export const HighlightColorSchema = z.enum([
+  "botanical-sage",
+  "seafoam-teal",
+  "cerulean",
+  "iris-plum",
+  "coral-rose",
+]);
+export type HighlightColor = z.infer<typeof HighlightColorSchema>;
+export const HIGHLIGHT_COLORS = HighlightColorSchema.options;
+
+export const HighlightSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal("highlight"),
+  bookId: z.string().min(1),
+  color: HighlightColorSchema,
+  anchor: AnnotationAnchorSchema,
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type Highlight = z.infer<typeof HighlightSchema>;
+
+export const NoteSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal("note"),
+  bookId: z.string().min(1),
+  highlightId: z.string().min(1),
+  body: z.string().trim().min(1),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type Note = z.infer<typeof NoteSchema>;
+
+export const BookmarkSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal("bookmark"),
+  bookId: z.string().min(1),
+  anchor: AnnotationAnchorSchema,
+  label: z.string().min(1).optional(),
+  createdAt: z.string().min(1),
+});
+export type Bookmark = z.infer<typeof BookmarkSchema>;
+
+export const AnnotationSchema = z.discriminatedUnion("type", [
+  HighlightSchema,
+  NoteSchema,
+  BookmarkSchema,
+]);
+export type Annotation = z.infer<typeof AnnotationSchema>;
+
+export const ReaderSurfaceThemeSchema = z.enum(["paper", "warm", "obsidian"]);
+export type ReaderSurfaceTheme = z.infer<typeof ReaderSurfaceThemeSchema>;
+
+export const ReaderFontFamilySchema = z.enum([
+  "gelasio",
+  "commissioner",
+  "open-dyslexic",
+  "red-hat-mono",
+]);
+export type ReaderFontFamily = z.infer<typeof ReaderFontFamilySchema>;
+
+export const ReaderFontWeightSchema = z.enum(["regular", "medium"]);
+export type ReaderFontWeight = z.infer<typeof ReaderFontWeightSchema>;
+
+export const ReaderMarginsSchema = z.enum(["tight", "standard", "wide"]);
+export type ReaderMargins = z.infer<typeof ReaderMarginsSchema>;
+
+export const ReaderFormattingSchema = z.object({
+  brightness: z.number().int().min(40).max(100).default(100),
+  fontSizePx: z.number().int().min(12).max(32).default(18),
+  surfaceTheme: ReaderSurfaceThemeSchema.default("paper"),
+  fontFamily: ReaderFontFamilySchema.default("gelasio"),
+  fontWeight: ReaderFontWeightSchema.default("regular"),
+  lineHeight: z.number().min(1.35).max(2.1).default(1.65),
+  paragraphSpacingPx: z.number().int().min(8).max(36).default(16),
+  margins: ReaderMarginsSchema.default("standard"),
+  columnGapPx: z.number().int().min(32).max(96).default(56),
+  justifyText: z.boolean().default(true),
+  autoHyphenation: z.boolean().default(true),
+  publisherFont: z.boolean().default(false),
+  showPageNumbers: z.boolean().default(true),
+  matchSystemTheme: z.boolean().default(false),
+  zenMode: z.boolean().default(false),
+});
+export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
+
+const stripUndefined = <T extends Record<string, unknown>>(obj: T): Partial<T> =>
+  Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+export const PartialReaderFormattingSchema =
+  ReaderFormattingSchema.partial().transform(stripUndefined);
+export type PartialReaderFormatting = z.infer<typeof PartialReaderFormattingSchema>;
+
+export const DEFAULT_READER_FORMATTING: ReaderFormatting = ReaderFormattingSchema.parse({});
+
+export const CollectionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1),
+  createdAt: z.string().min(1),
+});
+export type Collection = z.infer<typeof CollectionSchema>;
+
+export const ChapterPageSchema = z.object({
+  pageNumber: z.number().int().positive(),
+  cfi: EpubCfiSchema,
+  paragraphs: z.array(z.string().min(1)).min(1),
+});
+export type ChapterPage = z.infer<typeof ChapterPageSchema>;
+
+export const ChapterSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  order: z.number().int().nonnegative(),
+  startPage: z.number().int().positive(),
+  endPage: z.number().int().positive(),
+  parentChapterId: z.string().min(1).nullable().default(null),
+  pages: z.array(ChapterPageSchema).min(1),
+});
+export type Chapter = z.infer<typeof ChapterSchema>;
+
+export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
+export type BookCoverTone = z.infer<typeof BookCoverToneSchema>;
+
+export const BookSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  author: z.string().min(1),
+  category: z.string().min(1),
+  coverTone: BookCoverToneSchema.default("sage"),
+  collectionIds: z.array(z.string().min(1)).default([]),
+  totalPages: z.number().int().positive(),
+  currentPage: z.number().int().positive().default(1),
+  progressPercent: z.number().min(0).max(100).default(0),
+  currentChapterId: z.string().min(1).nullable().default(null),
+  currentCfi: EpubCfiSchema.nullable().default(null),
+  resumeQuote: z.string().min(1).optional(),
+  annotationCount: z.number().int().nonnegative().default(0),
+  chapters: z.array(ChapterSchema).min(1),
+  addedAt: z.string().min(1),
+  lastOpenedAt: z.string().nullable().default(null),
+});
+export type Book = z.infer<typeof BookSchema>;
+
+export const BookSortBySchema = z.enum(["recent", "title", "author", "progress"]);
+export type BookSortBy = z.infer<typeof BookSortBySchema>;
+
+export const ListBooksQuerySchema = z.object({
+  collectionId: z.string().min(1).optional(),
+  sortBy: BookSortBySchema.optional(),
+});
+export type ListBooksQuery = z.infer<typeof ListBooksQuerySchema>;
+
+export const CreateCollectionInputSchema = z.object({
+  name: z.string().trim().min(1),
+});
+export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
+
+export const UpdateReadingProgressInputSchema = z.object({
+  currentPage: z.number().int().positive(),
+  currentChapterId: z.string().min(1).nullable().optional(),
+  currentCfi: EpubCfiSchema.nullable().optional(),
+});
+export type UpdateReadingProgressInput = z.infer<typeof UpdateReadingProgressInputSchema>;
+
+export const CreateHighlightInputSchema = z.object({
+  bookId: z.string().min(1),
+  color: HighlightColorSchema,
+  anchor: AnnotationAnchorSchema,
+});
+export type CreateHighlightInput = z.infer<typeof CreateHighlightInputSchema>;
+
+export const UpdateHighlightInputSchema = z.object({
+  color: HighlightColorSchema.optional(),
+  anchor: AnnotationAnchorSchema.optional(),
+});
+export type UpdateHighlightInput = z.infer<typeof UpdateHighlightInputSchema>;
+
+export const CreateNoteInputSchema = z.object({
+  bookId: z.string().min(1),
+  highlightId: z.string().min(1),
+  body: z.string().trim().min(1),
+});
+export type CreateNoteInput = z.infer<typeof CreateNoteInputSchema>;
+
+export const UpdateNoteInputSchema = z.object({
+  body: z.string().trim().min(1),
+});
+export type UpdateNoteInput = z.infer<typeof UpdateNoteInputSchema>;
+
+export const CreateBookmarkInputSchema = z.object({
+  bookId: z.string().min(1),
+  anchor: AnnotationAnchorSchema,
+  label: z.string().min(1).optional(),
+});
+export type CreateBookmarkInput = z.infer<typeof CreateBookmarkInputSchema>;
+
+export const UpdateBookmarkInputSchema = z.object({
+  label: z.string().min(1).optional(),
+});
+export type UpdateBookmarkInput = z.infer<typeof UpdateBookmarkInputSchema>;
+
+export const ImportEpubResultSchema = z.object({
+  status: z.literal("stub"),
+  supportedInSprint: z.literal(2),
+  filePath: z.string().optional(),
+  message: z.string().min(1),
+});
+export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
+
+export const DefinitionLookupResultSchema = z.object({
+  status: z.literal("stub"),
+  term: z.string().trim().min(1),
+  definition: z.string().nullable(),
+  message: z.string().min(1),
+});
+export type DefinitionLookupResult = z.infer<typeof DefinitionLookupResultSchema>;
+
+export interface LibraryRepository {
+  listBooks(query?: ListBooksQuery): Promise<Book[]>;
+  getBook(bookId: string): Promise<Book | null>;
+  listCollections(): Promise<Collection[]>;
+  createCollection(input: CreateCollectionInput): Promise<Collection>;
+  assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
+  updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
+  getReaderFormatting(): Promise<ReaderFormatting>;
+  updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
+  resetReaderFormatting(): Promise<ReaderFormatting>;
+  listAnnotations(bookId: string): Promise<Annotation[]>;
+  createHighlight(input: CreateHighlightInput): Promise<Highlight>;
+  updateHighlight(highlightId: string, patch: UpdateHighlightInput): Promise<Highlight>;
+  deleteHighlight(highlightId: string): Promise<void>;
+  createNote(input: CreateNoteInput): Promise<Note>;
+  updateNote(noteId: string, patch: UpdateNoteInput): Promise<Note>;
+  deleteNote(noteId: string): Promise<void>;
+  createBookmark(input: CreateBookmarkInput): Promise<Bookmark>;
+  updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark>;
+  deleteBookmark(bookmarkId: string): Promise<void>;
+  importEpub(filePath?: string): Promise<ImportEpubResult>;
+  lookupDefinition(term: string): Promise<DefinitionLookupResult>;
+}
+
+const compareByRecent = (a: Book, b: Book): number =>
+  (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
+
+const requireById = <T extends { id: string }>(
+  items: readonly T[],
+  id: string,
+  label: string,
+): T => {
+  const found = items.find((item) => item.id === id);
+  if (!found) {
+    throw new Error(`${label} not found: ${id}`);
+  }
+  return found;
+};
+
+const deleteById = <T extends { id: string }>(items: T[], id: string, label: string): void => {
+  const index = items.findIndex((item) => item.id === id);
+  if (index === -1) {
+    throw new Error(`${label} not found: ${id}`);
+  }
+  items.splice(index, 1);
+};
+
+export class InMemoryLibraryRepository implements LibraryRepository {
+  private books: Book[] = SEED_BOOKS.map((book) => structuredClone(book));
+  private collections: Collection[] = SEED_COLLECTIONS.map((col) => structuredClone(col));
+  private highlights: Highlight[] = SEED_HIGHLIGHTS.map((hl) => structuredClone(hl));
+  private notes: Note[] = SEED_NOTES.map((note) => structuredClone(note));
+  private bookmarks: Bookmark[] = SEED_BOOKMARKS.map((bm) => structuredClone(bm));
+  private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
+  private nextId = 1;
+  private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
+
+  private createId(prefix: string): string {
+    const id = `${prefix}-${this.nextId}`;
+    this.nextId += 1;
+    return id;
+  }
+
+  private nowIso(): string {
+    this.lastTimestampMs = Math.max(Date.now(), this.lastTimestampMs + 1);
+    return new Date(this.lastTimestampMs).toISOString();
+  }
+
+  private toBookSnapshot(book: Book): Book {
+    const snapshot = structuredClone(book);
+    snapshot.annotationCount =
+      this.highlights.filter((item) => item.bookId === book.id).length +
+      this.notes.filter((item) => item.bookId === book.id).length +
+      this.bookmarks.filter((item) => item.bookId === book.id).length;
+    return snapshot;
+  }
+
+  async listBooks(query?: ListBooksQuery): Promise<Book[]> {
+    const parsed = query ? ListBooksQuerySchema.parse(query) : {};
+    const filtered = parsed.collectionId
+      ? this.books.filter((book) => book.collectionIds.includes(parsed.collectionId as string))
+      : this.books;
+
+    const sortBy = parsed.sortBy ?? "recent";
+    const sorted = [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case "recent":
+          return compareByRecent(a, b);
+        case "title":
+          return a.title.localeCompare(b.title);
+        case "author":
+          return a.author.localeCompare(b.author);
+        case "progress":
+          return b.progressPercent - a.progressPercent || a.title.localeCompare(b.title);
+      }
+    });
+
+    return sorted.map((book) => this.toBookSnapshot(book));
+  }
+
+  async getBook(bookId: string): Promise<Book | null> {
+    const book = this.books.find((item) => item.id === bookId);
+    return book ? this.toBookSnapshot(book) : null;
+  }
+
+  async listCollections(): Promise<Collection[]> {
+    return this.collections.map((collection) => structuredClone(collection));
+  }
+
+  async createCollection(input: CreateCollectionInput): Promise<Collection> {
+    const parsed = CreateCollectionInputSchema.parse(input);
+    const collection: Collection = CollectionSchema.parse({
+      id: this.createId("col"),
+      name: parsed.name,
+      createdAt: this.nowIso(),
+    });
+    this.collections.push(collection);
+    return structuredClone(collection);
+  }
+
+  async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
+    const book = requireById(this.books, bookId, "Book");
+    requireById(this.collections, collectionId, "Collection");
+    if (!book.collectionIds.includes(collectionId)) {
+      book.collectionIds.push(collectionId);
+    }
+    return this.toBookSnapshot(book);
+  }
+
+  async updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book> {
+    const parsed = UpdateReadingProgressInputSchema.parse(progress);
+    const book = requireById(this.books, bookId, "Book");
+    if (parsed.currentPage > book.totalPages) {
+      throw new Error(
+        `Page ${parsed.currentPage} exceeds totalPages (${book.totalPages}) for book ${bookId}`,
+      );
+    }
+    book.currentPage = parsed.currentPage;
+    book.progressPercent = Math.min(100, Math.round((parsed.currentPage / book.totalPages) * 100));
+    if (parsed.currentChapterId !== undefined) {
+      book.currentChapterId = parsed.currentChapterId;
+    }
+    if (parsed.currentCfi !== undefined) {
+      book.currentCfi = parsed.currentCfi;
+    }
+    book.lastOpenedAt = this.nowIso();
+    return this.toBookSnapshot(book);
+  }
+
+  async getReaderFormatting(): Promise<ReaderFormatting> {
+    return { ...this.formatting };
+  }
+
+  async updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting> {
+    const parsedPatch = PartialReaderFormattingSchema.parse(patch);
+    this.formatting = ReaderFormattingSchema.parse({
+      ...this.formatting,
+      ...parsedPatch,
+    });
+    return { ...this.formatting };
+  }
+
+  async resetReaderFormatting(): Promise<ReaderFormatting> {
+    this.formatting = { ...DEFAULT_READER_FORMATTING };
+    return { ...this.formatting };
+  }
+
+  async listAnnotations(bookId: string): Promise<Annotation[]> {
+    requireById(this.books, bookId, "Book");
+    const combined: Annotation[] = [
+      ...this.highlights.filter((item) => item.bookId === bookId),
+      ...this.notes.filter((item) => item.bookId === bookId),
+      ...this.bookmarks.filter((item) => item.bookId === bookId),
+    ];
+    return combined.map((item) => structuredClone(item));
+  }
+
+  async createHighlight(input: CreateHighlightInput): Promise<Highlight> {
+    const parsed = CreateHighlightInputSchema.parse(input);
+    requireById(this.books, parsed.bookId, "Book");
+    const timestamp = this.nowIso();
+    const highlight: Highlight = HighlightSchema.parse({
+      id: this.createId("hl"),
+      type: "highlight",
+      bookId: parsed.bookId,
+      color: parsed.color,
+      anchor: parsed.anchor,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    this.highlights.push(highlight);
+    return structuredClone(highlight);
+  }
+
+  async updateHighlight(highlightId: string, patch: UpdateHighlightInput): Promise<Highlight> {
+    const parsed = UpdateHighlightInputSchema.parse(patch);
+    const highlight = requireById(this.highlights, highlightId, "Highlight");
+    if (parsed.color !== undefined) {
+      highlight.color = parsed.color;
+    }
+    if (parsed.anchor !== undefined) {
+      highlight.anchor = parsed.anchor;
+    }
+    highlight.updatedAt = this.nowIso();
+    return structuredClone(highlight);
+  }
+
+  async deleteHighlight(highlightId: string): Promise<void> {
+    deleteById(this.highlights, highlightId, "Highlight");
+    this.notes = this.notes.filter((note) => note.highlightId !== highlightId);
+  }
+
+  async createNote(input: CreateNoteInput): Promise<Note> {
+    const parsed = CreateNoteInputSchema.parse(input);
+    requireById(this.books, parsed.bookId, "Book");
+    const highlight = requireById(this.highlights, parsed.highlightId, "Highlight");
+    if (highlight.bookId !== parsed.bookId) {
+      throw new Error(
+        `Highlight ${parsed.highlightId} belongs to book ${highlight.bookId}, not ${parsed.bookId}`,
+      );
+    }
+    const timestamp = this.nowIso();
+    const note: Note = NoteSchema.parse({
+      id: this.createId("note"),
+      type: "note",
+      bookId: parsed.bookId,
+      highlightId: parsed.highlightId,
+      body: parsed.body,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    this.notes.push(note);
+    return structuredClone(note);
+  }
+
+  async updateNote(noteId: string, patch: UpdateNoteInput): Promise<Note> {
+    const parsed = UpdateNoteInputSchema.parse(patch);
+    const note = requireById(this.notes, noteId, "Note");
+    note.body = parsed.body;
+    note.updatedAt = this.nowIso();
+    return structuredClone(note);
+  }
+
+  async deleteNote(noteId: string): Promise<void> {
+    deleteById(this.notes, noteId, "Note");
+  }
+
+  async createBookmark(input: CreateBookmarkInput): Promise<Bookmark> {
+    const parsed = CreateBookmarkInputSchema.parse(input);
+    requireById(this.books, parsed.bookId, "Book");
+    const bookmark: Bookmark = BookmarkSchema.parse({
+      id: this.createId("bm"),
+      type: "bookmark",
+      bookId: parsed.bookId,
+      anchor: parsed.anchor,
+      ...(parsed.label !== undefined ? { label: parsed.label } : {}),
+      createdAt: this.nowIso(),
+    });
+    this.bookmarks.push(bookmark);
+    return structuredClone(bookmark);
+  }
+
+  async updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark> {
+    const parsed = UpdateBookmarkInputSchema.parse(patch);
+    const bookmark = requireById(this.bookmarks, bookmarkId, "Bookmark");
+    if (parsed.label !== undefined) {
+      bookmark.label = parsed.label;
+    }
+    return structuredClone(bookmark);
+  }
+
+  async deleteBookmark(bookmarkId: string): Promise<void> {
+    deleteById(this.bookmarks, bookmarkId, "Bookmark");
+  }
+
+  async importEpub(filePath?: string): Promise<ImportEpubResult> {
+    return ImportEpubResultSchema.parse({
+      status: "stub",
+      supportedInSprint: 2,
+      ...(filePath !== undefined ? { filePath } : {}),
+      message: "EPUB file import is stubbed in Sprint 1 and arrives in Sprint 2.",
+    });
+  }
+
+  async lookupDefinition(term: string): Promise<DefinitionLookupResult> {
+    const normalized = z.string().trim().min(1).parse(term);
+    return DefinitionLookupResultSchema.parse({
+      status: "stub",
+      term: normalized,
+      definition: null,
+      message: "Dictionary lookup is stubbed in Sprint 1.",
+    });
+  }
+}
