@@ -13,6 +13,8 @@ export interface FoliateLocationUpdate {
   currentPage: number;
   totalPages: number;
   progressPercent: number;
+  canGoPrev: boolean;
+  canGoNext: boolean;
   chapterId: string | null;
   chapterTitle: string;
 }
@@ -46,7 +48,26 @@ export interface FoliateReaderCanvasProps {
 }
 
 interface FoliateRendererElement extends HTMLElement {
+  atStart?: boolean;
+  atEnd?: boolean;
   setStyles: (css: string) => void;
+}
+
+function applyFoliateRendererSettings(
+  renderer: FoliateRendererElement | undefined,
+  formatting: ReaderFormatting,
+  resolvedTheme: "light" | "dark",
+  viewportWidth: number,
+): void {
+  if (!renderer) {
+    return;
+  }
+  renderer.setStyles?.(buildFoliateStyles(formatting, resolvedTheme));
+  const attrs = buildFoliatePaginatorAttributes(formatting, viewportWidth);
+  renderer.setAttribute("gap", attrs.gap);
+  renderer.setAttribute("margin", attrs.margin);
+  renderer.setAttribute("max-inline-size", attrs.maxInlineSize);
+  renderer.setAttribute("max-column-count", attrs.maxColumnCount);
 }
 
 interface FoliateViewElement extends HTMLElement {
@@ -152,25 +173,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       }
       let cancelled = false;
       let mountedView: FoliateViewElement | null = null;
-      const docCleanups: Array<() => void> = [];
-
-      const applyRendererSettings = (view: FoliateViewElement) => {
-        const renderer = view.renderer;
-        if (!renderer) {
-          return;
-        }
-        const {
-          formatting: fmt,
-          resolvedTheme: theme,
-          viewportWidth: width,
-        } = formattingRef.current;
-        renderer.setStyles?.(buildFoliateStyles(fmt, theme));
-        const attrs = buildFoliatePaginatorAttributes(fmt, width);
-        renderer.setAttribute("gap", attrs.gap);
-        renderer.setAttribute("margin", attrs.margin);
-        renderer.setAttribute("max-inline-size", attrs.maxInlineSize);
-        renderer.setAttribute("max-column-count", attrs.maxColumnCount);
-      };
+      let activeDocCleanup: (() => void) | null = null;
 
       const mount = async () => {
         setReady(false);
@@ -207,23 +210,14 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             if (!detail?.cfi || !/^epubcfi\(.+\)$/.test(detail.cfi)) {
               return;
             }
-            const renderer = view.renderer as
-              | (FoliateRendererElement & { page?: number; pages?: number })
-              | undefined;
-            const hasRenderedPages =
-              typeof renderer?.page === "number" &&
-              typeof renderer?.pages === "number" &&
-              renderer.pages > 2;
-            const currentPage = hasRenderedPages
-              ? Math.max(1, renderer.page ?? 1)
-              : Math.max(1, (detail.location?.current ?? 0) + 1);
-            const totalPages = hasRenderedPages
-              ? Math.max(1, (renderer.pages ?? 3) - 2)
-              : Math.max(1, detail.location?.total ?? 1);
+            const currentPage = Math.max(1, (detail.location?.current ?? 0) + 1);
+            const totalPages = Math.max(1, detail.location?.total ?? 1);
             const progressPercent = Math.min(
               100,
               Math.max(0, Math.round((detail.fraction ?? 0) * 100)),
             );
+            const canGoPrev = !(view.renderer?.atStart ?? false);
+            const canGoNext = !(view.renderer?.atEnd ?? false);
             const chapterId = resolveChapterIdFromHref(detail.tocItem?.href, hrefMapRef.current);
             const chapterTitle = detail.tocItem?.label?.trim() || bookTitle;
             latestLocRef.current = {
@@ -236,6 +230,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               currentPage,
               totalPages,
               progressPercent,
+              canGoPrev,
+              canGoNext,
               chapterId,
               chapterTitle,
             });
@@ -279,12 +275,15 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 void view.next();
               }
             };
+            activeDocCleanup?.();
             doc.addEventListener("mouseup", onMouseUp);
             doc.addEventListener("keydown", onKeyDown);
-            docCleanups.push(() => {
+            const cleanup = () => {
               doc.removeEventListener("mouseup", onMouseUp);
               doc.removeEventListener("keydown", onKeyDown);
-            });
+            };
+            doc.defaultView?.addEventListener("pagehide", cleanup, { once: true });
+            activeDocCleanup = cleanup;
           });
 
           view.addEventListener("create-overlay", () => {
@@ -345,7 +344,12 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             return;
           }
 
-          applyRendererSettings(view);
+          const {
+            formatting: fmt,
+            resolvedTheme: theme,
+            viewportWidth: width,
+          } = formattingRef.current;
+          applyFoliateRendererSettings(view.renderer, fmt, theme, width);
           setReady(true);
         } catch (err) {
           if (!cancelled) {
@@ -358,9 +362,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
 
       return () => {
         cancelled = true;
-        for (const cleanup of docCleanups) {
-          cleanup();
-        }
+        activeDocCleanup?.();
+        activeDocCleanup = null;
         viewRef.current = null;
         if (mountedView) {
           try {
@@ -378,12 +381,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       if (!ready || !view?.renderer) {
         return;
       }
-      view.renderer.setStyles?.(buildFoliateStyles(formatting, resolvedTheme));
-      const attrs = buildFoliatePaginatorAttributes(formatting, viewportWidth);
-      view.renderer.setAttribute("gap", attrs.gap);
-      view.renderer.setAttribute("margin", attrs.margin);
-      view.renderer.setAttribute("max-inline-size", attrs.maxInlineSize);
-      view.renderer.setAttribute("max-column-count", attrs.maxColumnCount);
+      applyFoliateRendererSettings(view.renderer, formatting, resolvedTheme, viewportWidth);
     }, [ready, formatting, resolvedTheme, viewportWidth]);
 
     useEffect(() => {

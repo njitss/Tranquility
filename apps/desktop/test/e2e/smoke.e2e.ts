@@ -437,11 +437,21 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     await readerPage.getByTestId("reader-footer-zone").hover();
     await expect(readerFooter.getByText(/1 \//)).toBeVisible({ timeout: 15_000 });
 
-    // Advance page via Next button and toggle Bookmark
-    await readerFooter.getByRole("button", { name: "Next spread" }).click();
-    await expect(readerFooter.getByText(/^2 \//)).toBeVisible({ timeout: 10_000 });
-
+    // Jump to Chapter Two via TOC (cross-chapter navigation) and verify book-wide page updates
     await readerPage.getByTestId("reader-header-zone").hover();
+    await readerPage.getByRole("button", { name: "TOC" }).click();
+    await readerPage.getByRole("button", { name: /Chapter Two/i }).click();
+    await expect(readerFooter.getByText(/1 \//)).not.toBeVisible({ timeout: 10_000 });
+
+    // Open Formatting (Aa), switch to Obsidian surface, and toggle Bookmark
+    await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();
+    await readerPage.getByRole("button", { name: /Obsidian/i }).click();
+    await expect(readerPage.getByRole("region", { name: "Reading Room" })).toHaveAttribute(
+      "data-reader-surface",
+      "obsidian",
+    );
+    await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();
+
     const bookmarkBtn = readerPage.getByRole("button", { name: "Bookmark" });
     await bookmarkBtn.click();
     await expect(bookmarkBtn).toHaveAttribute("aria-pressed", "true");

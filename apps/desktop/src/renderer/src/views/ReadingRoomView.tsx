@@ -487,15 +487,9 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
-  const canGoPrev = isFoliateBook
-    ? foliateLocation
-      ? foliateLocation.currentPage > 1
-      : true
-    : spreadIndex > 0;
+  const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
   const canGoNext = isFoliateBook
-    ? foliateLocation
-      ? foliateLocation.currentPage < foliateLocation.totalPages
-      : true
+    ? (foliateLocation?.canGoNext ?? true)
     : spreadIndex < spreads.length - 1;
 
   const navigateToSpread = useCallback(
@@ -631,13 +625,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       if (!foliateLocation) {
         return null;
       }
-      return (
-        bookmarks.find(
-          (bm) =>
-            bm.anchor.cfi === foliateLocation.cfi ||
-            bm.anchor.pageNumber === foliateLocation.currentPage,
-        ) ?? null
-      );
+      return bookmarks.find((bm) => bm.anchor.cfi === foliateLocation.cfi) ?? null;
     }
     if (!currentSpread) {
       return null;
@@ -1214,7 +1202,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
                   }
                   anchorRef={annotationsAnchorRef}
                   bookTitle={book.title}
-                  chapters={book.chapters}
+                  chapters={foliateChapters ?? book.chapters}
                   highlights={highlights}
                   notes={notes}
                   bookmarks={bookmarks}
