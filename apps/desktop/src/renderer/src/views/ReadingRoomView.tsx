@@ -215,7 +215,7 @@ export function buildSpreads(
       (formatting.fontFamily === "red-hat-mono" && !formatting.publisherFont ? 0.6 : 0.45);
     charsPerLine = Math.max(20, Math.floor(columnWidth / charWidth));
     lineHeightPx = formatting.fontSizePx * formatting.lineHeight;
-    // Account for pt-14 (56px) + pb-14 (56px)
+    // Account for pt-14 (56px) + pb-14 (56px) + 4px buffer
     availableHeight = Math.max(160, activeViewport.height - 116);
   }
 
@@ -346,11 +346,13 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const formattingAnchorRef = useRef<HTMLSpanElement | null>(null);
   const annotationsAnchorRef = useRef<HTMLSpanElement | null>(null);
   const ignoreTrailingClickRef = useRef(false);
+  const hasMeasuredCanvasRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     progressSeqRef.current += 1;
     formattingSeqRef.current += 1;
+    hasMeasuredCanvasRef.current = false;
     setLoading(true);
     setActivePopover(null);
     setSelectionState(null);
@@ -452,10 +454,18 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     [book, formatting, canvasSize],
   );
   useEffect(() => {
-    if (spreads.length > 0 && spreadIndex >= spreads.length) {
+    if (!book || spreads.length === 0) {
+      return;
+    }
+    if (!hasMeasuredCanvasRef.current && canvasSize.width > 0 && canvasSize.height > 0) {
+      hasMeasuredCanvasRef.current = true;
+      setSpreadIndex(resolveInitialSpreadIndex(book, spreads));
+      return;
+    }
+    if (spreadIndex >= spreads.length) {
       setSpreadIndex(spreads.length - 1);
     }
-  }, [spreads.length, spreadIndex]);
+  }, [book, canvasSize.width, canvasSize.height, spreads, spreadIndex]);
   const currentSpread = spreads[spreadIndex] ?? spreads[0] ?? null;
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
@@ -644,7 +654,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     fontSize: pxToRel(formatting.fontSizePx, "rem"),
     fontWeight: formatting.fontWeight === "medium" ? 500 : 400,
     lineHeight: String(formatting.lineHeight),
-    rowGap: pxToRel(formatting.paragraphSpacingPx, "em"),
+    rowGap: pxToRel(formatting.paragraphSpacingPx, "rem"),
     textAlign: formatting.justifyText ? "justify" : "left",
     hyphens: formatting.autoHyphenation ? "auto" : "none",
   };
@@ -942,11 +952,8 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
       onMouseMove={(event) => {
-        if (event.clientY <= 56 && event.clientX >= window.innerWidth - 256) {
-          if (!headerHovered) {
-            setHeaderHovered(true);
-          }
-        }
+        const inHeaderZone = event.clientY <= 56 && event.clientX >= window.innerWidth - 256;
+        setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));
       }}
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >

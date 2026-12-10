@@ -238,7 +238,7 @@ describe("ReaderFormattingPopover", () => {
 
     fireEvent.change(paragraphSpacingSlider, { target: { value: "28" } });
     expect(within(dialog).getByText("28 px")).toBeInTheDocument();
-    expect(getProseContainer().style.rowGap).toBe("1.75em");
+    expect(getProseContainer().style.rowGap).toBe("1.75rem");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ paragraphSpacingPx: 28 });
 
     // Margins SegmentedControl (Tight, Std, Wide)

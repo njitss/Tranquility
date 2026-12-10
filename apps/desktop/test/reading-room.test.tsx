@@ -411,7 +411,7 @@ describe("ReadingRoomView", () => {
 
     const paragraph = within(canvas).getByText(/Every corner in a house/i);
     const proseContainer = paragraph.parentElement as HTMLElement;
-    expect(proseContainer.style.rowGap).toBe("1.5em");
+    expect(proseContainer.style.rowGap).toBe("1.5rem");
     expect(proseContainer.style.fontFamily).toContain("Commissioner");
     expect(proseContainer.style.fontSize).toBe("1.375rem");
     expect(proseContainer.style.fontWeight).toBe("500");
