@@ -924,8 +924,10 @@ export class SqliteLibraryRepository implements LibraryRepository {
     }
 
     let parsed: Awaited<ReturnType<typeof parseEpubFile>>;
+    let epubSha256: string;
     try {
       parsed = await parseEpubFile(targetPath);
+      epubSha256 = await hashFileSha256(targetPath);
     } catch (err) {
       return ImportEpubResultSchema.parse({
         status: "error",
@@ -934,7 +936,6 @@ export class SqliteLibraryRepository implements LibraryRepository {
       });
     }
 
-    const epubSha256 = await hashFileSha256(targetPath);
     const existing = this.db
       .prepare("SELECT * FROM books WHERE epub_sha256 = ? ORDER BY added_at DESC LIMIT 1")
       .get(epubSha256) as BookRow | undefined;
@@ -949,10 +950,20 @@ export class SqliteLibraryRepository implements LibraryRepository {
       });
     }
 
-    const epubBlob = this.blobStore.putEpubFromFile(targetPath);
-    const coverBlob = parsed.cover
-      ? this.blobStore.putCover(parsed.cover.bytes, parsed.cover.ext)
-      : null;
+    let epubBlob: ReturnType<BookBlobStore["putEpubFromFile"]>;
+    let coverBlob: ReturnType<BookBlobStore["putCover"]> | null;
+    try {
+      epubBlob = this.blobStore.putEpubFromFile(targetPath);
+      coverBlob = parsed.cover
+        ? this.blobStore.putCover(parsed.cover.bytes, parsed.cover.ext)
+        : null;
+    } catch (err) {
+      return ImportEpubResultSchema.parse({
+        status: "error",
+        filePath: targetPath,
+        message: err instanceof Error ? err.message : "Unable to store EPUB file.",
+      });
+    }
     const now = this.nowIso();
 
     if (existing && existing.deleted_at !== null) {

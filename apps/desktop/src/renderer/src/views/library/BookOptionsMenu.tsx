@@ -56,9 +56,11 @@ export function BookOptionsMenu({
     setRemoving(true);
     try {
       await onRemoveBook(book.id);
-      setConfirmingRemove(false);
+    } catch {
+      // Caller surfaces non-blocking error feedback.
     } finally {
       setRemoving(false);
+      setConfirmingRemove(false);
     }
   };
 

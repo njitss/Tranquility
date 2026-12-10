@@ -83,7 +83,13 @@ function firstXmlText(value: unknown): string | null {
 }
 
 function resolveZipRelativePath(baseDir: string, href: string): string {
-  const cleanHref = decodeURIComponent(href.split("#")[0] ?? href);
+  const rawHref = href.split("#")[0] ?? href;
+  let cleanHref: string;
+  try {
+    cleanHref = decodeURIComponent(rawHref);
+  } catch {
+    throw new EpubParseError(`Invalid percent-encoded archive path: ${href}`);
+  }
   const joined = baseDir === "." || baseDir === "" ? cleanHref : posix.join(baseDir, cleanHref);
   const normalized = posix.normalize(joined);
   if (normalized.startsWith("..") || posix.isAbsolute(normalized)) {
@@ -123,17 +129,22 @@ async function openZipIndex(filePath: string): Promise<{
   });
 
   const entries = new Map<string, Entry>();
-  await new Promise<void>((resolve, reject) => {
-    zip.on("entry", (entry: Entry) => {
-      entries.set(entry.fileName, entry);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      zip.on("entry", (entry: Entry) => {
+        entries.set(entry.fileName, entry);
+        zip.readEntry();
+      });
+      zip.on("end", () => resolve());
+      zip.on("error", (err: Error) => {
+        reject(new EpubParseError(`Corrupt EPUB archive: ${err.message}`));
+      });
       zip.readEntry();
     });
-    zip.on("end", () => resolve());
-    zip.on("error", (err: Error) => {
-      reject(new EpubParseError(`Corrupt EPUB archive: ${err.message}`));
-    });
-    zip.readEntry();
-  });
+  } catch (err) {
+    zip.close();
+    throw err;
+  }
 
   return { zip, entries };
 }

@@ -395,5 +395,17 @@ describe("LibraryView", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("article", { name: "Invisible Cities" })).not.toBeInTheDocument();
     });
+
+    // Failed removeBook -> closes dialog and shows non-blocking error banner
+    spies.removeBook.mockRejectedValueOnce(new Error("Disk write failed"));
+    const secondCard = screen.getByRole("article", { name: "In Praise of Shadows" });
+    fireEvent.click(within(secondCard).getByRole("button", { name: "Book options" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Remove Book/i }));
+    const secondDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
+    fireEvent.click(within(secondDialog).getByRole("button", { name: /^Remove$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Unable to remove book/i);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

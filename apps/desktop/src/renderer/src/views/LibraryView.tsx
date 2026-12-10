@@ -59,7 +59,7 @@ function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
 }
 
 /**
- * Library view displaying Continue Reading spotlight, Collection filtering, sorting, Grid/List views, and EPUB import stub.
+ * Library view displaying Continue Reading spotlight, Collection filtering, sorting, Grid/List views, and EPUB import.
  */
 export function LibraryView({ repository, activeCollectionId, onOpenBook }: LibraryViewProps) {
   const viewModeGroupName = useId();
@@ -148,8 +148,16 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
   };
 
   const handleRemoveBook = async (bookId: string) => {
-    await repository.removeBook(bookId);
-    setBooks((prev) => prev.filter((book) => book.id !== bookId));
+    try {
+      await repository.removeBook(bookId);
+      setBooks((prev) => prev.filter((book) => book.id !== bookId));
+    } catch {
+      setImportFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to remove book from Library.",
+      });
+    }
   };
 
   const handleImportEpub = async () => {

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
 describe("SqliteLibraryRepository", () => {
   const tempDirs: string[] = [];
@@ -327,53 +328,10 @@ function createMinimalEpubBuffer(title: string, author: string, subject: string)
   </manifest>
   <spine><itemref idref="ch1"/></spine>
 </package>`;
-  const entries = [
-    { name: "META-INF/container.xml", data: Buffer.from(container, "utf8") },
-    { name: "content.opf", data: Buffer.from(opf, "utf8") },
-    { name: "nav.xhtml", data: Buffer.from("<html/>", "utf8") },
-    { name: "ch1.xhtml", data: Buffer.from("<html/>", "utf8") },
-  ];
-  const localChunks: Buffer[] = [];
-  const centralChunks: Buffer[] = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, "utf8");
-    const dataBuf = entry.data;
-    let crc = 0xffffffff;
-    for (const byte of dataBuf) {
-      crc ^= byte;
-      for (let i = 0; i < 8; i++) {
-        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-      }
-    }
-    crc = (crc ^ 0xffffffff) >>> 0;
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(dataBuf.length, 18);
-    local.writeUInt32LE(dataBuf.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    localChunks.push(local, nameBuf, dataBuf);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(dataBuf.length, 20);
-    central.writeUInt32LE(dataBuf.length, 24);
-    central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centralChunks.push(central, nameBuf);
-    offset += local.length + nameBuf.length + dataBuf.length;
-  }
-  const centralDir = Buffer.concat(centralChunks);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralDir.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...localChunks, centralDir, eocd]);
+  return createZipBuffer([
+    { name: "META-INF/container.xml", data: container },
+    { name: "content.opf", data: opf },
+    { name: "nav.xhtml", data: "<html/>" },
+    { name: "ch1.xhtml", data: "<html/>" },
+  ]);
 }
