@@ -48,6 +48,7 @@ export class SettingsWindowController {
       show: false,
       skipTaskbar: Boolean(this.options.skipTaskbar),
       title: "Tranquility",
+      titleBarStyle: "hiddenInset",
       webPreferences: {
         preload: this.options.preloadPath,
         contextIsolation: true,

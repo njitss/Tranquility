@@ -74,6 +74,7 @@ describe("ReaderWindowManager", () => {
     expect(electronMocks.browserWindowCalls).toHaveLength(1);
     const options = electronMocks.browserWindowCalls[0];
     expect(options?.title).toBe("The Poetics of Space");
+    expect(options?.titleBarStyle).toBe("hiddenInset");
     expect(options?.show).toBe(false);
     expect(options?.webPreferences).toEqual({
       preload: "/tmp/preload.cjs",

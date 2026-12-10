@@ -92,6 +92,7 @@ describe("Window Controllers", () => {
     await overlayController.create(false);
 
     expect(electronMocks.browserWindowCalls).toHaveLength(2);
+    expect(electronMocks.browserWindowCalls[0]?.titleBarStyle).toBe("hiddenInset");
     for (const opts of electronMocks.browserWindowCalls) {
       const webPreferences = opts.webPreferences as Record<string, unknown>;
       expect(webPreferences.contextIsolation).toBe(true);

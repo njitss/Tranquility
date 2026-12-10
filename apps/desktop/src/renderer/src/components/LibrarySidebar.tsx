@@ -102,10 +102,10 @@ export function LibrarySidebar({
     >
       <div
         className={cn(
-          "shrink-0 border-b border-outline-variant flex items-center gap-gutter-sm",
+          "shrink-0 border-b border-outline-variant flex items-center gap-gutter-sm pt-10 [-webkit-app-region:drag]",
           collapsed
-            ? "flex-col px-gutter-sm py-gutter-md"
-            : "justify-between px-gutter-md py-gutter-md",
+            ? "flex-col px-gutter-sm pb-gutter-md"
+            : "justify-between px-gutter-md pb-gutter-md",
         )}
       >
         <div className="flex items-center gap-gutter-sm min-w-0">
@@ -129,7 +129,7 @@ export function LibrarySidebar({
           aria-expanded={!collapsed}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="w-7 h-7 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          className="w-7 h-7 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary [-webkit-app-region:no-drag]"
         >
           <Icon icon={collapsed ? ChevronRight : ChevronLeft} size="sm" />
         </button>

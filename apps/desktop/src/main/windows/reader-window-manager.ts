@@ -77,6 +77,7 @@ export class ReaderWindowManager {
       minHeight: 560,
       show: false,
       title: book.title,
+      titleBarStyle: "hiddenInset",
       webPreferences: {
         preload: this.options.preloadPath,
         contextIsolation: true,
