@@ -352,4 +352,26 @@ describe("registerIpcHandlers", () => {
     ).rejects.toThrow();
     expect(aliveWin.webContents.send).not.toHaveBeenCalled();
   });
+
+  it("validates WINDOW_OPEN_BOOK payloads and delegates to onOpenBookWindow", async () => {
+    const { controller } = createFakeController();
+    const onOpenBookWindow = vi.fn(async () => undefined);
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      new InMemoryLibraryRepository(),
+      onOpenBookWindow,
+    );
+
+    expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "")).toThrow();
+    expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "   ")).toThrow();
+    expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, 42)).toThrow();
+    expect(onOpenBookWindow).not.toHaveBeenCalled();
+
+    await expect(
+      invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "  book-poetics-of-space  "),
+    ).resolves.toBeUndefined();
+    expect(onOpenBookWindow).toHaveBeenCalledWith("book-poetics-of-space");
+  });
 });

@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  type AppSettings,
+  DEFAULT_APP_SETTINGS,
+  InMemoryLibraryRepository,
+  type LibraryChangeEvent,
+  type LibraryRpcRequest,
+} from "@tranquility/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ReaderWindowApp } from "../src/renderer/src/ReaderWindowApp.js";
+
+describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("hydrates theme from bridge, uses IPC libraryCall adapter, and syncs formatting and annotations live", async () => {
+    const backendRepo = new InMemoryLibraryRepository();
+    const original = window.tranquility;
+    let settingsListener: ((next: AppSettings) => void) | null = null;
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+
+    const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
+      switch (req.method) {
+        case "getBook":
+          return backendRepo.getBook(req.bookId);
+        case "listAnnotations":
+          return backendRepo.listAnnotations(req.bookId);
+        case "getReaderFormatting":
+          return backendRepo.getReaderFormatting();
+        default:
+          return null;
+      }
+    });
+
+    const darkSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    darkSettings.general.theme = "dark";
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
+        onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
+          settingsListener = listener;
+          return () => {};
+        }),
+        libraryCall,
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
+          libraryListener = listener;
+          return () => {};
+        }),
+      },
+    });
+
+    try {
+      render(<ReaderWindowApp bookId="book-poetics-of-space" />);
+
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      expect(await within(region).findByText("The Poetics of Space")).toBeInTheDocument();
+      expect(document.documentElement.dataset.theme).toBe("system");
+      expect(region).toHaveAttribute("data-reader-surface", "paper");
+
+      // Theme sync via onSettingsChanged
+      act(() => {
+        settingsListener?.(darkSettings);
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+
+      // Formatting sync from another Reading Room window
+      await backendRepo.updateReaderFormatting({ surfaceTheme: "obsidian" });
+      await act(async () => {
+        libraryListener?.({ kind: "formatting" });
+      });
+      await vi.waitFor(() => {
+        expect(region).toHaveAttribute("data-reader-surface", "obsidian");
+        expect(region).toHaveAttribute("data-theme", "dark");
+      });
+
+      // Annotations sync for matching bookId, ignoring other books
+      const callsBeforeOther = libraryCall.mock.calls.length;
+      await act(async () => {
+        libraryListener?.({ kind: "annotations", bookId: "book-invisible-cities" });
+      });
+      expect(libraryCall.mock.calls.length).toBe(callsBeforeOther);
+
+      // Add a highlight on page 142 and broadcast annotations change
+      await backendRepo.createHighlight({
+        bookId: "book-poetics-of-space",
+        color: "cerulean",
+        anchor: {
+          cfi: "epubcfi(/6/8!/4/2,/1:0,/1:12)",
+          chapterId: "poetics-ch-04",
+          pageNumber: 142,
+          textOffset: 0,
+          quote: "Every corner",
+        },
+      });
+      await act(async () => {
+        libraryListener?.({ kind: "annotations", bookId: "book-poetics-of-space" });
+      });
+
+      await vi.waitFor(() => {
+        expect(region.querySelector('[data-highlight-color="cerulean"]')).toBeInTheDocument();
+      });
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+});

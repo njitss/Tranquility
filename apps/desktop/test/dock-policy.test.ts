@@ -164,6 +164,41 @@ describe("DockPolicyController", () => {
         expect(trayStart.recorder.skipTaskbarValues).toEqual([true, false, true]);
       }
     });
+
+    it("keeps Dock/taskbar visible in show-when-open mode while any Reading Room window is open", () => {
+      const { controller, recorder } = createPolicy("darwin", "show-when-open", false);
+      controller.applyStartup();
+      controller.onWindowHidden();
+      expect(recorder.calls).toEqual([
+        "showDock",
+        "skipTaskbar:false",
+        "hideDock",
+        "skipTaskbar:true",
+      ]);
+
+      recorder.clear();
+      controller.setOpenReaderWindowCount(1);
+      expect(recorder.calls).toEqual(["showDock", "skipTaskbar:false"]);
+
+      recorder.clear();
+      controller.setOpenReaderWindowCount(2);
+      expect(recorder.calls).toEqual(["showDock", "skipTaskbar:false"]);
+
+      recorder.clear();
+      controller.setOpenReaderWindowCount(0);
+      expect(recorder.calls).toEqual(["hideDock", "skipTaskbar:true"]);
+
+      // Menu-bar-only still hides Dock even with open reader windows
+      recorder.clear();
+      controller.setMode("menu-bar-only");
+      controller.setOpenReaderWindowCount(1);
+      expect(recorder.calls).toEqual([
+        "hideDock",
+        "skipTaskbar:true",
+        "hideDock",
+        "skipTaskbar:true",
+      ]);
+    });
   });
 
   describe("always mode", () => {

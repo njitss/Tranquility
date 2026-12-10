@@ -68,6 +68,7 @@ export interface TranquilityBridge {
   onSettingsChanged(listener: (settings: AppSettings) => void): () => void;
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
+  openBookWindow?(bookId: string): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
 }

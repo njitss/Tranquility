@@ -11,7 +11,7 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type { Book, BookSortBy, Collection, LibraryRepository } from "@tranquility/shared";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BookGridCard } from "./library/BookGridCard.js";
 import { BookListRow } from "./library/BookListRow.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
@@ -69,50 +69,77 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [importFeedback, setImportFeedback] = useState<ImportFeedback | null>(null);
+  const collectionsSeqRef = useRef(0);
+  const booksSeqRef = useRef(0);
 
-  useEffect(() => {
-    let active = true;
+  const loadCollections = useCallback(() => {
+    const seq = ++collectionsSeqRef.current;
     void repository
       .listCollections()
       .then((nextCollections) => {
-        if (active) {
+        if (collectionsSeqRef.current === seq) {
           setCollections(nextCollections);
         }
       })
       .catch(() => {
-        if (active) {
+        if (collectionsSeqRef.current === seq) {
           setCollections([]);
         }
       });
-    return () => {
-      active = false;
-    };
   }, [repository]);
 
+  const loadBooks = useCallback(
+    (showLoading: boolean) => {
+      const seq = ++booksSeqRef.current;
+      if (showLoading) {
+        setLoading(true);
+      }
+      void repository
+        .listBooks({
+          ...(activeCollectionId ? { collectionId: activeCollectionId } : {}),
+          sortBy,
+        })
+        .then((nextBooks) => {
+          if (booksSeqRef.current === seq) {
+            setBooks(nextBooks);
+            setLoading(false);
+          }
+        })
+        .catch(() => {
+          if (booksSeqRef.current === seq) {
+            setBooks([]);
+            setLoading(false);
+          }
+        });
+    },
+    [repository, activeCollectionId, sortBy],
+  );
+
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    void repository
-      .listBooks({
-        ...(activeCollectionId ? { collectionId: activeCollectionId } : {}),
-        sortBy,
-      })
-      .then((nextBooks) => {
-        if (active) {
-          setBooks(nextBooks);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setBooks([]);
-          setLoading(false);
-        }
-      });
+    loadCollections();
     return () => {
-      active = false;
+      collectionsSeqRef.current += 1;
     };
-  }, [repository, activeCollectionId, sortBy]);
+  }, [loadCollections]);
+
+  useEffect(() => {
+    loadBooks(true);
+    return () => {
+      booksSeqRef.current += 1;
+    };
+  }, [loadBooks]);
+
+  useEffect(() => {
+    const unsub = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "library" || event.kind === "annotations") {
+        loadCollections();
+        loadBooks(false);
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [loadCollections, loadBooks]);
 
   const handleAssignCollection = async (bookId: string, collectionId: string) => {
     const updated = await repository.assignBookToCollection(bookId, collectionId);

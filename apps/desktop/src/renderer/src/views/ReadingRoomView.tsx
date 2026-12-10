@@ -233,6 +233,44 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     };
   }, [repository, bookId]);
 
+  useEffect(() => {
+    let active = true;
+    const unsubLibrary = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "formatting") {
+        const seq = ++formattingSeqRef.current;
+        void repository
+          .getReaderFormatting()
+          .then((nextFormatting) => {
+            if (active && formattingSeqRef.current === seq) {
+              setFormatting(nextFormatting);
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
+      if (event.kind === "annotations" && (!event.bookId || event.bookId === bookId)) {
+        void repository
+          .listAnnotations(bookId)
+          .then((annotations) => {
+            if (!active) {
+              return;
+            }
+            setHighlights(
+              annotations.filter((item): item is Highlight => item.type === "highlight"),
+            );
+            setNotes(annotations.filter((item): item is Note => item.type === "note"));
+            setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
+          })
+          .catch(() => {});
+      }
+    });
+    return () => {
+      active = false;
+      unsubLibrary?.();
+    };
+  }, [repository, bookId]);
+
   const spreads = useMemo(() => (book ? buildSpreads(book.chapters) : []), [book]);
   const currentSpread = spreads[spreadIndex] ?? spreads[0] ?? null;
   const leftPage = currentSpread?.pages[0] ?? null;

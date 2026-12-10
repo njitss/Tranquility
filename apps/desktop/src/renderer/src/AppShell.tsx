@@ -11,31 +11,35 @@ import {
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LibrarySidebar } from "./components/LibrarySidebar.js";
+import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { LibraryView } from "./views/LibraryView.js";
-import { ReadingRoomView } from "./views/ReadingRoomView.js";
 import { SettingsView } from "./views/SettingsView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
 
-type ShellRoute = AppRoute | "reading-room";
-
 export interface AppShellProps {
   repository?: LibraryRepository;
+  onOpenBook?: (bookId: string) => void;
 }
 
 /**
- * Top-level desktop application shell routing between Library, Reading Room, and Settings.
+ * Top-level desktop application shell routing between Library and Settings.
  */
-export function AppShell({ repository }: AppShellProps) {
-  const defaultRepository = useMemo(() => new InMemoryLibraryRepository(), []);
+export function AppShell({ repository, onOpenBook }: AppShellProps) {
+  const defaultRepository = useMemo(
+    () =>
+      window.tranquility?.libraryCall
+        ? createIpcLibraryRepository(window.tranquility)
+        : new InMemoryLibraryRepository(),
+    [],
+  );
   const activeRepository = repository ?? defaultRepository;
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [books, setBooks] = useState<Book[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [route, setRoute] = useState<ShellRoute>("library");
+  const [route, setRoute] = useState<AppRoute>("library");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
-  const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const updateSeqRef = useRef(0);
 
@@ -87,6 +91,17 @@ export function AppShell({ repository }: AppShellProps) {
   }, [activeRepository]);
 
   useEffect(() => {
+    const unsubLibrary = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "library" || event.kind === "annotations") {
+        void refreshLibrary();
+      }
+    });
+    return () => {
+      unsubLibrary?.();
+    };
+  }, [refreshLibrary]);
+
+  useEffect(() => {
     let active = true;
     void Promise.all([activeRepository.listBooks(), activeRepository.listCollections()])
       .then(([nextBooks, nextCollections]) => {
@@ -129,45 +144,33 @@ export function AppShell({ repository }: AppShellProps) {
   };
 
   const handleOpenBook = (bookId: string) => {
-    setActiveBookId(bookId);
-    setRoute("reading-room");
+    if (onOpenBook) {
+      onOpenBook(bookId);
+      return;
+    }
+    void window.tranquility?.openBookWindow?.(bookId);
   };
-
-  const handleBackToLibrary = () => {
-    setRoute("library");
-    void refreshLibrary();
-  };
-
-  const sidebarRoute: AppRoute = route === "settings" ? "settings" : "library";
 
   return (
     <div className="h-screen overflow-hidden flex bg-background text-on-surface">
-      {route !== "reading-room" ? (
-        <LibrarySidebar
-          books={books}
-          collections={collections}
-          activeRoute={sidebarRoute}
-          activeCollectionId={activeCollectionId}
-          theme={currentTheme}
-          collapsed={sidebarCollapsed}
-          onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
-          onSelectCollection={(collectionId) => {
-            setActiveCollectionId(collectionId);
-            setRoute("library");
-          }}
-          onCreateCollection={handleCreateCollection}
-          onCycleTheme={handleCycleTheme}
-          onOpenSettings={() => setRoute("settings")}
-        />
-      ) : null}
+      <LibrarySidebar
+        books={books}
+        collections={collections}
+        activeRoute={route}
+        activeCollectionId={activeCollectionId}
+        theme={currentTheme}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
+        onSelectCollection={(collectionId) => {
+          setActiveCollectionId(collectionId);
+          setRoute("library");
+        }}
+        onCreateCollection={handleCreateCollection}
+        onCycleTheme={handleCycleTheme}
+        onOpenSettings={() => setRoute("settings")}
+      />
       <main className="flex-1 min-w-0 h-full px-gutter-lg py-gutter-lg overflow-y-auto">
-        {route === "reading-room" && activeBookId ? (
-          <ReadingRoomView
-            repository={activeRepository}
-            bookId={activeBookId}
-            onBackToLibrary={handleBackToLibrary}
-          />
-        ) : route === "settings" ? (
+        {route === "settings" ? (
           settings ? (
             <SettingsView
               bridge={window.tranquility}

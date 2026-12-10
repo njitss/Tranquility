@@ -59,11 +59,12 @@ describe("TrayController", () => {
     electronMocks.instances.length = 0;
   });
 
-  it("builds a tray menu with strictly Open Settings and Quit Tranquility", () => {
+  it("builds a tray menu with Open Library, Open Settings, and Quit Tranquility", () => {
+    const onOpenLibrary = vi.fn();
     const onOpenSettings = vi.fn();
     const onQuit = vi.fn();
 
-    const controller = new TrayController({ onOpenSettings, onQuit });
+    const controller = new TrayController({ onOpenLibrary, onOpenSettings, onQuit });
     controller.create();
 
     expect(electronMocks.instances).toHaveLength(1);
@@ -74,14 +75,21 @@ describe("TrayController", () => {
 
     expect(electronMocks.buildFromTemplate).toHaveBeenCalledTimes(1);
     const template = electronMocks.buildFromTemplate.mock.calls[0]?.[0];
-    expect(template).toHaveLength(2);
-    expect(template?.map((item) => item.label)).toEqual(["Open Settings", "Quit Tranquility"]);
+    expect(template).toHaveLength(3);
+    expect(template?.map((item) => item.label)).toEqual([
+      "Open Library",
+      "Open Settings",
+      "Quit Tranquility",
+    ]);
     expect(trayInstance?.setContextMenu).toHaveBeenCalledWith({ template });
 
     template?.[0]?.click?.();
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenLibrary).toHaveBeenCalledTimes(1);
 
     template?.[1]?.click?.();
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    template?.[2]?.click?.();
     expect(onQuit).toHaveBeenCalledTimes(1);
 
     trayInstance?.handlers.click?.();
@@ -90,6 +98,7 @@ describe("TrayController", () => {
 
   it("ignores duplicate create calls and cleans up on destroy", () => {
     const controller = new TrayController({
+      onOpenLibrary: vi.fn(),
       onOpenSettings: vi.fn(),
       onQuit: vi.fn(),
     });

@@ -14,11 +14,13 @@ import type { AppController } from "./core/app-controller.js";
 import { dispatchLibraryRpc } from "./core/library-ipc.js";
 
 const OverlayToggleVisibleSchema = z.boolean().optional();
+const OpenBookIdSchema = z.string().trim().min(1);
 
 export function registerIpcHandlers(
   controller: AppController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
   libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
+  onOpenBookWindow?: (bookId: string) => Promise<void>,
 ): () => void {
   const broadcast = (channel: string, payload: unknown): void => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -68,6 +70,14 @@ export function registerIpcHandlers(
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
     }),
   );
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_BOOK, (_event, rawBookId: unknown) => {
+    const bookId = OpenBookIdSchema.parse(rawBookId);
+    if (!onOpenBookWindow) {
+      return Promise.reject(new Error("ReaderWindowManager is unavailable"));
+    }
+    return onOpenBookWindow(bookId);
+  });
 
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);

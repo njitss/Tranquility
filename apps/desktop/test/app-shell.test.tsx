@@ -7,7 +7,9 @@ import {
   type Collection,
   DEFAULT_APP_SETTINGS,
   InMemoryLibraryRepository,
+  type LibraryChangeEvent,
   type LibraryRepository,
+  type LibraryRpcRequest,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
@@ -17,6 +19,9 @@ function installBridgeMock(overrides?: {
   updateSettings?: (patch: unknown) => Promise<AppSettings>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
+  openBookWindow?: (bookId: string) => Promise<void>;
+  libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
+  onLibraryChanged?: (listener: (event: LibraryChangeEvent) => void) => () => void;
 }) {
   const original = window.tranquility;
   const mockBridge = {
@@ -24,6 +29,9 @@ function installBridgeMock(overrides?: {
     updateSettings: overrides?.updateSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
     onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
+    openBookWindow: overrides?.openBookWindow ?? vi.fn().mockResolvedValue(undefined),
+    ...(overrides?.libraryCall ? { libraryCall: overrides.libraryCall } : {}),
+    onLibraryChanged: overrides?.onLibraryChanged ?? vi.fn().mockReturnValue(() => {}),
   };
 
   Object.defineProperty(window, "tranquility", {
@@ -273,13 +281,17 @@ describe("AppShell", () => {
     }
   });
 
-  it("opens Reading Room when selecting a book, hides sidebar, and returns to Library", async () => {
+  it("opens books in dedicated windows via bridge.openBookWindow without mounting Reading Room inline, and refreshes on onLibraryChanged", async () => {
     const repository = new InMemoryLibraryRepository();
-    let navigateListener: ((route: AppRoute) => void) | null = null;
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const openBookWindow = vi.fn().mockResolvedValue(undefined);
     const { restore } = installBridgeMock({
-      onNavigate: vi.fn().mockImplementation((listener) => {
-        navigateListener = listener;
-        return () => {};
+      openBookWindow,
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
       }),
     });
 
@@ -289,23 +301,57 @@ describe("AppShell", () => {
       const bookButton = await screen.findByRole("button", { name: /^The Poetics of Space/i });
       fireEvent.click(bookButton);
 
-      const readingRoom = await screen.findByRole("region", { name: /Reading Room/i });
-      expect(within(readingRoom).getByText("The Poetics of Space")).toBeInTheDocument();
-      expect(screen.queryByRole("navigation", { name: /library/i })).not.toBeInTheDocument();
-
-      fireEvent.click(within(readingRoom).getByRole("button", { name: /Library/i }));
-
-      expect(await screen.findByRole("navigation", { name: /library/i })).toBeInTheDocument();
-      expect(await screen.findByText("Invisible Cities")).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole("button", { name: /^The Poetics of Space/i }));
-      await screen.findByRole("region", { name: /Reading Room/i });
-
-      act(() => {
-        navigateListener?.("settings");
-      });
-      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(openBookWindow).toHaveBeenCalledWith("book-poetics-of-space");
+      expect(screen.queryByRole("region", { name: /Reading Room/i })).not.toBeInTheDocument();
       expect(screen.getByRole("navigation", { name: /library/i })).toBeInTheDocument();
+
+      await repository.assignBookToCollection("book-poetics-of-space", "col-fiction");
+      await repository.updateReadingProgress("book-letters-to-a-young-poet", {
+        currentPage: 50,
+      });
+
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "library", bookId: "book-letters-to-a-young-poet" });
+        }
+      });
+
+      const nav = screen.getByRole("navigation", { name: /library/i });
+      const fictionButton = within(nav).getByRole("button", { name: /Fiction & Classics/i });
+      await vi.waitFor(() => {
+        expect(fictionButton).toHaveTextContent("3");
+      });
+      const rilkeCard = screen.getByRole("article", { name: "Letters to a Young Poet" });
+      expect(within(rilkeCard).getByText("52%")).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("uses IPC libraryCall adapter when repository prop is omitted and invokes optional onOpenBook callback", async () => {
+    const repository = new InMemoryLibraryRepository();
+    const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
+      if (req.method === "listBooks") {
+        return repository.listBooks(req.query);
+      }
+      if (req.method === "listCollections") {
+        return repository.listCollections();
+      }
+      return [];
+    });
+    const onOpenBook = vi.fn();
+    const { mockBridge, restore } = installBridgeMock({ libraryCall });
+
+    try {
+      render(<AppShell onOpenBook={onOpenBook} />);
+
+      const bookButton = await screen.findByRole("button", { name: /^The Poetics of Space/i });
+      expect(libraryCall).toHaveBeenCalledWith({ method: "listBooks" });
+      expect(libraryCall).toHaveBeenCalledWith({ method: "listCollections" });
+
+      fireEvent.click(bookButton);
+      expect(onOpenBook).toHaveBeenCalledWith("book-poetics-of-space");
+      expect(mockBridge.openBookWindow).not.toHaveBeenCalled();
     } finally {
       restore();
     }

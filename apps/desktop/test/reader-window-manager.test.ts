@@ -1,0 +1,231 @@
+import { InMemoryLibraryRepository } from "@tranquility/shared";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const electronMocks = vi.hoisted(() => {
+  const browserWindowCalls: Array<Record<string, unknown>> = [];
+  const instances: MockBrowserWindow[] = [];
+  let nextLoadFileImpl: (() => Promise<void>) | null = null;
+
+  class MockBrowserWindow {
+    destroyed = false;
+    minimized = false;
+    handlers: Record<string, (...args: unknown[]) => void> = {};
+    webContents = {
+      send: vi.fn(),
+    };
+    show = vi.fn();
+    focus = vi.fn();
+    restore = vi.fn(() => {
+      this.minimized = false;
+    });
+    isMinimized = vi.fn(() => this.minimized);
+    setTitle = vi.fn();
+    loadURL = vi.fn().mockResolvedValue(undefined);
+    loadFile = vi.fn(() => (nextLoadFileImpl ? nextLoadFileImpl() : Promise.resolve()));
+    isDestroyed = vi.fn(() => this.destroyed);
+    destroy = vi.fn(() => {
+      this.destroyed = true;
+    });
+    on = vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+      this.handlers[event] = handler;
+    });
+
+    constructor(options: Record<string, unknown>) {
+      browserWindowCalls.push(options);
+      instances.push(this);
+    }
+  }
+
+  return {
+    browserWindowCalls,
+    instances,
+    MockBrowserWindow,
+    setNextLoadFileImpl: (fn: (() => Promise<void>) | null) => {
+      nextLoadFileImpl = fn;
+    },
+  };
+});
+
+vi.mock("electron", () => ({
+  BrowserWindow: electronMocks.MockBrowserWindow,
+}));
+
+import { ReaderWindowManager } from "../src/main/windows/reader-window-manager.js";
+
+describe("ReaderWindowManager", () => {
+  beforeEach(() => {
+    electronMocks.browserWindowCalls.length = 0;
+    electronMocks.instances.length = 0;
+    electronMocks.setNextLoadFileImpl(null);
+  });
+
+  it("opens a sandboxed per-book BrowserWindow with native title, query params, and count tracking", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+    });
+
+    await manager.openBook("book-poetics-of-space");
+
+    expect(electronMocks.browserWindowCalls).toHaveLength(1);
+    const options = electronMocks.browserWindowCalls[0];
+    expect(options?.title).toBe("The Poetics of Space");
+    expect(options?.show).toBe(false);
+    expect(options?.webPreferences).toEqual({
+      preload: "/tmp/preload.cjs",
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    });
+
+    const win = electronMocks.instances[0];
+    expect(win?.loadFile).toHaveBeenCalledWith("/tmp/index.html", {
+      query: { view: "reader", bookId: "book-poetics-of-space" },
+    });
+    expect(win?.setTitle).toHaveBeenCalledWith("The Poetics of Space");
+    expect(win?.show).toHaveBeenCalledTimes(1);
+    expect(win?.focus).toHaveBeenCalledTimes(1);
+    expect(onWindowCountChange).toHaveBeenCalledWith(1);
+    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space"]);
+  });
+
+  it("loads dev URL query parameters when rendererDevUrl is configured", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      rendererDevUrl: "http://127.0.0.1:5173/",
+      libraryRepository,
+    });
+
+    await manager.openBook("book-invisible-cities");
+
+    const win = electronMocks.instances[0];
+    expect(win?.loadURL).toHaveBeenCalledWith(
+      "http://127.0.0.1:5173/index.html?view=reader&bookId=book-invisible-cities",
+    );
+    expect(win?.loadFile).not.toHaveBeenCalled();
+  });
+
+  it("throws an explicit error when opening a missing bookId", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    await expect(manager.openBook("missing-book")).rejects.toThrow("Book not found: missing-book");
+    expect(electronMocks.instances).toHaveLength(0);
+    expect(manager.getOpenBookIds()).toEqual([]);
+  });
+
+  it("focuses and restores an existing window on duplicate openBook without creating another", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    const first = await manager.openBook("book-poetics-of-space");
+    const win = electronMocks.instances[0];
+    if (!win) {
+      throw new Error("Expected window instance");
+    }
+    win.minimized = true;
+    win.show.mockClear();
+    win.focus.mockClear();
+
+    const second = await manager.openBook("book-poetics-of-space");
+
+    expect(second).toBe(first);
+    expect(electronMocks.instances).toHaveLength(1);
+    expect(win.restore).toHaveBeenCalledTimes(1);
+    expect(win.show).toHaveBeenCalledTimes(1);
+    expect(win.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents renderer page-title-updated from overwriting the book title", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    await manager.openBook("book-poetics-of-space");
+    const win = electronMocks.instances[0];
+    win?.setTitle.mockClear();
+
+    const preventDefault = vi.fn();
+    win?.handlers["page-title-updated"]?.({ preventDefault }, "Tranquility");
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(win?.setTitle).toHaveBeenCalledWith("The Poetics of Space");
+  });
+
+  it("supports multiple simultaneous book windows, unregisters on close, and cleans up on destroyAll", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+    });
+
+    await manager.openBook("book-poetics-of-space");
+    await manager.openBook("book-invisible-cities");
+
+    expect(electronMocks.instances).toHaveLength(2);
+    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space", "book-invisible-cities"]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(2);
+
+    electronMocks.instances[0]?.handlers.closed?.();
+    expect(manager.getOpenBookIds()).toEqual(["book-invisible-cities"]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(1);
+
+    manager.destroyAll();
+    expect(electronMocks.instances[1]?.destroy).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
+  });
+
+  it("skips showing window if destroyed while loadFile is awaiting", async () => {
+    let resolveLoadFile: (() => void) | undefined;
+    electronMocks.setNextLoadFileImpl(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLoadFile = resolve;
+        }),
+    );
+
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+    });
+
+    const openPromise = manager.openBook("book-poetics-of-space");
+    await vi.waitFor(() => {
+      expect(electronMocks.instances).toHaveLength(1);
+    });
+    const win = electronMocks.instances[0];
+
+    manager.destroyAll();
+    resolveLoadFile?.();
+    await openPromise;
+
+    expect(win?.show).not.toHaveBeenCalled();
+    expect(manager.getOpenBookIds()).toEqual([]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
+  });
+});

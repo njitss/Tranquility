@@ -147,6 +147,7 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(DirectIpcChannels.SETTINGS_GET).toBe("tranquility:settings:get");
     expect(DirectIpcChannels.OVERLAY_TOGGLE).toBe("tranquility:overlay:toggle");
     expect(DirectIpcChannels.NAVIGATE).toBe("tranquility:window:navigate");
+    expect(DirectIpcChannels.WINDOW_OPEN_BOOK).toBe("tranquility:window:open-book");
     expect(DirectIpcChannels.LIBRARY_CALL).toBe("tranquility:library:call");
     expect(DirectIpcChannels.LIBRARY_CHANGED).toBe("tranquility:library:changed");
     expect(AppRouteSchema.parse("library")).toBe("library");

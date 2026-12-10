@@ -11,6 +11,7 @@ import { WorkerManager } from "./core/worker-manager.js";
 import { registerIpcHandlers } from "./ipc-handlers.js";
 import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
 import { OverlayController } from "./windows/overlay-controller.js";
+import { ReaderWindowManager } from "./windows/reader-window-manager.js";
 import { SettingsWindowController } from "./windows/settings-window.js";
 import { TrayController } from "./windows/tray-controller.js";
 
@@ -119,7 +120,22 @@ async function bootstrapApplication(): Promise<void> {
   });
   cleanupSteps.push(() => appController.dispose());
 
+  const libraryRepository = new InMemoryLibraryRepository();
+  const readerWindowManager = new ReaderWindowManager({
+    preloadPath,
+    rendererHtmlPath,
+    rendererDevUrl,
+    libraryRepository,
+    onWindowCountChange: (count) => {
+      dockPolicy.setOpenReaderWindowCount(count);
+    },
+  });
+  cleanupSteps.push(() => readerWindowManager.destroyAll());
+
   const trayController = new TrayController({
+    onOpenLibrary: () => {
+      void settingsWindow?.openRoute("library");
+    },
     onOpenSettings: () => {
       void settingsWindow?.openRoute("settings");
     },
@@ -127,8 +143,6 @@ async function bootstrapApplication(): Promise<void> {
       app.quit();
     },
   });
-
-  const libraryRepository = new InMemoryLibraryRepository();
 
   const unregisterIpc = registerIpcHandlers(
     appController,
@@ -138,6 +152,9 @@ async function bootstrapApplication(): Promise<void> {
       return next;
     },
     libraryRepository,
+    async (bookId) => {
+      await readerWindowManager.openBook(bookId);
+    },
   );
   cleanupSteps.push(() => unregisterIpc());
 

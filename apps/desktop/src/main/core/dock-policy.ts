@@ -23,6 +23,7 @@ export class DockPolicyController {
   private readonly startMinimizedToTray: boolean;
   private mode: DockMode;
   private windowVisible: boolean;
+  private openReaderWindowCount = 0;
 
   constructor(options: DockPolicyOptions) {
     this.platform = options.platform;
@@ -58,14 +59,20 @@ export class DockPolicyController {
     this.syncPlatform();
   }
 
+  setOpenReaderWindowCount(count: number): void {
+    this.openReaderWindowCount = Math.max(0, count);
+    this.syncPlatform();
+  }
+
   setMode(nextMode: DockMode): void {
     this.mode = nextMode;
     this.syncPlatform();
   }
 
   private syncPlatform(): void {
+    const anyWindowVisible = this.windowVisible || this.openReaderWindowCount > 0;
     const showInDockOrTaskbar =
-      this.mode === "always" || (this.mode === "show-when-open" && this.windowVisible);
+      this.mode === "always" || (this.mode === "show-when-open" && anyWindowVisible);
 
     if (this.platform === "darwin") {
       if (showInDockOrTaskbar) {

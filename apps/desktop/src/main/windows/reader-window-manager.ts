@@ -1,0 +1,135 @@
+import type { LibraryRepository } from "@tranquility/shared";
+import { BrowserWindow } from "electron";
+
+export interface ReaderWindowManagerOptions {
+  preloadPath: string;
+  rendererHtmlPath: string;
+  rendererDevUrl?: string;
+  libraryRepository: LibraryRepository;
+  onWindowCountChange?: (count: number) => void;
+}
+
+/**
+ * Manages dedicated per-book Electron BrowserWindows keyed by bookId.
+ */
+export class ReaderWindowManager {
+  private readonly windows = new Map<string, BrowserWindow>();
+  private readonly pendingOpens = new Map<string, Promise<BrowserWindow>>();
+  private readonly options: ReaderWindowManagerOptions;
+
+  constructor(options: ReaderWindowManagerOptions) {
+    this.options = options;
+  }
+
+  getOpenBookIds(): string[] {
+    const ids: string[] = [];
+    for (const [bookId, win] of this.windows.entries()) {
+      if (!win.isDestroyed()) {
+        ids.push(bookId);
+      }
+    }
+    return ids;
+  }
+
+  async openBook(bookId: string): Promise<BrowserWindow> {
+    const pending = this.pendingOpens.get(bookId);
+    if (pending) {
+      return pending;
+    }
+
+    const task = this.openBookInternal(bookId).finally(() => {
+      if (this.pendingOpens.get(bookId) === task) {
+        this.pendingOpens.delete(bookId);
+      }
+    });
+    this.pendingOpens.set(bookId, task);
+    return task;
+  }
+
+  private async openBookInternal(bookId: string): Promise<BrowserWindow> {
+    const book = await this.options.libraryRepository.getBook(bookId);
+    if (!book) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+
+    const existing = this.windows.get(bookId);
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) {
+        existing.restore();
+      }
+      existing.show();
+      existing.focus();
+      return existing;
+    }
+
+    const win = new BrowserWindow({
+      width: 1120,
+      height: 820,
+      minWidth: 760,
+      minHeight: 560,
+      show: false,
+      title: book.title,
+      webPreferences: {
+        preload: this.options.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    this.windows.set(bookId, win);
+
+    win.on("page-title-updated", (event) => {
+      event.preventDefault();
+      if (!win.isDestroyed()) {
+        win.setTitle(book.title);
+      }
+    });
+
+    win.on("closed", () => {
+      if (this.windows.get(bookId) === win) {
+        this.windows.delete(bookId);
+        this.notifyWindowCountChange();
+      }
+    });
+
+    const loadTask = this.options.rendererDevUrl
+      ? win.loadURL(
+          `${this.options.rendererDevUrl.replace(/\/+$/, "")}/index.html?view=reader&bookId=${encodeURIComponent(bookId)}`,
+        )
+      : win.loadFile(this.options.rendererHtmlPath, {
+          query: { view: "reader", bookId },
+        });
+
+    await loadTask;
+
+    if (win.isDestroyed()) {
+      if (this.windows.get(bookId) === win) {
+        this.windows.delete(bookId);
+        this.notifyWindowCountChange();
+      }
+      return win;
+    }
+
+    win.setTitle(book.title);
+    win.show();
+    win.focus();
+    this.notifyWindowCountChange();
+    return win;
+  }
+
+  destroyAll(): void {
+    const activeWindows = [...this.windows.values()];
+    this.windows.clear();
+    for (const win of activeWindows) {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+    }
+    this.notifyWindowCountChange();
+  }
+
+  private notifyWindowCountChange(): void {
+    this.options.onWindowCountChange?.(this.getOpenBookIds().length);
+  }
+}

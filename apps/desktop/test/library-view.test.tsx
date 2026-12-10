@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   InMemoryLibraryRepository,
+  type LibraryChangeEvent,
   type LibraryRepository,
   type ListBooksQuery,
 } from "@tranquility/shared";
@@ -247,5 +248,63 @@ describe("LibraryView", () => {
 
     fireEvent.click(within(statusBanner).getByRole("button", { name: /Dismiss/i }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("refreshes progress and annotation counts when onLibraryChanged broadcasts", async () => {
+    const { repository } = createFakeRepository();
+    const original = window.tranquility;
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+    const unsubscribe = vi.fn();
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
+          libraryListener = listener;
+          return unsubscribe;
+        }),
+      },
+    });
+
+    try {
+      const { unmount } = render(
+        <LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />,
+      );
+
+      const poeticsCard = await screen.findByRole("article", { name: "The Poetics of Space" });
+      expect(within(poeticsCard).getByLabelText("5 Annotations")).toBeInTheDocument();
+
+      await repository.updateReadingProgress("book-letters-to-a-young-poet", {
+        currentPage: 50,
+      });
+      await repository.createBookmark({
+        bookId: "book-poetics-of-space",
+        anchor: {
+          cfi: "epubcfi(/6/8!/4/2/1:0)",
+          chapterId: "poetics-ch-04",
+          pageNumber: 142,
+        },
+        label: "Corner note",
+      });
+
+      await act(async () => {
+        libraryListener?.({ kind: "annotations", bookId: "book-poetics-of-space" });
+      });
+
+      await vi.waitFor(() => {
+        const updatedPoetics = screen.getByRole("article", { name: "The Poetics of Space" });
+        expect(within(updatedPoetics).getByLabelText("6 Annotations")).toBeInTheDocument();
+        const updatedRilke = screen.getByRole("article", { name: "Letters to a Young Poet" });
+        expect(within(updatedRilke).getByText("52%")).toBeInTheDocument();
+      });
+
+      unmount();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: original,
+      });
+    }
   });
 });

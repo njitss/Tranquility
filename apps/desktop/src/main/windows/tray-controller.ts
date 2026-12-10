@@ -23,6 +23,7 @@ function createProgrammaticTrayIcon(): Electron.NativeImage {
 }
 
 export interface TrayControllerActions {
+  onOpenLibrary: () => void;
   onOpenSettings: () => void;
   onQuit: () => void;
 }
@@ -48,6 +49,7 @@ export class TrayController {
     });
 
     const template: MenuItemConstructorOptions[] = [
+      { label: "Open Library", click: () => this.actions.onOpenLibrary() },
       { label: "Open Settings", click: () => this.actions.onOpenSettings() },
       { label: "Quit Tranquility", click: () => this.actions.onQuit() },
     ];
