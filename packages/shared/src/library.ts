@@ -149,7 +149,7 @@ export function nextCoverTone(existingBooks: readonly Pick<Book, "coverTone">[])
   const tones = BookCoverToneSchema.options;
   const lastTone = existingBooks.at(-1)?.coverTone;
   const lastIndex = lastTone ? tones.indexOf(lastTone) : -1;
-  return tones[(lastIndex + 1) % tones.length]!;
+  return tones[(lastIndex + 1) % tones.length] ?? "sage";
 }
 
 export const BookSchema = z.object({
