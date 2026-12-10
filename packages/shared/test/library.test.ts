@@ -539,13 +539,15 @@ describe("Library domain schemas", () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository();
     const initialBooks = await repo.listBooks();
     const target = initialBooks[0];
-    expect(target).toBeDefined();
+    if (!target) {
+      throw new Error("Expected at least one seeded book");
+    }
 
-    await repo.removeBook(target!.id);
+    await repo.removeBook(target.id);
 
-    expect(await repo.getBook(target!.id)).toBeNull();
-    expect((await repo.listBooks()).some((b) => b.id === target!.id)).toBe(false);
-    await expect(repo.listAnnotations(target!.id)).rejects.toThrow(/not found/i);
+    expect(await repo.getBook(target.id)).toBeNull();
+    expect((await repo.listBooks()).some((b) => b.id === target.id)).toBe(false);
+    await expect(repo.listAnnotations(target.id)).rejects.toThrow(/not found/i);
     await expect(repo.removeBook("missing-book")).rejects.toThrow(/not found/i);
 
     expect(LibraryRpcRequestSchema.parse({ method: "removeBook", bookId: "book-1" })).toEqual({
@@ -569,7 +571,9 @@ describe("Library domain schemas", () => {
   it("validates structured ImportEpubResultSchema statuses for imported, duplicate, restored, cancelled, and error", async () => {
     const repo = new InMemoryLibraryRepository();
     const [sampleBook] = await repo.listBooks();
-    expect(sampleBook).toBeDefined();
+    if (!sampleBook) {
+      throw new Error("Expected at least one seeded book");
+    }
 
     for (const status of ["imported", "duplicate", "restored"] as const) {
       const parsed = ImportEpubResultSchema.parse({
@@ -580,7 +584,7 @@ describe("Library domain schemas", () => {
       });
       expect(parsed.status).toBe(status);
       if ("book" in parsed) {
-        expect(parsed.book.id).toBe(sampleBook!.id);
+        expect(parsed.book.id).toBe(sampleBook.id);
       }
     }
 
