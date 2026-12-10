@@ -40,6 +40,7 @@ import {
 import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
+import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
@@ -738,6 +739,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       data-theme={readerThemeOverride}
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
+      <WindowTitlebar title={book?.title ?? "Reading Room"} />
       <div
         data-testid="reader-header-zone"
         onMouseEnter={() => setHeaderHovered(true)}

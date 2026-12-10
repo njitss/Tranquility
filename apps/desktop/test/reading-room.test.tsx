@@ -41,6 +41,9 @@ describe("ReadingRoomView", () => {
     expect(within(region).queryByRole("button", { name: /Focus/i })).not.toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
     expect(within(header).queryByText("The Poetics of Space")).not.toBeInTheDocument();
+    const titlebar = screen.getByTestId("window-titlebar");
+    expect(titlebar).toHaveClass("bg-transparent");
+    expect(within(titlebar).getByText("The Poetics of Space")).toBeInTheDocument();
     expect(within(canvas).queryByText("142")).not.toBeInTheDocument();
     expect(within(canvas).queryByText("143")).not.toBeInTheDocument();
 

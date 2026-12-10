@@ -66,6 +66,10 @@ describe("AppShell", () => {
       const shellRoot = container.firstElementChild as HTMLElement;
       expect(shellRoot).toHaveClass("h-screen", "overflow-hidden");
 
+      const titlebar = screen.getByTestId("window-titlebar");
+      expect(titlebar).toHaveClass("bg-transparent");
+      expect(within(titlebar).getByText("Tranquility")).toBeInTheDocument();
+
       const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
       expect(sidebar).toHaveClass("h-full");
       expect(within(sidebar).getByText("Tranquility")).toBeInTheDocument();
@@ -82,7 +86,7 @@ describe("AppShell", () => {
       const main = screen.getByRole("main");
       expect(main).toHaveClass("h-full", "overflow-y-auto");
 
-      const allBooksButton = within(nav).getByRole("button", { name: /All Books/i });
+      const allBooksButton = await within(nav).findByRole("button", { name: /All Books.*6/i });
       expect(allBooksButton).toHaveTextContent("6");
 
       const fictionButton = await within(nav).findByRole("button", {
