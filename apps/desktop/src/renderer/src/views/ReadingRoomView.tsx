@@ -20,15 +20,29 @@ import {
   type Chapter,
   type ChapterPage,
   DEFAULT_READER_FORMATTING,
+  type Highlight,
+  type HighlightColor,
   type LibraryRepository,
+  type Note,
   type PartialReaderFormatting,
   type ReaderFontFamily,
   type ReaderFormatting,
   type ReaderMargins,
   type ReaderSurfaceTheme,
 } from "@tranquility/shared";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
+import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
@@ -104,20 +118,76 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
 }
 
+interface HighlightMatch {
+  start: number;
+  end: number;
+  highlight: Highlight;
+}
+
+interface ActiveSelectionState {
+  highlightId: string | null;
+  quote: string;
+  chapterId: string;
+  chapterTitle: string;
+  pageNumber: number;
+  cfi: ChapterPage["cfi"];
+  textOffset: number;
+}
+
+function findParagraphHighlights(
+  paragraph: string,
+  pageHighlights: readonly Highlight[],
+): HighlightMatch[] {
+  const candidates: HighlightMatch[] = [];
+  for (const highlight of pageHighlights) {
+    const quote = highlight.anchor.quote;
+    if (!quote) {
+      continue;
+    }
+    const offset = highlight.anchor.textOffset;
+    let start = -1;
+    if (offset !== undefined && paragraph.slice(offset, offset + quote.length) === quote) {
+      start = offset;
+    } else {
+      start = paragraph.indexOf(quote);
+    }
+    if (start !== -1) {
+      candidates.push({ start, end: start + quote.length, highlight });
+    }
+  }
+  candidates.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const nonOverlapping: HighlightMatch[] = [];
+  let cursor = 0;
+  for (const match of candidates) {
+    if (match.start < cursor) {
+      continue;
+    }
+    nonOverlapping.push(match);
+    cursor = match.end;
+  }
+  return nonOverlapping;
+}
+
 /**
  * Reading Room workspace rendering a two-page spread, toolbar controls, and spread footer.
  */
 export function ReadingRoomView({ repository, bookId, onBackToLibrary }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
+  const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
   const formattingAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const annotationsAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const ignoreTrailingClickRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -125,6 +195,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     formattingSeqRef.current += 1;
     setLoading(true);
     setActivePopover(null);
+    setSelectionState(null);
     void Promise.all([
       repository.getBook(bookId),
       repository.listAnnotations(bookId).catch((): Annotation[] => []),
@@ -135,6 +206,8 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
           return;
         }
         setBook(loaded);
+        setHighlights(annotations.filter((item): item is Highlight => item.type === "highlight"));
+        setNotes(annotations.filter((item): item is Note => item.type === "note"));
         setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
         setFormatting(loadedFormatting);
         if (loaded) {
@@ -148,6 +221,8 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
       .catch(() => {
         if (active) {
           setBook(null);
+          setHighlights([]);
+          setNotes([]);
           setBookmarks([]);
           setLoading(false);
         }
@@ -176,6 +251,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
         return;
       }
       setSpreadIndex(nextIndex);
+      setSelectionState(null);
       const seq = ++progressSeqRef.current;
       void repository
         .updateReadingProgress(book.id, {
@@ -229,6 +305,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     : "";
 
   const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
+    setSelectionState(null);
     setActivePopover((prev) => (prev === target ? null : target));
   };
 
@@ -237,6 +314,23 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     if (targetIndex !== -1) {
       navigateToSpread(targetIndex);
     }
+  };
+
+  const handleSelectAnnotationLocation = ({
+    chapterId,
+    pageNumber,
+  }: {
+    chapterId: string;
+    pageNumber: number;
+  }) => {
+    const byPage = spreads.findIndex((spread) =>
+      spread.pages.some((page) => page.pageNumber === pageNumber),
+    );
+    if (byPage !== -1) {
+      navigateToSpread(byPage);
+      return;
+    }
+    handleSelectChapter(chapterId);
   };
 
   const activeBookmark = useMemo(() => {
@@ -292,6 +386,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
   const handleUpdateFormatting = (patch: PartialReaderFormatting) => {
     if (patch.zenMode) {
       setActivePopover(null);
+      setSelectionState(null);
     }
     setFormatting((prev) => ({ ...prev, ...patch }));
     const seq = ++formattingSeqRef.current;
@@ -339,26 +434,274 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     hyphens: formatting.autoHyphenation ? "auto" : "none",
   };
 
-  const renderSpreadPage = (page: ChapterPage) => (
-    <article
-      key={page.pageNumber}
-      data-page-number={page.pageNumber}
-      className="flex flex-col justify-between gap-gutter-lg min-h-64"
-    >
-      <div lang="en" style={proseStyle} className="flex flex-col">
-        {page.paragraphs.map((paragraph, pIndex) => (
-          <p key={`${page.pageNumber}-${pIndex}`} className="m-0">
-            {paragraph}
-          </p>
-        ))}
-      </div>
-      {formatting.showPageNumbers ? (
-        <Text variant="mono-sm" tone="muted" tabularNums className="text-center">
-          {page.pageNumber}
-        </Text>
-      ) : null}
-    </article>
-  );
+  const activeSelectionHighlight = useMemo(() => {
+    if (!selectionState?.highlightId) {
+      return null;
+    }
+    return highlights.find((item) => item.id === selectionState.highlightId) ?? null;
+  }, [highlights, selectionState]);
+
+  const activeSelectionNote = useMemo(() => {
+    if (!activeSelectionHighlight) {
+      return null;
+    }
+    return notes.find((item) => item.highlightId === activeSelectionHighlight.id) ?? null;
+  }, [notes, activeSelectionHighlight]);
+
+  const handleOpenExistingHighlight = (
+    highlight: Highlight,
+    chapter: Chapter,
+    page: ChapterPage,
+  ) => {
+    setActivePopover(null);
+    setSelectionState({
+      highlightId: highlight.id,
+      quote: highlight.anchor.quote ?? "",
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      pageNumber: page.pageNumber,
+      cfi: highlight.anchor.cfi,
+      textOffset: highlight.anchor.textOffset ?? 0,
+    });
+  };
+
+  const handleSelectHighlightColor = async (color: HighlightColor) => {
+    if (!book || !selectionState) {
+      return;
+    }
+    if (activeSelectionHighlight) {
+      const updated = await repository.updateHighlight(activeSelectionHighlight.id, { color });
+      setHighlights((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      return;
+    }
+    const created = await repository.createHighlight({
+      bookId: book.id,
+      color,
+      anchor: {
+        cfi: selectionState.cfi,
+        chapterId: selectionState.chapterId,
+        pageNumber: selectionState.pageNumber,
+        textOffset: selectionState.textOffset,
+        quote: selectionState.quote,
+      },
+    });
+    setHighlights((prev) => [...prev, created]);
+    setSelectionState((prev) => (prev ? { ...prev, highlightId: created.id } : prev));
+  };
+
+  const handleSaveNote = async (body: string) => {
+    if (!book || !selectionState) {
+      return;
+    }
+    let targetHighlight = activeSelectionHighlight;
+    if (!targetHighlight) {
+      targetHighlight = await repository.createHighlight({
+        bookId: book.id,
+        color: "botanical-sage",
+        anchor: {
+          cfi: selectionState.cfi,
+          chapterId: selectionState.chapterId,
+          pageNumber: selectionState.pageNumber,
+          textOffset: selectionState.textOffset,
+          quote: selectionState.quote,
+        },
+      });
+      setHighlights((prev) => [...prev, targetHighlight as Highlight]);
+      setSelectionState((prev) =>
+        prev ? { ...prev, highlightId: targetHighlight?.id ?? null } : prev,
+      );
+    }
+    const existingNote = notes.find((item) => item.highlightId === targetHighlight.id);
+    if (existingNote) {
+      const updated = await repository.updateNote(existingNote.id, { body });
+      setNotes((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      return;
+    }
+    const createdNote = await repository.createNote({
+      bookId: book.id,
+      highlightId: targetHighlight.id,
+      body,
+    });
+    setNotes((prev) => [...prev, createdNote]);
+  };
+
+  const handleRemoveHighlight = async () => {
+    if (!activeSelectionHighlight) {
+      return;
+    }
+    const targetId = activeSelectionHighlight.id;
+    await repository.deleteHighlight(targetId);
+    setHighlights((prev) => prev.filter((item) => item.id !== targetId));
+    setNotes((prev) => prev.filter((item) => item.highlightId !== targetId));
+    setSelectionState(null);
+  };
+
+  const handleSpreadMouseUp = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!currentSpread) {
+      return;
+    }
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      return;
+    }
+    const quote = selection.toString().trim();
+    if (!quote) {
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const startNode = range.startContainer;
+    const originEl =
+      startNode instanceof Element
+        ? startNode
+        : (startNode.parentElement ?? (event.target instanceof Element ? event.target : null));
+    const pageEl = originEl?.closest<HTMLElement>("[data-page-number]");
+    const pageNumberAttr = pageEl?.dataset.pageNumber;
+    const pageNumber = pageNumberAttr ? Number(pageNumberAttr) : Number.NaN;
+    const page = currentSpread.pages.find((item) => item.pageNumber === pageNumber);
+    if (!page) {
+      return;
+    }
+
+    const paragraphEl = originEl?.closest<HTMLElement>("[data-paragraph-index]");
+    const pIndexAttr = paragraphEl?.dataset.paragraphIndex;
+    const paragraphText =
+      pIndexAttr !== undefined ? page.paragraphs[Number(pIndexAttr)] : undefined;
+    const foundOffset = paragraphText ? paragraphText.indexOf(quote) : -1;
+    const textOffset = foundOffset >= 0 ? foundOffset : Math.max(0, range.startOffset);
+    const cfiBase = page.cfi.replace(/\/1:0\)$/, "");
+    const cfi: ChapterPage["cfi"] =
+      cfiBase !== page.cfi
+        ? (`${cfiBase},/1:${textOffset},/1:${textOffset + quote.length})` as ChapterPage["cfi"])
+        : page.cfi;
+
+    const matchingHighlight = highlights.find(
+      (item) => item.anchor.pageNumber === page.pageNumber && item.anchor.quote === quote,
+    );
+
+    ignoreTrailingClickRef.current = true;
+    setTimeout(() => {
+      ignoreTrailingClickRef.current = false;
+    }, 0);
+
+    setActivePopover(null);
+    setSelectionState({
+      highlightId: matchingHighlight?.id ?? null,
+      quote,
+      chapterId: currentSpread.chapter.id,
+      chapterTitle: currentSpread.chapter.title,
+      pageNumber: page.pageNumber,
+      cfi,
+      textOffset,
+    });
+  };
+
+  const renderParagraphContent = (
+    paragraph: string,
+    matches: readonly HighlightMatch[],
+    chapter: Chapter,
+    page: ChapterPage,
+  ): ReactNode => {
+    if (matches.length === 0) {
+      return paragraph;
+    }
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    for (const match of matches) {
+      if (match.start > cursor) {
+        parts.push(paragraph.slice(cursor, match.start));
+      }
+      const meta = HIGHLIGHT_COLOR_META[match.highlight.color];
+      parts.push(
+        <mark
+          key={match.highlight.id}
+          data-highlight-id={match.highlight.id}
+          data-highlight-color={match.highlight.color}
+          onClick={(event) => {
+            event.stopPropagation();
+            handleOpenExistingHighlight(match.highlight, chapter, page);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              handleOpenExistingHighlight(match.highlight, chapter, page);
+            }
+          }}
+          style={{
+            backgroundColor: meta.highlightBg,
+            borderBottom: `2px solid ${meta.highlightBorder}`,
+          }}
+          className="rounded-sm px-0.5 text-inherit cursor-pointer transition-colors duration-state-change"
+        >
+          {paragraph.slice(match.start, match.end)}
+        </mark>,
+      );
+      cursor = match.end;
+    }
+    if (cursor < paragraph.length) {
+      parts.push(paragraph.slice(cursor));
+    }
+    return parts;
+  };
+
+  const renderSpreadPage = (page: ChapterPage) => {
+    const pageHighlights = highlights.filter((hl) => hl.anchor.pageNumber === page.pageNumber);
+    const chapter = currentSpread?.chapter;
+    return (
+      <article
+        key={page.pageNumber}
+        data-page-number={page.pageNumber}
+        className="flex flex-col justify-between gap-gutter-lg min-h-64"
+      >
+        <div lang="en" style={proseStyle} className="flex flex-col">
+          {page.paragraphs.map((paragraph, pIndex) => {
+            const matches = findParagraphHighlights(paragraph, pageHighlights);
+            const fullMatch =
+              matches.length === 1 &&
+              matches[0]?.start === 0 &&
+              matches[0]?.end === paragraph.length
+                ? matches[0]
+                : null;
+            if (fullMatch && chapter) {
+              const meta = HIGHLIGHT_COLOR_META[fullMatch.highlight.color];
+              return (
+                <p
+                  key={`${page.pageNumber}-${pIndex}`}
+                  data-paragraph-index={pIndex}
+                  data-highlight-id={fullMatch.highlight.id}
+                  data-highlight-color={fullMatch.highlight.color}
+                  onClick={() => handleOpenExistingHighlight(fullMatch.highlight, chapter, page)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handleOpenExistingHighlight(fullMatch.highlight, chapter, page);
+                    }
+                  }}
+                  style={{
+                    backgroundColor: meta.highlightBg,
+                    borderBottom: `2px solid ${meta.highlightBorder}`,
+                  }}
+                  className="m-0 rounded-sm px-1 -mx-1 cursor-pointer transition-colors duration-state-change"
+                >
+                  {paragraph}
+                </p>
+              );
+            }
+            return (
+              <p key={`${page.pageNumber}-${pIndex}`} data-paragraph-index={pIndex} className="m-0">
+                {chapter ? renderParagraphContent(paragraph, matches, chapter, page) : paragraph}
+              </p>
+            );
+          })}
+        </div>
+        {formatting.showPageNumbers ? (
+          <Text variant="mono-sm" tone="muted" tabularNums className="text-center">
+            {page.pageNumber}
+          </Text>
+        ) : null}
+      </article>
+    );
+  };
 
   return (
     <section
@@ -460,16 +803,37 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
                 onResetFormatting={handleResetFormatting}
               />
             </div>
-            <Button
-              variant="icon"
-              size="icon"
-              aria-label="Annotations"
-              aria-haspopup="dialog"
-              aria-expanded={activePopover === "annotations"}
-              onClick={() => togglePopover("annotations")}
-            >
-              <Icon icon={Highlighter} size="sm" />
-            </Button>
+            <div className="relative">
+              <span ref={annotationsAnchorRef} className="inline-flex">
+                <Button
+                  variant="icon"
+                  size="icon"
+                  aria-label="Annotations"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "annotations"}
+                  onClick={() => togglePopover("annotations")}
+                >
+                  <Icon icon={Highlighter} size="sm" />
+                </Button>
+              </span>
+              {book ? (
+                <AnnotationOverviewPopover
+                  open={activePopover === "annotations"}
+                  onOpenChange={(open) =>
+                    setActivePopover((prev) =>
+                      open ? "annotations" : prev === "annotations" ? null : prev,
+                    )
+                  }
+                  anchorRef={annotationsAnchorRef}
+                  bookTitle={book.title}
+                  chapters={book.chapters}
+                  highlights={highlights}
+                  notes={notes}
+                  bookmarks={bookmarks}
+                  onSelectLocation={handleSelectAnnotationLocation}
+                />
+              ) : null}
+            </div>
             <Button
               variant="icon"
               size="icon"
@@ -520,6 +884,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
         >
           <div
             data-testid="reader-spread-grid"
+            onMouseUp={handleSpreadMouseUp}
             style={{ columnGap: `${formatting.columnGapPx}px` }}
             className="grid grid-cols-1 md:grid-cols-2 gap-y-gutter-xl"
           >
@@ -532,6 +897,31 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
           </div>
         </div>
       )}
+
+      {selectionState ? (
+        <TextSelectionPopover
+          key={`${selectionState.pageNumber}-${selectionState.quote}`}
+          open={Boolean(selectionState)}
+          onOpenChange={(open) => {
+            if (!open) {
+              if (ignoreTrailingClickRef.current) {
+                ignoreTrailingClickRef.current = false;
+                return;
+              }
+              setSelectionState(null);
+            }
+          }}
+          passageQuote={selectionState.quote}
+          chapterTitle={selectionState.chapterTitle}
+          pageNumber={selectionState.pageNumber}
+          highlight={activeSelectionHighlight}
+          note={activeSelectionNote}
+          onSelectColor={handleSelectHighlightColor}
+          onSaveNote={handleSaveNote}
+          onLookupDefinition={(term) => repository.lookupDefinition(term)}
+          onRemoveHighlight={handleRemoveHighlight}
+        />
+      ) : null}
 
       {!formatting.zenMode ? (
         <footer

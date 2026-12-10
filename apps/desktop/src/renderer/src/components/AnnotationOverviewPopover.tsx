@@ -1,0 +1,433 @@
+import {
+  Badge,
+  Bookmark as BookmarkIcon,
+  Button,
+  Chip,
+  Copy,
+  Icon,
+  Input,
+  Popover,
+  Search,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  Text,
+  cn,
+} from "@tranquility/design-system";
+import {
+  type Bookmark,
+  type Chapter,
+  HIGHLIGHT_COLORS,
+  type Highlight,
+  type HighlightColor,
+  type Note,
+} from "@tranquility/shared";
+import { type RefObject, useEffect, useMemo, useState } from "react";
+import { HIGHLIGHT_COLOR_META, copyTextToClipboard } from "./TextSelectionPopover.js";
+
+export type AnnotationFilterTab = "all" | "highlights" | "bookmarks";
+
+export interface AnnotationOverviewPopoverProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  anchorRef: RefObject<HTMLElement | null>;
+  bookTitle: string;
+  chapters: readonly Chapter[];
+  highlights: readonly Highlight[];
+  notes: readonly Note[];
+  bookmarks: readonly Bookmark[];
+  onSelectLocation: (location: { chapterId: string; pageNumber: number }) => void;
+}
+
+interface OverviewHighlightItem {
+  kind: "highlight";
+  id: string;
+  chapterId: string;
+  chapterTitle: string;
+  pageNumber: number;
+  createdAt: string;
+  highlight: Highlight;
+  note: Note | null;
+}
+
+interface OverviewBookmarkItem {
+  kind: "bookmark";
+  id: string;
+  chapterId: string;
+  chapterTitle: string;
+  pageNumber: number;
+  createdAt: string;
+  bookmark: Bookmark;
+}
+
+type OverviewItem = OverviewHighlightItem | OverviewBookmarkItem;
+
+interface ChapterGroup {
+  chapterId: string;
+  chapterTitle: string;
+  order: number;
+  items: OverviewItem[];
+}
+
+function formatAnnotationTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+/**
+ * Floating glass overview popover listing book Highlights, Notes, and Bookmarks grouped by chapter.
+ */
+export function AnnotationOverviewPopover({
+  open,
+  onOpenChange,
+  anchorRef,
+  bookTitle,
+  chapters,
+  highlights,
+  notes,
+  bookmarks,
+  onSelectLocation,
+}: AnnotationOverviewPopoverProps) {
+  const [activeTab, setActiveTab] = useState<AnnotationFilterTab>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedColor, setSelectedColor] = useState<HighlightColor | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setCopyFeedback(null);
+    }
+  }, [open]);
+
+  const chapterById = useMemo(
+    () => new Map(chapters.map((chapter) => [chapter.id, chapter])),
+    [chapters],
+  );
+
+  const noteByHighlightId = useMemo(() => {
+    const map = new Map<string, Note>();
+    for (const note of notes) {
+      if (!map.has(note.highlightId)) {
+        map.set(note.highlightId, note);
+      }
+    }
+    return map;
+  }, [notes]);
+
+  const allItems = useMemo<OverviewItem[]>(() => {
+    const items: OverviewItem[] = [];
+    for (const highlight of highlights) {
+      const chapter = chapterById.get(highlight.anchor.chapterId);
+      items.push({
+        kind: "highlight",
+        id: highlight.id,
+        chapterId: highlight.anchor.chapterId,
+        chapterTitle: chapter?.title ?? highlight.anchor.chapterId,
+        pageNumber: highlight.anchor.pageNumber,
+        createdAt: highlight.createdAt,
+        highlight,
+        note: noteByHighlightId.get(highlight.id) ?? null,
+      });
+    }
+    for (const bookmark of bookmarks) {
+      const chapter = chapterById.get(bookmark.anchor.chapterId);
+      items.push({
+        kind: "bookmark",
+        id: bookmark.id,
+        chapterId: bookmark.anchor.chapterId,
+        chapterTitle: chapter?.title ?? bookmark.anchor.chapterId,
+        pageNumber: bookmark.anchor.pageNumber,
+        createdAt: bookmark.createdAt,
+        bookmark,
+      });
+    }
+    return items;
+  }, [bookmarks, chapterById, highlights, noteByHighlightId]);
+
+  const filteredItems = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return allItems.filter((item) => {
+      if (activeTab === "highlights" && item.kind !== "highlight") {
+        return false;
+      }
+      if (activeTab === "bookmarks" && item.kind !== "bookmark") {
+        return false;
+      }
+      if (selectedColor) {
+        if (item.kind !== "highlight" || item.highlight.color !== selectedColor) {
+          return false;
+        }
+      }
+      if (!query) {
+        return true;
+      }
+      const pageMatch =
+        String(item.pageNumber).includes(query) || `p. ${item.pageNumber}`.includes(query);
+      const chapterMatch = item.chapterTitle.toLowerCase().includes(query);
+      if (item.kind === "highlight") {
+        const quoteMatch = (item.highlight.anchor.quote ?? "").toLowerCase().includes(query);
+        const noteMatch = (item.note?.body ?? "").toLowerCase().includes(query);
+        return pageMatch || chapterMatch || quoteMatch || noteMatch;
+      }
+      const labelMatch = (item.bookmark.label ?? "").toLowerCase().includes(query);
+      return pageMatch || chapterMatch || labelMatch;
+    });
+  }, [activeTab, allItems, searchQuery, selectedColor]);
+
+  const groupedByChapter = useMemo<ChapterGroup[]>(() => {
+    const groups = new Map<string, ChapterGroup>();
+    for (const item of filteredItems) {
+      const chapter = chapterById.get(item.chapterId);
+      const existing = groups.get(item.chapterId);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(item.chapterId, {
+          chapterId: item.chapterId,
+          chapterTitle: item.chapterTitle,
+          order: chapter?.order ?? Number.MAX_SAFE_INTEGER,
+          items: [item],
+        });
+      }
+    }
+    const ordered = Array.from(groups.values()).sort((a, b) => a.order - b.order);
+    for (const group of ordered) {
+      group.items.sort(
+        (a, b) => a.pageNumber - b.pageNumber || a.createdAt.localeCompare(b.createdAt),
+      );
+    }
+    return ordered;
+  }, [chapterById, filteredItems]);
+
+  const summaryLabel = `${highlights.length} ${highlights.length === 1 ? "highlight" : "highlights"} · ${bookmarks.length} ${bookmarks.length === 1 ? "bookmark" : "bookmarks"}`;
+
+  const handleCopyAll = async () => {
+    if (filteredItems.length === 0) {
+      return;
+    }
+    const sections = groupedByChapter.map((group) => {
+      const entries = group.items.map((item) => {
+        if (item.kind === "highlight") {
+          const lines = [`- [p. ${item.pageNumber}] "${item.highlight.anchor.quote ?? ""}"`];
+          if (item.note) {
+            lines.push(`  Note: ${item.note.body}`);
+          }
+          return lines.join("\n");
+        }
+        const label = item.bookmark.label ?? `${item.chapterTitle} · p. ${item.pageNumber}`;
+        return `- [Bookmark · p. ${item.pageNumber}] ${label}`;
+      });
+      return `## ${group.chapterTitle}\n${entries.join("\n")}`;
+    });
+    const text = `${bookTitle}\n\n${sections.join("\n\n")}`;
+    const copied = await copyTextToClipboard(text);
+    setCopyFeedback(copied ? "All annotations copied." : "Clipboard unavailable.");
+  };
+
+  const renderAnnotationList = () => {
+    if (groupedByChapter.length === 0) {
+      return (
+        <Text variant="ui-md" tone="muted" className="py-gutter-md text-center">
+          No matching annotations
+        </Text>
+      );
+    }
+    return (
+      <div className="flex flex-col gap-gutter-md">
+        {groupedByChapter.map((group) => (
+          <section key={group.chapterId} className="flex flex-col gap-gutter-xs">
+            <Text as="h3" variant="label-md" tone="muted" className="truncate">
+              {group.chapterTitle}
+            </Text>
+            <ul className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
+              {group.items.map((item) => {
+                if (item.kind === "highlight") {
+                  const meta = HIGHLIGHT_COLOR_META[item.highlight.color];
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectLocation({
+                            chapterId: item.chapterId,
+                            pageNumber: item.pageNumber,
+                          });
+                          onOpenChange(false);
+                        }}
+                        className={cn(
+                          "w-full text-left rounded-default border border-outline-variant bg-surface-container-low p-gutter-sm",
+                          "flex flex-col gap-gutter-xs cursor-pointer transition-colors duration-state-change hover:bg-surface-container",
+                          "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-gutter-sm">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: meta.swatchColor }}
+                            />
+                            <Badge variant="status">Highlight</Badge>
+                          </span>
+                          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                            p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
+                          </span>
+                        </div>
+                        {item.highlight.anchor.quote ? (
+                          <Text
+                            variant="ui-md"
+                            className="line-clamp-3 border-l-2 pl-2"
+                            style={{ borderColor: meta.swatchColor }}
+                          >
+                            {item.highlight.anchor.quote}
+                          </Text>
+                        ) : null}
+                        {item.note ? (
+                          <Text
+                            variant="ui-md"
+                            tone="muted"
+                            className="bg-surface-container px-2 py-1 rounded-sm"
+                          >
+                            {item.note.body}
+                          </Text>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                }
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectLocation({
+                          chapterId: item.chapterId,
+                          pageNumber: item.pageNumber,
+                        });
+                        onOpenChange(false);
+                      }}
+                      className={cn(
+                        "w-full text-left rounded-default border border-outline-variant bg-surface-container-low p-gutter-sm",
+                        "flex flex-col gap-gutter-xs cursor-pointer transition-colors duration-state-change hover:bg-surface-container",
+                        "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <Badge variant="status">
+                          <Icon icon={BookmarkIcon} size="xs" />
+                          <span>Bookmark</span>
+                        </Badge>
+                        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                          p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
+                        </span>
+                      </div>
+                      <Text variant="ui-md">
+                        {item.bookmark.label ?? `${item.chapterTitle} · p. ${item.pageNumber}`}
+                      </Text>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={onOpenChange}
+      anchorRef={anchorRef}
+      aria-label="Annotations"
+      className="absolute right-0 top-full mt-2 z-30 w-96 max-w-[calc(100vw-2rem)] max-h-[32rem] overflow-y-auto flex flex-col gap-gutter-sm"
+    >
+      <div className="flex items-center justify-between gap-gutter-sm pb-gutter-xs border-b border-outline-variant">
+        <div>
+          <Text as="h2" variant="title-md">
+            Annotations
+          </Text>
+          <Text as="p" variant="label-md" tone="muted">
+            {summaryLabel}
+          </Text>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={filteredItems.length === 0}
+          onClick={() => void handleCopyAll()}
+        >
+          <Icon icon={Copy} size="xs" />
+          <span>Copy All</span>
+        </Button>
+      </div>
+
+      {copyFeedback ? (
+        <Text as="output" aria-live="polite" variant="label-md" tone="primary">
+          {copyFeedback}
+        </Text>
+      ) : null}
+
+      <div className="relative">
+        <Icon
+          icon={Search}
+          size="xs"
+          className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant pointer-events-none"
+        />
+        <Input
+          type="search"
+          aria-label="Filter annotations"
+          placeholder="Filter notes or pages…"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          className="pl-8 py-1.5"
+        />
+      </div>
+
+      <fieldset
+        aria-label="Filter by highlight color"
+        className="m-0 p-0 border-0 flex flex-wrap items-center gap-gutter-xs"
+      >
+        {HIGHLIGHT_COLORS.map((color) => {
+          const meta = HIGHLIGHT_COLOR_META[color];
+          const isSelected = selectedColor === color;
+          return (
+            <Chip
+              key={color}
+              variant="filter"
+              selected={isSelected}
+              onClick={() => setSelectedColor((prev) => (prev === color ? null : color))}
+              className="px-2.5 py-1 text-label-sm"
+            >
+              <span
+                aria-hidden="true"
+                className="h-2.5 w-2.5 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: meta.swatchColor }}
+              />
+              <span>{meta.label}</span>
+            </Chip>
+          );
+        })}
+      </fieldset>
+
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as AnnotationFilterTab)}>
+        <TabList className="w-full grid grid-cols-3">
+          <Tab value="all">All</Tab>
+          <Tab value="highlights">Highlights</Tab>
+          <Tab value="bookmarks">Bookmarks</Tab>
+        </TabList>
+        <TabPanel value="all">{renderAnnotationList()}</TabPanel>
+        <TabPanel value="highlights">{renderAnnotationList()}</TabPanel>
+        <TabPanel value="bookmarks">{renderAnnotationList()}</TabPanel>
+      </Tabs>
+    </Popover>
+  );
+}
