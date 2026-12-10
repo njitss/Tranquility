@@ -11,7 +11,6 @@ import {
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LibrarySidebar } from "./components/LibrarySidebar.js";
-import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { LibraryView } from "./views/LibraryView.js";
 import { SettingsView } from "./views/SettingsView.js";
@@ -153,8 +152,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   };
 
   return (
-    <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
-      <WindowTitlebar title="Tranquility" />
+    <div className="h-screen overflow-hidden flex bg-background text-on-surface">
       <LibrarySidebar
         books={books}
         collections={collections}
@@ -171,7 +169,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setRoute("settings")}
       />
-      <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
+      <main className="flex-1 min-w-0 h-full px-gutter-lg py-gutter-lg overflow-y-auto">
         {route === "settings" ? (
           settings ? (
             <SettingsView
