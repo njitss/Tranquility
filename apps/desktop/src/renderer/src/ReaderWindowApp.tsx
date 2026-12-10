@@ -56,8 +56,8 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
   }, []);
 
   return (
-    <main className="h-screen overflow-y-auto px-gutter-lg py-gutter-lg bg-background text-on-surface">
-      <ReadingRoomView repository={activeRepository} bookId={bookId} onBackToLibrary={() => {}} />
+    <main className="h-screen w-screen overflow-hidden bg-background text-on-surface">
+      <ReadingRoomView repository={activeRepository} bookId={bookId} />
     </main>
   );
 }

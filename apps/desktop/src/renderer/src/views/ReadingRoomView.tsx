@@ -1,14 +1,11 @@
 import {
-  ArrowLeft,
   Bookmark as BookmarkIcon,
   Button,
-  Card,
   ChevronLeft,
   ChevronRight,
   Highlighter,
   Icon,
   List,
-  Maximize2,
   Text,
   cn,
   tokens,
@@ -69,7 +66,6 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
 export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
-  onBackToLibrary: () => void;
 }
 
 interface ReaderSpread {
@@ -170,18 +166,21 @@ function findParagraphHighlights(
 }
 
 /**
- * Reading Room workspace rendering a two-page spread, toolbar controls, and spread footer.
+ * Reading Room workspace rendering a full-bleed two-page spread with floating header and footer controls.
  */
-export function ReadingRoomView({ repository, bookId, onBackToLibrary }: ReadingRoomViewProps) {
+export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
-  const [zenMode, setZenMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
+  const [headerHovered, setHeaderHovered] = useState(false);
+  const [headerFocused, setHeaderFocused] = useState(false);
+  const [footerHovered, setFooterHovered] = useState(false);
+  const [footerFocused, setFooterFocused] = useState(false);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
@@ -446,14 +445,6 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
         }
       })
       .catch(() => {});
-  };
-
-  const handleToggleZenMode = (nextZenMode: boolean) => {
-    if (nextZenMode) {
-      setActivePopover(null);
-      setSelectionState(null);
-    }
-    setZenMode(nextZenMode);
   };
 
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
@@ -733,191 +724,159 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
             );
           })}
         </div>
-        {formatting.showPageNumbers ? (
-          <Text variant="mono-sm" tone="muted" tabularNums className="text-center">
-            {page.pageNumber}
-          </Text>
-        ) : null}
       </article>
     );
   };
+
+  const headerVisible = headerHovered || headerFocused || activePopover !== null;
+  const footerVisible = footerHovered || footerFocused;
 
   return (
     <section
       aria-label="Reading Room"
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
-      className="min-h-full max-w-6xl mx-auto rounded-lg px-gutter-md py-gutter-sm bg-background text-on-surface flex flex-col justify-between gap-gutter-lg transition-colors duration-theme-crossfade"
+      className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
-      {zenMode ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label="Show UI"
-          onClick={() => handleToggleZenMode(false)}
-          className="fixed top-6 right-6 z-30 tq-pill-glass border-outline-variant/80"
-        >
-          <span>Show UI</span>
-        </Button>
-      ) : (
+      <div
+        data-testid="reader-header-zone"
+        onMouseEnter={() => setHeaderHovered(true)}
+        onMouseLeave={() => setHeaderHovered(false)}
+        onFocus={() => setHeaderFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setHeaderFocused(false);
+          }
+        }}
+        className="absolute top-0 inset-x-0 h-14 z-20"
+      >
         <header
           id="reader-header"
-          className="flex items-center justify-between gap-gutter-md py-gutter-sm border-b border-outline-variant"
+          data-visible={headerVisible ? "true" : "false"}
+          className={cn(
+            "w-full h-full px-gutter-lg flex items-center justify-end gap-gutter-xs bg-transparent transition-opacity duration-state-change",
+            headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+          )}
         >
-          <div className="flex items-center gap-gutter-md min-w-0">
-            <Button variant="secondary" size="sm" onClick={onBackToLibrary}>
-              <Icon icon={ArrowLeft} size="sm" />
-              <span>Library</span>
-            </Button>
+          <div className="relative">
+            <span ref={tocAnchorRef} className="inline-flex">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label="TOC"
+                aria-haspopup="dialog"
+                aria-expanded={activePopover === "toc"}
+                onClick={() => togglePopover("toc")}
+              >
+                <Icon icon={List} size="sm" />
+                <span>TOC</span>
+              </Button>
+            </span>
             {book ? (
-              <div className="min-w-0">
-                <Text as="h1" variant="title-md" className="truncate">
-                  {book.title}
-                </Text>
-                {currentSpread ? (
-                  <Text as="p" variant="label-md" tone="muted" className="truncate">
-                    {currentSpread.chapter.title}
-                  </Text>
-                ) : null}
-              </div>
-            ) : (
-              <Text variant="label-sm" tone="muted">
-                Reading Room
-              </Text>
-            )}
+              <TocPopover
+                open={activePopover === "toc"}
+                onOpenChange={(open) =>
+                  setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+                }
+                anchorRef={tocAnchorRef}
+                chapters={book.chapters}
+                activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
+                progressPercent={book.progressPercent}
+                onSelectChapter={handleSelectChapter}
+              />
+            ) : null}
           </div>
-
-          <div className="flex items-center gap-gutter-xs shrink-0">
-            <div className="relative">
-              <span ref={tocAnchorRef} className="inline-flex">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-label="TOC"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "toc"}
-                  onClick={() => togglePopover("toc")}
-                >
-                  <Icon icon={List} size="sm" />
-                  <span>TOC</span>
-                </Button>
-              </span>
-              {book ? (
-                <TocPopover
-                  open={activePopover === "toc"}
-                  onOpenChange={(open) =>
-                    setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
-                  }
-                  anchorRef={tocAnchorRef}
-                  chapters={book.chapters}
-                  activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
-                  progressPercent={book.progressPercent}
-                  onSelectChapter={handleSelectChapter}
-                />
-              ) : null}
-            </div>
-            <div className="relative">
-              <span ref={formattingAnchorRef} className="inline-flex">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-label="Formatting (Aa)"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "formatting"}
-                  onClick={() => togglePopover("formatting")}
-                >
-                  <span>Aa</span>
-                </Button>
-              </span>
-              <ReaderFormattingPopover
-                open={activePopover === "formatting"}
+          <div className="relative">
+            <span ref={formattingAnchorRef} className="inline-flex">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label="Formatting (Aa)"
+                aria-haspopup="dialog"
+                aria-expanded={activePopover === "formatting"}
+                onClick={() => togglePopover("formatting")}
+              >
+                <span>Aa</span>
+              </Button>
+            </span>
+            <ReaderFormattingPopover
+              open={activePopover === "formatting"}
+              onOpenChange={(open) =>
+                setActivePopover((prev) =>
+                  open ? "formatting" : prev === "formatting" ? null : prev,
+                )
+              }
+              anchorRef={formattingAnchorRef}
+              formatting={formatting}
+              onUpdateFormatting={handleUpdateFormatting}
+              onResetFormatting={handleResetFormatting}
+            />
+          </div>
+          <div className="relative">
+            <span ref={annotationsAnchorRef} className="inline-flex">
+              <Button
+                variant="icon"
+                size="icon"
+                aria-label="Annotations"
+                aria-haspopup="dialog"
+                aria-expanded={activePopover === "annotations"}
+                onClick={() => togglePopover("annotations")}
+              >
+                <Icon icon={Highlighter} size="sm" />
+              </Button>
+            </span>
+            {book ? (
+              <AnnotationOverviewPopover
+                open={activePopover === "annotations"}
                 onOpenChange={(open) =>
                   setActivePopover((prev) =>
-                    open ? "formatting" : prev === "formatting" ? null : prev,
+                    open ? "annotations" : prev === "annotations" ? null : prev,
                   )
                 }
-                anchorRef={formattingAnchorRef}
-                formatting={formatting}
-                onUpdateFormatting={handleUpdateFormatting}
-                onResetFormatting={handleResetFormatting}
+                anchorRef={annotationsAnchorRef}
+                bookTitle={book.title}
+                chapters={book.chapters}
+                highlights={highlights}
+                notes={notes}
+                bookmarks={bookmarks}
+                onSelectLocation={handleSelectAnnotationLocation}
               />
-            </div>
-            <div className="relative">
-              <span ref={annotationsAnchorRef} className="inline-flex">
-                <Button
-                  variant="icon"
-                  size="icon"
-                  aria-label="Annotations"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "annotations"}
-                  onClick={() => togglePopover("annotations")}
-                >
-                  <Icon icon={Highlighter} size="sm" />
-                </Button>
-              </span>
-              {book ? (
-                <AnnotationOverviewPopover
-                  open={activePopover === "annotations"}
-                  onOpenChange={(open) =>
-                    setActivePopover((prev) =>
-                      open ? "annotations" : prev === "annotations" ? null : prev,
-                    )
-                  }
-                  anchorRef={annotationsAnchorRef}
-                  bookTitle={book.title}
-                  chapters={book.chapters}
-                  highlights={highlights}
-                  notes={notes}
-                  bookmarks={bookmarks}
-                  onSelectLocation={handleSelectAnnotationLocation}
-                />
-              ) : null}
-            </div>
-            <Button
-              variant="icon"
-              size="icon"
-              aria-label="Bookmark"
-              aria-pressed={Boolean(activeBookmark)}
-              onClick={handleToggleBookmark}
-              className={cn(
-                activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
-              )}
-            >
-              <Icon icon={BookmarkIcon} size="sm" />
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label="Focus"
-              aria-pressed={zenMode}
-              onClick={() => handleToggleZenMode(true)}
-            >
-              <Icon icon={Maximize2} size="sm" />
-              <span>Focus</span>
-            </Button>
+            ) : null}
           </div>
+          <Button
+            variant="icon"
+            size="icon"
+            aria-label="Bookmark"
+            aria-pressed={Boolean(activeBookmark)}
+            onClick={handleToggleBookmark}
+            className={cn(
+              activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
+            )}
+          >
+            <Icon icon={BookmarkIcon} size="sm" />
+          </Button>
         </header>
-      )}
+      </div>
 
       {loading ? (
-        <Card>
+        <div className="flex-1 flex items-center justify-center">
           <Text variant="ui-md" tone="muted">
             Opening book...
           </Text>
-        </Card>
+        </div>
       ) : !book ? (
-        <Card>
+        <div className="flex-1 flex items-center justify-center">
           <Text variant="ui-md" tone="muted">
             Book not found.
           </Text>
-        </Card>
+        </div>
       ) : (
         <div
           data-testid="reader-canvas"
           data-reader-margins={formatting.margins}
           style={{ filter: `brightness(${formatting.brightness / 100})` }}
           className={cn(
-            "flex-1 rounded-lg border border-outline-variant bg-surface-container-low py-gutter-xl",
+            "flex-1 min-h-0 overflow-y-auto flex flex-col justify-center py-gutter-xl",
             MARGIN_PADDING_MAP[formatting.margins],
           )}
         >
@@ -925,7 +884,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
             data-testid="reader-spread-grid"
             onMouseUp={handleSpreadMouseUp}
             style={{ columnGap: `${formatting.columnGapPx}px` }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-y-gutter-xl"
+            className="grid grid-cols-1 md:grid-cols-2 gap-y-gutter-xl w-full max-w-6xl mx-auto"
           >
             {leftPage ? renderSpreadPage(leftPage) : null}
             {rightPage ? (
@@ -962,10 +921,25 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
         />
       ) : null}
 
-      {!zenMode ? (
+      <div
+        data-testid="reader-footer-zone"
+        onMouseEnter={() => setFooterHovered(true)}
+        onMouseLeave={() => setFooterHovered(false)}
+        onFocus={() => setFooterFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setFooterFocused(false);
+          }
+        }}
+        className="absolute bottom-0 inset-x-0 h-14 z-20"
+      >
         <footer
           id="reader-footer"
-          className="flex items-center justify-between gap-gutter-md py-gutter-sm border-t border-outline-variant"
+          data-visible={footerVisible ? "true" : "false"}
+          className={cn(
+            "w-full h-full px-gutter-lg flex items-center justify-between bg-transparent transition-opacity duration-state-change",
+            footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+          )}
         >
           <Button
             variant="secondary"
@@ -1000,7 +974,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
             <Icon icon={ChevronRight} size="sm" />
           </Button>
         </footer>
-      ) : null}
+      </div>
     </section>
   );
 }

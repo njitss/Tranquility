@@ -15,17 +15,9 @@ describe("Reading Room annotations popovers", () => {
     const repository = new InMemoryLibraryRepository();
     const updateHighlightSpy = vi.spyOn(repository, "updateHighlight");
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText("The Poetics of Space");
-
     const highlightedPassage = await within(region).findByText(/Every corner in a house/i);
     expect(highlightedPassage).toHaveAttribute("data-highlight-id", "hl-poetics-1");
     expect(highlightedPassage).toHaveAttribute("data-highlight-color", "botanical-sage");
@@ -33,6 +25,7 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.click(highlightedPassage);
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    expect(region.querySelector("#reader-footer")).toHaveAttribute("data-visible", "false");
     const sageSwatch = within(popover).getByRole("button", { name: /Botanical Sage/i });
     expect(sageSwatch).toHaveAttribute("aria-pressed", "true");
 
@@ -60,13 +53,7 @@ describe("Reading Room annotations popovers", () => {
     const repository = new InMemoryLibraryRepository();
     const createHighlightSpy = vi.spyOn(repository, "createHighlight");
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     const unhighlightedParagraph = await within(region).findByText(
@@ -118,13 +105,7 @@ describe("Reading Room annotations popovers", () => {
     const createNoteSpy = vi.spyOn(repository, "createNote");
     const updateNoteSpy = vi.spyOn(repository, "updateNote");
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     const unhighlightedParagraph = await within(region).findByText(
@@ -209,13 +190,7 @@ describe("Reading Room annotations popovers", () => {
       value: { writeText },
     });
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     const highlighted = await within(region).findByText(/Every corner in a house/i);
@@ -264,16 +239,10 @@ describe("Reading Room annotations popovers", () => {
     const repository = new InMemoryLibraryRepository();
     const updateProgressSpy = vi.spyOn(repository, "updateReadingProgress");
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText("The Poetics of Space");
+    await within(region).findByText(/Every corner in a house/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Annotations/i }));
 
@@ -324,16 +293,10 @@ describe("Reading Room annotations popovers", () => {
       value: { writeText },
     });
 
-    render(
-      <ReadingRoomView
-        repository={repository}
-        bookId="book-poetics-of-space"
-        onBackToLibrary={vi.fn()}
-      />,
-    );
+    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText("The Poetics of Space");
+    await within(region).findByText(/Every corner in a house/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Annotations/i }));
     const dialog = await screen.findByRole("dialog", { name: /Annotations/i });

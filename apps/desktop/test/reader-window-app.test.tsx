@@ -59,7 +59,10 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       render(<ReaderWindowApp bookId="book-poetics-of-space" />);
 
       const region = await screen.findByRole("region", { name: /Reading Room/i });
-      expect(await within(region).findByText("The Poetics of Space")).toBeInTheDocument();
+      expect(await within(region).findByText(/Every corner in a house/i)).toBeInTheDocument();
+      const mainEl = region.closest("main");
+      expect(mainEl).toHaveClass("h-screen", "w-screen", "overflow-hidden");
+      expect(mainEl).not.toHaveClass("px-gutter-lg", "py-gutter-lg");
       expect(document.documentElement.dataset.theme).toBe("system");
       expect(region).toHaveAttribute("data-reader-surface", "paper");
 
