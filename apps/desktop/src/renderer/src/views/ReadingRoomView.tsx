@@ -21,12 +21,14 @@ import {
   type ChapterPage,
   DEFAULT_READER_FORMATTING,
   type LibraryRepository,
+  type PartialReaderFormatting,
   type ReaderFontFamily,
   type ReaderFormatting,
   type ReaderMargins,
   type ReaderSurfaceTheme,
 } from "@tranquility/shared";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
@@ -115,6 +117,7 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const formattingAnchorRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -286,20 +289,37 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
       });
   };
 
-  const handleToggleZenMode = (nextZenMode: boolean) => {
-    if (nextZenMode) {
+  const handleUpdateFormatting = (patch: PartialReaderFormatting) => {
+    if (patch.zenMode) {
       setActivePopover(null);
     }
-    setFormatting((prev) => ({ ...prev, zenMode: nextZenMode }));
+    setFormatting((prev) => ({ ...prev, ...patch }));
     const seq = ++formattingSeqRef.current;
     void repository
-      .updateReaderFormatting({ zenMode: nextZenMode })
+      .updateReaderFormatting(patch)
       .then((updated) => {
         if (formattingSeqRef.current === seq && updated) {
           setFormatting(updated);
         }
       })
       .catch(() => {});
+  };
+
+  const handleResetFormatting = () => {
+    setFormatting(DEFAULT_READER_FORMATTING);
+    const seq = ++formattingSeqRef.current;
+    void repository
+      .resetReaderFormatting()
+      .then((reset) => {
+        if (formattingSeqRef.current === seq && reset) {
+          setFormatting(reset);
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleToggleZenMode = (nextZenMode: boolean) => {
+    handleUpdateFormatting({ zenMode: nextZenMode });
   };
 
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
@@ -414,16 +434,32 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
                 />
               ) : null}
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label="Formatting (Aa)"
-              aria-haspopup="dialog"
-              aria-expanded={activePopover === "formatting"}
-              onClick={() => togglePopover("formatting")}
-            >
-              <span>Aa</span>
-            </Button>
+            <div className="relative">
+              <span ref={formattingAnchorRef} className="inline-flex">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Formatting (Aa)"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "formatting"}
+                  onClick={() => togglePopover("formatting")}
+                >
+                  <span>Aa</span>
+                </Button>
+              </span>
+              <ReaderFormattingPopover
+                open={activePopover === "formatting"}
+                onOpenChange={(open) =>
+                  setActivePopover((prev) =>
+                    open ? "formatting" : prev === "formatting" ? null : prev,
+                  )
+                }
+                anchorRef={formattingAnchorRef}
+                formatting={formatting}
+                onUpdateFormatting={handleUpdateFormatting}
+                onResetFormatting={handleResetFormatting}
+              />
+            </div>
             <Button
               variant="icon"
               size="icon"
