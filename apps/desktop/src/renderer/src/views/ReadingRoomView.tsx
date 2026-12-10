@@ -1,6 +1,54 @@
-import { ArrowLeft, Button, Card, Icon, Text } from "@tranquility/design-system";
-import type { Book, LibraryRepository } from "@tranquility/shared";
-import { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Bookmark as BookmarkIcon,
+  Button,
+  Card,
+  ChevronLeft,
+  ChevronRight,
+  Highlighter,
+  Icon,
+  List,
+  Maximize2,
+  Text,
+  cn,
+  tokens,
+} from "@tranquility/design-system";
+import {
+  type Annotation,
+  type Book,
+  type Bookmark,
+  type Chapter,
+  type ChapterPage,
+  DEFAULT_READER_FORMATTING,
+  type LibraryRepository,
+  type ReaderFontFamily,
+  type ReaderFormatting,
+  type ReaderMargins,
+  type ReaderSurfaceTheme,
+} from "@tranquility/shared";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TocPopover } from "./reading-room/TocPopover.js";
+
+export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
+
+const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
+  gelasio: tokens.fontFamily.serif,
+  commissioner: tokens.fontFamily.sans,
+  "open-dyslexic": tokens.fontFamily.dyslexic,
+  "red-hat-mono": tokens.fontFamily.mono,
+};
+
+const MARGIN_PADDING_MAP: Record<ReaderMargins, string> = {
+  tight: "px-gutter-md sm:px-gutter-lg",
+  standard: "px-gutter-lg sm:px-gutter-xl",
+  wide: "px-gutter-xl sm:px-section",
+};
+
+const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined> = {
+  paper: "light",
+  warm: undefined,
+  obsidian: "dark",
+};
 
 export interface ReadingRoomViewProps {
   repository: LibraryRepository;
@@ -8,27 +56,96 @@ export interface ReadingRoomViewProps {
   onBackToLibrary: () => void;
 }
 
+interface ReaderSpread {
+  chapter: Chapter;
+  pages: readonly ChapterPage[];
+}
+
+function buildSpreads(chapters: readonly Chapter[]): ReaderSpread[] {
+  const ordered = [...chapters].sort((a, b) => a.order - b.order);
+  const spreads: ReaderSpread[] = [];
+  for (const chapter of ordered) {
+    for (let index = 0; index < chapter.pages.length; index += 2) {
+      const slice = chapter.pages.slice(index, index + 2);
+      if (slice.length > 0) {
+        spreads.push({ chapter, pages: slice });
+      }
+    }
+  }
+  return spreads;
+}
+
+function resolveInitialSpreadIndex(book: Book, spreads: readonly ReaderSpread[]): number {
+  const byPage = spreads.findIndex((spread) =>
+    spread.pages.some((page) => page.pageNumber === book.currentPage),
+  );
+  if (byPage !== -1) {
+    return byPage;
+  }
+  if (book.currentChapterId) {
+    const byChapter = spreads.findIndex((spread) => spread.chapter.id === book.currentChapterId);
+    if (byChapter !== -1) {
+      return byChapter;
+    }
+  }
+  return 0;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const tagName = target.tagName;
+  return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
+}
+
 /**
- * Minimal Sprint 1 Reading Room boundary displaying the opened book and a Library back action.
+ * Reading Room workspace rendering a two-page spread, toolbar controls, and spread footer.
  */
 export function ReadingRoomView({ repository, bookId, onBackToLibrary }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
   const [loading, setLoading] = useState(true);
+  const [spreadIndex, setSpreadIndex] = useState(0);
+  const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
+  const progressSeqRef = useRef(0);
+  const formattingSeqRef = useRef(0);
+  const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     let active = true;
+    progressSeqRef.current += 1;
+    formattingSeqRef.current += 1;
     setLoading(true);
-    void repository
-      .getBook(bookId)
-      .then((loaded) => {
-        if (active) {
-          setBook(loaded);
-          setLoading(false);
+    setActivePopover(null);
+    void Promise.all([
+      repository.getBook(bookId),
+      repository.listAnnotations(bookId).catch((): Annotation[] => []),
+      repository.getReaderFormatting().catch(() => DEFAULT_READER_FORMATTING),
+    ])
+      .then(([loaded, annotations, loadedFormatting]) => {
+        if (!active) {
+          return;
         }
+        setBook(loaded);
+        setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
+        setFormatting(loadedFormatting);
+        if (loaded) {
+          const initialSpreads = buildSpreads(loaded.chapters);
+          setSpreadIndex(resolveInitialSpreadIndex(loaded, initialSpreads));
+        } else {
+          setSpreadIndex(0);
+        }
+        setLoading(false);
       })
       .catch(() => {
         if (active) {
           setBook(null);
+          setBookmarks([]);
           setLoading(false);
         }
       });
@@ -37,19 +154,311 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
     };
   }, [repository, bookId]);
 
-  const firstParagraph = book?.chapters[0]?.pages[0]?.paragraphs[0];
+  const spreads = useMemo(() => (book ? buildSpreads(book.chapters) : []), [book]);
+  const currentSpread = spreads[spreadIndex] ?? spreads[0] ?? null;
+  const leftPage = currentSpread?.pages[0] ?? null;
+  const rightPage = currentSpread?.pages[1] ?? null;
+
+  const canGoPrev = spreadIndex > 0;
+  const canGoNext = spreadIndex < spreads.length - 1;
+
+  const navigateToSpread = useCallback(
+    (nextIndex: number) => {
+      if (!book || nextIndex < 0 || nextIndex >= spreads.length || nextIndex === spreadIndex) {
+        return;
+      }
+      const targetSpread = spreads[nextIndex];
+      const targetPage = targetSpread?.pages[0];
+      if (!targetSpread || !targetPage) {
+        return;
+      }
+      setSpreadIndex(nextIndex);
+      const seq = ++progressSeqRef.current;
+      void repository
+        .updateReadingProgress(book.id, {
+          currentPage: targetPage.pageNumber,
+          currentChapterId: targetSpread.chapter.id,
+          currentCfi: targetPage.cfi,
+        })
+        .then((updated) => {
+          if (progressSeqRef.current === seq && updated) {
+            setBook(updated);
+          }
+        })
+        .catch(() => {});
+    },
+    [book, repository, spreadIndex, spreads],
+  );
+
+  useEffect(() => {
+    if (!book || spreads.length === 0) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        if (canGoPrev) {
+          event.preventDefault();
+          navigateToSpread(spreadIndex - 1);
+        }
+      } else if (event.key === "ArrowRight") {
+        if (canGoNext) {
+          event.preventDefault();
+          navigateToSpread(spreadIndex + 1);
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [book, spreads.length, canGoPrev, canGoNext, spreadIndex, navigateToSpread]);
+
+  const spreadPageLabel = leftPage
+    ? rightPage
+      ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
+      : `${leftPage.pageNumber}`
+    : "";
+
+  const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
+    setActivePopover((prev) => (prev === target ? null : target));
+  };
+
+  const handleSelectChapter = (chapterId: string) => {
+    const targetIndex = spreads.findIndex((spread) => spread.chapter.id === chapterId);
+    if (targetIndex !== -1) {
+      navigateToSpread(targetIndex);
+    }
+  };
+
+  const activeBookmark = useMemo(() => {
+    if (!currentSpread) {
+      return null;
+    }
+    return (
+      bookmarks.find((bm) =>
+        currentSpread.pages.some((page) => page.pageNumber === bm.anchor.pageNumber),
+      ) ?? null
+    );
+  }, [bookmarks, currentSpread]);
+
+  const handleToggleBookmark = () => {
+    if (!book || !currentSpread || !leftPage) {
+      return;
+    }
+    if (activeBookmark) {
+      const removed = activeBookmark;
+      setBookmarks((prev) => prev.filter((item) => item.id !== removed.id));
+      void repository.deleteBookmark(removed.id).catch(() => {
+        setBookmarks((prev) => [...prev, removed]);
+      });
+      return;
+    }
+
+    const tempId = `pending-bm-${Date.now()}-${Math.random()}`;
+    const anchor = {
+      cfi: leftPage.cfi,
+      chapterId: currentSpread.chapter.id,
+      pageNumber: leftPage.pageNumber,
+    };
+    const label = `${currentSpread.chapter.title} · p. ${leftPage.pageNumber}`;
+    const optimistic: Bookmark = {
+      id: tempId,
+      type: "bookmark",
+      bookId: book.id,
+      anchor,
+      label,
+      createdAt: new Date().toISOString(),
+    };
+    setBookmarks((prev) => [...prev, optimistic]);
+    void repository
+      .createBookmark({ bookId: book.id, anchor, label })
+      .then((created) => {
+        setBookmarks((prev) => prev.map((item) => (item.id === tempId ? created : item)));
+      })
+      .catch(() => {
+        setBookmarks((prev) => prev.filter((item) => item.id !== tempId));
+      });
+  };
+
+  const handleToggleZenMode = (nextZenMode: boolean) => {
+    if (nextZenMode) {
+      setActivePopover(null);
+    }
+    setFormatting((prev) => ({ ...prev, zenMode: nextZenMode }));
+    const seq = ++formattingSeqRef.current;
+    void repository
+      .updateReaderFormatting({ zenMode: nextZenMode })
+      .then((updated) => {
+        if (formattingSeqRef.current === seq && updated) {
+          setFormatting(updated);
+        }
+      })
+      .catch(() => {});
+  };
+
+  const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
+  const readerThemeOverride = formatting.matchSystemTheme
+    ? undefined
+    : SURFACE_THEME_MAP[formatting.surfaceTheme];
+
+  const proseStyle: CSSProperties = {
+    fontFamily: formatting.publisherFont
+      ? tokens.fontFamily.serif
+      : FONT_FAMILY_MAP[formatting.fontFamily],
+    fontSize: `${formatting.fontSizePx}px`,
+    fontWeight: formatting.fontWeight === "medium" ? 500 : 400,
+    lineHeight: String(formatting.lineHeight),
+    rowGap: `${formatting.paragraphSpacingPx}px`,
+    textAlign: formatting.justifyText ? "justify" : "left",
+    hyphens: formatting.autoHyphenation ? "auto" : "none",
+  };
+
+  const renderSpreadPage = (page: ChapterPage) => (
+    <article
+      key={page.pageNumber}
+      data-page-number={page.pageNumber}
+      className="flex flex-col justify-between gap-gutter-lg min-h-64"
+    >
+      <div lang="en" style={proseStyle} className="flex flex-col">
+        {page.paragraphs.map((paragraph, pIndex) => (
+          <p key={`${page.pageNumber}-${pIndex}`} className="m-0">
+            {paragraph}
+          </p>
+        ))}
+      </div>
+      {formatting.showPageNumbers ? (
+        <Text variant="mono-sm" tone="muted" tabularNums className="text-center">
+          {page.pageNumber}
+        </Text>
+      ) : null}
+    </article>
+  );
 
   return (
-    <section aria-label="Reading Room" className="max-w-4xl mx-auto flex flex-col gap-gutter-lg">
-      <div className="flex items-center justify-between gap-gutter-md">
-        <Button variant="secondary" size="sm" onClick={onBackToLibrary}>
-          <Icon icon={ArrowLeft} size="sm" />
-          <span>Library</span>
+    <section
+      aria-label="Reading Room"
+      data-reader-surface={readerSurface}
+      data-theme={readerThemeOverride}
+      className="min-h-full max-w-6xl mx-auto rounded-lg px-gutter-md py-gutter-sm bg-background text-on-surface flex flex-col justify-between gap-gutter-lg transition-colors duration-theme-crossfade"
+    >
+      {formatting.zenMode ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label="Show UI"
+          onClick={() => handleToggleZenMode(false)}
+          className="fixed top-6 right-6 z-30 tq-pill-glass border-outline-variant/80"
+        >
+          <span>Show UI</span>
         </Button>
-        <Text variant="label-sm" tone="muted">
-          Reading Room
-        </Text>
-      </div>
+      ) : (
+        <header
+          id="reader-header"
+          className="flex items-center justify-between gap-gutter-md py-gutter-sm border-b border-outline-variant"
+        >
+          <div className="flex items-center gap-gutter-md min-w-0">
+            <Button variant="secondary" size="sm" onClick={onBackToLibrary}>
+              <Icon icon={ArrowLeft} size="sm" />
+              <span>Library</span>
+            </Button>
+            {book ? (
+              <div className="min-w-0">
+                <Text as="h1" variant="title-md" className="truncate">
+                  {book.title}
+                </Text>
+                {currentSpread ? (
+                  <Text as="p" variant="label-md" tone="muted" className="truncate">
+                    {currentSpread.chapter.title}
+                  </Text>
+                ) : null}
+              </div>
+            ) : (
+              <Text variant="label-sm" tone="muted">
+                Reading Room
+              </Text>
+            )}
+          </div>
+
+          <div className="flex items-center gap-gutter-xs shrink-0">
+            <div className="relative">
+              <span ref={tocAnchorRef} className="inline-flex">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label="TOC"
+                  aria-haspopup="dialog"
+                  aria-expanded={activePopover === "toc"}
+                  onClick={() => togglePopover("toc")}
+                >
+                  <Icon icon={List} size="sm" />
+                  <span>TOC</span>
+                </Button>
+              </span>
+              {book ? (
+                <TocPopover
+                  open={activePopover === "toc"}
+                  onOpenChange={(open) =>
+                    setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+                  }
+                  anchorRef={tocAnchorRef}
+                  chapters={book.chapters}
+                  activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
+                  progressPercent={book.progressPercent}
+                  onSelectChapter={handleSelectChapter}
+                />
+              ) : null}
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Formatting (Aa)"
+              aria-haspopup="dialog"
+              aria-expanded={activePopover === "formatting"}
+              onClick={() => togglePopover("formatting")}
+            >
+              <span>Aa</span>
+            </Button>
+            <Button
+              variant="icon"
+              size="icon"
+              aria-label="Annotations"
+              aria-haspopup="dialog"
+              aria-expanded={activePopover === "annotations"}
+              onClick={() => togglePopover("annotations")}
+            >
+              <Icon icon={Highlighter} size="sm" />
+            </Button>
+            <Button
+              variant="icon"
+              size="icon"
+              aria-label="Bookmark"
+              aria-pressed={Boolean(activeBookmark)}
+              onClick={handleToggleBookmark}
+              className={cn(
+                activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
+              )}
+            >
+              <Icon icon={BookmarkIcon} size="sm" />
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Focus"
+              aria-pressed={formatting.zenMode}
+              onClick={() => handleToggleZenMode(true)}
+            >
+              <Icon icon={Maximize2} size="sm" />
+              <span>Focus</span>
+            </Button>
+          </div>
+        </header>
+      )}
 
       {loading ? (
         <Card>
@@ -64,22 +473,69 @@ export function ReadingRoomView({ repository, bookId, onBackToLibrary }: Reading
           </Text>
         </Card>
       ) : (
-        <Card className="flex flex-col gap-gutter-md">
-          <div>
-            <Text as="h1" variant="headline-md">
-              {book.title}
-            </Text>
-            <Text variant="ui-md" tone="muted">
-              {book.author}
-            </Text>
+        <div
+          data-testid="reader-canvas"
+          data-reader-margins={formatting.margins}
+          style={{ filter: `brightness(${formatting.brightness / 100})` }}
+          className={cn(
+            "flex-1 rounded-lg border border-outline-variant bg-surface-container-low py-gutter-xl",
+            MARGIN_PADDING_MAP[formatting.margins],
+          )}
+        >
+          <div
+            data-testid="reader-spread-grid"
+            style={{ columnGap: `${formatting.columnGapPx}px` }}
+            className="grid grid-cols-1 md:grid-cols-2 gap-y-gutter-xl"
+          >
+            {leftPage ? renderSpreadPage(leftPage) : null}
+            {rightPage ? (
+              renderSpreadPage(rightPage)
+            ) : (
+              <div aria-hidden="true" className="hidden md:block" />
+            )}
           </div>
-          {firstParagraph ? (
-            <Text as="p" variant="body-lg">
-              {firstParagraph}
-            </Text>
-          ) : null}
-        </Card>
+        </div>
       )}
+
+      {!formatting.zenMode ? (
+        <footer
+          id="reader-footer"
+          className="flex items-center justify-between gap-gutter-md py-gutter-sm border-t border-outline-variant"
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Previous spread"
+            disabled={!canGoPrev}
+            onClick={() => navigateToSpread(spreadIndex - 1)}
+          >
+            <Icon icon={ChevronLeft} size="sm" />
+            <span>Previous</span>
+          </Button>
+          <div className="flex items-center gap-gutter-md">
+            {formatting.showPageNumbers && spreadPageLabel ? (
+              <Text as="span" variant="mono-md" tabularNums>
+                {spreadPageLabel}
+              </Text>
+            ) : null}
+            {book ? (
+              <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                {book.progressPercent}%
+              </Text>
+            ) : null}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Next spread"
+            disabled={!canGoNext}
+            onClick={() => navigateToSpread(spreadIndex + 1)}
+          >
+            <span>Next</span>
+            <Icon icon={ChevronRight} size="sm" />
+          </Button>
+        </footer>
+      ) : null}
     </section>
   );
 }
