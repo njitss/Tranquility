@@ -77,6 +77,8 @@ export function buildFoliateStyles(
 
 /**
  * Computes foliate-paginator layout attributes from ReaderFormatting and viewport width.
+ * Note: foliate-paginator parses `--_gap` as a percentage (`5%`), not pixels; `renderer.page` is
+ * section-relative while `renderer.atStart`/`atEnd` and `location` are book-wide.
  */
 export function buildFoliatePaginatorAttributes(
   formatting: ReaderFormatting,
