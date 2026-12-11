@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -52,6 +53,26 @@ function writeAtomic(targetPath: string, data: Uint8Array): void {
   }
 }
 
+function copyAtomic(targetPath: string, sourcePath: string): void {
+  if (existsSync(targetPath)) {
+    return;
+  }
+  const tempPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    copyFileSync(sourcePath, tempPath);
+    renameSync(tempPath, targetPath);
+  } catch (err) {
+    try {
+      if (existsSync(tempPath)) {
+        unlinkSync(tempPath);
+      }
+    } catch {
+      // Best-effort cleanup of temp file on failure.
+    }
+    throw err;
+  }
+}
+
 /**
  * Content-addressed binary store under userData/blobs/{epubs,covers} with atomic writes.
  */
@@ -82,7 +103,16 @@ export class BookBlobStore {
     return existsSync(this.getCoverPath(sha256, ext));
   }
 
-  putEpubFromFile(sourcePath: string): { sha256: string; path: string } {
+  putEpubFromFile(
+    sourcePath: string,
+    precomputedSha256?: string,
+  ): { sha256: string; path: string } {
+    if (precomputedSha256) {
+      const sha256 = assertSha256(precomputedSha256);
+      const path = this.getEpubPath(sha256);
+      copyAtomic(path, sourcePath);
+      return { sha256, path };
+    }
     const bytes = readFileSync(sourcePath);
     const sha256 = sha256Hex(bytes);
     const path = this.getEpubPath(sha256);

@@ -14,7 +14,7 @@ export interface FoliatePaginatorAttributes {
   maxColumnCount: string;
 }
 
-const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
+export const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
   gelasio: tokens.fontFamily.serif,
   commissioner: tokens.fontFamily.sans,
   "open-dyslexic": tokens.fontFamily.dyslexic,
