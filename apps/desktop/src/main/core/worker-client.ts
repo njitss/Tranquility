@@ -43,7 +43,7 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
 
   constructor(baseUrl: string, token: string) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.wsUrl = `${this.baseUrl.replace(/^http/, "ws")}/v1/tts/stream`;
+    this.wsUrl = `${this.baseUrl.replace(/^http/, "ws")}/v1/tts/stream?audio=false`;
     this.token = token;
   }
 
@@ -129,13 +129,24 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
     this.ws = socket;
 
     socket.on("message", (raw) => {
+      let event: TTSStreamEvent;
       try {
-        const event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
-        for (const listener of this.streamListeners) {
-          listener(event);
-        }
+        event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
       } catch {
-        // Ignore malformed stream payload; contract tests enforce schema parity.
+        // Ignore binary or malformed stream payload; contract tests enforce schema parity.
+        return;
+      }
+      if (event.type === "sentence") {
+        socket.send(
+          JSON.stringify({
+            type: "ack",
+            session_id: event.session_id,
+            sentence_index: event.sentence_index,
+          }),
+        );
+      }
+      for (const listener of this.streamListeners) {
+        listener(event);
       }
     });
 

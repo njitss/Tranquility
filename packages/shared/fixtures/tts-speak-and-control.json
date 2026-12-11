@@ -6,7 +6,15 @@
     "pitch": 1.0,
     "volume": 1.0,
     "sentence_pause_ms": 200,
-    "prefetch_sentences": 2
+    "policy": "interrupt",
+    "language": "en",
+    "instruct": "warm and calm",
+    "options": {}
+  },
+  "speak_request_append": {
+    "text": "Third sentence.",
+    "policy": "append",
+    "session_id": "sess-001"
   },
   "speak_response": {
     "session_id": "sess-001",
@@ -20,6 +28,11 @@
   "control_response": {
     "session_id": "sess-001",
     "status": "paused",
+    "sentence_index": 0
+  },
+  "ack": {
+    "type": "ack",
+    "session_id": "sess-001",
     "sentence_index": 0
   }
 }

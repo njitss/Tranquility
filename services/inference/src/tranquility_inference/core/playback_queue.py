@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import re
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,10 +23,15 @@ from tranquility_inference.schemas import (
     TTSSpeakResponse,
     TTSStartedEvent,
     TTSStreamEvent,
-    TTSWordEvent,
 )
 
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+MAX_TERMINAL_SESSIONS = 16
+SUBSCRIBER_QUEUE_SIZE = 64
+
+
+class UnknownSessionError(LookupError):
+    """Raised when an append request targets a session that does not exist."""
 
 
 def _now_ms() -> int:
@@ -40,6 +45,14 @@ def split_sentences(text: str) -> list[str]:
         return []
     parts = [part.strip() for part in SENTENCE_SPLIT_RE.split(normalized) if part.strip()]
     return parts or [normalized]
+
+
+@dataclass(frozen=True)
+class StreamFrame:
+    """A streamed event plus its optional binary audio payload."""
+
+    event: TTSStreamEvent
+    audio: bytes | None = None
 
 
 @dataclass
@@ -59,6 +72,8 @@ class _PlaybackSession:
     sentence_pause_ms: int
     prefetch_sentences: int
     completion_future: asyncio.Future[PlaybackStatus]
+    ack_cursor: int = -1
+    ack_event: asyncio.Event = field(default_factory=asyncio.Event)
     cursor: int = 0
     paused: bool = False
     cancelled: bool = False
@@ -75,7 +90,7 @@ class _PlaybackSession:
 class _Subscriber:
     def __init__(self, session_id: str | None) -> None:
         self.session_id = session_id
-        self.queue: asyncio.Queue[TTSStreamEvent | None] = asyncio.Queue()
+        self.queue: asyncio.Queue[StreamFrame | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
 
 
 class StreamingPlaybackQueue:
@@ -88,6 +103,7 @@ class StreamingPlaybackQueue:
         self._status: PlaybackStatus = "idle"
         self._subscribers: set[_Subscriber] = set()
         self._runner_task: asyncio.Task[None] | None = None
+        self._terminal_ids: deque[str] = deque()
         self._closed = False
 
     @property
@@ -112,6 +128,7 @@ class StreamingPlaybackQueue:
             queued = self._session_queue.get_nowait()
             if queued is not None and not queued.completion_future.done():
                 queued.completion_future.set_result("cancelled")
+                self._remember_terminal(queued)
 
         await self._session_queue.put(None)
         if self._runner_task is not None:
@@ -120,7 +137,7 @@ class StreamingPlaybackQueue:
             self._runner_task = None
 
         for sub in list(self._subscribers):
-            await sub.queue.put(None)
+            self._drop_subscriber(sub)
         self._subscribers.clear()
 
     def subscribe(self, session_id: str | None = None) -> _Subscriber:
@@ -130,11 +147,41 @@ class StreamingPlaybackQueue:
 
     def unsubscribe(self, subscriber: _Subscriber) -> None:
         self._subscribers.discard(subscriber)
+        if not self._subscribers:
+            for session in self._sessions.values():
+                session.ack_event.set()
 
-    async def _publish(self, event: TTSStreamEvent) -> None:
+    async def acknowledge(self, session_id: str, sentence_index: int) -> None:
+        session = self._sessions.get(session_id)
+        if session is None:
+            return
+        if sentence_index > session.ack_cursor:
+            session.ack_cursor = min(sentence_index, max(0, len(session.sentences) - 1))
+            session.ack_event.set()
+
+    async def _wait_for_ack_window(self, session: _PlaybackSession, index: int) -> None:
+        while self._subscribers and not session.cancelled and index - session.ack_cursor > 2:
+            session.ack_event.clear()
+            if not self._subscribers or index - session.ack_cursor <= 2:
+                break
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(session.ack_event.wait(), timeout=1.0)
+
+    async def _publish(self, event: TTSStreamEvent, audio: bytes | None = None) -> None:
+        frame = StreamFrame(event=event, audio=audio)
         for sub in list(self._subscribers):
-            if sub.session_id is None or sub.session_id == event.session_id:
-                await sub.queue.put(event)
+            if sub.session_id is not None and sub.session_id != event.session_id:
+                continue
+            try:
+                sub.queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                self._drop_subscriber(sub)
+
+    def _drop_subscriber(self, subscriber: _Subscriber) -> None:
+        self._subscribers.discard(subscriber)
+        while not subscriber.queue.empty():
+            subscriber.queue.get_nowait()
+        subscriber.queue.put_nowait(None)
 
     async def enqueue(self, request: TTSSpeakRequest, provider: TTSProvider) -> TTSSpeakResponse:
         if self._closed:
@@ -144,6 +191,20 @@ class StreamingPlaybackQueue:
         sentences = split_sentences(request.text)
         if not sentences:
             raise ValueError("Text to speak produced no sentences.")
+
+        if request.policy == "append":
+            session = self._sessions.get(request.session_id or "")
+            if session is None or session.cancelled or session.completion_future.done():
+                raise UnknownSessionError(f"Unknown session '{request.session_id}'.")
+            session.sentences.extend(sentences)
+            status = "started" if session is self._active_session else "queued"
+            return TTSSpeakResponse(
+                session_id=session.session_id,
+                sentence_count=len(session.sentences),
+                status=status,
+            )
+
+        await self.cancel_all()
 
         session_id = uuid.uuid4().hex[:12]
         params: dict[str, Any] = dict(request.options or {})
@@ -164,13 +225,13 @@ class StreamingPlaybackQueue:
             sentence_pause_ms=(
                 request.sentence_pause_ms if request.sentence_pause_ms is not None else 0
             ),
-            prefetch_sentences=(
-                request.prefetch_sentences if request.prefetch_sentences is not None else 2
-            ),
+            prefetch_sentences=2,
             completion_future=loop.create_future(),
         )
         self._sessions[session_id] = session
-        initial_status = "started" if self._active_session is None else "queued"
+        initial_status = (
+            "started" if self._active_session is None and self._session_queue.empty() else "queued"
+        )
         await self._session_queue.put(session)
 
         return TTSSpeakResponse(
@@ -190,10 +251,41 @@ class StreamingPlaybackQueue:
             return self._sessions.get(session_id)
         return self._active_session
 
+    def _inactive_response(self, session: _PlaybackSession) -> TTSControlResponse | None:
+        if session is self._active_session:
+            return None
+        terminal = self._terminal_response(session)
+        if terminal is not None:
+            return terminal
+        return TTSControlResponse(
+            session_id=session.session_id,
+            status=self._status,
+            sentence_index=session.cursor,
+        )
+
+    @staticmethod
+    def _terminal_response(session: _PlaybackSession) -> TTSControlResponse | None:
+        if not session.completion_future.done():
+            return None
+        return TTSControlResponse(
+            session_id=session.session_id,
+            status=session.completion_future.result(),
+            sentence_index=min(session.cursor, max(0, len(session.sentences) - 1)),
+        )
+
+    def _remember_terminal(self, session: _PlaybackSession) -> None:
+        self._terminal_ids.append(session.session_id)
+        while len(self._terminal_ids) > MAX_TERMINAL_SESSIONS:
+            evicted = self._terminal_ids.popleft()
+            self._sessions.pop(evicted, None)
+
     async def pause(self, session_id: str | None = None) -> TTSControlResponse:
         session = self._resolve_target_session(session_id)
         if session is None:
             return TTSControlResponse(session_id=None, status=self._status, sentence_index=0)
+        inactive = self._inactive_response(session)
+        if inactive is not None:
+            return inactive
         if not session.paused and not session.cancelled:
             session.paused = True
             session.resume_event.clear()
@@ -216,6 +308,9 @@ class StreamingPlaybackQueue:
         session = self._resolve_target_session(session_id)
         if session is None:
             return TTSControlResponse(session_id=None, status=self._status, sentence_index=0)
+        inactive = self._inactive_response(session)
+        if inactive is not None:
+            return inactive
         if session.paused and not session.cancelled:
             session.paused = False
             session.resume_event.set()
@@ -238,6 +333,9 @@ class StreamingPlaybackQueue:
         session = self._resolve_target_session(session_id)
         if session is None:
             return TTSControlResponse(session_id=None, status=self._status, sentence_index=0)
+        inactive = self._inactive_response(session)
+        if inactive is not None:
+            return inactive
         session.skip_requested = True
         session.interrupt_event.set()
         return TTSControlResponse(
@@ -252,6 +350,9 @@ class StreamingPlaybackQueue:
         session = self._resolve_target_session(session_id)
         if session is None:
             return TTSControlResponse(session_id=None, status=self._status, sentence_index=0)
+        inactive = self._inactive_response(session)
+        if inactive is not None:
+            return inactive
         clamped = max(0, min(sentence_index, len(session.sentences) - 1))
         session.seek_target = clamped
         session.interrupt_event.set()
@@ -265,10 +366,23 @@ class StreamingPlaybackQueue:
         session = self._resolve_target_session(session_id)
         if session is None:
             return TTSControlResponse(session_id=None, status="idle", sentence_index=0)
+        terminal = self._terminal_response(session)
+        if terminal is not None:
+            return terminal
         session.cancelled = True
         session.paused = False
         session.resume_event.set()
         session.interrupt_event.set()
+        session.ack_event.set()
+        if session is not self._active_session:
+            if not session.completion_future.done():
+                session.completion_future.set_result("cancelled")
+            self._remember_terminal(session)
+            return TTSControlResponse(
+                session_id=session.session_id,
+                status="cancelled",
+                sentence_index=session.cursor,
+            )
         await session.provider.cancel()
         for task in session.prefetch_tasks.values():
             if not task.done():
@@ -278,6 +392,18 @@ class StreamingPlaybackQueue:
             status="cancelled",
             sentence_index=session.cursor,
         )
+
+    async def cancel_all(self) -> None:
+        if self._active_session is not None:
+            await self.cancel(self._active_session.session_id)
+        while not self._session_queue.empty():
+            queued = self._session_queue.get_nowait()
+            if queued is None:
+                self._session_queue.put_nowait(None)
+                break
+            if not queued.completion_future.done():
+                queued.completion_future.set_result("cancelled")
+            self._remember_terminal(queued)
 
     async def _synthesize_sentence(
         self, session: _PlaybackSession, index: int
@@ -344,8 +470,14 @@ class StreamingPlaybackQueue:
             await asyncio.wait_for(session.interrupt_event.wait(), timeout=pause_ms / 1000.0)
 
     async def _process_session(self, session: _PlaybackSession) -> None:
+        if session.cancelled:
+            if not session.completion_future.done():
+                session.completion_future.set_result("cancelled")
+            self._remember_terminal(session)
+            return
+
         self._active_session = session
-        self._status = "speaking"
+        self._status = "paused" if session.paused else "speaking"
         total = len(session.sentences)
 
         await self._publish(
@@ -358,7 +490,8 @@ class StreamingPlaybackQueue:
         self._schedule_prefetch(session, 0)
 
         try:
-            while session.cursor < total:
+            while session.cursor < len(session.sentences):
+                total = len(session.sentences)
                 await self._wait_gate(session)
 
                 if session.cancelled:
@@ -390,8 +523,18 @@ class StreamingPlaybackQueue:
                     continue
 
                 idx = session.cursor
+                await self._wait_for_ack_window(session, idx)
+                if session.cancelled:
+                    continue
                 self._schedule_prefetch(session, idx)
-                synthesized = await session.prefetch_tasks[idx]
+                try:
+                    synthesized = await session.prefetch_tasks[idx]
+                except asyncio.CancelledError:
+                    if not session.cancelled:
+                        raise
+                    continue
+                finally:
+                    session.prefetch_tasks.pop(idx, None)
 
                 if session.cancelled:
                     continue
@@ -399,35 +542,17 @@ class StreamingPlaybackQueue:
                 if session.seek_target is not None or session.skip_requested:
                     continue
 
-                for chunk in synthesized.chunks:
-                    for word in chunk.words:
-                        await self._publish(
-                            TTSWordEvent(
-                                session_id=session.session_id,
-                                sentence_index=idx,
-                                word_index=word.word_index,
-                                word=word.word,
-                                char_start=word.char_start,
-                                char_end=word.char_end,
-                                timestamp_ms=_now_ms(),
-                            )
-                        )
-
-                encoded_audio = (
-                    base64.b64encode(synthesized.pcm_bytes).decode("ascii")
-                    if synthesized.pcm_bytes
-                    else None
-                )
                 await self._publish(
                     TTSSentenceEvent(
                         session_id=session.session_id,
                         sentence_index=idx,
                         total_sentences=total,
                         text=session.sentences[idx],
-                        audio_base64=encoded_audio,
                         sample_rate=synthesized.sample_rate,
+                        byte_length=len(synthesized.pcm_bytes),
                         timestamp_ms=_now_ms(),
-                    )
+                    ),
+                    audio=synthesized.pcm_bytes,
                 )
 
                 session.cursor = idx + 1
@@ -459,8 +584,10 @@ class StreamingPlaybackQueue:
             if not session.completion_future.done():
                 session.completion_future.set_result("error")
         finally:
+            await self._cancel_prefetch_tasks(session)
             self._active_session = None
             self._status = "idle"
+            self._remember_terminal(session)
 
     async def _run_loop(self) -> None:
         while True:

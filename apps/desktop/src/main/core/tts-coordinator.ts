@@ -69,35 +69,12 @@ export class TTSQueueCoordinator {
           errorMessage: null,
         });
         break;
-      case "word":
-        this.activeSessionId = event.session_id;
-        this.lastSentenceIndex = event.sentence_index;
-        this.lastActiveWord = {
-          sessionId: event.session_id,
-          sentenceIndex: event.sentence_index,
-          wordIndex: event.word_index,
-          word: event.word,
-          charStart: event.char_start,
-          charEnd: event.char_end,
-        };
-        this.deps.onOverlayUpdate({
-          phase: "speaking",
-          subtitle: this.lastSubtitle,
-          sessionId: event.session_id,
-          sentenceIndex: event.sentence_index,
-          totalSentences: this.lastTotalSentences,
-          activeWord: this.lastActiveWord,
-          errorMessage: null,
-        });
-        break;
       case "sentence":
         this.activeSessionId = event.session_id;
         this.lastSubtitle = event.text;
         this.lastSentenceIndex = event.sentence_index;
         this.lastTotalSentences = event.total_sentences;
-        if (this.lastActiveWord?.sentenceIndex !== event.sentence_index) {
-          this.lastActiveWord = null;
-        }
+        this.lastActiveWord = null;
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: event.text,

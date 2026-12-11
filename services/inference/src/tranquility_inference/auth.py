@@ -36,8 +36,7 @@ async def require_bearer_token(
 
 async def verify_websocket_token(websocket: WebSocket) -> bool:
     expected: str = websocket.app.state.config.auth_token
-    auth_header = websocket.headers.get("authorization")
-    provided = extract_bearer_token(auth_header) or websocket.query_params.get("token")
+    provided = extract_bearer_token(websocket.headers.get("authorization"))
     if not _token_matches(provided, expected):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized")
         return False
