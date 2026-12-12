@@ -64,12 +64,16 @@ class ModelLifecycleManager:
             target_provider = self._registry.get(kind, provider_id)
             current_pid = self._active_provider_ids[kind]
 
-            if current_pid is not None:
+            if current_pid is not None and current_pid != provider_id:
                 current_provider = self._registry.get(kind, current_pid)
-                await current_provider.unload()
                 self._active_provider_ids[kind] = None
+                await current_provider.unload()
+
+            if current_pid == provider_id:
+                await target_provider.unload()
 
             self._last_errors[kind] = None
+            self._active_provider_ids[kind] = provider_id
             try:
                 await target_provider.load_model(model_id, config=config or {})
             except Exception as exc:

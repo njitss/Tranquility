@@ -4,17 +4,21 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import json
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from tranquility_inference import __version__
 from tranquility_inference.auth import require_bearer_token, verify_websocket_token
 from tranquility_inference.config import WorkerConfig
 from tranquility_inference.core.lifecycle import ModelLifecycleManager
-from tranquility_inference.core.playback_queue import StreamingPlaybackQueue
+from tranquility_inference.core.playback_queue import StreamingPlaybackQueue, UnknownSessionError
 from tranquility_inference.core.registry import ProviderNotFoundError, ProviderRegistry
 from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
@@ -29,8 +33,28 @@ from tranquility_inference.schemas import (
     TTSControlResponse,
     TTSSpeakRequest,
     TTSSpeakResponse,
+    TTSStreamAck,
     UnloadModelRequest,
 )
+
+
+async def _handle_client_message(
+    playback_queue: StreamingPlaybackQueue, message: dict[str, Any]
+) -> None:
+    text = message.get("text")
+    if not text:
+        return
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(payload, dict) or payload.get("type") != "ack":
+        return
+    try:
+        ack = TTSStreamAck.model_validate(payload)
+    except ValidationError:
+        return
+    await playback_queue.acknowledge(ack.session_id, ack.sentence_index)
 
 
 def create_default_registry(config: WorkerConfig) -> ProviderRegistry:
@@ -104,6 +128,8 @@ def create_app(
         dependencies=[Depends(require_bearer_token)],
     )
     async def load_model(payload: LoadModelRequest) -> ModelStateResponse:
+        if payload.kind == "tts":
+            await resolved_queue.cancel_all()
         try:
             result = await resolved_lifecycle.load_model(
                 kind=payload.kind,
@@ -130,7 +156,7 @@ def create_app(
     )
     async def unload_model(payload: UnloadModelRequest) -> ModelStateResponse:
         if payload.kind == "tts":
-            await resolved_queue.cancel()
+            await resolved_queue.cancel_all()
         return await resolved_lifecycle.unload_model(payload.kind)
 
     @app.post(
@@ -147,15 +173,27 @@ def create_app(
             )
         try:
             audio_bytes = base64.b64decode(payload.audio_base64, validate=True)
-        except binascii.Error as exc:
+        except (binascii.Error, ValueError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid base64 audio payload.",
             ) from exc
 
-        options = {**payload.options, "language": payload.language}
+        options = {
+            **payload.options,
+            "language": payload.language,
+            "sample_rate": payload.sample_rate,
+        }
         try:
             return await provider.transcribe_audio(audio_bytes, options=options)
+        except asyncio.CancelledError as exc:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Transcription cancelled.",
+            ) from exc
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -167,7 +205,7 @@ def create_app(
         response_model=TTSSpeakResponse,
         dependencies=[Depends(require_bearer_token)],
     )
-    async def tts_speak(payload: TTSSpeakRequest) -> TTSSpeakResponse:
+    async def tts_speak(payload: TTSSpeakRequest) -> TTSSpeakResponse | JSONResponse:
         provider = resolved_lifecycle.get_active_tts()
         if provider is None:
             raise HTTPException(
@@ -179,7 +217,24 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Text to speak cannot be empty.",
             )
-        return await resolved_queue.enqueue(payload, provider)
+        supported_languages = provider.descriptor().supported_languages
+        if payload.language is not None and payload.language not in supported_languages:
+            return JSONResponse(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                content={
+                    "code": "unsupported_language",
+                    "requested_language": payload.language,
+                    "supported_languages": supported_languages,
+                    "suggested_engine": "apple-tts",
+                },
+            )
+        try:
+            return await resolved_queue.enqueue(payload, provider)
+        except UnknownSessionError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_404_NOT_FOUND,
+                content={"code": "unknown_session", "message": str(exc)},
+            )
 
     @app.post(
         "/v1/tts/control",
@@ -214,34 +269,42 @@ def create_app(
         if not await verify_websocket_token(websocket):
             return
         await websocket.accept()
+        send_audio = websocket.query_params.get("audio", "true").lower() != "false"
         session_filter = websocket.query_params.get("session_id")
         subscriber = resolved_queue.subscribe(session_id=session_filter)
+        recv_task: asyncio.Task[dict[str, Any]] = asyncio.create_task(websocket.receive())
         try:
             while True:
                 queue_task = asyncio.create_task(subscriber.queue.get())
-                recv_task = asyncio.create_task(websocket.receive())
-                done, pending = await asyncio.wait(
+                done, _ = await asyncio.wait(
                     {queue_task, recv_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                for task in pending:
-                    task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
-
-                if recv_task in done:
-                    msg = recv_task.result()
-                    if msg.get("type") == "websocket.disconnect":
-                        break
 
                 if queue_task in done:
-                    event = queue_task.result()
-                    if event is None:
+                    frame = queue_task.result()
+                    if frame is None:
                         break
-                    await websocket.send_json(event.model_dump(mode="json"))
+                    await websocket.send_json(frame.event.model_dump(mode="json"))
+                    if send_audio and frame.audio is not None:
+                        await websocket.send_bytes(frame.audio)
+                else:
+                    queue_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await queue_task
+
+                if recv_task in done:
+                    message = recv_task.result()
+                    if message.get("type") == "websocket.disconnect":
+                        break
+                    recv_task = asyncio.create_task(websocket.receive())
+                    await _handle_client_message(resolved_queue, message)
         except WebSocketDisconnect:
             pass
         finally:
+            recv_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await recv_task
             resolved_queue.unsubscribe(subscriber)
 
     return app

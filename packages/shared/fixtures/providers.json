@@ -9,7 +9,7 @@
       "capabilities": {
         "streaming_input": true,
         "streaming_output": false,
-        "word_timestamps": false,
+        "native_speed": false,
         "voice_cloning": false,
         "offline": true
       },
@@ -85,7 +85,7 @@
       "capabilities": {
         "streaming_input": false,
         "streaming_output": true,
-        "word_timestamps": true,
+        "native_speed": true,
         "voice_cloning": false,
         "offline": true
       },

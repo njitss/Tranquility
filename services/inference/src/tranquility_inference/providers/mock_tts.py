@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import math
-import re
 import struct
 from collections.abc import AsyncIterator
 from typing import Any
 
-from tranquility_inference.providers.base import AudioChunk, TTSProvider, WordTiming
+from tranquility_inference.providers.base import AudioChunk, TTSProvider
 from tranquility_inference.schemas import (
     ActiveSlotStatus,
     ConfigJsonSchema,
@@ -20,17 +19,18 @@ from tranquility_inference.schemas import (
     VoiceDescriptor,
 )
 
-WORD_PATTERN = re.compile(r"\S+")
+SAMPLE_RATE = 24000
+MAX_SYNTHESIZED_TEXTS = 64
 
 
-def _synthesize_sine_pcm(freq_hz: float, duration_ms: int, sample_rate: int = 24000) -> bytes:
-    """Generate deterministic 16-bit mono PCM audio frames without external deps."""
+def _synthesize_sine_pcm(freq_hz: float, duration_ms: int, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Generate deterministic mono f32le audio frames without external deps."""
     total_samples = max(1, int(sample_rate * (duration_ms / 1000.0)))
-    frames = bytearray(total_samples * 2)
-    amplitude = 6000
+    frames = bytearray(total_samples * 4)
+    amplitude = 0.25
     for idx in range(total_samples):
-        sample = int(amplitude * math.sin(2.0 * math.pi * freq_hz * (idx / sample_rate)))
-        struct.pack_into("<h", frames, idx * 2, sample)
+        sample = amplitude * math.sin(2.0 * math.pi * freq_hz * (idx / sample_rate))
+        struct.pack_into("<f", frames, idx * 4, sample)
     return bytes(frames)
 
 
@@ -42,9 +42,10 @@ class MockTTSProvider(TTSProvider):
     def __init__(self) -> None:
         self._state: ModelLifecycleState = "unloaded"
         self._active_model_id: str | None = None
+        self._pending_model_id: str | None = None
         self._error_message: str | None = None
         self._config: dict[str, Any] = {}
-        self._cancel_event = asyncio.Event()
+        self._cancel_generation = 0
         self.synthesized_texts: list[str] = []
 
     def _voices(self) -> list[VoiceDescriptor]:
@@ -138,7 +139,7 @@ class MockTTSProvider(TTSProvider):
             capabilities=ProviderCapabilities(
                 streaming_input=False,
                 streaming_output=True,
-                word_timestamps=True,
+                native_speed=True,
                 voice_cloning=False,
                 offline=True,
             ),
@@ -160,25 +161,29 @@ class MockTTSProvider(TTSProvider):
             raise ValueError(self._error_message)
 
         self._state = "loading"
+        self._pending_model_id = model_id
         self._error_message = None
         self._config = dict(config or {})
         latency_ms = int(self._config.get("simulated_latency_ms", 0))
         if latency_ms > 0:
             await asyncio.sleep(latency_ms / 1000.0)
         self._active_model_id = model_id
+        self._pending_model_id = None
         self._state = "ready"
 
     async def unload(self) -> None:
-        self._cancel_event.set()
+        self._cancel_generation += 1
         self._active_model_id = None
+        self._pending_model_id = None
         self._config = {}
         self._error_message = None
         self._state = "unloaded"
 
     def status(self) -> ActiveSlotStatus:
+        model_id = self._active_model_id or self._pending_model_id
         return ActiveSlotStatus(
-            provider_id=self.PROVIDER_ID if self._active_model_id else None,
-            model_id=self._active_model_id,
+            provider_id=self.PROVIDER_ID if model_id else None,
+            model_id=model_id,
             state=self._state,
             error_message=self._error_message,
         )
@@ -192,49 +197,38 @@ class MockTTSProvider(TTSProvider):
         if self._state != "ready" or not self._active_model_id:
             raise RuntimeError("MockTTSProvider has no loaded model.")
 
-        self._cancel_event.clear()
+        generation = self._cancel_generation
         merged = {**self._config, **(params or {})}
         fail_on_text = str(merged.get("fail_on_text", ""))
         if fail_on_text and fail_on_text in text:
             raise RuntimeError(f"Simulated TTS synthesis failure for '{fail_on_text}'")
 
-        self.synthesized_texts.append(text)
-        matches = list(WORD_PATTERN.finditer(text))
+        if len(self.synthesized_texts) < MAX_SYNTHESIZED_TEXTS:
+            self.synthesized_texts.append(text)
         chunk_words = max(1, int(merged.get("streaming_chunk_words", 3)))
         latency_ms = int(merged.get("simulated_latency_ms", 0))
         freq_hz = 330.0 if voice_id == "stijn-nl" else 440.0
 
-        if not matches:
+        words = text.split()
+        if not words:
             yield AudioChunk(
                 pcm_bytes=_synthesize_sine_pcm(freq_hz, duration_ms=10),
-                sample_rate=24000,
-                words=[],
+                sample_rate=SAMPLE_RATE,
             )
             return
 
-        for start_idx in range(0, len(matches), chunk_words):
-            if self._cancel_event.is_set():
+        for _ in range(0, len(words), chunk_words):
+            if self._cancel_generation != generation:
                 return
             if latency_ms > 0:
                 await asyncio.sleep(latency_ms / 1000.0)
-                if self._cancel_event.is_set():
+                if self._cancel_generation != generation:
                     return
 
-            batch = matches[start_idx : start_idx + chunk_words]
-            words = [
-                WordTiming(
-                    word_index=start_idx + offset,
-                    word=m.group(0),
-                    char_start=m.start(),
-                    char_end=m.end(),
-                )
-                for offset, m in enumerate(batch)
-            ]
             yield AudioChunk(
                 pcm_bytes=_synthesize_sine_pcm(freq_hz, duration_ms=15),
-                sample_rate=24000,
-                words=words,
+                sample_rate=SAMPLE_RATE,
             )
 
     async def cancel(self) -> None:
-        self._cancel_event.set()
+        self._cancel_generation += 1

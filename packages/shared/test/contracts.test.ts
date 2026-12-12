@@ -19,6 +19,7 @@ import {
   TTSControlResponseSchema,
   TTSSpeakRequestSchema,
   TTSSpeakResponseSchema,
+  TTSStreamAckSchema,
   TTSStreamEventSchema,
   UnloadModelRequestSchema,
 } from "../src/index.js";
@@ -70,23 +71,39 @@ describe("@tranquility/shared contracts and fixtures", () => {
   it("validates tts speak and control fixture", () => {
     const fixture = loadFixture<{
       speak_request: unknown;
+      speak_request_append: unknown;
       speak_response: unknown;
       control_request: unknown;
       control_response: unknown;
+      ack: unknown;
     }>("tts-speak-and-control.json");
 
     expect(TTSSpeakRequestSchema.parse(fixture.speak_request).sentence_pause_ms).toBe(200);
+    expect(TTSSpeakRequestSchema.parse(fixture.speak_request).instruct).toBe("warm and calm");
+    expect(TTSSpeakRequestSchema.parse(fixture.speak_request_append).policy).toBe("append");
     expect(TTSSpeakResponseSchema.parse(fixture.speak_response).sentence_count).toBe(2);
     expect(TTSControlRequestSchema.parse(fixture.control_request).action).toBe("pause");
     expect(TTSControlResponseSchema.parse(fixture.control_response).status).toBe("paused");
+    expect(TTSStreamAckSchema.parse(fixture.ack).sentence_index).toBe(0);
   });
 
-  it("validates all eight tts stream event variants", () => {
+  it("requires a session_id when appending and a sentence_index when seeking", () => {
+    expect(() => TTSSpeakRequestSchema.parse({ text: "Hi.", policy: "append" })).toThrow();
+    expect(() =>
+      TTSSpeakRequestSchema.parse({
+        text: "Hi.",
+        policy: "append",
+        session_id: "sess-001",
+      }),
+    ).not.toThrow();
+    expect(() => TTSControlRequestSchema.parse({ action: "seek_sentence" })).toThrow();
+  });
+
+  it("validates all seven tts stream event variants", () => {
     const events = loadFixture<unknown[]>("tts-stream-events.json");
     const parsed = events.map((event) => TTSStreamEventSchema.parse(event));
     expect(parsed.map((e) => e.type)).toEqual([
       "started",
-      "word",
       "sentence",
       "paused",
       "resumed",

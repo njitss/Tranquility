@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from tranquility_inference.app import create_app
 from tranquility_inference.config import WorkerConfig
+from tranquility_inference.core.playback_queue import StreamingPlaybackQueue
 
 
 def _make_config(token: str = "test-secret-token") -> WorkerConfig:
@@ -94,19 +96,12 @@ async def test_http_auth_and_lifecycle_and_stt_tts_endpoints() -> None:
             assert unload_stt.json()["state"] == "unloaded"
 
 
-def test_websocket_auth_and_streaming_tts_lifecycle() -> None:
-    token = "ws-token-456"
+def test_websocket_streams_json_sentence_metadata_then_f32le_audio() -> None:
+    token = "ws-frames-token"
     app = create_app(_make_config(token))
     headers = {"Authorization": f"Bearer {token}"}
 
     with TestClient(app) as client:
-        # Reject unauthorized WS connection
-        with pytest.raises(WebSocketDisconnect) as exc_info:
-            with client.websocket_connect("/v1/tts/stream?token=invalid"):
-                pass
-        assert exc_info.value.code == 1008
-
-        # Load TTS model
         load_res = client.post(
             "/v1/models/load",
             headers=headers,
@@ -119,7 +114,7 @@ def test_websocket_auth_and_streaming_tts_lifecycle() -> None:
         )
         assert load_res.status_code == 200
 
-        with client.websocket_connect(f"/v1/tts/stream?token={token}") as ws:
+        with client.websocket_connect("/v1/tts/stream", headers=headers) as ws:
             speak_res = client.post(
                 "/v1/tts/speak",
                 headers=headers,
@@ -128,19 +123,211 @@ def test_websocket_auth_and_streaming_tts_lifecycle() -> None:
                     "voice_id": "alba-en",
                 },
             )
-            assert speak_res.status_code == 200
             session_id = speak_res.json()["session_id"]
 
+            metadata_for_sentence = 0
+            audio_frames = 0
             seen_types: list[str] = []
             while True:
-                msg = ws.receive_json()
-                if msg["session_id"] != session_id:
+                message = ws.receive()
+                if message.get("bytes") is not None:
+                    audio_frames += 1
                     continue
-                seen_types.append(msg["type"])
-                if msg["type"] in ("completed", "cancelled", "error"):
+                payload = json.loads(message["text"])
+                if payload["session_id"] != session_id:
+                    continue
+                seen_types.append(payload["type"])
+                if payload["type"] == "sentence":
+                    metadata_for_sentence += 1
+                    assert payload["sample_format"] == "f32le"
+                    assert payload["channels"] == 1
+                    assert payload["sample_rate"] == 24000
+                    assert payload["byte_length"] > 0
+                    audio = ws.receive()
+                    assert audio.get("bytes") is not None
+                    assert len(audio["bytes"]) == payload["byte_length"]
+                    assert len(audio["bytes"]) % 4 == 0
+                    audio_frames += 1
+                if payload["type"] in ("completed", "cancelled", "error"):
                     break
 
             assert seen_types[0] == "started"
-            assert "word" in seen_types
-            assert seen_types.count("sentence") == 2
+            assert metadata_for_sentence == 2
+            assert audio_frames == 2
             assert seen_types[-1] == "completed"
+
+
+def test_websocket_audio_false_streams_json_only() -> None:
+    token = "ws-no-audio-token"
+    app = create_app(_make_config(token))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        client.post(
+            "/v1/models/load",
+            headers=headers,
+            json={
+                "kind": "tts",
+                "provider_id": "mock-tts",
+                "model_id": "mock-tts-qwen-warm",
+                "config": {},
+            },
+        )
+
+        with client.websocket_connect("/v1/tts/stream?audio=false", headers=headers) as ws:
+            speak_res = client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "No audio please. Just events."},
+            )
+            session_id = speak_res.json()["session_id"]
+
+            sentences: list[dict] = []
+            while True:
+                message = ws.receive()
+                assert message.get("bytes") is None, "audio=false must not send binary frames"
+                payload = json.loads(message["text"])
+                if payload["session_id"] != session_id:
+                    continue
+                if payload["type"] == "sentence":
+                    sentences.append(payload)
+                    ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": payload["sentence_index"],
+                        }
+                    )
+                if payload["type"] in ("completed", "cancelled", "error"):
+                    break
+
+            assert [s["text"] for s in sentences] == ["No audio please.", "Just events."]
+
+
+@pytest.mark.asyncio
+async def test_speak_policy_language_and_unknown_append_errors() -> None:
+    token = "policy-token"
+    queue = StreamingPlaybackQueue()
+    app = create_app(_make_config(token), playback_queue=queue)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={
+                    "kind": "tts",
+                    "provider_id": "mock-tts",
+                    "model_id": "mock-tts-qwen-warm",
+                    "config": {},
+                },
+            )
+
+            unsupported = await client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "Bonjour.", "language": "fr"},
+            )
+            assert unsupported.status_code == 422
+            body = unsupported.json()
+            assert body["code"] == "unsupported_language"
+            assert body["requested_language"] == "fr"
+            assert body["supported_languages"] == ["en", "nl"]
+            assert body["suggested_engine"] == "apple-tts"
+
+            first = await client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={
+                    "text": "First. Second.",
+                    "options": {"simulated_latency_ms": 20},
+                },
+            )
+            assert first.status_code == 200
+            second = await client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "Replacement."},
+            )
+            assert second.status_code == 200
+            assert await queue.wait_for_session(first.json()["session_id"]) == "cancelled"
+
+            unknown = await client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={
+                    "text": "Nowhere.",
+                    "policy": "append",
+                    "session_id": "missing",
+                },
+            )
+            assert unknown.status_code == 404
+            assert unknown.json()["code"] == "unknown_session"
+
+
+def test_websocket_ack_messages_release_the_stream() -> None:
+    token = "ws-ack-token"
+    app = create_app(_make_config(token))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        client.post(
+            "/v1/models/load",
+            headers=headers,
+            json={
+                "kind": "tts",
+                "provider_id": "mock-tts",
+                "model_id": "mock-tts-qwen-warm",
+                "config": {},
+            },
+        )
+
+        with client.websocket_connect("/v1/tts/stream?audio=false", headers=headers) as ws:
+            speak_res = client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "One. Two. Three. Four. Five."},
+            )
+            session_id = speak_res.json()["session_id"]
+
+            spoken: list[int] = []
+            while True:
+                payload = json.loads(ws.receive()["text"])
+                if payload["session_id"] != session_id:
+                    continue
+                if payload["type"] == "sentence":
+                    spoken.append(payload["sentence_index"])
+                    ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": payload["sentence_index"],
+                        }
+                    )
+                if payload["type"] in ("completed", "cancelled", "error"):
+                    break
+
+            assert spoken == [0, 1, 2, 3, 4]
+
+
+def test_websocket_requires_bearer_header_and_rejects_query_token() -> None:
+    token = "ws-token-456"
+    app = create_app(_make_config(token))
+
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect(f"/v1/tts/stream?token={token}"):
+                pass
+        assert exc_info.value.code == 1008
+
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect("/v1/tts/stream"):
+                pass
+        assert exc_info.value.code == 1008
+
+        with client.websocket_connect(
+            "/v1/tts/stream", headers={"Authorization": f"Bearer {token}"}
+        ):
+            pass
