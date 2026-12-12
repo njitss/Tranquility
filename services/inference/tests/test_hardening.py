@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
+from starlette.testclient import TestClient
 
 from tranquility_inference.app import create_app
 from tranquility_inference.config import WorkerConfig
 from tranquility_inference.core.lifecycle import ModelLifecycleManager
 from tranquility_inference.core.playback_queue import StreamingPlaybackQueue
 from tranquility_inference.core.registry import ProviderRegistry
+from tranquility_inference.providers.base import AudioChunk
 from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
 from tranquility_inference.schemas import STTTranscribeResponse
@@ -42,6 +46,28 @@ class CancelledSTTProvider(MockSTTProvider):
         self, audio_bytes: bytes, options: dict[str, Any] | None = None
     ) -> STTTranscribeResponse:
         raise asyncio.CancelledError("Transcription cancelled")
+
+
+class HangingSTTProvider(MockSTTProvider):
+    PROVIDER_ID = "hanging-stt"
+
+    async def transcribe_audio(
+        self, audio_bytes: bytes, options: dict[str, Any] | None = None
+    ) -> STTTranscribeResponse:
+        await asyncio.sleep(10)
+        return await super().transcribe_audio(audio_bytes, options=options)
+
+
+class SilentTTSProvider(MockTTSProvider):
+    PROVIDER_ID = "silent-tts"
+
+    async def synthesize_stream(
+        self,
+        text: str,
+        voice_id: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> AsyncIterator[AudioChunk]:
+        yield AudioChunk(pcm_bytes=b"", sample_rate=24000)
 
 
 @pytest.mark.asyncio
@@ -169,3 +195,81 @@ async def test_stt_transcribe_passes_sample_rate_and_maps_errors() -> None:
                 json={"audio_base64": audio, "sample_rate": 16000},
             )
             assert cancelled.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_propagates_instead_of_mapping_to_409() -> None:
+    token = "cancel-request-token"
+    registry = ProviderRegistry()
+    registry.register_stt(HangingSTTProvider())
+    app = create_app(_make_config(token), registry=registry)
+    headers = {"Authorization": f"Bearer {token}"}
+    audio = base64.b64encode(b"\x00\x01" * 32).decode("ascii")
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={
+                    "kind": "stt",
+                    "provider_id": "hanging-stt",
+                    "model_id": "mock-stt-base",
+                    "config": {},
+                },
+            )
+            request = asyncio.create_task(
+                client.post(
+                    "/v1/stt/transcribe",
+                    headers=headers,
+                    json={"audio_base64": audio, "sample_rate": 16000},
+                )
+            )
+            await asyncio.sleep(0.05)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+
+
+def test_websocket_streams_zero_length_pcm_frames() -> None:
+    token = "silent-tts-token"
+    registry = ProviderRegistry()
+    registry.register_tts(SilentTTSProvider())
+    app = create_app(_make_config(token), registry=registry)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        load_res = client.post(
+            "/v1/models/load",
+            headers=headers,
+            json={
+                "kind": "tts",
+                "provider_id": "silent-tts",
+                "model_id": "mock-tts-light",
+                "config": {},
+            },
+        )
+        assert load_res.status_code == 200
+
+        with client.websocket_connect("/v1/tts/stream", headers=headers) as ws:
+            speak_res = client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "Silence."},
+            )
+            session_id = speak_res.json()["session_id"]
+
+            while True:
+                message = ws.receive()
+                if message.get("bytes") is not None:
+                    assert message["bytes"] == b""
+                    break
+                payload = json.loads(message["text"])
+                if payload["session_id"] != session_id:
+                    continue
+                if payload["type"] == "completed":
+                    pytest.fail("sentence frame was not followed by a binary frame")
+                if payload["type"] != "sentence":
+                    continue
+                assert payload["byte_length"] == 0

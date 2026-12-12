@@ -73,6 +73,7 @@ class _PlaybackSession:
     sentence_pause_ms: int
     completion_future: asyncio.Future[PlaybackStatus]
     ack_cursor: int = -1
+    published_cursor: int = -1
     ack_event: asyncio.Event = field(default_factory=asyncio.Event)
     cursor: int = 0
     paused: bool = False
@@ -344,17 +345,15 @@ class StreamingPlaybackQueue:
         inactive = self._inactive_response(session)
         if inactive is not None:
             return inactive
+        target = max(session.cursor, session.published_cursor + 1)
         session.skip_requested = True
-        session.ack_cursor = max(
-            session.ack_cursor,
-            min(session.cursor, max(0, len(session.sentences) - 1)),
-        )
+        session.ack_cursor = max(session.ack_cursor, target - 1)
         session.ack_event.set()
         session.interrupt_event.set()
         return TTSControlResponse(
             session_id=session.session_id,
             status=self._status,
-            sentence_index=min(session.cursor + 1, max(0, len(session.sentences) - 1)),
+            sentence_index=min(target, max(0, len(session.sentences) - 1)),
         )
 
     async def seek_sentence(
@@ -368,6 +367,7 @@ class StreamingPlaybackQueue:
             return inactive
         clamped = max(0, min(sentence_index, len(session.sentences) - 1))
         session.ack_cursor = clamped - 1
+        session.published_cursor = clamped - 1
         session.ack_event.set()
         session.seek_target = clamped
         session.interrupt_event.set()
@@ -520,6 +520,7 @@ class StreamingPlaybackQueue:
 
                 if session.seek_target is not None:
                     session.cursor = session.seek_target
+                    session.published_cursor = session.cursor - 1
                     session.seek_target = None
                     session.interrupt_event.clear()
                     self._schedule_prefetch(session, session.cursor)
@@ -529,7 +530,8 @@ class StreamingPlaybackQueue:
                 if session.skip_requested:
                     session.skip_requested = False
                     session.interrupt_event.clear()
-                    session.cursor += 1
+                    session.cursor = max(session.cursor, session.published_cursor + 1)
+                    session.ack_cursor = max(session.ack_cursor, session.cursor - 1)
                     self._schedule_prefetch(session, session.cursor)
                     continue
 
@@ -567,6 +569,7 @@ class StreamingPlaybackQueue:
                 )
 
                 session.cursor = idx + 1
+                session.published_cursor = idx
                 if session.cursor < total:
                     self._schedule_prefetch(session, session.cursor)
                     await self._interruptible_pause(session, session.sentence_pause_ms)

@@ -521,9 +521,9 @@ async def test_skip_next_keeps_the_window_aligned_without_acks() -> None:
         seen.append(await next_sentence())
         await playback.skip_next(speak.session_id)
         seen.append(await next_sentence())
+        seen.append(await next_sentence())
 
-        assert seen == sorted(seen)
-        assert seen[-1] >= 2
+        assert seen == [0, 1, 2, 3]
     finally:
         await playback.shutdown()
 
