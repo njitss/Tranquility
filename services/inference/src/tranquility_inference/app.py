@@ -187,6 +187,9 @@ def create_app(
         try:
             return await provider.transcribe_audio(audio_bytes, options=options)
         except asyncio.CancelledError as exc:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Transcription cancelled.",
@@ -283,7 +286,7 @@ def create_app(
                     if frame is None:
                         break
                     await websocket.send_json(frame.event.model_dump(mode="json"))
-                    if send_audio and frame.audio:
+                    if send_audio and frame.audio is not None:
                         await websocket.send_bytes(frame.audio)
                 else:
                     queue_task.cancel()

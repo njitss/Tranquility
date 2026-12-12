@@ -419,6 +419,165 @@ async def test_cancel_while_a_prefetch_task_is_in_flight_resolves_cleanly() -> N
 
 
 @pytest.mark.asyncio
+async def test_filtered_subscriber_for_another_session_does_not_block_playback() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    playback.subscribe(session_id="someone-else")
+
+    try:
+        speak = await playback.enqueue(TTSSpeakRequest(text="One. Two. Three."), tts)
+        completed = await asyncio.wait_for(playback.wait_for_session(speak.session_id), timeout=2.0)
+        assert completed == "completed"
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+    events: list[TTSStreamEvent] = []
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(text="One. Two. Three. Four. Five."),
+            tts,
+        )
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 1,
+            events,
+        )
+        assert len(tts.synthesized_texts) == 2
+
+        await playback.acknowledge(speak.session_id, 0)
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 2,
+            events,
+        )
+        assert len(tts.synthesized_texts) == 3
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_seek_forward_beyond_the_ack_window_starts_at_the_target() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Zero. One. Two. Three. Four. Five. Six. Seven.",
+                sentence_pause_ms=0,
+            ),
+            tts,
+        )
+        frame = await asyncio.wait_for(sub.queue.get(), timeout=2.0)
+        assert frame is not None
+        await playback.seek_sentence(7, session_id=speak.session_id)
+
+        while True:
+            frame = await asyncio.wait_for(sub.queue.get(), timeout=0.5)
+            assert frame is not None
+            if frame.event.type == "sentence":
+                assert frame.event.sentence_index == 7
+                break
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_skip_next_keeps_the_window_aligned_without_acks() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Zero. One. Two. Three. Four. Five. Six. Seven.",
+                sentence_pause_ms=0,
+            ),
+            tts,
+        )
+
+        async def next_sentence() -> int:
+            while True:
+                frame = await asyncio.wait_for(sub.queue.get(), timeout=0.5)
+                assert frame is not None
+                if frame.event.type == "sentence":
+                    return frame.event.sentence_index
+
+        seen = [await next_sentence()]
+        await playback.skip_next(speak.session_id)
+        seen.append(await next_sentence())
+        await playback.skip_next(speak.session_id)
+        seen.append(await next_sentence())
+
+        assert seen == sorted(seen)
+        assert seen[-1] >= 2
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_seeking_backwards_reopens_the_ack_window_from_the_new_position() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Zero. One. Two. Three. Four. Five. Six. Seven.",
+                sentence_pause_ms=0,
+            ),
+            tts,
+        )
+
+        async def next_sentence() -> int:
+            while True:
+                frame = await asyncio.wait_for(sub.queue.get(), timeout=2.0)
+                assert frame is not None
+                if frame.event.type == "sentence":
+                    return frame.event.sentence_index
+
+        while True:
+            index = await next_sentence()
+            await playback.acknowledge(speak.session_id, index)
+            if index == 3:
+                break
+
+        await playback.seek_sentence(0, session_id=speak.session_id)
+
+        replayed: list[int] = []
+        while True:
+            index = await next_sentence()
+            if index == 0:
+                replayed.append(index)
+                break
+
+        await playback.acknowledge(speak.session_id, 0)
+        for _ in range(2):
+            replayed.append(await next_sentence())
+        assert replayed == [0, 1, 2]
+
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.2)
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_slow_subscribers_are_dropped_instead_of_buffering_without_bound() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")

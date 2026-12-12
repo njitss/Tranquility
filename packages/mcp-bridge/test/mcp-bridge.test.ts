@@ -39,6 +39,12 @@ class FakeSpeechPort implements SpeechServicePort {
 }
 
 class InMemoryWebSocket extends EventEmitter implements WebSocketLike {
+  public readonly sent: string[] = [];
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
   close(): void {
     this.emit("close");
   }
@@ -242,6 +248,108 @@ describe("@tranquility/mcp-bridge", () => {
         status: "completed",
         sentenceCount: 1,
       },
+    ]);
+  });
+
+  it("acknowledges streamed sentences over a JSON-only subscription", async () => {
+    const token = "bridge-secret";
+    const sockets: InMemoryWebSocket[] = [];
+    const requestedUrls: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (headers.Authorization !== `Bearer ${token}`) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            version: "0.1.0",
+            pid: process.pid,
+            mock_mode: true,
+            active_stt: {
+              provider_id: null,
+              model_id: null,
+              state: "unloaded",
+              error_message: null,
+            },
+            active_tts: {
+              provider_id: "mock-tts",
+              model_id: "mock-tts-qwen-warm",
+              state: "ready",
+              error_message: null,
+            },
+            playback_state: "idle",
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url.endsWith("/v1/tts/speak")) {
+        const sessionId = "ack-sess-1";
+        queueMicrotask(() => {
+          for (const ws of sockets) {
+            ws.emit(
+              "message",
+              JSON.stringify({
+                type: "sentence",
+                session_id: sessionId,
+                sentence_index: 0,
+                total_sentences: 1,
+                text: "Acknowledged.",
+                sample_rate: 24000,
+                channels: 1,
+                sample_format: "f32le",
+                byte_length: 8,
+                timestamp_ms: Date.now(),
+              }),
+            );
+            ws.emit(
+              "message",
+              JSON.stringify({
+                type: "completed",
+                session_id: sessionId,
+                total_sentences: 1,
+                timestamp_ms: Date.now(),
+              }),
+            );
+          }
+        });
+        return new Response(
+          JSON.stringify({
+            session_id: sessionId,
+            sentence_count: 1,
+            status: "started",
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const speechClient = new TranquilityWorkerSpeechClient({
+      baseUrl: "http://127.0.0.1:8765",
+      token,
+      fetchFn: fakeFetch,
+      createWebSocket: (url) => {
+        requestedUrls.push(url);
+        const ws = new InMemoryWebSocket();
+        sockets.push(ws);
+        queueMicrotask(() => ws.emit("open"));
+        return ws;
+      },
+    });
+
+    const result = await speechClient.speak({ text: "Acknowledged." });
+
+    expect(result.status).toBe("completed");
+    expect(requestedUrls).toEqual(["ws://127.0.0.1:8765/v1/tts/stream?audio=false"]);
+    expect(sockets[0]?.sent.map((payload) => JSON.parse(payload))).toEqual([
+      { type: "ack", session_id: "ack-sess-1", sentence_index: 0 },
     ]);
   });
 });

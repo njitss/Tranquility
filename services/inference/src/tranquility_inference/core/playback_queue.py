@@ -9,7 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from tranquility_inference.providers.base import AudioChunk, TTSProvider
+from tranquility_inference.providers.base import TTSProvider
 from tranquility_inference.schemas import (
     PlaybackStatus,
     TTSCancelledEvent,
@@ -28,6 +28,8 @@ from tranquility_inference.schemas import (
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 MAX_TERMINAL_SESSIONS = 16
 SUBSCRIBER_QUEUE_SIZE = 64
+PREFETCH_SENTENCES = 2
+ACK_WINDOW = 2
 
 
 class UnknownSessionError(LookupError):
@@ -59,7 +61,6 @@ class StreamFrame:
 class _SynthesizedSentence:
     pcm_bytes: bytes
     sample_rate: int
-    chunks: list[AudioChunk]
 
 
 @dataclass
@@ -70,7 +71,6 @@ class _PlaybackSession:
     voice_id: str | None
     params: dict[str, Any]
     sentence_pause_ms: int
-    prefetch_sentences: int
     completion_future: asyncio.Future[PlaybackStatus]
     ack_cursor: int = -1
     ack_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -147,9 +147,8 @@ class StreamingPlaybackQueue:
 
     def unsubscribe(self, subscriber: _Subscriber) -> None:
         self._subscribers.discard(subscriber)
-        if not self._subscribers:
-            for session in self._sessions.values():
-                session.ack_event.set()
+        for session in self._sessions.values():
+            session.ack_event.set()
 
     async def acknowledge(self, session_id: str, sentence_index: int) -> None:
         session = self._sessions.get(session_id)
@@ -159,10 +158,20 @@ class StreamingPlaybackQueue:
             session.ack_cursor = min(sentence_index, max(0, len(session.sentences) - 1))
             session.ack_event.set()
 
+    def _has_audience(self, session: _PlaybackSession) -> bool:
+        return any(
+            sub.session_id is None or sub.session_id == session.session_id
+            for sub in self._subscribers
+        )
+
     async def _wait_for_ack_window(self, session: _PlaybackSession, index: int) -> None:
-        while self._subscribers and not session.cancelled and index - session.ack_cursor > 2:
+        while (
+            self._has_audience(session)
+            and not session.cancelled
+            and index - session.ack_cursor > ACK_WINDOW
+        ):
             session.ack_event.clear()
-            if not self._subscribers or index - session.ack_cursor <= 2:
+            if not self._has_audience(session) or index - session.ack_cursor <= ACK_WINDOW:
                 break
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(session.ack_event.wait(), timeout=1.0)
@@ -225,7 +234,6 @@ class StreamingPlaybackQueue:
             sentence_pause_ms=(
                 request.sentence_pause_ms if request.sentence_pause_ms is not None else 0
             ),
-            prefetch_sentences=2,
             completion_future=loop.create_future(),
         )
         self._sessions[session_id] = session
@@ -337,6 +345,11 @@ class StreamingPlaybackQueue:
         if inactive is not None:
             return inactive
         session.skip_requested = True
+        session.ack_cursor = max(
+            session.ack_cursor,
+            min(session.cursor, max(0, len(session.sentences) - 1)),
+        )
+        session.ack_event.set()
         session.interrupt_event.set()
         return TTSControlResponse(
             session_id=session.session_id,
@@ -354,6 +367,8 @@ class StreamingPlaybackQueue:
         if inactive is not None:
             return inactive
         clamped = max(0, min(sentence_index, len(session.sentences) - 1))
+        session.ack_cursor = clamped - 1
+        session.ack_event.set()
         session.seek_target = clamped
         session.interrupt_event.set()
         return TTSControlResponse(
@@ -409,7 +424,6 @@ class StreamingPlaybackQueue:
         self, session: _PlaybackSession, index: int
     ) -> _SynthesizedSentence:
         pcm_buffer = bytearray()
-        chunks: list[AudioChunk] = []
         sample_rate = 24000
         async for chunk in session.provider.synthesize_stream(
             session.sentences[index],
@@ -418,18 +432,15 @@ class StreamingPlaybackQueue:
         ):
             sample_rate = chunk.sample_rate
             pcm_buffer.extend(chunk.pcm_bytes)
-            chunks.append(chunk)
         return _SynthesizedSentence(
             pcm_bytes=bytes(pcm_buffer),
             sample_rate=sample_rate,
-            chunks=chunks,
         )
 
     def _schedule_prefetch(self, session: _PlaybackSession, start_index: int) -> None:
-        end_index = min(
-            len(session.sentences),
-            start_index + 1 + session.prefetch_sentences,
-        )
+        end_index = min(len(session.sentences), start_index + 1 + PREFETCH_SENTENCES)
+        if self._has_audience(session):
+            end_index = min(end_index, session.ack_cursor + 1 + PREFETCH_SENTENCES)
         for idx in range(start_index, end_index):
             if idx not in session.prefetch_tasks and not session.cancelled:
                 session.prefetch_tasks[idx] = asyncio.create_task(

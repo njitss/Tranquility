@@ -38,7 +38,7 @@ flowchart LR
 
 1. **Single Source of Truth (`SettingsStore`)**: All configuration lives in one Zod-validated JSON file managed exclusively by `SettingsStore` in the Electron main process, with atomic temp-file writes and reactive IPC sync to renderers.
 2. **Hexagonal Isolation**: Business logic (`AppController`, `DictationCoordinator`, `TTSQueueCoordinator`, `SettingsStore`, `ProviderRegistry`, `ModelLifecycleManager`, `StreamingPlaybackQueue`) has zero direct imports of Electron APIs, native OS addons, or ML libraries.
-3. **Single Unified TTS Playback Pipeline**: All speech (selected-text read-aloud, Settings test bar, and MCP `speak` / `speak_streaming`) flows through `StreamingPlaybackQueue`, which splits text into sentences, prefetches upcoming sentences asynchronously, and emits tracked lifecycle events (`started`, `word`, `sentence`, `paused`, `resumed`, `completed`, `cancelled`, `error`) over `/v1/tts/stream`.
+3. **Single Unified TTS Playback Pipeline**: All speech (selected-text read-aloud, Settings test bar, and MCP `speak` / `speak_streaming`) flows through `StreamingPlaybackQueue`, which splits text into sentences, prefetches upcoming sentences within a two-sentence acknowledgement window, and emits tracked lifecycle events (`started`, `sentence`, `paused`, `resumed`, `completed`, `cancelled`, `error`) over `/v1/tts/stream`.
 4. **Lazy Loading & Clean Hot-Swapping**: The worker boots without loading heavy weights. `ModelLifecycleManager` acquires a per-kind lock (`stt` or `tts`) and unloads any active model before loading a replacement to prevent RAM/VRAM leaks.
 
 ## Modular Provider Guide: Adding a New STT or TTS Engine
