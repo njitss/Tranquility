@@ -7,6 +7,7 @@ import type { DockPlatformPort } from "../core/dock-policy.js";
  */
 export function createElectronDockPlatformPort(
   getMainWindow: () => BrowserWindow | null,
+  headlessE2e = false,
 ): DockPlatformPort {
   return {
     hideDock() {
@@ -15,7 +16,7 @@ export function createElectronDockPlatformPort(
       }
     },
     showDock() {
-      if (process.platform === "darwin") {
+      if (process.platform === "darwin" && !headlessE2e) {
         void app.dock?.show();
       }
     },

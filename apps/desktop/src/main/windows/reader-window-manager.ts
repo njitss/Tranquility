@@ -6,6 +6,7 @@ export interface ReaderWindowManagerOptions {
   rendererHtmlPath: string;
   rendererDevUrl?: string;
   libraryRepository: LibraryRepository;
+  headlessE2e?: boolean;
   onWindowCountChange?: (count: number) => void;
   onBookWindowClosed?: (bookId: string) => void;
   onFocusedBookChange?: (bookId: string | null) => void;
@@ -81,8 +82,13 @@ export class ReaderWindowManager {
       if (existing.isMinimized()) {
         existing.restore();
       }
-      existing.show();
-      existing.focus();
+      if (this.options.headlessE2e) {
+        existing.showInactive();
+        this.setFocusedBookId(bookId);
+      } else {
+        existing.show();
+        existing.focus();
+      }
       return existing;
     }
 
@@ -92,6 +98,7 @@ export class ReaderWindowManager {
       minWidth: 760,
       minHeight: 560,
       show: false,
+      ...(this.options.headlessE2e ? { opacity: 0, skipTaskbar: true } : {}),
       title: book.title,
       titleBarStyle: "hiddenInset",
       webPreferences: {
@@ -103,6 +110,9 @@ export class ReaderWindowManager {
     });
 
     this.windows.set(bookId, win);
+    if (this.options.headlessE2e) {
+      win.setIgnoreMouseEvents(true);
+    }
 
     win.on("page-title-updated", (event) => {
       event.preventDefault();
@@ -164,8 +174,13 @@ export class ReaderWindowManager {
     }
 
     win.setTitle(book.title);
-    win.show();
-    win.focus();
+    if (this.options.headlessE2e) {
+      win.showInactive();
+      this.setFocusedBookId(bookId);
+    } else {
+      win.show();
+      win.focus();
+    }
     this.notifyWindowCountChange();
     return win;
   }

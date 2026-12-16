@@ -61,7 +61,7 @@ function runCleanupSteps(): Promise<void> {
 }
 
 async function bootstrapApplication(): Promise<void> {
-  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir);
+  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
@@ -92,6 +92,7 @@ async function bootstrapApplication(): Promise<void> {
     preloadPath,
     overlayHtmlPath,
     overlayDevUrl: rendererDevUrl,
+    headlessE2e: runtime.headlessE2e,
   });
   cleanupSteps.push(() => overlayController.destroy());
 
@@ -99,7 +100,10 @@ async function bootstrapApplication(): Promise<void> {
 
   const dockPolicy = new DockPolicyController({
     platform: process.platform,
-    port: createElectronDockPlatformPort(() => settingsWindow?.getWindow() ?? null),
+    port: createElectronDockPlatformPort(
+      () => settingsWindow?.getWindow() ?? null,
+      runtime.headlessE2e,
+    ),
     initialMode: initialSettings.general.dockMode,
     startMinimizedToTray: initialSettings.general.startMinimizedToTray,
   });
@@ -109,6 +113,7 @@ async function bootstrapApplication(): Promise<void> {
     rendererHtmlPath,
     rendererDevUrl,
     skipTaskbar: dockPolicy.shouldSkipTaskbarOnCreate(),
+    headlessE2e: runtime.headlessE2e,
     onShow: () => dockPolicy.onWindowShown(),
     onHide: () => dockPolicy.onWindowHidden(),
     isQuitting: () => isQuitting,
@@ -176,6 +181,7 @@ async function bootstrapApplication(): Promise<void> {
     rendererHtmlPath,
     rendererDevUrl,
     libraryRepository,
+    headlessE2e: runtime.headlessE2e,
     onWindowCountChange: (count) => {
       dockPolicy.setOpenReaderWindowCount(count);
     },
@@ -259,6 +265,14 @@ app.on("before-quit", (event) => {
     app.exit(0);
   });
 });
+
+if (
+  !app.isPackaged &&
+  process.env.TRANQUILITY_E2E_HEADLESS === "1" &&
+  process.platform === "darwin"
+) {
+  app.dock?.hide();
+}
 
 void app.whenReady().then(async () => {
   try {
