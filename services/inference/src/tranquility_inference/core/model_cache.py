@@ -110,12 +110,14 @@ def default_snapshot_download(
             self.total = kwargs.get("total")
             self.n = int(kwargs.get("initial", 0) or 0)
             self.disable = bool(kwargs.get("disable", False))
+            self._is_byte_bar = kwargs.get("unit") == "B"
             with state_lock:
                 bar_counter += 1
                 self._bar_id = bar_counter
-                if isinstance(self.total, (int, float)) and self.total > 0:
-                    totals[self._bar_id] = int(self.total)
-                downloaded[self._bar_id] = self.n
+                if self._is_byte_bar:
+                    if isinstance(self.total, (int, float)) and self.total > 0:
+                        totals[self._bar_id] = int(self.total)
+                    downloaded[self._bar_id] = self.n
 
         @classmethod
         def get_lock(cls) -> threading.RLock:
@@ -129,6 +131,8 @@ def default_snapshot_download(
             if cancel_event.is_set():
                 raise DownloadCancelledError(f"Download cancelled for '{repo_id}'.")
             self.n += int(n)
+            if not self._is_byte_bar:
+                return
             with state_lock:
                 downloaded[self._bar_id] = self.n
                 agg_downloaded = sum(downloaded.values())

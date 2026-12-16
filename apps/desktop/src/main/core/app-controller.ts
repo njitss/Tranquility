@@ -160,14 +160,12 @@ export class AppController {
       : this.state.workerHealth;
 
     const nextDownloads = { ...(this.state.modelDownloads ?? {}) };
-    if (event.state === "ready" || event.state === "unloaded" || event.state === "error") {
-      if (event.provider_id && event.model_id) {
-        delete nextDownloads[`${event.provider_id}:${event.model_id}`];
-      } else {
-        for (const key of Object.keys(nextDownloads)) {
-          delete nextDownloads[key];
-        }
-      }
+    if (
+      (event.state === "ready" || event.state === "unloaded" || event.state === "error") &&
+      event.provider_id &&
+      event.model_id
+    ) {
+      delete nextDownloads[`${event.provider_id}:${event.model_id}`];
     }
 
     this.setState({

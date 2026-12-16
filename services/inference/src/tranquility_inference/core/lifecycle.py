@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +30,7 @@ from tranquility_inference.schemas import (
 )
 
 MODEL_EVENT_QUEUE_SIZE = 128
+PROGRESS_EMIT_INTERVAL_S = 0.1
 
 
 class ModelCacheInUseError(RuntimeError):
@@ -65,6 +67,10 @@ class ModelLifecycleManager:
         self._registry = registry
         self._download_fn: DownloadFn = download_fn or default_snapshot_download
         self._locks: dict[ProviderKind, asyncio.Lock] = {
+            "stt": asyncio.Lock(),
+            "tts": asyncio.Lock(),
+        }
+        self._register_locks: dict[ProviderKind, asyncio.Lock] = {
             "stt": asyncio.Lock(),
             "tts": asyncio.Lock(),
         }
@@ -258,12 +264,23 @@ class ModelLifecycleManager:
         config: dict[str, Any],
     ) -> None:
         loop = asyncio.get_running_loop()
+        last_emit_at = 0.0
 
         def _on_progress(downloaded_bytes: int, total_bytes: int | None) -> None:
+            nonlocal last_emit_at
             if job.cancel_event.is_set():
                 return
             job.downloaded_bytes = downloaded_bytes
             job.total_bytes = total_bytes
+            now = time.monotonic()
+            is_complete = total_bytes is not None and downloaded_bytes >= total_bytes
+            if (
+                not is_complete
+                and last_emit_at > 0.0
+                and (now - last_emit_at) < PROGRESS_EMIT_INTERVAL_S
+            ):
+                return
+            last_emit_at = now
             event = ModelDownloadProgressEvent(
                 provider_id=job.provider_id,
                 model_id=job.model_id,
@@ -325,17 +342,17 @@ class ModelLifecycleManager:
                     state="unloaded",
                 )
             )
-            self._publish_event(
-                ModelStateEvent(
-                    kind=job.kind,
-                    provider_id=None,
-                    model_id=None,
-                    state="unloaded",
-                    error_message=None,
+            if self._pending_jobs[job.kind] is job:
+                self._publish_event(
+                    ModelStateEvent(
+                        kind=job.kind,
+                        provider_id=None,
+                        model_id=None,
+                        state="unloaded",
+                        error_message=None,
+                    )
                 )
-            )
         except Exception as exc:
-            self._last_errors[job.kind] = str(exc)
             self._publish_event(
                 ModelDownloadProgressEvent(
                     provider_id=job.provider_id,
@@ -346,15 +363,17 @@ class ModelLifecycleManager:
                     state="error",
                 )
             )
-            self._publish_event(
-                ModelStateEvent(
-                    kind=job.kind,
-                    provider_id=job.provider_id,
-                    model_id=None,
-                    state="error",
-                    error_message=str(exc),
+            if self._pending_jobs[job.kind] is job:
+                self._last_errors[job.kind] = str(exc)
+                self._publish_event(
+                    ModelStateEvent(
+                        kind=job.kind,
+                        provider_id=job.provider_id,
+                        model_id=None,
+                        state="error",
+                        error_message=str(exc),
+                    )
                 )
-            )
         finally:
             if self._active_downloads.get((job.provider_id, job.model_id)) is job:
                 del self._active_downloads[(job.provider_id, job.model_id)]
@@ -383,56 +402,58 @@ class ModelLifecycleManager:
                 error_message=message,
             )
 
-        existing = self._active_downloads.get((provider_id, model_id))
-        if existing is not None and existing.task is not None and not existing.task.done():
-            return ModelStateResponse(
-                kind=kind,
-                provider_id=provider_id,
-                model_id=model_id,
-                state=existing.state,
-                error_message=None,
-            )
+        async with self._register_locks[kind]:
+            existing = self._active_downloads.get((provider_id, model_id))
+            if existing is not None and existing.task is not None and not existing.task.done():
+                return ModelStateResponse(
+                    kind=kind,
+                    provider_id=provider_id,
+                    model_id=model_id,
+                    state=existing.state,
+                    error_message=None,
+                )
 
-        if not model_desc.installed:
-            await self._cancel_pending_for_kind(kind)
-            self._last_errors[kind] = None
-            job = _DownloadJob(kind=kind, provider_id=provider_id, model_id=model_id)
-            self._active_downloads[(provider_id, model_id)] = job
-            self._pending_jobs[kind] = job
-            self._publish_event(
-                ModelStateEvent(
+            if not model_desc.installed:
+                await self._cancel_pending_for_kind(kind)
+                self._last_errors[kind] = None
+                job = _DownloadJob(kind=kind, provider_id=provider_id, model_id=model_id)
+                self._active_downloads[(provider_id, model_id)] = job
+                self._pending_jobs[kind] = job
+                self._publish_event(
+                    ModelStateEvent(
+                        kind=kind,
+                        provider_id=provider_id,
+                        model_id=model_id,
+                        state="downloading",
+                        error_message=None,
+                    )
+                )
+                self._publish_event(
+                    ModelDownloadProgressEvent(
+                        provider_id=provider_id,
+                        model_id=model_id,
+                        downloaded_bytes=0,
+                        total_bytes=None,
+                        percent=0.0,
+                        state="downloading",
+                    )
+                )
+                job.task = asyncio.create_task(self._run_download_and_load(job, dict(config or {})))
+                return ModelStateResponse(
                     kind=kind,
                     provider_id=provider_id,
                     model_id=model_id,
                     state="downloading",
                     error_message=None,
                 )
-            )
-            self._publish_event(
-                ModelDownloadProgressEvent(
-                    provider_id=provider_id,
-                    model_id=model_id,
-                    downloaded_bytes=0,
-                    total_bytes=None,
-                    percent=0.0,
-                    state="downloading",
-                )
-            )
-            job.task = asyncio.create_task(self._run_download_and_load(job, dict(config or {})))
-            return ModelStateResponse(
-                kind=kind,
-                provider_id=provider_id,
-                model_id=model_id,
-                state="downloading",
-                error_message=None,
-            )
 
-        await self._cancel_pending_for_kind(kind)
+            await self._cancel_pending_for_kind(kind)
+
         return await self._load_installed_model(kind, provider_id, model_id, dict(config or {}))
 
     async def cancel_download(self, provider_id: str, model_id: str) -> CancelModelDownloadResponse:
         job = self._active_downloads.get((provider_id, model_id))
-        if job is None or (job.task is not None and job.task.done()):
+        if job is None or job.state != "downloading" or (job.task is not None and job.task.done()):
             return CancelModelDownloadResponse(
                 provider_id=provider_id,
                 model_id=model_id,
@@ -495,20 +516,27 @@ class ModelLifecycleManager:
         if model_id not in known_ids:
             raise ValueError(f"Unknown model '{model_id}' for provider '{provider_id}'.")
 
-        slot = self.slot_status(kind)
-        if (
-            slot.provider_id == provider_id
-            and slot.model_id == model_id
-            and slot.state in ("ready", "loading", "downloading")
-        ) or (provider_id, model_id) in self._active_downloads:
-            raise ModelCacheInUseError(
-                f"Model '{model_id}' is currently {slot.state}; unload it before deleting cache."
+        async with self._locks[kind]:
+            active_pid = self._active_provider_ids[kind]
+            active_status = (
+                self._registry.get(kind, active_pid).status() if active_pid == provider_id else None
             )
+            is_loaded = (
+                active_status is not None
+                and active_status.model_id == model_id
+                and active_status.state in ("ready", "loading", "downloading")
+            )
+            if is_loaded or (provider_id, model_id) in self._active_downloads:
+                state_label = active_status.state if is_loaded and active_status else "downloading"
+                raise ModelCacheInUseError(
+                    f"Model '{model_id}' is currently {state_label}; "
+                    "unload it before deleting cache."
+                )
 
-        deleted, freed_bytes = await asyncio.to_thread(delete_hf_model_cache, model_id)
-        return DeleteModelCacheResponse(
-            provider_id=provider_id,
-            model_id=model_id,
-            deleted=deleted,
-            freed_bytes=freed_bytes,
-        )
+            deleted, freed_bytes = await asyncio.to_thread(delete_hf_model_cache, model_id)
+            return DeleteModelCacheResponse(
+                provider_id=provider_id,
+                model_id=model_id,
+                deleted=deleted,
+                freed_bytes=freed_bytes,
+            )

@@ -918,7 +918,7 @@ describe("SettingsView", () => {
     });
     expect(speakMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        instruct: "Warm literary narration",
+        options: { instruct: "Warm literary narration" },
       }),
     );
   });

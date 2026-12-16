@@ -141,9 +141,8 @@ def create_app(
         dependencies=[Depends(require_bearer_token)],
     )
     async def model_events() -> StreamingResponse:
-        queue = resolved_lifecycle.subscribe_events()
-
         async def _stream() -> AsyncIterator[str]:
+            queue = resolved_lifecycle.subscribe_events()
             try:
                 yield ": connected\n\n"
                 while True:

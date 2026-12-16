@@ -370,12 +370,6 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
     setPlaybackBusy(true);
     try {
-      const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
-      const rawInstruct = providerConfig.instruct;
-      const instruct =
-        typeof rawInstruct === "string" && rawInstruct.trim().length > 0
-          ? rawInstruct.trim()
-          : undefined;
       const response = await bridge.speak({
         text,
         voice_id: settings.tts.voiceId,
@@ -383,8 +377,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
         pitch: settings.tts.pitch,
         volume: settings.tts.volume,
         sentence_pause_ms: settings.tts.sentencePauseMs,
-        ...(instruct ? { instruct } : {}),
-        options: providerConfig,
+        options: settings.tts.providerConfig[settings.tts.providerId] ?? {},
       });
       if (response) {
         setLocalPlayback({

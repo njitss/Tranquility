@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,10 +15,15 @@ import pytest
 from tranquility_inference.app import create_app
 from tranquility_inference.config import WorkerConfig
 from tranquility_inference.core.lifecycle import ModelLifecycleManager
-from tranquility_inference.core.model_cache import DownloadCancelledError
+from tranquility_inference.core.model_cache import (
+    DownloadCancelledError,
+    default_snapshot_download,
+    hf_repo_cache_dir,
+)
 from tranquility_inference.core.registry import ProviderRegistry
 from tranquility_inference.providers.kokoro_tts import KOKORO_DEFAULT_MODEL_ID, KokoroTTSProvider
 from tranquility_inference.providers.mock_stt import MockSTTProvider
+from tranquility_inference.providers.qwen3_tts import QWEN3_MODEL_0_6B, Qwen3TTSProvider
 
 
 @dataclass
@@ -350,3 +357,150 @@ async def test_cancel_in_flight_download_aborts_cleanly(
 
             health = await client.get("/health", headers=headers)
             assert health.json()["active_tts"]["state"] == "unloaded"
+
+
+def test_hf_repo_cache_dir_rejects_path_traversal(tmp_path: Path) -> None:
+    for bad_repo_id in ("", "   ", "../escape", "org/../escape", "/abs/path"):
+        with pytest.raises(ValueError, match="Invalid model repo_id"):
+            hf_repo_cache_dir(bad_repo_id, cache_root=tmp_path)
+
+
+def test_default_snapshot_download_filters_byte_units_and_cancels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    progress_calls: list[tuple[int, int | None]] = []
+
+    def fake_snapshot_download(*, repo_id: str, cache_dir: str, tqdm_class: type[Any]) -> str:
+        # Outer file-count progress bar (unit="it") must not pollute byte totals.
+        with tqdm_class(total=2, unit="it") as file_bar:
+            with tqdm_class(total=1000, unit="B") as byte_bar:
+                byte_bar.update(400)
+                byte_bar.update(600)
+            file_bar.update(1)
+        return str(Path(cache_dir) / repo_id)
+
+    fake_hub = types.ModuleType("huggingface_hub")
+    fake_hub.snapshot_download = fake_snapshot_download  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+
+    cancel_event = threading.Event()
+    result = default_snapshot_download(
+        "mlx-community/Kokoro-82M-bf16",
+        tmp_path,
+        lambda downloaded, total: progress_calls.append((downloaded, total)),
+        cancel_event,
+    )
+    assert result.endswith("mlx-community/Kokoro-82M-bf16")
+    assert progress_calls == [(400, 1000), (1000, 1000)]
+
+    # Cancellation during update raises DownloadCancelledError cleanly.
+    def cancelling_snapshot_download(*, repo_id: str, cache_dir: str, tqdm_class: type[Any]) -> str:
+        with tqdm_class(total=1000, unit="B") as byte_bar:
+            byte_bar.update(100)
+            cancel_event.set()
+            byte_bar.update(100)
+        return str(Path(cache_dir) / repo_id)
+
+    fake_hub.snapshot_download = cancelling_snapshot_download  # type: ignore[attr-defined]
+    cancel_event.clear()
+    with pytest.raises(DownloadCancelledError):
+        default_snapshot_download(
+            "mlx-community/Kokoro-82M-bf16",
+            tmp_path,
+            lambda _d, _t: None,
+            cancel_event,
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_cache_returns_409_for_loaded_model_while_another_model_downloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRANQUILITY_MODELS_DIR", str(tmp_path))
+    token = "concurrent-delete-guard-token"
+    kokoro_dir = _seed_hf_cache(tmp_path, KOKORO_DEFAULT_MODEL_ID, b"k" * 2048)
+    download_started = threading.Event()
+
+    def slow_qwen_download(
+        repo_id: str,
+        cache_dir: Path,
+        on_progress: Any,
+        cancel_event: threading.Event,
+    ) -> Path:
+        on_progress(50, 1000)
+        download_started.set()
+        cancel_event.wait(timeout=5.0)
+        raise DownloadCancelledError("cancelled")
+
+    registry = ProviderRegistry()
+    registry.register_stt(MockSTTProvider())
+    registry.register_tts(
+        KokoroTTSProvider(
+            model_loader=lambda _mid: _FakeMLXModel(),
+            runtime_probe=lambda: (True, None),
+        )
+    )
+    registry.register_tts(
+        Qwen3TTSProvider(
+            model_loader=lambda _mid: _FakeMLXModel(),
+            runtime_probe=lambda: (True, None),
+        )
+    )
+    lifecycle = ModelLifecycleManager(registry, download_fn=slow_qwen_download)
+    app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=registry,
+        lifecycle=lifecycle,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            # 1. Load cached Kokoro model
+            load_kokoro = await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={
+                    "kind": "tts",
+                    "provider_id": "kokoro-tts",
+                    "model_id": KOKORO_DEFAULT_MODEL_ID,
+                    "config": {},
+                },
+            )
+            assert load_kokoro.status_code == 200
+            assert load_kokoro.json()["state"] == "ready"
+
+            # 2. Start downloading uncached Qwen3 model (Kokoro stays loaded until Qwen3 finishes)
+            load_qwen = await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={
+                    "kind": "tts",
+                    "provider_id": "qwen3-tts",
+                    "model_id": QWEN3_MODEL_0_6B,
+                    "config": {},
+                },
+            )
+            assert load_qwen.status_code == 200
+            assert load_qwen.json()["state"] == "downloading"
+            assert await asyncio.to_thread(download_started.wait, 2.0)
+
+            # 3. Attempting to delete Kokoro's cache while it is still loaded MUST return 409
+            conflict = await client.post(
+                "/v1/models/cache/delete",
+                headers=headers,
+                json={
+                    "provider_id": "kokoro-tts",
+                    "model_id": KOKORO_DEFAULT_MODEL_ID,
+                },
+            )
+            assert conflict.status_code == 409
+            assert kokoro_dir.exists()
+
+            # Clean up in-flight download
+            await client.post(
+                "/v1/models/download/cancel",
+                headers=headers,
+                json={"provider_id": "qwen3-tts", "model_id": QWEN3_MODEL_0_6B},
+            )
