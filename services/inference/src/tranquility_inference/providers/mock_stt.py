@@ -26,9 +26,10 @@ class MockSTTProvider(STTProvider):
     def __init__(self) -> None:
         self._state: ModelLifecycleState = "unloaded"
         self._active_model_id: str | None = None
+        self._pending_model_id: str | None = None
         self._error_message: str | None = None
         self._config: dict[str, Any] = {}
-        self._cancel_event = asyncio.Event()
+        self._cancel_generation = 0
 
     def _settings_schema(self) -> ConfigJsonSchema:
         return ConfigJsonSchema(
@@ -122,7 +123,7 @@ class MockSTTProvider(STTProvider):
             capabilities=ProviderCapabilities(
                 streaming_input=True,
                 streaming_output=False,
-                word_timestamps=False,
+                native_speed=False,
                 voice_cloning=False,
                 offline=True,
             ),
@@ -144,25 +145,29 @@ class MockSTTProvider(STTProvider):
             raise ValueError(self._error_message)
 
         self._state = "loading"
+        self._pending_model_id = model_id
         self._error_message = None
         self._config = dict(config or {})
         latency_ms = int(self._config.get("simulated_latency_ms", 0))
         if latency_ms > 0:
             await asyncio.sleep(latency_ms / 1000.0)
         self._active_model_id = model_id
+        self._pending_model_id = None
         self._state = "ready"
 
     async def unload(self) -> None:
-        self._cancel_event.set()
+        self._cancel_generation += 1
         self._active_model_id = None
+        self._pending_model_id = None
         self._config = {}
         self._error_message = None
         self._state = "unloaded"
 
     def status(self) -> ActiveSlotStatus:
+        model_id = self._active_model_id or self._pending_model_id
         return ActiveSlotStatus(
-            provider_id=self.PROVIDER_ID if self._active_model_id else None,
-            model_id=self._active_model_id,
+            provider_id=self.PROVIDER_ID if model_id else None,
+            model_id=model_id,
             state=self._state,
             error_message=self._error_message,
         )
@@ -173,7 +178,8 @@ class MockSTTProvider(STTProvider):
         if self._state != "ready" or not self._active_model_id:
             raise RuntimeError("MockSTTProvider has no loaded model.")
 
-        self._cancel_event.clear()
+        generation = self._cancel_generation
+        model_id = self._active_model_id
         merged = {**self._config, **(options or {})}
 
         if merged.get("fail_next"):
@@ -184,7 +190,7 @@ class MockSTTProvider(STTProvider):
         if latency_ms > 0:
             await asyncio.sleep(latency_ms / 1000.0)
 
-        if self._cancel_event.is_set():
+        if self._cancel_generation != generation or self._active_model_id != model_id:
             raise asyncio.CancelledError("Transcription cancelled")
 
         requested_lang = str(merged.get("language", "auto"))
@@ -200,7 +206,7 @@ class MockSTTProvider(STTProvider):
             language=resolved_lang,
             duration_ms=duration_ms,
             provider_id=self.PROVIDER_ID,
-            model_id=self._active_model_id,
+            model_id=model_id,
         )
 
     async def transcribe_stream(
@@ -209,4 +215,4 @@ class MockSTTProvider(STTProvider):
         return await super().transcribe_stream(chunks, options=options)
 
     async def cancel(self) -> None:
-        self._cancel_event.set()
+        self._cancel_generation += 1

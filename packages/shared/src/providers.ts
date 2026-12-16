@@ -53,7 +53,7 @@ export type HardwareCompatibility = z.infer<typeof HardwareCompatibilitySchema>;
 export const ProviderCapabilitiesSchema = z.object({
   streaming_input: z.boolean(),
   streaming_output: z.boolean(),
-  word_timestamps: z.boolean(),
+  native_speed: z.boolean(),
   voice_cloning: z.boolean(),
   offline: z.boolean(),
 });

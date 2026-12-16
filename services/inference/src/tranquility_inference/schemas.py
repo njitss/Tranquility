@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProviderKind = Literal["stt", "tts"]
 ModelLifecycleState = Literal["unloaded", "downloading", "loading", "ready", "error"]
 PlaybackStatus = Literal["idle", "speaking", "paused", "cancelled", "completed", "error"]
 TTSControlAction = Literal["pause", "resume", "cancel", "skip_next", "seek_sentence"]
+TTSPolicy = Literal["interrupt", "append"]
 
 
 class StrictModel(BaseModel):
@@ -51,7 +52,7 @@ class HardwareCompatibility(StrictModel):
 class ProviderCapabilities(StrictModel):
     streaming_input: bool
     streaming_output: bool
-    word_timestamps: bool
+    native_speed: bool
     voice_cloning: bool
     offline: bool
 
@@ -143,13 +144,22 @@ class STTTranscribeResponse(StrictModel):
 
 class TTSSpeakRequest(StrictModel):
     text: str = Field(min_length=1)
-    voice_id: str | None = None
+    voice_id: str | None = Field(default=None, min_length=1)
     speed: float | None = Field(default=None, ge=0.25, le=4.0)
     pitch: float | None = Field(default=None, ge=0.5, le=2.0)
     volume: float | None = Field(default=None, ge=0.0, le=1.5)
     sentence_pause_ms: int | None = Field(default=None, ge=0, le=5000)
-    prefetch_sentences: int | None = Field(default=None, ge=0, le=10)
+    policy: TTSPolicy = "interrupt"
+    session_id: str | None = Field(default=None, min_length=1)
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2}$")
+    instruct: str | None = Field(default=None, min_length=1)
     options: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _append_requires_session(self) -> TTSSpeakRequest:
+        if self.policy == "append" and self.session_id is None:
+            raise ValueError("session_id is required when policy is 'append'")
+        return self
 
 
 class TTSSpeakResponse(StrictModel):
@@ -159,14 +169,26 @@ class TTSSpeakResponse(StrictModel):
 
 
 class TTSControlRequest(StrictModel):
-    session_id: str | None = None
+    session_id: str | None = Field(default=None, min_length=1)
     action: TTSControlAction
     sentence_index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _seek_requires_index(self) -> TTSControlRequest:
+        if self.action == "seek_sentence" and self.sentence_index is None:
+            raise ValueError("sentence_index is required for 'seek_sentence'")
+        return self
 
 
 class TTSControlResponse(StrictModel):
     session_id: str | None
     status: PlaybackStatus
+    sentence_index: int = Field(ge=0)
+
+
+class TTSStreamAck(StrictModel):
+    type: Literal["ack"] = "ack"
+    session_id: str = Field(min_length=1)
     sentence_index: int = Field(ge=0)
 
 
@@ -183,19 +205,10 @@ class TTSSentenceEvent(StrictModel):
     sentence_index: int = Field(ge=0)
     total_sentences: int = Field(gt=0)
     text: str
-    audio_base64: str | None = None
-    sample_rate: int | None = Field(default=None, gt=0)
-    timestamp_ms: int = Field(ge=0)
-
-
-class TTSWordEvent(StrictModel):
-    type: Literal["word"] = "word"
-    session_id: str
-    sentence_index: int = Field(ge=0)
-    word_index: int = Field(ge=0)
-    word: str
-    char_start: int = Field(ge=0)
-    char_end: int = Field(ge=0)
+    sample_rate: int = Field(gt=0)
+    channels: Literal[1] = 1
+    sample_format: Literal["f32le"] = "f32le"
+    byte_length: int = Field(ge=0)
     timestamp_ms: int = Field(ge=0)
 
 
@@ -238,7 +251,6 @@ class TTSErrorEvent(StrictModel):
 TTSStreamEvent = Annotated[
     TTSStartedEvent
     | TTSSentenceEvent
-    | TTSWordEvent
     | TTSPausedEvent
     | TTSResumedEvent
     | TTSCompletedEvent

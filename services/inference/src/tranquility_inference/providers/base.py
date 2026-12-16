@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from tranquility_inference.schemas import (
@@ -16,22 +16,11 @@ from tranquility_inference.schemas import (
 
 
 @dataclass(frozen=True)
-class WordTiming:
-    """Single word boundary emitted during TTS synthesis."""
-
-    word_index: int
-    word: str
-    char_start: int
-    char_end: int
-
-
-@dataclass(frozen=True)
 class AudioChunk:
-    """Synthesized PCM chunk plus optional word boundary metadata."""
+    """Synthesized mono float32 PCM chunk."""
 
     pcm_bytes: bytes
     sample_rate: int
-    words: list[WordTiming] = field(default_factory=list)
 
 
 class STTProvider(ABC):

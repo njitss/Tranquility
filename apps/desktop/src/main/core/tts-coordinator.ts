@@ -1,5 +1,4 @@
 import type {
-  ActiveWordHighlight,
   OverlayViewState,
   TTSControlRequest,
   TTSControlResponse,
@@ -27,7 +26,6 @@ export class TTSQueueCoordinator {
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
-  private lastActiveWord: ActiveWordHighlight | null = null;
 
   constructor(deps: TTSQueueCoordinatorDeps) {
     this.deps = deps;
@@ -58,7 +56,6 @@ export class TTSQueueCoordinator {
         this.activeSessionId = event.session_id;
         this.lastTotalSentences = event.total_sentences;
         this.lastSentenceIndex = 0;
-        this.lastActiveWord = null;
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: this.lastSubtitle ?? "Preparing speech...",
@@ -69,42 +66,18 @@ export class TTSQueueCoordinator {
           errorMessage: null,
         });
         break;
-      case "word":
-        this.activeSessionId = event.session_id;
-        this.lastSentenceIndex = event.sentence_index;
-        this.lastActiveWord = {
-          sessionId: event.session_id,
-          sentenceIndex: event.sentence_index,
-          wordIndex: event.word_index,
-          word: event.word,
-          charStart: event.char_start,
-          charEnd: event.char_end,
-        };
-        this.deps.onOverlayUpdate({
-          phase: "speaking",
-          subtitle: this.lastSubtitle,
-          sessionId: event.session_id,
-          sentenceIndex: event.sentence_index,
-          totalSentences: this.lastTotalSentences,
-          activeWord: this.lastActiveWord,
-          errorMessage: null,
-        });
-        break;
       case "sentence":
         this.activeSessionId = event.session_id;
         this.lastSubtitle = event.text;
         this.lastSentenceIndex = event.sentence_index;
         this.lastTotalSentences = event.total_sentences;
-        if (this.lastActiveWord?.sentenceIndex !== event.sentence_index) {
-          this.lastActiveWord = null;
-        }
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: event.text,
           sessionId: event.session_id,
           sentenceIndex: event.sentence_index,
           totalSentences: event.total_sentences,
-          activeWord: this.lastActiveWord,
+          activeWord: null,
           errorMessage: null,
         });
         break;
@@ -115,7 +88,7 @@ export class TTSQueueCoordinator {
           sessionId: event.session_id,
           sentenceIndex: event.sentence_index,
           totalSentences: this.lastTotalSentences,
-          activeWord: this.lastActiveWord,
+          activeWord: null,
           errorMessage: null,
         });
         break;
@@ -126,7 +99,7 @@ export class TTSQueueCoordinator {
           sessionId: event.session_id,
           sentenceIndex: event.sentence_index,
           totalSentences: this.lastTotalSentences,
-          activeWord: this.lastActiveWord,
+          activeWord: null,
           errorMessage: null,
         });
         break;
@@ -136,7 +109,6 @@ export class TTSQueueCoordinator {
         this.lastSubtitle = null;
         this.lastSentenceIndex = null;
         this.lastTotalSentences = null;
-        this.lastActiveWord = null;
         this.deps.onOverlayUpdate({
           phase: "idle",
           subtitle: null,
@@ -149,7 +121,6 @@ export class TTSQueueCoordinator {
         break;
       case "error":
         this.activeSessionId = null;
-        this.lastActiveWord = null;
         this.deps.onOverlayUpdate({
           phase: "error",
           subtitle: null,
@@ -198,7 +169,6 @@ export class TTSQueueCoordinator {
     this.lastSubtitle = request.text;
     this.lastTotalSentences = response.sentence_count;
     this.lastSentenceIndex = 0;
-    this.lastActiveWord = null;
     this.deps.onOverlayUpdate({
       phase: "speaking",
       subtitle: request.text,
@@ -231,7 +201,7 @@ export class TTSQueueCoordinator {
         sessionId: res.session_id,
         sentenceIndex: res.sentence_index,
         totalSentences: this.lastTotalSentences,
-        activeWord: this.lastActiveWord,
+        activeWord: null,
         errorMessage: null,
       });
     } else if (res.status === "speaking") {
@@ -241,13 +211,12 @@ export class TTSQueueCoordinator {
         sessionId: res.session_id,
         sentenceIndex: res.sentence_index,
         totalSentences: this.lastTotalSentences,
-        activeWord: this.lastActiveWord,
+        activeWord: null,
         errorMessage: null,
       });
     } else if (res.status === "cancelled" || res.status === "idle" || res.status === "completed") {
       this.activeSessionId = null;
       this.lastSubtitle = null;
-      this.lastActiveWord = null;
       this.deps.onOverlayUpdate({
         phase: "idle",
         subtitle: null,

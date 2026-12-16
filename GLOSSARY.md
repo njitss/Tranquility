@@ -51,3 +51,15 @@ _Avoid_: Speech synthesis, narration
 **Overlay Pill**:
 The compact, non-focusable floating status capsule that displays live **Dictation** and **Read-Aloud** state over other windows.
 _Avoid_: Ambient Pill, status bar, HUD
+
+**Speech Engine**:
+A backend system that converts text into spoken audio for **Read-Aloud**, such as Kokoro, Qwen3-TTS, or Apple system voices.
+_Avoid_: TTS provider, synthesizer, audio backend
+
+**Voice**:
+A named speaker identity available within a **Speech Engine**.
+_Avoid_: Speaker, persona, voice preset
+
+**Model**:
+The downloadable weights package required by a **Speech Engine** to synthesize speech locally.
+_Avoid_: Checkpoint, weights bundle, voice pack

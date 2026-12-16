@@ -27,6 +27,7 @@ export interface WebSocketLike {
   on(event: "message", listener: (data: { toString(): string }) => void): unknown;
   on(event: "error", listener: (err: unknown) => void): unknown;
   on(event: "close", listener: () => void): unknown;
+  send(data: string): void;
   close(): void;
 }
 
@@ -98,7 +99,7 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
     await this.ensureTtsReady();
 
     return new Promise<SpeechResult>((resolve, reject) => {
-      const ws = this.createWebSocket(`${this.wsBaseUrl}/v1/tts/stream`, {
+      const ws = this.createWebSocket(`${this.wsBaseUrl}/v1/tts/stream?audio=false`, {
         headers: {
           Authorization: `Bearer ${this.token}`,
         },
