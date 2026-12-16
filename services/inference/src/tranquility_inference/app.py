@@ -88,6 +88,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         resolved_queue.start()
+        with contextlib.suppress(ProviderNotFoundError, Exception):
+            apple = resolved_registry.get_tts(AppleTTSProvider.PROVIDER_ID)
+            if isinstance(apple, AppleTTSProvider):
+                await apple.refresh_voices()
         try:
             yield
         finally:

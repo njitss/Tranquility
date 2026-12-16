@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import struct
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,10 +22,17 @@ class _FakeGenerationResult:
 
 
 class _FakeKokoroModel:
-    def __init__(self, *, chunks_per_call: int = 2, delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        *,
+        chunks_per_call: int = 2,
+        gate: threading.Event | None = None,
+        entered: threading.Event | None = None,
+    ) -> None:
         self.calls: list[dict[str, Any]] = []
         self._chunks_per_call = chunks_per_call
-        self._delay_s = delay_s
+        self._gate = gate
+        self._entered = entered
 
     def generate(
         self,
@@ -33,19 +42,19 @@ class _FakeKokoroModel:
         speed: float,
         lang_code: str,
     ) -> Any:
-        import time
-
         self.calls.append({"text": text, "voice": voice, "speed": speed, "lang_code": lang_code})
+        if self._entered is not None:
+            self._entered.set()
         for idx in range(self._chunks_per_call):
-            if self._delay_s > 0:
-                time.sleep(self._delay_s)
+            if idx > 0 and self._gate is not None:
+                self._gate.wait(timeout=5.0)
             yield _FakeGenerationResult(
                 audio=[0.1 * (idx + 1), -0.1 * (idx + 1), 0.25, -0.25],
                 sample_rate=KOKORO_SAMPLE_RATE,
             )
 
 
-def test_kokoro_descriptor_exposes_54_voices_9_languages_and_native_speed() -> None:
+def test_kokoro_descriptor_exposes_54_voices_iso_languages_and_native_speed() -> None:
     provider = KokoroTTSProvider(runtime_probe=lambda: (True, None))
     desc = provider.descriptor()
 
@@ -56,10 +65,8 @@ def test_kokoro_descriptor_exposes_54_voices_9_languages_and_native_speed() -> N
     assert desc.capabilities.offline is True
     assert len(desc.voices) == 54
     assert len({v.id for v in desc.voices}) == 54
-    assert len(desc.supported_languages) == 9
-    assert {"en", "en-GB", "es", "fr", "hi", "it", "ja", "pt", "zh"} == set(
-        desc.supported_languages
-    )
+    assert desc.supported_languages == ["en", "es", "fr", "hi", "it", "ja", "pt", "zh"]
+    assert all(len(code) == 2 and code.islower() for code in desc.supported_languages)
     assert "nl" not in desc.supported_languages
     assert "de" not in desc.supported_languages
     assert desc.models[0].id == KOKORO_DEFAULT_MODEL_ID
@@ -114,19 +121,51 @@ async def test_kokoro_load_synthesize_f32le_and_cancel() -> None:
         async for _ in provider.synthesize_stream("Hallo.", params={"language": "nl"}):
             pass
 
-    # Cancellation halts in-flight stream
-    slow_model = _FakeKokoroModel(chunks_per_call=10, delay_s=0.03)
-    slow_provider = KokoroTTSProvider(
-        model_loader=lambda _mid: slow_model, runtime_probe=lambda: (True, None)
+    # Deterministic cancellation via threading.Event gate halts stream after first chunk
+    gate = threading.Event()
+    gated_model = _FakeKokoroModel(chunks_per_call=10, gate=gate)
+    gated_provider = KokoroTTSProvider(
+        model_loader=lambda _mid: gated_model, runtime_probe=lambda: (True, None)
     )
-    await slow_provider.load_model(KOKORO_DEFAULT_MODEL_ID)
+    await gated_provider.load_model(KOKORO_DEFAULT_MODEL_ID)
 
     received = 0
-    async for _chunk in slow_provider.synthesize_stream("Long sentence."):
+    async for _chunk in gated_provider.synthesize_stream("Long sentence."):
         received += 1
         if received == 1:
-            await slow_provider.cancel()
-    assert received < 10
+            await gated_provider.cancel()
+            gate.set()
+    assert received == 1
 
     await provider.unload()
     assert provider.status().state == "unloaded"
+
+
+@pytest.mark.asyncio
+async def test_kokoro_queued_synthesis_cancelled_before_running_skips_generate() -> None:
+    first_entered = threading.Event()
+    first_gate = threading.Event()
+    model = _FakeKokoroModel(chunks_per_call=2, gate=first_gate, entered=first_entered)
+    provider = KokoroTTSProvider(
+        model_loader=lambda _mid: model, runtime_probe=lambda: (True, None)
+    )
+    await provider.load_model(KOKORO_DEFAULT_MODEL_ID)
+
+    async def _consume(text: str) -> int:
+        count = 0
+        async for _ in provider.synthesize_stream(text):
+            count += 1
+        return count
+
+    first_task = asyncio.create_task(_consume("First."))
+    await asyncio.to_thread(first_entered.wait, 5.0)
+
+    # Queue second synthesis behind the busy single-worker MLX executor, then cancel both.
+    second_task = asyncio.create_task(_consume("Queued second."))
+    await asyncio.sleep(0)
+    await provider.cancel()
+    first_gate.set()
+
+    await first_task
+    assert await second_task == 0
+    assert [c["text"] for c in model.calls] == ["First."]

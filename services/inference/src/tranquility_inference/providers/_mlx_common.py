@@ -1,23 +1,29 @@
-"""Shared helpers for MLX-backed local Speech Engines (Kokoro-82M, Qwen3-TTS)."""
+"""Shared helpers and base class for MLX-backed local Speech Engines."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import os
 import platform
 import shutil
 import struct
 import sys
+import threading
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from tranquility_inference.providers.base import AudioChunk
+from tranquility_inference.providers.base import AudioChunk, TTSProvider
+from tranquility_inference.schemas import ActiveSlotStatus, ModelLifecycleState
 
 MLX_DEFAULT_SAMPLE_RATE = 24000
 _DONE = object()
+
+# Single shared Metal worker serializes MLX load/inference across Kokoro and Qwen3.
+_MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-tts")
 
 
 def is_apple_silicon() -> bool:
@@ -102,33 +108,37 @@ def _flatten_floats(obj: Any) -> list[float]:
 
 
 async def stream_sync_results(
-    executor: ThreadPoolExecutor,
     gen_factory: Callable[[], Iterator[Any]],
     is_cancelled: Callable[[], bool],
     default_sample_rate: int = MLX_DEFAULT_SAMPLE_RATE,
+    *,
+    executor: ThreadPoolExecutor = _MLX_EXECUTOR,
 ) -> AsyncIterator[AudioChunk]:
-    """Run a synchronous MLX generation iterator on a worker thread and stream AudioChunks."""
+    """Run a synchronous MLX generation iterator on the shared Metal thread and stream chunks."""
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[AudioChunk | BaseException | object] = asyncio.Queue(maxsize=4)
+    queue: asyncio.Queue[AudioChunk | BaseException | object] = asyncio.Queue()
+    stop = threading.Event()
 
-    def _put(item: AudioChunk | BaseException | object) -> None:
-        future = asyncio.run_coroutine_threadsafe(queue.put(item), loop)
-        future.result()
+    def _enqueue(item: AudioChunk | BaseException | object) -> None:
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(queue.put_nowait, item)
 
     def _worker() -> None:
         try:
+            if stop.is_set() or is_cancelled():
+                return
             for result in gen_factory():
-                if is_cancelled():
+                if stop.is_set() or is_cancelled():
                     return
                 pcm_bytes = audio_to_f32le_bytes(result.audio)
                 if not pcm_bytes:
                     continue
                 sample_rate = int(getattr(result, "sample_rate", default_sample_rate))
-                _put(AudioChunk(pcm_bytes=pcm_bytes, sample_rate=sample_rate))
+                _enqueue(AudioChunk(pcm_bytes=pcm_bytes, sample_rate=sample_rate))
         except BaseException as exc:  # noqa: BLE001
-            _put(exc)
+            _enqueue(exc)
         finally:
-            _put(_DONE)
+            _enqueue(_DONE)
 
     worker_future = loop.run_in_executor(executor, _worker)
     try:
@@ -138,17 +148,98 @@ async def stream_sync_results(
                 break
             if isinstance(item, BaseException):
                 raise item
-            if is_cancelled():
+            if stop.is_set() or is_cancelled():
                 break
             assert isinstance(item, AudioChunk)
             yield item
     finally:
-        # Drain until worker finishes so the single-worker Metal executor stays clean.
-        while not worker_future.done():
-            try:
-                item = queue.get_nowait()
-                if item is _DONE:
-                    break
-            except asyncio.QueueEmpty:
-                await asyncio.sleep(0.005)
-        await asyncio.wrap_future(worker_future)
+        stop.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker_future
+
+
+class _MLXTTSProviderBase(TTSProvider):
+    """Shared lifecycle management for mlx-audio Speech Engines."""
+
+    PROVIDER_ID: str
+    DISPLAY_NAME: str
+
+    def __init__(
+        self,
+        *,
+        require_espeak: bool,
+        model_loader: Callable[[str], Any] | None = None,
+        runtime_probe: Callable[[], tuple[bool, str | None]] | None = None,
+        cache_probe: Callable[[str], bool] | None = None,
+    ) -> None:
+        self._model_loader = model_loader or default_mlx_model_loader
+        self._runtime_probe = runtime_probe or (
+            lambda: probe_mlx_runtime(require_espeak=require_espeak)
+        )
+        self._cache_probe = cache_probe or is_hf_model_cached
+        self._state: ModelLifecycleState = "unloaded"
+        self._active_model_id: str | None = None
+        self._pending_model_id: str | None = None
+        self._error_message: str | None = None
+        self._model: Any = None
+        self._config: dict[str, Any] = {}
+        self._cancel_generation = 0
+
+    def _model_state(self, model_id: str) -> ModelLifecycleState:
+        if model_id in (self._active_model_id, self._pending_model_id):
+            return self._state
+        return "unloaded"
+
+    async def load_model(self, model_id: str, config: dict[str, Any] | None = None) -> None:
+        known_ids = {m.id for m in self.list_models()}
+        if model_id not in known_ids:
+            self._state = "error"
+            self._active_model_id = None
+            self._error_message = f"Unknown model '{model_id}' for provider '{self.PROVIDER_ID}'."
+            raise ValueError(self._error_message)
+
+        compatible, reason = self._runtime_probe()
+        if not compatible:
+            self._state = "error"
+            self._active_model_id = None
+            self._error_message = reason or f"{self.DISPLAY_NAME} runtime is unavailable."
+            raise RuntimeError(self._error_message)
+
+        self._state = "loading"
+        self._pending_model_id = model_id
+        self._error_message = None
+        self._config = dict(config or {})
+        try:
+            loop = asyncio.get_running_loop()
+            self._model = await loop.run_in_executor(_MLX_EXECUTOR, self._model_loader, model_id)
+        except Exception as exc:
+            self._state = "error"
+            self._active_model_id = None
+            self._pending_model_id = None
+            self._model = None
+            self._error_message = str(exc)
+            raise
+        self._active_model_id = model_id
+        self._pending_model_id = None
+        self._state = "ready"
+
+    async def unload(self) -> None:
+        self._cancel_generation += 1
+        self._model = None
+        self._active_model_id = None
+        self._pending_model_id = None
+        self._config = {}
+        self._error_message = None
+        self._state = "unloaded"
+
+    def status(self) -> ActiveSlotStatus:
+        model_id = self._active_model_id or self._pending_model_id
+        return ActiveSlotStatus(
+            provider_id=self.PROVIDER_ID if model_id else None,
+            model_id=model_id,
+            state=self._state,
+            error_message=self._error_message,
+        )
+
+    async def cancel(self) -> None:
+        self._cancel_generation += 1

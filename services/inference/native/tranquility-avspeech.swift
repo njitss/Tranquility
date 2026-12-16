@@ -169,12 +169,19 @@ private func synthesize(args: [String]) -> Int32 {
     let delegate = SynthesisDelegate()
     synth.delegate = delegate
 
+    let stateLock = NSLock()
     var sentMeta = false
     var pendingPCM = Data(capacity: coalesceBytes)
     var done = false
+    var finalized = false
 
     synth.write(utterance) { buffer in
         guard let pcmBuffer = buffer as? AVAudioPCMBuffer else {
+            return
+        }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if finalized {
             return
         }
         if pcmBuffer.frameLength == 0 {
@@ -200,15 +207,24 @@ private func synthesize(args: [String]) -> Int32 {
         }
     }
 
-    while !done && !delegate.finished {
+    while true {
+        stateLock.lock()
+        let isDone = done || delegate.finished
+        stateLock.unlock()
+        if isDone {
+            break
+        }
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
     }
 
+    stateLock.lock()
+    finalized = true
     if !pendingPCM.isEmpty {
         writeFrame(tag: tagPCM, payload: pendingPCM)
         pendingPCM.removeAll()
     }
     writeFrame(tag: tagDone, payload: Data())
+    stateLock.unlock()
     return 0
 }
 

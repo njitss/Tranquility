@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import struct
-import time
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,10 +22,10 @@ class _FakeGenerationResult:
 
 
 class _FakeQwen3Model:
-    def __init__(self, *, chunks_per_call: int = 2, delay_s: float = 0.0) -> None:
+    def __init__(self, *, chunks_per_call: int = 2, gate: threading.Event | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
         self._chunks_per_call = chunks_per_call
-        self._delay_s = delay_s
+        self._gate = gate
 
     def generate_custom_voice(
         self,
@@ -44,8 +44,8 @@ class _FakeQwen3Model:
             }
         )
         for idx in range(self._chunks_per_call):
-            if self._delay_s > 0:
-                time.sleep(self._delay_s)
+            if idx > 0 and self._gate is not None:
+                self._gate.wait(timeout=5.0)
             yield _FakeGenerationResult(
                 audio=[0.2 * (idx + 1), -0.2 * (idx + 1), 0.5, -0.5],
                 sample_rate=QWEN3_SAMPLE_RATE,
@@ -127,19 +127,21 @@ async def test_qwen3_load_synthesize_with_instruct_and_cancel() -> None:
         async for _ in provider.synthesize_stream("Hallo.", params={"language": "nl"}):
             pass
 
-    # Cancellation halts stream early
-    slow_model = _FakeQwen3Model(chunks_per_call=10, delay_s=0.03)
-    slow_provider = Qwen3TTSProvider(
-        model_loader=lambda _mid: slow_model, runtime_probe=lambda: (True, None)
+    # Deterministic cancellation via threading.Event gate halts stream after first chunk
+    gate = threading.Event()
+    gated_model = _FakeQwen3Model(chunks_per_call=10, gate=gate)
+    gated_provider = Qwen3TTSProvider(
+        model_loader=lambda _mid: gated_model, runtime_probe=lambda: (True, None)
     )
-    await slow_provider.load_model(QWEN3_MODEL_0_6B)
+    await gated_provider.load_model(QWEN3_MODEL_0_6B)
 
     received = 0
-    async for _chunk in slow_provider.synthesize_stream("Slow sentence."):
+    async for _chunk in gated_provider.synthesize_stream("Slow sentence."):
         received += 1
         if received == 1:
-            await slow_provider.cancel()
-    assert received < 10
+            await gated_provider.cancel()
+            gate.set()
+    assert received == 1
 
     await provider.unload()
     assert provider.status().state == "unloaded"

@@ -6,8 +6,8 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import struct
-import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -31,19 +31,22 @@ APPLE_DEFAULT_SAMPLE_RATE = 22050
 _TAG_META = 0x01
 _TAG_PCM = 0x02
 _TAG_DONE = 0x04
+_MAX_STDERR_BYTES = 8192
 
-_DEFAULT_BINARY_PATH = Path(__file__).resolve().parents[3] / "bin" / "tranquility-avspeech"
+_INFERENCE_ROOT = Path(__file__).resolve().parents[3]
+_DEFAULT_BINARY_PATH = _INFERENCE_ROOT / "bin" / "tranquility-avspeech"
+_DEFAULT_SWIFT_SOURCE = _INFERENCE_ROOT / "native" / "tranquility-avspeech.swift"
 
 
-def _resolve_default_helper_command() -> list[str] | None:
+def _resolve_default_helper_command(binary_path: Path = _DEFAULT_BINARY_PATH) -> list[str] | None:
     env_bin = os.environ.get("TRANQUILITY_AVSPEECH_BIN")
     if env_bin:
         candidate = Path(env_bin)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return [str(candidate)]
         return None
-    if _DEFAULT_BINARY_PATH.is_file() and os.access(_DEFAULT_BINARY_PATH, os.X_OK):
-        return [str(_DEFAULT_BINARY_PATH)]
+    if binary_path.is_file() and os.access(binary_path, os.X_OK):
+        return [str(binary_path)]
     return None
 
 
@@ -93,6 +96,22 @@ async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
             await proc.wait()
 
 
+async def _drain_stderr(
+    stream: asyncio.StreamReader | None, max_bytes: int = _MAX_STDERR_BYTES
+) -> bytes:
+    if stream is None:
+        return b""
+    tail = bytearray()
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            break
+        tail.extend(chunk)
+        if len(tail) > max_bytes:
+            del tail[: len(tail) - max_bytes]
+    return bytes(tail)
+
+
 class AppleTTSProvider(TTSProvider):
     """macOS AVSpeechSynthesizer Speech Engine via an isolated Swift CLI subprocess."""
 
@@ -103,13 +122,13 @@ class AppleTTSProvider(TTSProvider):
         *,
         helper_command: list[str] | None = None,
         platform: str | None = None,
+        binary_path: Path | None = None,
+        swift_source_path: Path | None = None,
     ) -> None:
         self._platform = platform if platform is not None else sys.platform
-        self._helper_command = (
-            list(helper_command)
-            if helper_command is not None
-            else _resolve_default_helper_command()
-        )
+        self._explicit_helper_command = list(helper_command) if helper_command is not None else None
+        self._binary_path = binary_path or _DEFAULT_BINARY_PATH
+        self._swift_source_path = swift_source_path or _DEFAULT_SWIFT_SOURCE
         self._state: ModelLifecycleState = "unloaded"
         self._active_model_id: str | None = None
         self._pending_model_id: str | None = None
@@ -118,74 +137,120 @@ class AppleTTSProvider(TTSProvider):
         self._voices_cache: list[VoiceDescriptor] | None = None
         self._cancel_generation = 0
         self._active_procs: set[asyncio.subprocess.Process] = set()
+        self._build_lock = asyncio.Lock()
+
+    def _resolve_helper_command(self) -> list[str] | None:
+        if self._explicit_helper_command is not None:
+            return list(self._explicit_helper_command)
+        return _resolve_default_helper_command(self._binary_path)
+
+    def _can_compile_helper(self) -> bool:
+        return (
+            self._platform == "darwin"
+            and self._explicit_helper_command is None
+            and not os.environ.get("TRANQUILITY_AVSPEECH_BIN")
+            and self._swift_source_path.is_file()
+            and shutil.which("swiftc") is not None
+        )
 
     def _compatibility(self) -> tuple[bool, str | None]:
         if self._platform != "darwin":
             return False, "Apple system voices require macOS."
-        if not self._helper_command:
-            return (
-                False,
-                "Swift helper 'tranquility-avspeech' is not compiled or not found "
-                "(set TRANQUILITY_AVSPEECH_BIN or compile native/tranquility-avspeech.swift).",
-            )
-        return True, None
+        if self._resolve_helper_command() is not None or self._can_compile_helper():
+            return True, None
+        return (
+            False,
+            "Swift helper 'tranquility-avspeech' is not compiled and swiftc is unavailable "
+            "(set TRANQUILITY_AVSPEECH_BIN or compile native/tranquility-avspeech.swift).",
+        )
 
-    def _ensure_voices(self) -> list[VoiceDescriptor]:
-        if self._voices_cache is not None:
-            return self._voices_cache
-        compatible, _ = self._compatibility()
-        if not compatible or not self._helper_command:
-            self._voices_cache = []
-            return self._voices_cache
-        try:
-            completed = subprocess.run(
-                [*self._helper_command, "voices"],
-                capture_output=True,
-                check=True,
-                timeout=3.0,
-            )
-            self._voices_cache = _parse_voices_json(completed.stdout)
-        except (OSError, subprocess.SubprocessError):
-            self._voices_cache = []
-        return self._voices_cache
+    async def _ensure_helper_command(self) -> list[str]:
+        existing = self._resolve_helper_command()
+        if existing is not None:
+            return existing
+        if not self._can_compile_helper():
+            _, reason = self._compatibility()
+            raise RuntimeError(reason or "Apple speech helper is unavailable.")
 
-    async def _refresh_voices_async(self) -> list[VoiceDescriptor]:
-        compatible, _ = self._compatibility()
-        if not compatible or not self._helper_command:
-            self._voices_cache = []
-            return self._voices_cache
+        async with self._build_lock:
+            existing = self._resolve_helper_command()
+            if existing is not None:
+                return existing
+            self._binary_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self._binary_path.with_suffix(".tmp")
+            proc = await asyncio.create_subprocess_exec(
+                "swiftc",
+                "-O",
+                str(self._swift_source_path),
+                "-o",
+                str(tmp_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+            finally:
+                await _terminate_process(proc)
+            if proc.returncode != 0:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
+                msg = stderr.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"Failed to compile tranquility-avspeech: {msg}")
+            os.replace(tmp_path, self._binary_path)
+            return [str(self._binary_path)]
+
+    async def refresh_voices(self, *, compile_if_missing: bool = False) -> list[VoiceDescriptor]:
+        """Asynchronously enumerate installed macOS voices without blocking the event loop."""
+        if self._platform != "darwin":
+            return []
+        cmd = self._resolve_helper_command()
+        if cmd is None:
+            if not compile_if_missing:
+                return list(self._voices_cache or [])
+            cmd = await self._ensure_helper_command()
+
         proc = await asyncio.create_subprocess_exec(
-            *self._helper_command,
+            *cmd,
             "voices",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        except (TimeoutError, asyncio.CancelledError, OSError):
+            await _terminate_process(proc)
+            if isinstance(sys.exc_info()[1], asyncio.CancelledError):
+                raise
+            return list(self._voices_cache or [])
+        finally:
+            await _terminate_process(proc)
+
         if proc.returncode == 0:
             self._voices_cache = _parse_voices_json(stdout)
-        else:
-            self._voices_cache = []
-        return self._voices_cache
+        return list(self._voices_cache or [])
 
     def _supported_languages(self, voices: list[VoiceDescriptor]) -> list[str]:
         langs = {iso for v in voices if (iso := _iso_language(v.language)) is not None}
         return sorted(langs)
 
+    def _model_state(self) -> ModelLifecycleState:
+        if APPLE_DEFAULT_MODEL_ID in (self._active_model_id, self._pending_model_id):
+            return self._state
+        return "unloaded"
+
     def list_models(self) -> list[ModelDescriptor]:
         compatible, reason = self._compatibility()
-        voices = self._ensure_voices()
+        voices = list(self._voices_cache or [])
         return [
             ModelDescriptor(
                 id=APPLE_DEFAULT_MODEL_ID,
                 name="Apple System Voices",
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
-                installed=compatible,
-                state=(
-                    self._state if self._active_model_id == APPLE_DEFAULT_MODEL_ID else "unloaded"
-                ),
+                installed=self._resolve_helper_command() is not None,
+                state=self._model_state(),
                 supported_languages=self._supported_languages(voices),
-                voices=list(voices),
+                voices=voices,
                 hardware=HardwareCompatibility(
                     cpu=True,
                     cuda=False,
@@ -199,7 +264,7 @@ class AppleTTSProvider(TTSProvider):
         ]
 
     def descriptor(self) -> ProviderDescriptor:
-        voices = self._ensure_voices()
+        voices = list(self._voices_cache or [])
         return ProviderDescriptor(
             id=self.PROVIDER_ID,
             name="Apple System Voices",
@@ -216,7 +281,7 @@ class AppleTTSProvider(TTSProvider):
                 offline=True,
             ),
             supported_languages=self._supported_languages(voices),
-            voices=list(voices),
+            voices=voices,
             settings_schema=ConfigJsonSchema(),
             models=self.list_models(),
             active_model_id=self._active_model_id,
@@ -243,7 +308,7 @@ class AppleTTSProvider(TTSProvider):
         self._error_message = None
         self._config = dict(config or {})
         try:
-            await self._refresh_voices_async()
+            await self.refresh_voices(compile_if_missing=True)
         except Exception as exc:
             self._state = "error"
             self._active_model_id = None
@@ -272,7 +337,7 @@ class AppleTTSProvider(TTSProvider):
         )
 
     def _resolve_voice_id(self, voice_id: str | None, language: str | None) -> str | None:
-        voices = self._ensure_voices()
+        voices = list(self._voices_cache or [])
         if language is not None:
             supported = self._supported_languages(voices)
             normalized = _iso_language(language) or language.strip().lower()
@@ -281,8 +346,10 @@ class AppleTTSProvider(TTSProvider):
                     f"Unsupported language '{language}' for Apple System Voices. "
                     f"Supported: {', '.join(supported)}."
                 )
-            if voice_id and any(v.id == voice_id for v in voices):
-                return voice_id
+            if voice_id:
+                for voice in voices:
+                    if voice.id == voice_id and _iso_language(voice.language) == normalized:
+                        return voice_id
             for voice in voices:
                 if _iso_language(voice.language) == normalized:
                     return voice.id
@@ -294,7 +361,8 @@ class AppleTTSProvider(TTSProvider):
         voice_id: str | None = None,
         params: dict[str, Any] | None = None,
     ) -> AsyncIterator[AudioChunk]:
-        if self._state != "ready" or not self._helper_command:
+        helper_command = self._resolve_helper_command()
+        if self._state != "ready" or not helper_command:
             raise RuntimeError("AppleTTSProvider has no loaded model.")
 
         merged = {**self._config, **(params or {})}
@@ -304,7 +372,7 @@ class AppleTTSProvider(TTSProvider):
         generation = self._cancel_generation
 
         cmd = [
-            *self._helper_command,
+            *helper_command,
             "synthesize",
             "--rate",
             f"{speed:.3f}",
@@ -321,14 +389,17 @@ class AppleTTSProvider(TTSProvider):
             stderr=asyncio.subprocess.PIPE,
         )
         self._active_procs.add(proc)
+        stderr_task = asyncio.create_task(_drain_stderr(proc.stderr))
         sample_rate = APPLE_DEFAULT_SAMPLE_RATE
 
         try:
             assert proc.stdin is not None
             assert proc.stdout is not None
-            proc.stdin.write(text.encode("utf-8"))
-            await proc.stdin.drain()
-            proc.stdin.close()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                proc.stdin.write(text.encode("utf-8"))
+                await proc.stdin.drain()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
+                proc.stdin.close()
 
             while True:
                 if self._cancel_generation != generation:
@@ -336,10 +407,10 @@ class AppleTTSProvider(TTSProvider):
                     return
                 try:
                     header = await proc.stdout.readexactly(5)
+                    tag, length = struct.unpack(">BI", header)
+                    payload = await proc.stdout.readexactly(length) if length > 0 else b""
                 except asyncio.IncompleteReadError:
                     break
-                tag, length = struct.unpack(">BI", header)
-                payload = await proc.stdout.readexactly(length) if length > 0 else b""
 
                 if self._cancel_generation != generation:
                     await _terminate_process(proc)
@@ -355,18 +426,19 @@ class AppleTTSProvider(TTSProvider):
                     break
 
             await proc.wait()
+            stderr_bytes = await stderr_task
             if self._cancel_generation == generation and proc.returncode not in (0, None):
-                stderr_text = ""
-                if proc.stderr is not None:
-                    stderr_text = (
-                        (await proc.stderr.read()).decode("utf-8", errors="replace").strip()
-                    )
+                stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
                 raise RuntimeError(
                     f"Apple speech helper exited with code {proc.returncode}: {stderr_text}"
                 )
         finally:
             self._active_procs.discard(proc)
             await _terminate_process(proc)
+            if not stderr_task.done():
+                stderr_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await stderr_task
 
     async def cancel(self) -> None:
         self._cancel_generation += 1

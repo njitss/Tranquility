@@ -20,7 +20,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--mock-mode",
         action="store_true",
-        default=os.environ.get("TRANQUILITY_MOCK_MODE", "0") == "1",
+        default=None,
     )
     return parser.parse_args()
 

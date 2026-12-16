@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 from tranquility_inference.providers._mlx_common import (
     MLX_DEFAULT_SAMPLE_RATE,
-    default_mlx_model_loader,
-    is_hf_model_cached,
-    probe_mlx_runtime,
+    _MLXTTSProviderBase,
     stream_sync_results,
 )
-from tranquility_inference.providers.base import AudioChunk, TTSProvider
+from tranquility_inference.providers.base import AudioChunk
 from tranquility_inference.schemas import (
-    ActiveSlotStatus,
     ConfigJsonSchema,
     HardwareCompatibility,
     ModelDescriptor,
-    ModelLifecycleState,
     ProviderCapabilities,
     ProviderDescriptor,
     VoiceDescriptor,
@@ -30,11 +24,10 @@ KOKORO_SAMPLE_RATE = MLX_DEFAULT_SAMPLE_RATE
 KOKORO_DEFAULT_MODEL_ID = "mlx-community/Kokoro-82M-bf16"
 KOKORO_DEFAULT_VOICE_ID = "af_heart"
 
-# 9 supported languages matching Kokoro-82M's 9 single-letter lang_code packs
-# (en covers US English 'a', en-GB covers UK English 'b').
+# ISO 639-1 codes matching TTSSpeakRequest.language (^[a-z]{2}$);
+# "en" routes to both US ('a') and UK ('b') Kokoro packs via voice prefix.
 KOKORO_SUPPORTED_LANGUAGES: list[str] = [
     "en",
-    "en-GB",
     "es",
     "fr",
     "hi",
@@ -160,7 +153,7 @@ def _resolve_voice_and_lang_code(voice_id: str | None, language: str | None) -> 
             lang_code = "b"
         resolved_voice = (
             voice_id
-            if voice_id and voice_id in _KOKORO_VOICE_IDS
+            if voice_id and voice_id in _KOKORO_VOICE_IDS and voice_id[0] == lang_code
             else _KOKORO_CODE_DEFAULT_VOICE[lang_code]
         )
         return resolved_voice, lang_code
@@ -171,10 +164,11 @@ def _resolve_voice_and_lang_code(voice_id: str | None, language: str | None) -> 
     return resolved_voice, resolved_voice[0]
 
 
-class KokoroTTSProvider(TTSProvider):
+class KokoroTTSProvider(_MLXTTSProviderBase):
     """Default local Speech Engine backed by Kokoro-82M via mlx-audio."""
 
     PROVIDER_ID = "kokoro-tts"
+    DISPLAY_NAME = "Kokoro-82M"
 
     def __init__(
         self,
@@ -183,17 +177,12 @@ class KokoroTTSProvider(TTSProvider):
         runtime_probe: Callable[[], tuple[bool, str | None]] | None = None,
         cache_probe: Callable[[str], bool] | None = None,
     ) -> None:
-        self._model_loader = model_loader or default_mlx_model_loader
-        self._runtime_probe = runtime_probe or (lambda: probe_mlx_runtime(require_espeak=True))
-        self._cache_probe = cache_probe or is_hf_model_cached
-        self._state: ModelLifecycleState = "unloaded"
-        self._active_model_id: str | None = None
-        self._pending_model_id: str | None = None
-        self._error_message: str | None = None
-        self._model: Any = None
-        self._config: dict[str, Any] = {}
-        self._cancel_generation = 0
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kokoro-mlx")
+        super().__init__(
+            require_espeak=True,
+            model_loader=model_loader,
+            runtime_probe=runtime_probe,
+            cache_probe=cache_probe,
+        )
 
     def list_models(self) -> list[ModelDescriptor]:
         compatible, reason = self._runtime_probe()
@@ -204,9 +193,7 @@ class KokoroTTSProvider(TTSProvider):
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
                 installed=self._cache_probe(KOKORO_DEFAULT_MODEL_ID),
-                state=(
-                    self._state if self._active_model_id == KOKORO_DEFAULT_MODEL_ID else "unloaded"
-                ),
+                state=self._model_state(KOKORO_DEFAULT_MODEL_ID),
                 supported_languages=list(KOKORO_SUPPORTED_LANGUAGES),
                 voices=list(KOKORO_VOICES),
                 hardware=HardwareCompatibility(
@@ -224,7 +211,7 @@ class KokoroTTSProvider(TTSProvider):
     def descriptor(self) -> ProviderDescriptor:
         return ProviderDescriptor(
             id=self.PROVIDER_ID,
-            name="Kokoro-82M",
+            name=self.DISPLAY_NAME,
             kind="tts",
             version="1.0.0",
             description="Fast local 82M-parameter Speech Engine via mlx-audio on Apple Silicon.",
@@ -244,57 +231,6 @@ class KokoroTTSProvider(TTSProvider):
             error_message=self._error_message,
         )
 
-    async def load_model(self, model_id: str, config: dict[str, Any] | None = None) -> None:
-        known_ids = {m.id for m in self.list_models()}
-        if model_id not in known_ids:
-            self._state = "error"
-            self._active_model_id = None
-            self._error_message = f"Unknown model '{model_id}' for provider '{self.PROVIDER_ID}'."
-            raise ValueError(self._error_message)
-
-        compatible, reason = self._runtime_probe()
-        if not compatible:
-            self._state = "error"
-            self._active_model_id = None
-            self._error_message = reason or "Kokoro-82M runtime is unavailable on this host."
-            raise RuntimeError(self._error_message)
-
-        self._state = "loading"
-        self._pending_model_id = model_id
-        self._error_message = None
-        self._config = dict(config or {})
-        try:
-            loop = asyncio.get_running_loop()
-            self._model = await loop.run_in_executor(self._executor, self._model_loader, model_id)
-        except Exception as exc:
-            self._state = "error"
-            self._active_model_id = None
-            self._pending_model_id = None
-            self._model = None
-            self._error_message = str(exc)
-            raise
-        self._active_model_id = model_id
-        self._pending_model_id = None
-        self._state = "ready"
-
-    async def unload(self) -> None:
-        self._cancel_generation += 1
-        self._model = None
-        self._active_model_id = None
-        self._pending_model_id = None
-        self._config = {}
-        self._error_message = None
-        self._state = "unloaded"
-
-    def status(self) -> ActiveSlotStatus:
-        model_id = self._active_model_id or self._pending_model_id
-        return ActiveSlotStatus(
-            provider_id=self.PROVIDER_ID if model_id else None,
-            model_id=model_id,
-            state=self._state,
-            error_message=self._error_message,
-        )
-
     async def synthesize_stream(
         self,
         text: str,
@@ -305,14 +241,12 @@ class KokoroTTSProvider(TTSProvider):
             raise RuntimeError("KokoroTTSProvider has no loaded model.")
 
         merged = {**self._config, **(params or {})}
-        language = merged.get("language")
-        resolved_voice, lang_code = _resolve_voice_and_lang_code(voice_id, language)
+        resolved_voice, lang_code = _resolve_voice_and_lang_code(voice_id, merged.get("language"))
         speed = float(merged.get("speed", 1.0))
         generation = self._cancel_generation
         model = self._model
 
         async for chunk in stream_sync_results(
-            self._executor,
             lambda: model.generate(
                 text=text,
                 voice=resolved_voice,
@@ -323,6 +257,3 @@ class KokoroTTSProvider(TTSProvider):
             default_sample_rate=KOKORO_SAMPLE_RATE,
         ):
             yield chunk
-
-    async def cancel(self) -> None:
-        self._cancel_generation += 1

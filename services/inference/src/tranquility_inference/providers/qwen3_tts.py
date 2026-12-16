@@ -2,26 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 from tranquility_inference.providers._mlx_common import (
     MLX_DEFAULT_SAMPLE_RATE,
-    default_mlx_model_loader,
-    is_hf_model_cached,
-    probe_mlx_runtime,
+    _MLXTTSProviderBase,
     stream_sync_results,
 )
-from tranquility_inference.providers.base import AudioChunk, TTSProvider
+from tranquility_inference.providers.base import AudioChunk
 from tranquility_inference.schemas import (
-    ActiveSlotStatus,
     ConfigJsonSchema,
     HardwareCompatibility,
     JsonSchemaProperty,
     ModelDescriptor,
-    ModelLifecycleState,
     ProviderCapabilities,
     ProviderDescriptor,
     VoiceDescriptor,
@@ -93,10 +87,11 @@ def _resolve_qwen3_language(language: str | None) -> str:
     return _QWEN3_LANGUAGE_MAP[normalized]
 
 
-class Qwen3TTSProvider(TTSProvider):
+class Qwen3TTSProvider(_MLXTTSProviderBase):
     """Local Speech Engine backed by Qwen3-TTS CustomVoice via mlx-audio."""
 
     PROVIDER_ID = "qwen3-tts"
+    DISPLAY_NAME = "Qwen3-TTS CustomVoice"
 
     def __init__(
         self,
@@ -105,17 +100,12 @@ class Qwen3TTSProvider(TTSProvider):
         runtime_probe: Callable[[], tuple[bool, str | None]] | None = None,
         cache_probe: Callable[[str], bool] | None = None,
     ) -> None:
-        self._model_loader = model_loader or default_mlx_model_loader
-        self._runtime_probe = runtime_probe or (lambda: probe_mlx_runtime(require_espeak=False))
-        self._cache_probe = cache_probe or is_hf_model_cached
-        self._state: ModelLifecycleState = "unloaded"
-        self._active_model_id: str | None = None
-        self._pending_model_id: str | None = None
-        self._error_message: str | None = None
-        self._model: Any = None
-        self._config: dict[str, Any] = {}
-        self._cancel_generation = 0
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="qwen3-mlx")
+        super().__init__(
+            require_espeak=False,
+            model_loader=model_loader,
+            runtime_probe=runtime_probe,
+            cache_probe=cache_probe,
+        )
 
     def list_models(self) -> list[ModelDescriptor]:
         compatible, reason = self._runtime_probe()
@@ -129,7 +119,7 @@ class Qwen3TTSProvider(TTSProvider):
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
                 installed=self._cache_probe(QWEN3_MODEL_0_6B),
-                state=self._state if self._active_model_id == QWEN3_MODEL_0_6B else "unloaded",
+                state=self._model_state(QWEN3_MODEL_0_6B),
                 supported_languages=languages,
                 voices=voices,
                 hardware=HardwareCompatibility(
@@ -148,7 +138,7 @@ class Qwen3TTSProvider(TTSProvider):
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
                 installed=self._cache_probe(QWEN3_MODEL_1_7B),
-                state=self._state if self._active_model_id == QWEN3_MODEL_1_7B else "unloaded",
+                state=self._model_state(QWEN3_MODEL_1_7B),
                 supported_languages=languages,
                 voices=voices,
                 hardware=HardwareCompatibility(
@@ -166,7 +156,7 @@ class Qwen3TTSProvider(TTSProvider):
     def descriptor(self) -> ProviderDescriptor:
         return ProviderDescriptor(
             id=self.PROVIDER_ID,
-            name="Qwen3-TTS CustomVoice",
+            name=self.DISPLAY_NAME,
             kind="tts",
             version="1.0.0",
             description=(
@@ -189,57 +179,6 @@ class Qwen3TTSProvider(TTSProvider):
             error_message=self._error_message,
         )
 
-    async def load_model(self, model_id: str, config: dict[str, Any] | None = None) -> None:
-        known_ids = {m.id for m in self.list_models()}
-        if model_id not in known_ids:
-            self._state = "error"
-            self._active_model_id = None
-            self._error_message = f"Unknown model '{model_id}' for provider '{self.PROVIDER_ID}'."
-            raise ValueError(self._error_message)
-
-        compatible, reason = self._runtime_probe()
-        if not compatible:
-            self._state = "error"
-            self._active_model_id = None
-            self._error_message = reason or "Qwen3-TTS runtime is unavailable on this host."
-            raise RuntimeError(self._error_message)
-
-        self._state = "loading"
-        self._pending_model_id = model_id
-        self._error_message = None
-        self._config = dict(config or {})
-        try:
-            loop = asyncio.get_running_loop()
-            self._model = await loop.run_in_executor(self._executor, self._model_loader, model_id)
-        except Exception as exc:
-            self._state = "error"
-            self._active_model_id = None
-            self._pending_model_id = None
-            self._model = None
-            self._error_message = str(exc)
-            raise
-        self._active_model_id = model_id
-        self._pending_model_id = None
-        self._state = "ready"
-
-    async def unload(self) -> None:
-        self._cancel_generation += 1
-        self._model = None
-        self._active_model_id = None
-        self._pending_model_id = None
-        self._config = {}
-        self._error_message = None
-        self._state = "unloaded"
-
-    def status(self) -> ActiveSlotStatus:
-        model_id = self._active_model_id or self._pending_model_id
-        return ActiveSlotStatus(
-            provider_id=self.PROVIDER_ID if model_id else None,
-            model_id=model_id,
-            state=self._state,
-            error_message=self._error_message,
-        )
-
     async def synthesize_stream(
         self,
         text: str,
@@ -251,7 +190,9 @@ class Qwen3TTSProvider(TTSProvider):
 
         merged = {**self._config, **(params or {})}
         resolved_language = _resolve_qwen3_language(merged.get("language"))
-        speaker = voice_id if voice_id and voice_id in _QWEN3_VOICE_IDS else QWEN3_DEFAULT_VOICE_ID
+        resolved_voice = (
+            voice_id if voice_id and voice_id in _QWEN3_VOICE_IDS else QWEN3_DEFAULT_VOICE_ID
+        )
         raw_instruct = merged.get("instruct")
         instruct = (
             str(raw_instruct).strip()
@@ -265,24 +206,20 @@ class Qwen3TTSProvider(TTSProvider):
             if hasattr(model, "generate_custom_voice"):
                 return model.generate_custom_voice(
                     text=text,
-                    speaker=speaker,
+                    speaker=resolved_voice,
                     language=resolved_language,
                     instruct=instruct,
                 )
             return model.generate(
                 text=text,
-                voice=speaker,
+                voice=resolved_voice,
                 lang_code=resolved_language,
                 instruct=instruct,
             )
 
         async for chunk in stream_sync_results(
-            self._executor,
             _call,
             lambda: self._cancel_generation != generation,
             default_sample_rate=QWEN3_SAMPLE_RATE,
         ):
             yield chunk
-
-    async def cancel(self) -> None:
-        self._cancel_generation += 1
