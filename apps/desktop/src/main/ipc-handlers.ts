@@ -6,9 +6,10 @@ import {
   PartialAppSettingsSchema,
   TTSControlRequestSchema,
   TTSSpeakRequestSchema,
+  TTSStreamAckSchema,
   UnloadModelRequestSchema,
 } from "@tranquility/shared";
-import { BrowserWindow, ipcMain } from "electron";
+import { BrowserWindow, type WebContents, ipcMain } from "electron";
 import { z } from "zod";
 import type { AppController } from "./core/app-controller.js";
 import { dispatchLibraryRpc } from "./core/library-ipc.js";
@@ -60,6 +61,42 @@ export function registerIpcHandlers(
     return controller.controlSpeech(req);
   });
 
+  let audioHostSender: WebContents | null = null;
+  let audioHostUnsub: (() => void) | null = null;
+  const detachAudioHost = (): void => {
+    const sender = audioHostSender;
+    audioHostSender = null;
+    audioHostUnsub?.();
+    audioHostUnsub = null;
+    sender?.removeListener?.("destroyed", detachAudioHost);
+    sender?.removeListener?.("render-process-gone", detachAudioHost);
+  };
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE, (event) => {
+    detachAudioHost();
+    audioHostSender = event.sender;
+    event.sender.once?.("destroyed", detachAudioHost);
+    event.sender.once?.("render-process-gone", detachAudioHost);
+    audioHostUnsub = controller.subscribeToTtsAudioStream((frame) => {
+      if (!audioHostSender || audioHostSender.isDestroyed()) {
+        detachAudioHost();
+        return;
+      }
+      audioHostSender.send(IPC_CHANNELS.TTS_AUDIO_FRAME, frame);
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE, (event) => {
+    if (event.sender === audioHostSender) {
+      detachAudioHost();
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_ACK, (_event, rawAck: unknown) => {
+    const ack = TTSStreamAckSchema.parse(rawAck);
+    controller.sendTtsAck(ack);
+  });
+
   ipcMain.handle(IPC_CHANNELS.OVERLAY_TOGGLE, (_event, rawVisible?: unknown) => {
     const visible = OverlayToggleVisibleSchema.parse(rawVisible);
     return onToggleOverlay(visible);
@@ -88,6 +125,7 @@ export function registerIpcHandlers(
   });
 
   return () => {
+    detachAudioHost();
     unsubSettings();
     unsubState();
     for (const channel of Object.values(IPC_CHANNELS)) {

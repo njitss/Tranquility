@@ -10,7 +10,6 @@ export interface HotkeyBinding {
 
 export interface HotkeyAdapter {
   register(bindings: HotkeyBinding[]): Promise<void>;
-  unregisterAll(): Promise<void>;
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void;
   onHotkeyUp(listener: (action: HotkeyAction) => void): () => void;
   dispose(): Promise<void>;
@@ -24,11 +23,6 @@ export interface SelectionCaptureAdapter {
   captureSelectedText(): Promise<string | null>;
 }
 
-export interface ClipboardAdapter {
-  readText(): Promise<string>;
-  writeText(text: string): Promise<void>;
-}
-
 export interface AudioCaptureResult {
   pcmBytes: Uint8Array;
   sampleRate: number;
@@ -38,7 +32,6 @@ export interface AudioCaptureResult {
 export interface AudioCaptureAdapter {
   startCapture(): Promise<void>;
   stopCapture(): Promise<AudioCaptureResult>;
-  cancelCapture(): Promise<void>;
   isCapturing(): boolean;
 }
 
@@ -60,7 +53,6 @@ export interface PlatformAdapterSet {
   hotkeys: HotkeyAdapter;
   textInjector: TextInjectorAdapter;
   selectionCapture: SelectionCaptureAdapter;
-  clipboard: ClipboardAdapter;
   audioCapture: AudioCaptureAdapter;
   permissions: PermissionAdapter;
   autostart: AutostartAdapter;

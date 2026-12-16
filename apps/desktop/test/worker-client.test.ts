@@ -1,19 +1,24 @@
-import type { TTSStreamEvent } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import type { TTSAudioStreamFrame, TTSStreamEvent } from "@tranquility/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InferenceWorkerClient } from "../src/main/core/worker-client.js";
 
 const { sockets } = vi.hoisted(() => ({
   sockets: [] as Array<{
     url: string;
     options: { headers: Record<string, string> };
+    readyState: number;
     sent: string[];
+    closed: boolean;
     emit: (event: string, ...args: unknown[]) => void;
   }>,
 }));
 
 vi.mock("ws", () => {
   class FakeSocket {
+    static readonly OPEN = 1;
+    public readyState = 1;
     public readonly sent: string[] = [];
+    public closed = false;
     private readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
     constructor(
@@ -41,6 +46,11 @@ vi.mock("ws", () => {
     }
 
     close(): void {
+      if (this.closed) {
+        return;
+      }
+      this.closed = true;
+      this.readyState = 3;
       this.emit("close");
     }
   }
@@ -48,7 +58,67 @@ vi.mock("ws", () => {
   return { default: FakeSocket };
 });
 
-describe("InferenceWorkerClient TTS stream", () => {
+describe("InferenceWorkerClient", () => {
+  beforeEach(() => {
+    sockets.length = 0;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("sends Bearer auth headers on HTTP calls and maps non-OK responses to descriptive errors", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: "ok",
+            version: "0.1.0",
+            pid: 123,
+            mock_mode: true,
+            active_stt: {
+              provider_id: null,
+              model_id: null,
+              state: "unloaded",
+              error_message: null,
+            },
+            active_tts: {
+              provider_id: null,
+              model_id: null,
+              state: "unloaded",
+              error_message: null,
+            },
+            playback_state: "idle",
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response("No TTS model is currently loaded.", { status: 409 }));
+
+    const client = new InferenceWorkerClient("http://127.0.0.1:8765/", "secret-token", {
+      fetchFn: fetchMock,
+    });
+
+    const health = await client.health();
+    expect(health.status).toBe("ok");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/health",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer secret-token",
+          "Content-Type": "application/json",
+        }),
+      }),
+    );
+
+    await expect(client.speak({ text: "Hello" })).rejects.toThrow(
+      "Worker HTTP 409 on /v1/tts/speak: No TTS model is currently loaded.",
+    );
+    client.close();
+  });
+
   it("subscribes without audio and does not send acks on metadata-only streams", () => {
     const client = new InferenceWorkerClient("http://127.0.0.1:8765", "secret");
     const seen: TTSStreamEvent[] = [];
@@ -71,12 +141,99 @@ describe("InferenceWorkerClient TTS stream", () => {
       timestamp_ms: Date.now(),
     } as const;
 
-    socket?.emit("message", Buffer.from(JSON.stringify(sentence)));
+    socket?.emit("message", Buffer.from(JSON.stringify(sentence)), false);
     expect(socket?.sent).toEqual([]);
     expect(seen).toEqual([sentence]);
 
-    socket?.emit("message", Buffer.from([1, 2, 3]));
+    socket?.emit("message", Buffer.from([1, 2, 3]), true);
     expect(seen).toHaveLength(1);
+
+    unsubscribe();
+    client.close();
+  });
+
+  it("reconnects metadata stream with exponential backoff after drops and stops after close or unsubscribe", () => {
+    vi.useFakeTimers();
+    const client = new InferenceWorkerClient("http://127.0.0.1:8765", "secret", {
+      reconnectBaseDelayMs: 50,
+      reconnectMaxDelayMs: 200,
+    });
+    const unsubscribe = client.subscribeToTtsStream(() => {});
+    expect(sockets).toHaveLength(1);
+
+    // First drop -> reconnect after 50ms
+    sockets[0]?.emit("close");
+    vi.advanceTimersByTime(49);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(2);
+
+    // Second drop without open -> backoff doubles to 100ms
+    sockets[1]?.emit("close");
+    vi.advanceTimersByTime(99);
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(3);
+
+    // Open resets backoff to 50ms
+    sockets[2]?.emit("open");
+    sockets[2]?.emit("close");
+    vi.advanceTimersByTime(50);
+    expect(sockets).toHaveLength(4);
+
+    // Unsubscribe cancels pending reconnect
+    sockets[3]?.emit("close");
+    unsubscribe();
+    vi.advanceTimersByTime(500);
+    expect(sockets).toHaveLength(4);
+
+    client.close();
+  });
+
+  it("pairs sentence metadata with binary f32le PCM frames on audio=true stream and sends acks", () => {
+    const client = new InferenceWorkerClient("http://127.0.0.1:8765", "audio-secret");
+    const frames: TTSAudioStreamFrame[] = [];
+    const unsubscribe = client.subscribeToTtsAudioStream((frame) => frames.push(frame));
+
+    const socket = sockets.at(-1);
+    expect(socket?.url).toBe("ws://127.0.0.1:8765/v1/tts/stream?audio=true");
+    expect(socket?.options.headers.Authorization).toBe("Bearer audio-secret");
+
+    const started = {
+      type: "started",
+      session_id: "sess-a",
+      total_sentences: 1,
+      timestamp_ms: 100,
+    } as const;
+    socket?.emit("message", Buffer.from(JSON.stringify(started)), false);
+    expect(frames).toEqual([{ event: started }]);
+
+    const sentence = {
+      type: "sentence",
+      session_id: "sess-a",
+      sentence_index: 0,
+      total_sentences: 1,
+      text: "Hello world.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 101,
+    } as const;
+    socket?.emit("message", Buffer.from(JSON.stringify(sentence)), false);
+    // Not emitted until paired binary PCM frame arrives
+    expect(frames).toHaveLength(1);
+
+    const pcm = new Uint8Array([0, 0, 128, 63, 0, 0, 0, 0]);
+    socket?.emit("message", Buffer.from(pcm), true);
+    expect(frames).toHaveLength(2);
+    expect(frames[1]?.event).toEqual(sentence);
+    expect(Array.from(frames[1]?.pcmBytes ?? [])).toEqual(Array.from(pcm));
+
+    client.sendTtsAck({ type: "ack", session_id: "sess-a", sentence_index: 0 });
+    expect(socket?.sent).toEqual([
+      JSON.stringify({ type: "ack", session_id: "sess-a", sentence_index: 0 }),
+    ]);
 
     unsubscribe();
     client.close();

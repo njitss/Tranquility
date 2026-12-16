@@ -8,10 +8,12 @@ import type {
   OverlayViewState,
   PartialAppSettings,
   ProvidersResponse,
+  TTSAudioStreamFrame,
   TTSControlRequest,
   TTSControlResponse,
   TTSSpeakRequest,
   TTSSpeakResponse,
+  TTSStreamAck,
   UnloadModelRequest,
 } from "@tranquility/shared";
 import type { PlatformAdapterSet } from "../adapters/interfaces.js";
@@ -188,15 +190,19 @@ export class AppController {
   }
 
   async speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
-    const response = await this.tts.speakText(request);
-    await this.refreshWorker();
-    return response;
+    return this.tts.speakText(request);
   }
 
   async controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse> {
-    const response = await this.tts.control(request);
-    await this.refreshWorker();
-    return response;
+    return this.tts.control(request);
+  }
+
+  subscribeToTtsAudioStream(listener: (frame: TTSAudioStreamFrame) => void): () => void {
+    return this.workerClient.subscribeToTtsAudioStream?.(listener) ?? (() => {});
+  }
+
+  sendTtsAck(ack: TTSStreamAck): void {
+    this.workerClient.sendTtsAck?.(ack);
   }
 
   onStateChanged(listener: (state: DesktopAppState) => void): () => void {

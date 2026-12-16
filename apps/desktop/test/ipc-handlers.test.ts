@@ -42,6 +42,7 @@ import { registerIpcHandlers } from "../src/main/ipc-handlers.js";
 function createFakeController() {
   const settingsListeners = new Set<(settings: unknown) => void>();
   const stateListeners = new Set<(state: unknown) => void>();
+  const audioListeners = new Set<(frame: unknown) => void>();
   const unsubSettings = vi.fn((listener: (settings: unknown) => void) => {
     settingsListeners.delete(listener);
   });
@@ -59,6 +60,13 @@ function createFakeController() {
     unloadModel: vi.fn(async (req: unknown) => ({ unloaded: req })),
     speak: vi.fn(async (req: unknown) => ({ session_id: "s1", req })),
     controlSpeech: vi.fn(async (req: unknown) => ({ status: "paused", req })),
+    subscribeToTtsAudioStream: vi.fn((listener: (frame: unknown) => void) => {
+      audioListeners.add(listener);
+      return () => {
+        audioListeners.delete(listener);
+      };
+    }),
+    sendTtsAck: vi.fn(),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
       return () => unsubSettings(listener);
@@ -79,6 +87,11 @@ function createFakeController() {
     emitState: (state: unknown) => {
       for (const listener of stateListeners) {
         listener(state);
+      }
+    },
+    emitAudioFrame: (frame: unknown) => {
+      for (const listener of audioListeners) {
+        listener(frame);
       }
     },
     unsubSettings,
@@ -373,5 +386,95 @@ describe("registerIpcHandlers", () => {
       invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "  book-poetics-of-space  "),
     ).resolves.toBeUndefined();
     expect(onOpenBookWindow).toHaveBeenCalledWith("book-poetics-of-space");
+  });
+
+  it("routes TTS audio stream frames only to the subscribed audio host sender and validates acks", async () => {
+    const { controller, emitAudioFrame } = createFakeController();
+    const audioHostSender = {
+      isDestroyed: () => false,
+      send: vi.fn(),
+    };
+    const otherWindow = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(otherWindow);
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    const subscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    const unsubscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE);
+    expect(subscribeHandler).toBeDefined();
+    expect(unsubscribeHandler).toBeDefined();
+
+    await subscribeHandler?.({ sender: audioHostSender });
+    const frame = {
+      event: { type: "started", session_id: "sess-1", total_sentences: 1, timestamp_ms: 10 },
+    };
+    emitAudioFrame(frame);
+
+    expect(audioHostSender.send).toHaveBeenCalledWith(IPC_CHANNELS.TTS_AUDIO_FRAME, frame);
+    expect(otherWindow.webContents.send).not.toHaveBeenCalled();
+
+    expect(() => invoke(IPC_CHANNELS.TTS_AUDIO_ACK, { type: "ack", session_id: "" })).toThrow();
+    await invoke(IPC_CHANNELS.TTS_AUDIO_ACK, {
+      type: "ack",
+      session_id: "sess-1",
+      sentence_index: 0,
+    });
+    expect(controller.sendTtsAck).toHaveBeenCalledWith({
+      type: "ack",
+      session_id: "sess-1",
+      sentence_index: 0,
+    });
+
+    await unsubscribeHandler?.({ sender: audioHostSender });
+    audioHostSender.send.mockClear();
+    emitAudioFrame(frame);
+    expect(audioHostSender.send).not.toHaveBeenCalled();
+  });
+
+  it("detaches the audio host subscription when the subscribed renderer is destroyed", async () => {
+    const { controller, emitAudioFrame } = createFakeController();
+    const listeners = new Map<string, Set<() => void>>();
+    let destroyed = false;
+    const audioHostSender = {
+      isDestroyed: () => destroyed,
+      send: vi.fn(),
+      once: vi.fn((event: string, fn: () => void) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(fn);
+        listeners.set(event, set);
+      }),
+      removeListener: vi.fn((event: string, fn: () => void) => {
+        listeners.get(event)?.delete(fn);
+      }),
+    };
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    const subscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    await subscribeHandler?.({ sender: audioHostSender });
+
+    destroyed = true;
+    for (const fn of listeners.get("destroyed") ?? []) {
+      fn();
+    }
+
+    const frame = {
+      event: { type: "started", session_id: "sess-d", total_sentences: 1, timestamp_ms: 10 },
+    };
+    emitAudioFrame(frame);
+    expect(audioHostSender.send).not.toHaveBeenCalled();
+    expect(audioHostSender.removeListener).toHaveBeenCalledWith(
+      "render-process-gone",
+      expect.any(Function),
+    );
   });
 });

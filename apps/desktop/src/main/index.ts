@@ -69,6 +69,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const workerManager = new WorkerManager({
     inferenceDir: runtime.inferenceDir,
+    userDataDir: runtime.userDataDir,
     mockMode: runtime.mockMode,
     attachUrl: runtime.attachWorkerUrl,
     attachToken: runtime.attachWorkerToken,

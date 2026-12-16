@@ -3,7 +3,6 @@ import type {
   AudioCaptureAdapter,
   AudioCaptureResult,
   AutostartAdapter,
-  ClipboardAdapter,
   HotkeyAction,
   HotkeyAdapter,
   HotkeyBinding,
@@ -21,10 +20,6 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
 
   async register(bindings: HotkeyBinding[]): Promise<void> {
     this.registeredBindings = [...bindings];
-  }
-
-  async unregisterAll(): Promise<void> {
-    this.registeredBindings = [];
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -64,18 +59,6 @@ export class RecordingTextInjectorAdapter implements TextInjectorAdapter {
   }
 }
 
-export class InMemoryClipboardAdapter implements ClipboardAdapter {
-  private content = "";
-
-  async readText(): Promise<string> {
-    return this.content;
-  }
-
-  async writeText(text: string): Promise<void> {
-    this.content = text;
-  }
-}
-
 export class FakeSelectionCaptureAdapter implements SelectionCaptureAdapter {
   public nextSelection: string | null = "Selected sample text from Tranquility.";
 
@@ -103,10 +86,6 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
         Math.round((this.nextPcmBytes.byteLength / 2 / this.sampleRate) * 1000),
       ),
     };
-  }
-
-  async cancelCapture(): Promise<void> {
-    this.capturing = false;
   }
 
   isCapturing(): boolean {
@@ -142,7 +121,6 @@ export interface MockAdapterSet extends PlatformAdapterSet {
   hotkeys: FakeHotkeyAdapter;
   textInjector: RecordingTextInjectorAdapter;
   selectionCapture: FakeSelectionCaptureAdapter;
-  clipboard: InMemoryClipboardAdapter;
   audioCapture: SyntheticAudioCaptureAdapter;
   permissions: MockPermissionAdapter;
   autostart: MockAutostartAdapter;
@@ -153,7 +131,6 @@ export function createMockAdapters(): MockAdapterSet {
     hotkeys: new FakeHotkeyAdapter(),
     textInjector: new RecordingTextInjectorAdapter(),
     selectionCapture: new FakeSelectionCaptureAdapter(),
-    clipboard: new InMemoryClipboardAdapter(),
     audioCapture: new SyntheticAudioCaptureAdapter(),
     permissions: new MockPermissionAdapter(),
     autostart: new MockAutostartAdapter(),

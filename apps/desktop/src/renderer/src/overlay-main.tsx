@@ -27,19 +27,35 @@ function OverlayApp() {
       return;
     }
 
-    void Promise.all([bridge.getState(), bridge.getSettings()]).then(([state, settings]) => {
-      setOverlay(state.overlay);
-      setTheme(settings.general.theme);
-    });
+    let active = true;
+    let receivedLiveState = false;
+    let receivedLiveSettings = false;
 
     const unsubState = bridge.onStateChanged((state) => {
+      receivedLiveState = true;
       setOverlay(state.overlay);
     });
     const unsubSettings = bridge.onSettingsChanged((settings) => {
+      receivedLiveSettings = true;
       setTheme(settings.general.theme);
     });
 
+    void Promise.all([bridge.getState(), bridge.getSettings()])
+      .then(([state, settings]) => {
+        if (!active) {
+          return;
+        }
+        if (!receivedLiveState) {
+          setOverlay(state.overlay);
+        }
+        if (!receivedLiveSettings) {
+          setTheme(settings.general.theme);
+        }
+      })
+      .catch(() => {});
+
     return () => {
+      active = false;
       unsubState();
       unsubSettings();
     };

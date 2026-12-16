@@ -6,10 +6,13 @@ import {
   type AppSettings,
   type Collection,
   DEFAULT_APP_SETTINGS,
+  type DesktopAppState,
   InMemoryLibraryRepository,
   type LibraryChangeEvent,
   type LibraryRepository,
   type LibraryRpcRequest,
+  type TTSAudioStreamFrame,
+  type TTSStreamAck,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
@@ -17,21 +20,33 @@ import { AppShell } from "../src/renderer/src/AppShell.js";
 function installBridgeMock(overrides?: {
   getSettings?: () => Promise<AppSettings>;
   updateSettings?: (patch: unknown) => Promise<AppSettings>;
+  getState?: () => Promise<DesktopAppState>;
+  onStateChanged?: (listener: (state: DesktopAppState) => void) => () => void;
+  speak?: (request: unknown) => Promise<unknown>;
+  controlSpeech?: (request: unknown) => Promise<unknown>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
   openBookWindow?: (bookId: string) => Promise<void>;
   libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
   onLibraryChanged?: (listener: (event: LibraryChangeEvent) => void) => () => void;
+  onTtsAudioFrame?: (listener: (frame: TTSAudioStreamFrame) => void) => () => void;
+  ackTtsSentence?: (ack: TTSStreamAck) => Promise<void>;
 }) {
   const original = window.tranquility;
   const mockBridge = {
     getSettings: overrides?.getSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     updateSettings: overrides?.updateSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
+    ...(overrides?.getState ? { getState: overrides.getState } : {}),
+    ...(overrides?.onStateChanged ? { onStateChanged: overrides.onStateChanged } : {}),
+    ...(overrides?.speak ? { speak: overrides.speak } : {}),
+    ...(overrides?.controlSpeech ? { controlSpeech: overrides.controlSpeech } : {}),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
     onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
     openBookWindow: overrides?.openBookWindow ?? vi.fn().mockResolvedValue(undefined),
     ...(overrides?.libraryCall ? { libraryCall: overrides.libraryCall } : {}),
     onLibraryChanged: overrides?.onLibraryChanged ?? vi.fn().mockReturnValue(() => {}),
+    ...(overrides?.onTtsAudioFrame ? { onTtsAudioFrame: overrides.onTtsAudioFrame } : {}),
+    ...(overrides?.ackTtsSentence ? { ackTtsSentence: overrides.ackTtsSentence } : {}),
   };
 
   Object.defineProperty(window, "tranquility", {
@@ -412,6 +427,111 @@ describe("AppShell", () => {
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
       expect(await screen.findByTestId("general-section")).toBeInTheDocument();
     } finally {
+      restore();
+    }
+  });
+
+  it("plays Read-Aloud test panel speech through the main-window Web Audio host and sends acks", async () => {
+    const repository = new InMemoryLibraryRepository();
+    let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
+    let lastSource: { onended: (() => void) | null } | null = null;
+
+    const originalAudioContext = window.AudioContext;
+    class MockAudioContext {
+      currentTime = 0;
+      state = "running";
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { length: len, sampleRate: sr, duration: len / sr, copyToChannel: vi.fn() };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        lastSource = src;
+        return src;
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: MockAudioContext,
+    });
+
+    const ackTtsSentence = vi.fn().mockResolvedValue(undefined);
+    const speak = vi.fn().mockImplementation(async () => {
+      const pcm = new Uint8Array(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer);
+      audioListener?.({
+        event: {
+          type: "sentence",
+          session_id: "sess-panel",
+          sentence_index: 0,
+          total_sentences: 1,
+          text: "Tranquility reads aloud with calm local precision.",
+          sample_rate: 24000,
+          channels: 1,
+          sample_format: "f32le",
+          byte_length: pcm.byteLength,
+          timestamp_ms: 100,
+        },
+        pcmBytes: pcm,
+      });
+      return { session_id: "sess-panel", sentence_count: 1, status: "started" };
+    });
+
+    const { restore } = installBridgeMock({
+      speak,
+      controlSpeech: vi.fn().mockResolvedValue({
+        session_id: "sess-panel",
+        status: "paused",
+        sentence_index: 0,
+      }),
+      onTtsAudioFrame: vi.fn().mockImplementation((listener) => {
+        audioListener = listener;
+        return () => {
+          audioListener = null;
+        };
+      }),
+      ackTtsSentence,
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("The Poetics of Space");
+
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      const speakButton = await screen.findByRole("button", { name: /^Speak$/i });
+      await act(async () => {
+        fireEvent.click(speakButton);
+      });
+
+      expect(speak).toHaveBeenCalledTimes(1);
+      expect(lastSource).not.toBeNull();
+      act(() => {
+        lastSource?.onended?.();
+      });
+      expect(ackTtsSentence).toHaveBeenCalledWith({
+        type: "ack",
+        session_id: "sess-panel",
+        sentence_index: 0,
+      });
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        value: originalAudioContext,
+      });
       restore();
     }
   });

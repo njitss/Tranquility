@@ -9,17 +9,19 @@ import {
   type STTTranscribeRequest,
   type STTTranscribeResponse,
   STTTranscribeResponseSchema,
+  type TTSAudioStreamFrame,
   type TTSControlRequest,
   type TTSControlResponse,
   TTSControlResponseSchema,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
   TTSSpeakResponseSchema,
+  type TTSStreamAck,
   type TTSStreamEvent,
   TTSStreamEventSchema,
   type UnloadModelRequest,
 } from "@tranquility/shared";
-import WebSocket from "ws";
+import WebSocket, { type RawData } from "ws";
 
 export interface InferenceWorkerClientPort {
   health(): Promise<HealthResponse>;
@@ -30,25 +32,124 @@ export interface InferenceWorkerClientPort {
   speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
   controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
   subscribeToTtsStream(listener: (event: TTSStreamEvent) => void): () => void;
+  subscribeToTtsAudioStream?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
+  sendTtsAck?(ack: TTSStreamAck): void;
   close(): void;
+}
+
+export interface InferenceWorkerClientOptions {
+  fetchFn?: typeof fetch;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
+}
+
+function rawDataToUint8Array(data: RawData): Uint8Array {
+  if (Buffer.isBuffer(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  if (Array.isArray(data)) {
+    const merged = Buffer.concat(data);
+    return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+  }
+  return new Uint8Array(data);
+}
+
+interface StreamChannel {
+  url: string;
+  ws: WebSocket | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectAttempt: number;
+  hasListeners: () => boolean;
+  onMessage: (raw: RawData, isBinary: boolean) => void;
+  onDisconnect?: () => void;
 }
 
 export class InferenceWorkerClient implements InferenceWorkerClientPort {
   private readonly baseUrl: string;
-  private readonly wsUrl: string;
   private readonly token: string;
-  private ws: WebSocket | null = null;
+  private readonly fetchFn: typeof fetch;
+  private readonly reconnectBaseDelayMs: number;
+  private readonly reconnectMaxDelayMs: number;
   private readonly streamListeners = new Set<(event: TTSStreamEvent) => void>();
+  private readonly audioStreamListeners = new Set<(frame: TTSAudioStreamFrame) => void>();
+  private pendingAudioSentence: Extract<TTSStreamEvent, { type: "sentence" }> | null = null;
+  private readonly metadataChannel: StreamChannel;
+  private readonly audioChannel: StreamChannel;
   private closed = false;
 
-  constructor(baseUrl: string, token: string) {
+  constructor(baseUrl: string, token: string, options: InferenceWorkerClientOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.wsUrl = `${this.baseUrl.replace(/^http/, "ws")}/v1/tts/stream?audio=false`;
     this.token = token;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 200;
+    this.reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 5_000;
+
+    const wsBase = this.baseUrl.replace(/^http/, "ws");
+    this.metadataChannel = {
+      url: `${wsBase}/v1/tts/stream?audio=false`,
+      ws: null,
+      reconnectTimer: null,
+      reconnectAttempt: 0,
+      hasListeners: () => this.streamListeners.size > 0,
+      onMessage: (raw, isBinary) => {
+        if (isBinary) {
+          return;
+        }
+        let event: TTSStreamEvent;
+        try {
+          event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
+        } catch {
+          return;
+        }
+        for (const listener of this.streamListeners) {
+          listener(event);
+        }
+      },
+    };
+
+    this.audioChannel = {
+      url: `${wsBase}/v1/tts/stream?audio=true`,
+      ws: null,
+      reconnectTimer: null,
+      reconnectAttempt: 0,
+      hasListeners: () => this.audioStreamListeners.size > 0,
+      onDisconnect: () => {
+        this.pendingAudioSentence = null;
+      },
+      onMessage: (raw, isBinary) => {
+        if (isBinary) {
+          const sentence = this.pendingAudioSentence;
+          this.pendingAudioSentence = null;
+          if (!sentence) {
+            return;
+          }
+          const pcmBytes = rawDataToUint8Array(raw);
+          for (const listener of this.audioStreamListeners) {
+            listener({ event: sentence, pcmBytes });
+          }
+          return;
+        }
+
+        let event: TTSStreamEvent;
+        try {
+          event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
+        } catch {
+          return;
+        }
+        if (event.type === "sentence") {
+          this.pendingAudioSentence = event;
+          return;
+        }
+        this.pendingAudioSentence = null;
+        for (const listener of this.audioStreamListeners) {
+          listener({ event });
+        }
+      },
+    };
   }
 
   private async requestJson(path: string, init: RequestInit = {}): Promise<unknown> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
+    const response = await this.fetchFn(`${this.baseUrl}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
@@ -116,62 +217,108 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
     );
   }
 
-  private ensureSocket(): void {
-    if (this.closed || this.ws !== null) {
+  private clearReconnectTimer(channel: StreamChannel): void {
+    if (channel.reconnectTimer !== null) {
+      clearTimeout(channel.reconnectTimer);
+      channel.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(channel: StreamChannel): void {
+    if (this.closed || !channel.hasListeners() || channel.reconnectTimer !== null) {
       return;
     }
+    const delay = Math.min(
+      this.reconnectBaseDelayMs * 2 ** channel.reconnectAttempt,
+      this.reconnectMaxDelayMs,
+    );
+    channel.reconnectAttempt += 1;
+    channel.reconnectTimer = setTimeout(() => {
+      channel.reconnectTimer = null;
+      this.ensureSocket(channel);
+    }, delay);
+  }
 
-    const socket = new WebSocket(this.wsUrl, {
+  private ensureSocket(channel: StreamChannel): void {
+    if (this.closed || channel.ws !== null || !channel.hasListeners()) {
+      return;
+    }
+    this.clearReconnectTimer(channel);
+
+    const socket = new WebSocket(channel.url, {
       headers: {
         Authorization: `Bearer ${this.token}`,
       },
     });
-    this.ws = socket;
+    channel.ws = socket;
 
-    socket.on("message", (raw) => {
-      let event: TTSStreamEvent;
-      try {
-        event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
-      } catch {
-        // Ignore binary or malformed stream payload; contract tests enforce schema parity.
-        return;
-      }
-      for (const listener of this.streamListeners) {
-        listener(event);
+    socket.on("open", () => {
+      if (channel.ws === socket) {
+        channel.reconnectAttempt = 0;
       }
     });
 
-    socket.on("close", () => {
-      if (this.ws === socket) {
-        this.ws = null;
-      }
+    socket.on("message", (raw, isBinary) => {
+      channel.onMessage(raw, Boolean(isBinary));
     });
 
-    socket.on("error", () => {
-      if (this.ws === socket) {
-        this.ws = null;
+    const handleDisconnect = () => {
+      if (channel.ws === socket) {
+        channel.ws = null;
+        channel.onDisconnect?.();
+        this.scheduleReconnect(channel);
       }
-    });
+    };
+
+    socket.on("close", handleDisconnect);
+    socket.on("error", handleDisconnect);
+  }
+
+  private closeChannel(channel: StreamChannel): void {
+    this.clearReconnectTimer(channel);
+    channel.reconnectAttempt = 0;
+    channel.onDisconnect?.();
+    if (channel.ws !== null) {
+      const socket = channel.ws;
+      channel.ws = null;
+      socket.close();
+    }
   }
 
   subscribeToTtsStream(listener: (event: TTSStreamEvent) => void): () => void {
     this.streamListeners.add(listener);
-    this.ensureSocket();
+    this.ensureSocket(this.metadataChannel);
     return () => {
       this.streamListeners.delete(listener);
-      if (this.streamListeners.size === 0 && this.ws !== null) {
-        this.ws.close();
-        this.ws = null;
+      if (this.streamListeners.size === 0) {
+        this.closeChannel(this.metadataChannel);
       }
     };
+  }
+
+  subscribeToTtsAudioStream(listener: (frame: TTSAudioStreamFrame) => void): () => void {
+    this.audioStreamListeners.add(listener);
+    this.ensureSocket(this.audioChannel);
+    return () => {
+      this.audioStreamListeners.delete(listener);
+      if (this.audioStreamListeners.size === 0) {
+        this.closeChannel(this.audioChannel);
+      }
+    };
+  }
+
+  sendTtsAck(ack: TTSStreamAck): void {
+    const socket = this.audioChannel.ws;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(ack));
+    }
   }
 
   close(): void {
     this.closed = true;
     this.streamListeners.clear();
-    if (this.ws !== null) {
-      this.ws.close();
-      this.ws = null;
-    }
+    this.audioStreamListeners.clear();
+    this.closeChannel(this.metadataChannel);
+    this.closeChannel(this.audioChannel);
   }
 }

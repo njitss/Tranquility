@@ -26,9 +26,41 @@ export class TTSQueueCoordinator {
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
+  private readonly handledSessions = new Map<string, "active" | "terminal">();
 
   constructor(deps: TTSQueueCoordinatorDeps) {
     this.deps = deps;
+  }
+
+  private clearSessionCache(): void {
+    this.activeSessionId = null;
+    this.lastSubtitle = null;
+    this.lastSentenceIndex = null;
+    this.lastTotalSentences = null;
+  }
+
+  private recordSessionState(sessionId: string, state: "active" | "terminal"): void {
+    this.handledSessions.set(sessionId, state);
+    if (this.handledSessions.size > 32) {
+      const oldest = this.handledSessions.keys().next().value;
+      if (oldest !== undefined) {
+        this.handledSessions.delete(oldest);
+      }
+    }
+  }
+
+  private reportError(err: unknown, sessionId: string | null = null): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.clearSessionCache();
+    this.deps.onOverlayUpdate({
+      phase: "error",
+      subtitle: null,
+      sessionId,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: message,
+    });
   }
 
   start(): void {
@@ -40,7 +72,9 @@ export class TTSQueueCoordinator {
     if (!this.unsubHotkey) {
       this.unsubHotkey = this.deps.hotkeys.onHotkeyDown((action) => {
         if (action === "speak_selection") {
-          void this.speakSelection();
+          void this.speakSelection().catch((err) => {
+            this.reportError(err);
+          });
         }
       });
     }
@@ -54,6 +88,7 @@ export class TTSQueueCoordinator {
     switch (event.type) {
       case "started":
         this.activeSessionId = event.session_id;
+        this.recordSessionState(event.session_id, "active");
         this.lastTotalSentences = event.total_sentences;
         this.lastSentenceIndex = 0;
         this.deps.onOverlayUpdate({
@@ -68,6 +103,7 @@ export class TTSQueueCoordinator {
         break;
       case "sentence":
         this.activeSessionId = event.session_id;
+        this.recordSessionState(event.session_id, "active");
         this.lastSubtitle = event.text;
         this.lastSentenceIndex = event.sentence_index;
         this.lastTotalSentences = event.total_sentences;
@@ -82,6 +118,7 @@ export class TTSQueueCoordinator {
         });
         break;
       case "paused":
+        this.recordSessionState(event.session_id, "active");
         this.deps.onOverlayUpdate({
           phase: "paused",
           subtitle: this.lastSubtitle,
@@ -93,6 +130,7 @@ export class TTSQueueCoordinator {
         });
         break;
       case "resumed":
+        this.recordSessionState(event.session_id, "active");
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: this.lastSubtitle,
@@ -105,10 +143,8 @@ export class TTSQueueCoordinator {
         break;
       case "completed":
       case "cancelled":
-        this.activeSessionId = null;
-        this.lastSubtitle = null;
-        this.lastSentenceIndex = null;
-        this.lastTotalSentences = null;
+        this.recordSessionState(event.session_id, "terminal");
+        this.clearSessionCache();
         this.deps.onOverlayUpdate({
           phase: "idle",
           subtitle: null,
@@ -120,13 +156,14 @@ export class TTSQueueCoordinator {
         });
         break;
       case "error":
-        this.activeSessionId = null;
+        this.recordSessionState(event.session_id, "terminal");
+        this.clearSessionCache();
         this.deps.onOverlayUpdate({
           phase: "error",
           subtitle: null,
           sessionId: event.session_id,
-          sentenceIndex: this.lastSentenceIndex,
-          totalSentences: this.lastTotalSentences,
+          sentenceIndex: null,
+          totalSentences: null,
           activeWord: null,
           errorMessage: event.message,
         });
@@ -154,6 +191,9 @@ export class TTSQueueCoordinator {
   async speakText(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
     this.start();
     await this.ensureTtsModelReady();
+    if (request.policy !== "append") {
+      this.clearSessionCache();
+    }
     const settings = this.deps.settingsStore.get();
     const response = await this.deps.workerClient.speak({
       ...request,
@@ -165,19 +205,26 @@ export class TTSQueueCoordinator {
       options: request.options ?? settings.tts.providerConfig[settings.tts.providerId] ?? {},
     });
 
-    this.activeSessionId = response.session_id;
-    this.lastSubtitle = request.text;
-    this.lastTotalSentences = response.sentence_count;
-    this.lastSentenceIndex = 0;
-    this.deps.onOverlayUpdate({
-      phase: "speaking",
-      subtitle: request.text,
-      sessionId: response.session_id,
-      sentenceIndex: 0,
-      totalSentences: response.sentence_count,
-      activeWord: null,
-      errorMessage: null,
-    });
+    const streamState = this.handledSessions.get(response.session_id);
+    if (streamState === "terminal") {
+      return response;
+    }
+
+    if (streamState !== "active") {
+      this.activeSessionId = response.session_id;
+      this.lastSubtitle = request.text;
+      this.lastTotalSentences = response.sentence_count;
+      this.lastSentenceIndex = 0;
+      this.deps.onOverlayUpdate({
+        phase: "speaking",
+        subtitle: request.text,
+        sessionId: response.session_id,
+        sentenceIndex: 0,
+        totalSentences: response.sentence_count,
+        activeWord: null,
+        errorMessage: null,
+      });
+    }
     return response;
   }
 
@@ -215,8 +262,10 @@ export class TTSQueueCoordinator {
         errorMessage: null,
       });
     } else if (res.status === "cancelled" || res.status === "idle" || res.status === "completed") {
-      this.activeSessionId = null;
-      this.lastSubtitle = null;
+      if (res.session_id) {
+        this.recordSessionState(res.session_id, "terminal");
+      }
+      this.clearSessionCache();
       this.deps.onOverlayUpdate({
         phase: "idle",
         subtitle: null,
@@ -235,5 +284,6 @@ export class TTSQueueCoordinator {
     this.unsubHotkey = null;
     this.unsubStream?.();
     this.unsubStream = null;
+    this.handledSessions.clear();
   }
 }

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LibrarySidebar } from "./components/LibrarySidebar.js";
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
+import { WebAudioPlaybackHost } from "./lib/web-audio-host.js";
 import { LibraryView } from "./views/LibraryView.js";
 import { SettingsView } from "./views/SettingsView.js";
 
@@ -42,7 +43,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [route, setRoute] = useState<AppRoute>("library");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [ttsProviderState, setTtsProviderState] = useState<{
+    activeProviderId: string | null;
+    providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
+  }>({ activeProviderId: null, providers: [] });
   const updateSeqRef = useRef(0);
+  const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
   useSyncTheme(currentTheme);
@@ -77,6 +83,85 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       unsubNavigate?.();
     };
   }, []);
+
+  useEffect(() => {
+    const bridge = window.tranquility;
+    if (!bridge?.onTtsAudioFrame) {
+      return;
+    }
+
+    const host = new WebAudioPlaybackHost({
+      onAck: (ack) => {
+        void bridge.ackTtsSentence?.(ack)?.catch(() => {});
+      },
+      onControl: (req) => {
+        void bridge.controlSpeech?.(req)?.catch(() => {});
+      },
+    });
+    audioHostRef.current = host;
+
+    const unsubAudio = bridge.onTtsAudioFrame((frame) => {
+      host.handleFrame(frame);
+    });
+
+    let active = true;
+    const syncTtsProviders = (state: {
+      workerHealth: { active_tts: { provider_id: string | null } } | null;
+      providers: { tts: Array<{ id: string; capabilities: { native_speed: boolean } }> };
+    }) => {
+      setTtsProviderState({
+        activeProviderId: state.workerHealth?.active_tts.provider_id ?? null,
+        providers: state.providers.tts,
+      });
+    };
+
+    if (typeof bridge.getState === "function") {
+      void bridge
+        .getState()
+        .then((nextState) => {
+          if (active && nextState) {
+            syncTtsProviders(nextState);
+          }
+        })
+        .catch(() => {});
+    }
+    const unsubState =
+      typeof bridge.onStateChanged === "function"
+        ? bridge.onStateChanged((nextState) => {
+            if (active && nextState) {
+              syncTtsProviders(nextState);
+            }
+          })
+        : undefined;
+
+    return () => {
+      active = false;
+      unsubAudio();
+      unsubState?.();
+      host.dispose();
+      if (audioHostRef.current === host) {
+        audioHostRef.current = null;
+      }
+    };
+  }, []);
+
+  const ttsSpeed = settings?.tts.speed;
+  const ttsVolume = settings?.tts.volume;
+  const resolvedTtsProviderId = ttsProviderState.activeProviderId ?? settings?.tts.providerId;
+  const activeTtsNativeSpeed =
+    ttsProviderState.providers.find((p) => p.id === resolvedTtsProviderId)?.capabilities
+      .native_speed ?? true;
+
+  useEffect(() => {
+    if (ttsSpeed === undefined || ttsVolume === undefined || !audioHostRef.current) {
+      return;
+    }
+    audioHostRef.current.setPlaybackConfig({
+      speed: ttsSpeed,
+      volume: ttsVolume,
+      nativeSpeed: activeTtsNativeSpeed,
+    });
+  }, [ttsSpeed, ttsVolume, activeTtsNativeSpeed]);
 
   const refreshLibrary = useCallback(async () => {
     try {
