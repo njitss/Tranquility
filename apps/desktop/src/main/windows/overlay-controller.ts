@@ -5,6 +5,7 @@ export interface OverlayControllerOptions {
   preloadPath: string;
   overlayHtmlPath: string;
   overlayDevUrl?: string;
+  headlessE2e?: boolean;
 }
 
 export class OverlayController {
@@ -57,6 +58,7 @@ export class OverlayController {
       resizable: false,
       hasShadow: false,
       show: false,
+      ...(this.options.headlessE2e ? { opacity: 0 } : {}),
       webPreferences: {
         preload: this.options.preloadPath,
         contextIsolation: true,
@@ -128,7 +130,7 @@ export class OverlayController {
   }
 
   private shouldAcceptMouseEvents(): boolean {
-    if (!this.shouldShowWindow()) {
+    if (this.options.headlessE2e || !this.shouldShowWindow()) {
       return false;
     }
     return (

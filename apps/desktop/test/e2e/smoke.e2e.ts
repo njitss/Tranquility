@@ -77,10 +77,11 @@ async function launchTranquilityApp(userDataDir: string): Promise<{
 }> {
   const electronApp = await electron.launch({
     executablePath: electronExecutablePath,
-    args: [mainEntry],
+    args: ["--mute-audio", mainEntry],
     env: {
       ...process.env,
       TRANQUILITY_MOCK_MODE: "1",
+      TRANQUILITY_E2E_HEADLESS: "1",
       TRANQUILITY_USER_DATA_DIR: userDataDir,
     },
   });
