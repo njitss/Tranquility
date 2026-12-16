@@ -24,13 +24,17 @@ import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.j
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public sttState: "unloaded" | "ready" = "unloaded";
   public ttsState: "unloaded" | "ready" = "unloaded";
+  public healthCalls = 0;
+  public listProvidersCalls = 0;
   public loadCalls: LoadModelRequest[] = [];
   public speakCalls: TTSSpeakRequest[] = [];
   public controlCalls: TTSControlRequest[] = [];
   public failTranscribe = false;
+  public speakHook?: (request: TTSSpeakRequest) => Promise<TTSSpeakResponse>;
   private streamListeners = new Set<(event: TTSStreamEvent) => void>();
 
   async health(): Promise<HealthResponse> {
+    this.healthCalls += 1;
     return {
       status: "ok",
       version: "0.1.0",
@@ -53,6 +57,7 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   }
 
   async listProviders(): Promise<ProvidersResponse> {
+    this.listProvidersCalls += 1;
     return { stt: [], tts: [] };
   }
 
@@ -102,6 +107,9 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
 
   async speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
     this.speakCalls.push(request);
+    if (this.speakHook) {
+      return this.speakHook(request);
+    }
     return {
       session_id: "sess-1",
       sentence_count: 2,
@@ -258,6 +266,163 @@ describe("AppController & Coordinators", () => {
     expect(await adapters.autostart.isEnabled()).toBe(true);
     expect(overlayVisibilitySpy).toHaveBeenCalledWith(false);
     expect(themeChangeSpy).toHaveBeenCalledWith("dark");
+    await controller.dispose();
+  });
+
+  it("does not overwrite early terminal TTS stream events back to speaking when speak() resolves", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+    workerClient.speakHook = async () => {
+      workerClient.emitStreamEvent({
+        type: "started",
+        session_id: "sess-fast",
+        total_sentences: 1,
+        timestamp_ms: 100,
+      });
+      workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: "sess-fast",
+        total_sentences: 1,
+        timestamp_ms: 105,
+      });
+      return {
+        session_id: "sess-fast",
+        sentence_count: 1,
+        status: "started",
+      };
+    };
+
+    await controller.speak({ text: "Hi." });
+    expect(controller.getState().overlay.phase).toBe("idle");
+    expect(controller.getState().overlay.sessionId).toBeNull();
+    expect(controller.getState().overlay.subtitle).toBeNull();
+
+    await controller.dispose();
+  });
+
+  it("clears cached subtitle and sentence indices on error and cancel", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    await controller.speak({ text: "First sentence. Second sentence." });
+    workerClient.emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 1,
+      total_sentences: 2,
+      text: "Second sentence.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 1000,
+    });
+
+    workerClient.emitStreamEvent({
+      type: "error",
+      session_id: "sess-1",
+      message: "Synthesis failed",
+      recoverable: false,
+      timestamp_ms: 1005,
+    });
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "error",
+      subtitle: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      errorMessage: "Synthesis failed",
+    });
+
+    // Next session must not flash leftover subtitle from previous session
+    workerClient.emitStreamEvent({
+      type: "started",
+      session_id: "sess-2",
+      total_sentences: 1,
+      timestamp_ms: 1010,
+    });
+    expect(controller.getState().overlay.subtitle).toBe("Preparing speech...");
+
+    await controller.controlSpeech({ action: "cancel", session_id: "sess-2" });
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "idle",
+      subtitle: null,
+      sentenceIndex: null,
+      totalSentences: null,
+    });
+
+    await controller.dispose();
+  });
+
+  it("completes hold-to-talk dictation cleanly when key-up fires while startCapture is pending", async () => {
+    const { controller, adapters } = await createHarness();
+
+    let resolveStart!: () => void;
+    const origStart = adapters.audioCapture.startCapture.bind(adapters.audioCapture);
+    vi.spyOn(adapters.audioCapture, "startCapture").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStart = () => {
+            void origStart().then(resolve);
+          };
+        }),
+    );
+
+    adapters.hotkeys.triggerDown("dictate");
+    // Release before startCapture resolves
+    adapters.hotkeys.triggerUp("dictate");
+    resolveStart();
+
+    await vi.waitFor(() => {
+      expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
+    });
+    expect(adapters.audioCapture.isCapturing()).toBe(false);
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    await controller.dispose();
+  });
+
+  it("catches hotkey errors in Dictation and TTS without unhandled rejections", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      workerClient.failTranscribe = true;
+      adapters.hotkeys.triggerDown("dictate");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay.phase).toBe("recording");
+      });
+      adapters.hotkeys.triggerUp("dictate");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay.phase).toBe("error");
+      });
+      expect(controller.getState().overlay.errorMessage).toContain("Simulated STT error");
+
+      vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+        new Error("Selection capture denied"),
+      );
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay.errorMessage).toContain("Selection capture denied");
+      });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await controller.dispose();
+    }
+  });
+
+  it("does not run redundant refreshWorker() calls on speak() or controlSpeech()", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+    const providersBefore = workerClient.listProvidersCalls;
+
+    await controller.speak({ text: "Hello." });
+    await controller.controlSpeech({ action: "pause" });
+    await controller.controlSpeech({ action: "resume" });
+
+    expect(workerClient.listProvidersCalls).toBe(providersBefore);
     await controller.dispose();
   });
 });

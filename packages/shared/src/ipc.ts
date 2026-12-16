@@ -7,6 +7,8 @@ import {
   type TTSControlResponse,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
+  type TTSStreamAck,
+  type TTSStreamEvent,
   type UnloadModelRequest,
 } from "./api.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
@@ -54,6 +56,11 @@ export const DesktopAppStateSchema = z.object({
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 
+export interface TTSAudioStreamFrame {
+  event: TTSStreamEvent;
+  pcmBytes?: Uint8Array;
+}
+
 export interface TranquilityBridge {
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: PartialAppSettings): Promise<AppSettings>;
@@ -71,4 +78,6 @@ export interface TranquilityBridge {
   openBookWindow?(bookId: string): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
+  onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
+  ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
 }

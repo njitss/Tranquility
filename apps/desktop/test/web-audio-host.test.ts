@@ -1,0 +1,433 @@
+import type { TTSAudioStreamFrame, TTSControlRequest, TTSStreamAck } from "@tranquility/shared";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type AudioBufferLike,
+  type AudioBufferSourceNodeLike,
+  type AudioContextLike,
+  type MediaSessionLike,
+  WebAudioPlaybackHost,
+  decodeF32leMono,
+  timeStretchMonoPcm,
+} from "../src/renderer/src/lib/web-audio-host.js";
+
+function encodeF32le(samples: number[]): Uint8Array {
+  const buf = new ArrayBuffer(samples.length * 4);
+  const view = new DataView(buf);
+  for (let i = 0; i < samples.length; i += 1) {
+    view.setFloat32(i * 4, samples[i] ?? 0, true);
+  }
+  return new Uint8Array(buf);
+}
+
+class FakeAudioBuffer implements AudioBufferLike {
+  public readonly channels: Float32Array[];
+  public readonly duration: number;
+
+  constructor(
+    numberOfChannels: number,
+    public readonly length: number,
+    public readonly sampleRate: number,
+  ) {
+    this.channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+    this.duration = length / sampleRate;
+  }
+
+  copyToChannel(source: Float32Array, channelNumber: number): void {
+    this.channels[channelNumber]?.set(source.subarray(0, this.length));
+  }
+}
+
+class FakeSourceNode implements AudioBufferSourceNodeLike {
+  public buffer: AudioBufferLike | null = null;
+  public playbackRate = { value: 1 };
+  public onended: (() => void) | null = null;
+  public startedAt: { when: number; offset: number } | null = null;
+  public stopped = false;
+  public disconnected = false;
+
+  connect(): void {}
+
+  disconnect(): void {
+    this.disconnected = true;
+  }
+
+  start(when = 0, offset = 0): void {
+    this.startedAt = { when, offset };
+  }
+
+  stop(): void {
+    this.stopped = true;
+  }
+
+  finish(): void {
+    this.onended?.();
+  }
+}
+
+class FakeAudioContext implements AudioContextLike {
+  public currentTime = 0;
+  public state: "running" | "suspended" | "closed" | "interrupted" = "running";
+  public onstatechange: (() => void) | null = null;
+  public destination = {};
+  public readonly gainNode = {
+    gain: { value: 1 },
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  };
+  public readonly sources: FakeSourceNode[] = [];
+  public readonly createdBuffers: FakeAudioBuffer[] = [];
+  public resumeCalls = 0;
+  public closeCalls = 0;
+
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike {
+    const buf = new FakeAudioBuffer(numberOfChannels, length, sampleRate);
+    this.createdBuffers.push(buf);
+    return buf;
+  }
+
+  createBufferSource(): AudioBufferSourceNodeLike {
+    const src = new FakeSourceNode();
+    this.sources.push(src);
+    return src;
+  }
+
+  createGain() {
+    return this.gainNode;
+  }
+
+  async resume(): Promise<void> {
+    this.resumeCalls += 1;
+    this.state = "running";
+  }
+
+  async close(): Promise<void> {
+    this.closeCalls += 1;
+    this.state = "closed";
+  }
+
+  triggerExternalInterruption(): void {
+    this.state = "interrupted";
+    this.onstatechange?.();
+  }
+}
+
+class FakeMediaSession implements MediaSessionLike {
+  public metadata: MediaMetadata | null = null;
+  public playbackState: MediaSessionPlaybackState = "none";
+  public readonly handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>();
+
+  setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null): void {
+    this.handlers.set(action, handler);
+  }
+
+  trigger(action: MediaSessionAction): void {
+    const handler = this.handlers.get(action);
+    if (handler) {
+      handler({ action });
+    }
+  }
+}
+
+function makeSentenceFrame(overrides: {
+  sessionId?: string;
+  index: number;
+  total: number;
+  text: string;
+  sampleRate?: number;
+  samples: number[];
+}): TTSAudioStreamFrame {
+  const pcmBytes = encodeF32le(overrides.samples);
+  return {
+    event: {
+      type: "sentence",
+      session_id: overrides.sessionId ?? "sess-1",
+      sentence_index: overrides.index,
+      total_sentences: overrides.total,
+      text: overrides.text,
+      sample_rate: overrides.sampleRate ?? 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: pcmBytes.byteLength,
+      timestamp_ms: 1000 + overrides.index,
+    },
+    pcmBytes,
+  };
+}
+
+describe("WebAudioPlaybackHost", () => {
+  it("decodes mono f32le PCM at native sample rate, plays seamlessly, and sends acks as sentences finish", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    const acks: TTSStreamAck[] = [];
+    const controls: TTSControlRequest[] = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: (ack) => {
+        acks.push(ack);
+      },
+      onControl: (req) => {
+        controls.push(req);
+      },
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-1", total_sentences: 2, timestamp_ms: 100 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        index: 0,
+        total: 2,
+        text: "First sentence.",
+        sampleRate: 22050,
+        samples: [0.25, -0.5, 0.75, 0.0],
+      }),
+    );
+    host.handleFrame(
+      makeSentenceFrame({
+        index: 1,
+        total: 2,
+        text: "Second sentence.",
+        sampleRate: 24000,
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+
+    expect(host.getPlaybackState()).toBe("playing");
+    expect(mediaSession.playbackState).toBe("playing");
+    expect(ctx.createdBuffers[0]?.sampleRate).toBe(22050);
+    expect(Array.from(ctx.createdBuffers[0]?.channels[0] ?? [])).toEqual([0.25, -0.5, 0.75, 0]);
+    expect(ctx.sources).toHaveLength(1);
+    expect(acks).toEqual([]);
+
+    // Finish first sentence -> acks index 0 and starts index 1 at 24000 Hz
+    ctx.sources[0]?.finish();
+    expect(acks).toEqual([{ type: "ack", session_id: "sess-1", sentence_index: 0 }]);
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.createdBuffers[1]?.sampleRate).toBe(24000);
+
+    // Finish second sentence -> acks index 1 and returns to idle
+    ctx.sources[1]?.finish();
+    expect(acks).toEqual([
+      { type: "ack", session_id: "sess-1", sentence_index: 0 },
+      { type: "ack", session_id: "sess-1", sentence_index: 1 },
+    ]);
+    expect(host.getPlaybackState()).toBe("idle");
+    expect(mediaSession.playbackState).toBe("none");
+
+    host.dispose();
+  });
+
+  it("pauses and resumes from exact offset within a sentence, and restarts from 0 after external interruption", () => {
+    const ctx = new FakeAudioContext();
+    const acks: TTSStreamAck[] = [];
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: (ack) => acks.push(ack),
+      onControl: () => {},
+    });
+
+    // 1.0 second of audio at 1000 Hz
+    const oneSecondSamples = Array.from({ length: 1000 }, (_, i) => Math.sin(i * 0.1));
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-p", total_sentences: 1, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-p",
+        index: 0,
+        total: 1,
+        text: "Pausable sentence.",
+        sampleRate: 1000,
+        samples: oneSecondSamples,
+      }),
+    );
+
+    expect(ctx.sources[0]?.startedAt).toEqual({ when: 0, offset: 0 });
+
+    // Advance 0.35s then pause
+    ctx.currentTime = 0.35;
+    host.handleFrame({
+      event: { type: "paused", session_id: "sess-p", sentence_index: 0, timestamp_ms: 20 },
+    });
+    expect(host.getPlaybackState()).toBe("paused");
+    expect(ctx.sources[0]?.stopped).toBe(true);
+    expect(acks).toEqual([]);
+
+    // Resume -> starts from exact 0.35s offset
+    ctx.currentTime = 1.0;
+    host.handleFrame({
+      event: { type: "resumed", session_id: "sess-p", sentence_index: 0, timestamp_ms: 30 },
+    });
+    expect(host.getPlaybackState()).toBe("playing");
+    expect(ctx.sources[1]?.startedAt?.offset).toBeCloseTo(0.35, 3);
+
+    // Simulate external interruption (e.g. Bluetooth / OS audio interrupt) -> resets offset to 0
+    ctx.currentTime = 1.2;
+    ctx.triggerExternalInterruption();
+    expect(host.getPlaybackState()).toBe("paused");
+
+    host.handleFrame({
+      event: { type: "resumed", session_id: "sess-p", sentence_index: 0, timestamp_ms: 40 },
+    });
+    expect(ctx.sources[2]?.startedAt?.offset).toBe(0);
+    expect(ctx.resumeCalls).toBe(1);
+
+    host.dispose();
+  });
+
+  it("applies pitch-preserving client-side speed when native_speed is false or speed changes mid-sentence", () => {
+    const ctx = new FakeAudioContext();
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+
+    // nativeSpeed = false, speed = 2.0 -> stretched buffer is ~half duration with playbackRate = 1
+    host.setPlaybackConfig({ speed: 2.0, volume: 0.8, nativeSpeed: false });
+    const samples = Array.from({ length: 4800 }, (_, i) =>
+      Math.sin((2 * Math.PI * 220 * i) / 24000),
+    );
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-s", total_sentences: 1, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-s",
+        index: 0,
+        total: 1,
+        text: "Speed test.",
+        sampleRate: 24000,
+        samples,
+      }),
+    );
+
+    expect(ctx.gainNode.gain.value).toBe(0.8);
+    expect(ctx.sources[0]?.playbackRate.value).toBe(1);
+    expect(ctx.createdBuffers[0]?.length).toBeCloseTo(2400, -1);
+
+    // Mid-sentence speed update from 2.0x to 1.0x after 0.05s of stretched playback (= 0.10s source)
+    ctx.currentTime = 0.05;
+    host.setPlaybackConfig({ speed: 1.0, volume: 1.0, nativeSpeed: false });
+    expect(ctx.sources[0]?.stopped).toBe(true);
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.createdBuffers[1]?.length).toBe(4800);
+    expect(ctx.sources[1]?.startedAt?.offset).toBeCloseTo(0.1, 2);
+
+    host.dispose();
+  });
+
+  it("registers navigator.mediaSession handlers and dispatches play, pause, stop, nexttrack, previoustrack", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    const controls: TTSControlRequest[] = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: (req) => {
+        controls.push(req);
+      },
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-m", total_sentences: 4, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-m",
+        index: 2,
+        total: 4,
+        text: "Third sentence.",
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+
+    mediaSession.trigger("pause");
+    mediaSession.trigger("play");
+    mediaSession.trigger("nexttrack");
+    mediaSession.trigger("previoustrack");
+    mediaSession.trigger("stop");
+
+    expect(controls).toEqual([
+      { action: "pause", session_id: "sess-m" },
+      { action: "resume", session_id: "sess-m" },
+      { action: "skip_next", session_id: "sess-m" },
+      { action: "seek_sentence", session_id: "sess-m", sentence_index: 1 },
+      { action: "cancel", session_id: "sess-m" },
+    ]);
+
+    host.dispose();
+    expect(mediaSession.handlers.get("play")).toBeNull();
+    expect(mediaSession.handlers.get("pause")).toBeNull();
+    expect(mediaSession.handlers.get("stop")).toBeNull();
+    expect(mediaSession.handlers.get("nexttrack")).toBeNull();
+    expect(mediaSession.handlers.get("previoustrack")).toBeNull();
+  });
+
+  it("handles zero-length PCM frames and clean cancellation without throwing", () => {
+    const ctx = new FakeAudioContext();
+    const acks: TTSStreamAck[] = [];
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: (ack) => acks.push(ack),
+      onControl: () => {},
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-z", total_sentences: 2, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-z",
+        index: 0,
+        total: 2,
+        text: "",
+        samples: [],
+      }),
+    );
+    expect(acks).toEqual([{ type: "ack", session_id: "sess-z", sentence_index: 0 }]);
+
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-z",
+        index: 1,
+        total: 2,
+        text: "Cancel me.",
+        samples: [0.2, 0.3, 0.4, 0.5],
+      }),
+    );
+    expect(host.getPlaybackState()).toBe("playing");
+
+    host.handleFrame({
+      event: { type: "cancelled", session_id: "sess-z", sentence_index: 1, timestamp_ms: 20 },
+    });
+    expect(host.getPlaybackState()).toBe("idle");
+    expect(ctx.sources[0]?.stopped).toBe(true);
+
+    host.dispose();
+  });
+
+  it("decodes f32le bytes and time-stretches mono PCM while preserving length ratio", () => {
+    const bytes = encodeF32le([0.5, -0.25, 1.0]);
+    const decoded = decodeF32leMono(bytes);
+    expect(Array.from(decoded)).toEqual([0.5, -0.25, 1.0]);
+
+    const tone = new Float32Array(12000);
+    for (let i = 0; i < tone.length; i += 1) {
+      tone[i] = Math.sin((2 * Math.PI * 200 * i) / 24000);
+    }
+    const faster = timeStretchMonoPcm(tone, 24000, 1.5);
+    expect(faster.length).toBe(8000);
+    const slower = timeStretchMonoPcm(tone, 24000, 0.5);
+    expect(slower.length).toBe(24000);
+  });
+});

@@ -6,8 +6,10 @@ import type {
   LibraryRpcRequest,
   LoadModelRequest,
   PartialAppSettings,
+  TTSAudioStreamFrame,
   TTSControlRequest,
   TTSSpeakRequest,
+  TTSStreamAck,
   TranquilityBridge,
   UnloadModelRequest,
 } from "@tranquility/shared";
@@ -47,6 +49,15 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
     subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
+  onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
+    const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
+    void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    return () => {
+      unsub();
+      void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE);
+    };
+  },
+  ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

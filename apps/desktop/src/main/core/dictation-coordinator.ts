@@ -20,9 +20,24 @@ export class DictationCoordinator {
   private readonly deps: DictationCoordinatorDeps;
   private readonly unsubscribers: Array<() => void> = [];
   private busy = false;
+  private starting = false;
+  private pendingStop = false;
 
   constructor(deps: DictationCoordinatorDeps) {
     this.deps = deps;
+  }
+
+  private reportError(err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.deps.onOverlayUpdate({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: message,
+    });
   }
 
   start(): void {
@@ -37,11 +52,13 @@ export class DictationCoordinator {
         }
         const mode = this.deps.settingsStore.get().stt.activationMode;
         if (mode === "hold") {
-          void this.beginRecording();
+          void this.beginRecording().catch((err) => this.reportError(err));
         } else if (this.deps.audioCapture.isCapturing()) {
-          void this.finishRecordingAndTranscribe();
+          void this.finishRecordingAndTranscribe().catch(() => {
+            // Error overlay state is already updated inside finishRecordingAndTranscribe.
+          });
         } else {
-          void this.beginRecording();
+          void this.beginRecording().catch((err) => this.reportError(err));
         }
       }),
     );
@@ -52,18 +69,38 @@ export class DictationCoordinator {
           return;
         }
         const mode = this.deps.settingsStore.get().stt.activationMode;
-        if (mode === "hold" && this.deps.audioCapture.isCapturing()) {
-          void this.finishRecordingAndTranscribe();
+        if (mode !== "hold") {
+          return;
+        }
+        if (this.starting) {
+          this.pendingStop = true;
+        } else if (this.deps.audioCapture.isCapturing()) {
+          void this.finishRecordingAndTranscribe().catch(() => {
+            // Error overlay state is already updated inside finishRecordingAndTranscribe.
+          });
         }
       }),
     );
   }
 
   async beginRecording(): Promise<void> {
-    if (this.busy || this.deps.audioCapture.isCapturing()) {
+    if (this.busy || this.starting || this.deps.audioCapture.isCapturing()) {
       return;
     }
-    await this.deps.audioCapture.startCapture();
+    this.starting = true;
+    this.pendingStop = false;
+    try {
+      await this.deps.audioCapture.startCapture();
+    } finally {
+      this.starting = false;
+    }
+
+    if (this.pendingStop) {
+      this.pendingStop = false;
+      await this.finishRecordingAndTranscribe();
+      return;
+    }
+
     this.deps.onOverlayUpdate({
       phase: "recording",
       subtitle: "Listening...",

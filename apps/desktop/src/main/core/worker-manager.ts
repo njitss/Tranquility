@@ -1,13 +1,15 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export type SpawnFn = typeof spawn;
 
 export interface WorkerManagerOptions {
   inferenceDir: string;
+  userDataDir?: string;
+  discoveryFilePath?: string;
   mockMode: boolean;
   attachUrl?: string;
   attachToken?: string;
@@ -79,6 +81,7 @@ export class WorkerManager {
   private child: ChildProcess | null = null;
   private info: RunningWorkerInfo | null = null;
   private stderrTail = "";
+  private writtenDiscoveryPath: string | null = null;
 
   constructor(options: WorkerManagerOptions) {
     this.options = options;
@@ -138,6 +141,10 @@ export class WorkerManager {
       pythonPathEntries.push(process.env.PYTHONPATH);
     }
 
+    const modelsDir =
+      process.env.TRANQUILITY_MODELS_DIR ||
+      (this.options.userDataDir ? join(this.options.userDataDir, "models", "hf-cache") : undefined);
+
     const child = this.spawnFn(command, args, {
       cwd: this.options.inferenceDir,
       shell: false,
@@ -147,6 +154,7 @@ export class WorkerManager {
         PYTHONPATH: pythonPathEntries.join(process.platform === "win32" ? ";" : ":"),
         TRANQUILITY_WORKER_TOKEN: token,
         TRANQUILITY_MOCK_MODE: this.options.mockMode ? "1" : "0",
+        ...(modelsDir ? { TRANQUILITY_MODELS_DIR: modelsDir } : {}),
       },
     });
     this.child = child;
@@ -178,7 +186,54 @@ export class WorkerManager {
       managed: true,
       pid: child.pid ?? null,
     };
+    this.writeDiscoveryFile(this.info);
     return this.info;
+  }
+
+  private resolveDiscoveryPath(): string | null {
+    const configured =
+      this.options.discoveryFilePath ||
+      process.env.TRANQUILITY_DISCOVERY_FILE ||
+      (this.options.userDataDir ? join(this.options.userDataDir, "inference-worker.json") : "");
+    return configured || null;
+  }
+
+  private writeDiscoveryFile(info: RunningWorkerInfo): void {
+    const targetPath = this.resolveDiscoveryPath();
+    if (!targetPath) {
+      return;
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    const payload = JSON.stringify(
+      {
+        url: info.baseUrl,
+        token: info.token,
+        pid: info.pid,
+        started_at: new Date().toISOString(),
+      },
+      null,
+      2,
+    );
+    writeFileSync(tmpPath, payload, { encoding: "utf-8", mode: 0o600 });
+    if (process.platform !== "win32") {
+      chmodSync(tmpPath, 0o600);
+    }
+    renameSync(tmpPath, targetPath);
+    this.writtenDiscoveryPath = targetPath;
+  }
+
+  private removeDiscoveryFile(): void {
+    if (!this.writtenDiscoveryPath) {
+      return;
+    }
+    const targetPath = this.writtenDiscoveryPath;
+    this.writtenDiscoveryPath = null;
+    try {
+      rmSync(targetPath, { force: true });
+    } catch {
+      // Ignore cleanup errors if the file was already removed.
+    }
   }
 
   private async waitForReady(
@@ -238,6 +293,7 @@ export class WorkerManager {
     const child = this.child;
     this.child = null;
     this.info = null;
+    this.removeDiscoveryFile();
 
     if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) {
       return;
