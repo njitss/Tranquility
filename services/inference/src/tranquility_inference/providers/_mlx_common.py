@@ -13,9 +13,12 @@ import sys
 import threading
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
+from tranquility_inference.core.model_cache import (
+    hf_model_cache_size_bytes,
+    is_hf_model_cached,
+)
 from tranquility_inference.providers.base import AudioChunk, TTSProvider
 from tranquility_inference.schemas import ActiveSlotStatus, ModelLifecycleState
 
@@ -42,20 +45,6 @@ def probe_mlx_runtime(*, require_espeak: bool = False) -> tuple[bool, str | None
         if shutil.which("espeak-ng") is None:
             return False, "espeak-ng is not installed (run `brew install espeak-ng`)."
     return True, None
-
-
-def is_hf_model_cached(repo_id: str) -> bool:
-    """Check whether a Hugging Face model repo has a local snapshot without network I/O."""
-    cache_root = os.environ.get("TRANQUILITY_MODELS_DIR") or os.environ.get("HF_HUB_CACHE")
-    if not cache_root:
-        hf_home = os.environ.get("HF_HOME")
-        cache_root = (
-            str(Path(hf_home) / "hub")
-            if hf_home
-            else str(Path.home() / ".cache" / "huggingface" / "hub")
-        )
-    repo_dir = Path(cache_root) / f"models--{repo_id.replace('/', '--')}" / "snapshots"
-    return repo_dir.is_dir() and any(repo_dir.iterdir())
 
 
 def default_mlx_model_loader(model_id: str) -> Any:
@@ -184,6 +173,9 @@ class _MLXTTSProviderBase(TTSProvider):
         self._model: Any = None
         self._config: dict[str, Any] = {}
         self._cancel_generation = 0
+
+    def _model_size_bytes(self, model_id: str) -> int | None:
+        return hf_model_cache_size_bytes(model_id) if self._cache_probe(model_id) else None
 
     def _model_state(self, model_id: str) -> ModelLifecycleState:
         if model_id in (self._active_model_id, self._pending_model_id):

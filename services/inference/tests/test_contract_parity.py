@@ -6,8 +6,13 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from tranquility_inference.schemas import (
+    CancelModelDownloadRequest,
+    CancelModelDownloadResponse,
+    DeleteModelCacheRequest,
+    DeleteModelCacheResponse,
     HealthResponse,
     LoadModelRequest,
+    ModelEvent,
     ModelStateResponse,
     ProvidersResponse,
     STTTranscribeRequest,
@@ -51,6 +56,22 @@ def test_model_lifecycle_fixture_parity() -> None:
     UnloadModelRequest.model_validate(raw["unload_request"])
     state = ModelStateResponse.model_validate(raw["state_response"])
     assert state.model_dump(mode="json") == raw["state_response"]
+    cancel_req = CancelModelDownloadRequest.model_validate(raw["cancel_download_request"])
+    cancel_res = CancelModelDownloadResponse.model_validate(raw["cancel_download_response"])
+    assert cancel_req.model_dump(mode="json") == raw["cancel_download_request"]
+    assert cancel_res.model_dump(mode="json") == raw["cancel_download_response"]
+    delete_req = DeleteModelCacheRequest.model_validate(raw["delete_cache_request"])
+    delete_res = DeleteModelCacheResponse.model_validate(raw["delete_cache_response"])
+    assert delete_req.model_dump(mode="json") == raw["delete_cache_request"]
+    assert delete_res.model_dump(mode="json") == raw["delete_cache_response"]
+
+
+def test_model_events_fixture_parity() -> None:
+    raw = _load_fixture("model-events.json")
+    adapter = TypeAdapter(list[ModelEvent])
+    events = adapter.validate_python(raw)
+    assert [e.type for e in events] == ["model_state", "model_download_progress"]
+    assert [e.model_dump(mode="json") for e in events] == raw
 
 
 def test_stt_transcribe_fixture_parity() -> None:

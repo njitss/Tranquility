@@ -5,11 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   AppRouteSchema,
   AppSettingsSchema,
+  CancelModelDownloadRequestSchema,
+  CancelModelDownloadResponseSchema,
   DEFAULT_APP_SETTINGS,
+  DeleteModelCacheRequestSchema,
+  DeleteModelCacheResponseSchema,
   DesktopAppStateSchema,
   HealthResponseSchema,
   IPC_CHANNELS,
   LoadModelRequestSchema,
+  ModelEventSchema,
   ModelStateResponseSchema,
   PartialAppSettingsSchema,
   ProvidersResponseSchema,
@@ -46,6 +51,7 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(parsed.stt).toHaveLength(1);
     expect(parsed.tts).toHaveLength(1);
     expect(parsed.tts[0]?.voices).toHaveLength(2);
+    expect(parsed.tts[0]?.models[0]?.size_bytes).toBeNull();
   });
 
   it("validates model lifecycle fixture", () => {
@@ -53,11 +59,33 @@ describe("@tranquility/shared contracts and fixtures", () => {
       load_request: unknown;
       unload_request: unknown;
       state_response: unknown;
+      cancel_download_request: unknown;
+      cancel_download_response: unknown;
+      delete_cache_request: unknown;
+      delete_cache_response: unknown;
     }>("model-lifecycle.json");
 
     expect(LoadModelRequestSchema.parse(fixture.load_request).provider_id).toBe("mock-tts");
     expect(UnloadModelRequestSchema.parse(fixture.unload_request).kind).toBe("tts");
     expect(ModelStateResponseSchema.parse(fixture.state_response).state).toBe("ready");
+    expect(
+      CancelModelDownloadRequestSchema.parse(fixture.cancel_download_request).provider_id,
+    ).toBe("kokoro-tts");
+    expect(
+      CancelModelDownloadResponseSchema.parse(fixture.cancel_download_response).cancelled,
+    ).toBe(true);
+    expect(DeleteModelCacheRequestSchema.parse(fixture.delete_cache_request).provider_id).toBe(
+      "kokoro-tts",
+    );
+    expect(DeleteModelCacheResponseSchema.parse(fixture.delete_cache_response).freed_bytes).toBe(
+      163840000,
+    );
+  });
+
+  it("validates model SSE events fixture", () => {
+    const events = loadFixture<unknown[]>("model-events.json");
+    const parsed = events.map((event) => ModelEventSchema.parse(event));
+    expect(parsed.map((e) => e.type)).toEqual(["model_state", "model_download_progress"]);
   });
 
   it("validates stt transcribe fixture", () => {

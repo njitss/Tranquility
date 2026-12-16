@@ -1,4 +1,6 @@
 import {
+  CancelModelDownloadRequestSchema,
+  DeleteModelCacheRequestSchema,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
   type LibraryRepository,
@@ -49,6 +51,16 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.MODEL_UNLOAD, (_event, rawRequest: unknown) => {
     const req = UnloadModelRequestSchema.parse(rawRequest);
     return controller.unloadModel(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, (_event, rawRequest: unknown) => {
+    const req = CancelModelDownloadRequestSchema.parse(rawRequest);
+    return controller.cancelModelDownload(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MODEL_CACHE_DELETE, (_event, rawRequest: unknown) => {
+    const req = DeleteModelCacheRequestSchema.parse(rawRequest);
+    return controller.deleteModelCache(req);
   });
 
   ipcMain.handle(IPC_CHANNELS.TTS_SPEAK, (_event, rawRequest: unknown) => {

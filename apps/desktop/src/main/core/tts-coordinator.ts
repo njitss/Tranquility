@@ -195,6 +195,13 @@ export class TTSQueueCoordinator {
       this.clearSessionCache();
     }
     const settings = this.deps.settingsStore.get();
+    const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
+    const rawInstruct = providerConfig.instruct;
+    const configuredInstruct =
+      typeof rawInstruct === "string" && rawInstruct.trim().length > 0
+        ? rawInstruct.trim()
+        : undefined;
+    const instruct = request.instruct ?? configuredInstruct;
     const response = await this.deps.workerClient.speak({
       ...request,
       voice_id: request.voice_id ?? settings.tts.voiceId,
@@ -202,7 +209,8 @@ export class TTSQueueCoordinator {
       pitch: request.pitch ?? settings.tts.pitch,
       volume: request.volume ?? settings.tts.volume,
       sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
-      options: request.options ?? settings.tts.providerConfig[settings.tts.providerId] ?? {},
+      ...(instruct ? { instruct } : {}),
+      options: request.options ?? providerConfig,
     });
 
     const streamState = this.handledSessions.get(response.session_id);

@@ -1,7 +1,12 @@
 import { z } from "zod";
 import {
+  type CancelModelDownloadRequest,
+  type CancelModelDownloadResponse,
+  type DeleteModelCacheRequest,
+  type DeleteModelCacheResponse,
   HealthResponseSchema,
   type LoadModelRequest,
+  ModelDownloadProgressEventSchema,
   type ModelStateResponse,
   type TTSControlRequest,
   type TTSControlResponse,
@@ -53,6 +58,7 @@ export const DesktopAppStateSchema = z.object({
     microphone: PermissionStatusSchema,
     accessibility: PermissionStatusSchema,
   }),
+  modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 
@@ -69,6 +75,8 @@ export interface TranquilityBridge {
   listProviders(): Promise<ProvidersResponse>;
   loadModel(request: LoadModelRequest): Promise<ModelStateResponse>;
   unloadModel(request: UnloadModelRequest): Promise<ModelStateResponse>;
+  cancelModelDownload?(request: CancelModelDownloadRequest): Promise<CancelModelDownloadResponse>;
+  deleteModelCache?(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse>;
   speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
   controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
   toggleOverlay(visible?: boolean): Promise<boolean>;

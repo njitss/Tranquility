@@ -11,13 +11,13 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from tranquility_inference import __version__
 from tranquility_inference.auth import require_bearer_token, verify_websocket_token
 from tranquility_inference.config import WorkerConfig
-from tranquility_inference.core.lifecycle import ModelLifecycleManager
+from tranquility_inference.core.lifecycle import ModelCacheInUseError, ModelLifecycleManager
 from tranquility_inference.core.playback_queue import StreamingPlaybackQueue, UnknownSessionError
 from tranquility_inference.core.registry import ProviderNotFoundError, ProviderRegistry
 from tranquility_inference.providers.apple_tts import AppleTTSProvider
@@ -26,6 +26,10 @@ from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
 from tranquility_inference.providers.qwen3_tts import Qwen3TTSProvider
 from tranquility_inference.schemas import (
+    CancelModelDownloadRequest,
+    CancelModelDownloadResponse,
+    DeleteModelCacheRequest,
+    DeleteModelCacheResponse,
     HealthResponse,
     LoadModelRequest,
     ModelStateResponse,
@@ -130,7 +134,39 @@ def create_app(
         dependencies=[Depends(require_bearer_token)],
     )
     async def list_providers() -> ProvidersResponse:
-        return resolved_registry.list_all()
+        return resolved_lifecycle.annotate_providers(resolved_registry.list_all())
+
+    @app.get(
+        "/v1/models/events",
+        dependencies=[Depends(require_bearer_token)],
+    )
+    async def model_events() -> StreamingResponse:
+        queue = resolved_lifecycle.subscribe_events()
+
+        async def _stream() -> AsyncIterator[str]:
+            try:
+                yield ": connected\n\n"
+                while True:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    if event is None:
+                        break
+                    yield f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"
+            finally:
+                resolved_lifecycle.unsubscribe_events(queue)
+
+        return StreamingResponse(
+            _stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.post(
         "/v1/models/load",
@@ -168,6 +204,46 @@ def create_app(
         if payload.kind == "tts":
             await resolved_queue.cancel_all()
         return await resolved_lifecycle.unload_model(payload.kind)
+
+    @app.post(
+        "/v1/models/download/cancel",
+        response_model=CancelModelDownloadResponse,
+        dependencies=[Depends(require_bearer_token)],
+    )
+    async def cancel_model_download(
+        payload: CancelModelDownloadRequest,
+    ) -> CancelModelDownloadResponse:
+        return await resolved_lifecycle.cancel_download(
+            provider_id=payload.provider_id,
+            model_id=payload.model_id,
+        )
+
+    @app.post(
+        "/v1/models/cache/delete",
+        response_model=DeleteModelCacheResponse,
+        dependencies=[Depends(require_bearer_token)],
+    )
+    async def delete_model_cache(payload: DeleteModelCacheRequest) -> DeleteModelCacheResponse:
+        try:
+            return await resolved_lifecycle.delete_model_cache(
+                provider_id=payload.provider_id,
+                model_id=payload.model_id,
+            )
+        except ProviderNotFoundError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ModelCacheInUseError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
 
     @app.post(
         "/v1/stt/transcribe",

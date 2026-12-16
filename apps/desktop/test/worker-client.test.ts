@@ -1,4 +1,4 @@
-import type { TTSAudioStreamFrame, TTSStreamEvent } from "@tranquility/shared";
+import type { ModelEvent, TTSAudioStreamFrame, TTSStreamEvent } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InferenceWorkerClient } from "../src/main/core/worker-client.js";
 
@@ -234,6 +234,107 @@ describe("InferenceWorkerClient", () => {
     expect(socket?.sent).toEqual([
       JSON.stringify({ type: "ack", session_id: "sess-a", sentence_index: 0 }),
     ]);
+
+    unsubscribe();
+    client.close();
+  });
+
+  it("calls cancelModelDownload and deleteModelCache with Bearer auth and parses SSE model events", async () => {
+    const encoder = new TextEncoder();
+    const ssePayload = [
+      ": connected\n\n",
+      `event: model_download_progress\ndata: ${JSON.stringify({
+        type: "model_download_progress",
+        provider_id: "kokoro-tts",
+        model_id: "mlx-community/Kokoro-82M-bf16",
+        downloaded_bytes: 500,
+        total_bytes: 1000,
+        percent: 50,
+        state: "downloading",
+      })}\n\n`,
+      `event: model_state\ndata: ${JSON.stringify({
+        type: "model_state",
+        kind: "tts",
+        provider_id: "kokoro-tts",
+        model_id: "mlx-community/Kokoro-82M-bf16",
+        state: "ready",
+        error_message: null,
+      })}\n\n`,
+    ].join("");
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            provider_id: "kokoro-tts",
+            model_id: "mlx-community/Kokoro-82M-bf16",
+            cancelled: true,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            provider_id: "kokoro-tts",
+            model_id: "mlx-community/Kokoro-82M-bf16",
+            deleted: true,
+            freed_bytes: 4096,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode(ssePayload));
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+      );
+
+    const client = new InferenceWorkerClient("http://127.0.0.1:8765", "sse-secret", {
+      fetchFn: fetchMock,
+    });
+
+    const cancelRes = await client.cancelModelDownload({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+    expect(cancelRes.cancelled).toBe(true);
+
+    const deleteRes = await client.deleteModelCache({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+    expect(deleteRes).toEqual({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      deleted: true,
+      freed_bytes: 4096,
+    });
+
+    const seen: ModelEvent[] = [];
+    const unsubscribe = client.subscribeToModelEvents((event) => seen.push(event));
+
+    await vi.waitFor(() => {
+      expect(seen).toHaveLength(2);
+    });
+    expect(seen[0]?.type).toBe("model_download_progress");
+    expect(seen[1]?.type).toBe("model_state");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/v1/models/events",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer sse-secret",
+          Accept: "text/event-stream",
+        }),
+      }),
+    );
 
     unsubscribe();
     client.close();

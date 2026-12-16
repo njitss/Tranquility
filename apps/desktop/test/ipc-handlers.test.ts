@@ -58,6 +58,8 @@ function createFakeController() {
     listProviders: vi.fn(async () => ({ stt: [], tts: [] })),
     loadModel: vi.fn(async (req: unknown) => ({ loaded: req })),
     unloadModel: vi.fn(async (req: unknown) => ({ unloaded: req })),
+    cancelModelDownload: vi.fn(async (req: unknown) => ({ cancelled: true, req })),
+    deleteModelCache: vi.fn(async (req: unknown) => ({ deleted: true, freed_bytes: 1024, req })),
     speak: vi.fn(async (req: unknown) => ({ session_id: "s1", req })),
     controlSpeech: vi.fn(async (req: unknown) => ({ status: "paused", req })),
     subscribeToTtsAudioStream: vi.fn((listener: (frame: unknown) => void) => {
@@ -133,6 +135,16 @@ describe("registerIpcHandlers", () => {
     expect(() => invoke(IPC_CHANNELS.MODEL_UNLOAD, { kind: "invalid-kind" })).toThrow();
     expect(controller.unloadModel).not.toHaveBeenCalled();
 
+    expect(() =>
+      invoke(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, { provider_id: "", model_id: "m1" }),
+    ).toThrow();
+    expect(controller.cancelModelDownload).not.toHaveBeenCalled();
+
+    expect(() =>
+      invoke(IPC_CHANNELS.MODEL_CACHE_DELETE, { provider_id: "kokoro-tts", model_id: "" }),
+    ).toThrow();
+    expect(controller.deleteModelCache).not.toHaveBeenCalled();
+
     expect(() => invoke(IPC_CHANNELS.TTS_SPEAK, { text: "   " })).toThrow();
     expect(controller.speak).not.toHaveBeenCalled();
 
@@ -180,6 +192,21 @@ describe("registerIpcHandlers", () => {
 
     await expect(invoke(IPC_CHANNELS.MODEL_UNLOAD, { kind: "tts" })).resolves.toEqual({
       unloaded: { kind: "tts" },
+    });
+
+    await expect(
+      invoke(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, { provider_id: "kokoro-tts", model_id: "m1" }),
+    ).resolves.toEqual({
+      cancelled: true,
+      req: { provider_id: "kokoro-tts", model_id: "m1" },
+    });
+
+    await expect(
+      invoke(IPC_CHANNELS.MODEL_CACHE_DELETE, { provider_id: "kokoro-tts", model_id: "m1" }),
+    ).resolves.toEqual({
+      deleted: true,
+      freed_bytes: 1024,
+      req: { provider_id: "kokoro-tts", model_id: "m1" },
     });
     expect(controller.unloadModel).toHaveBeenCalledWith({ kind: "tts" });
 
