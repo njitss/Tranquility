@@ -64,18 +64,25 @@ export function registerIpcHandlers(
   let audioHostSender: WebContents | null = null;
   let audioHostUnsub: (() => void) | null = null;
   const detachAudioHost = (): void => {
+    const sender = audioHostSender;
+    audioHostSender = null;
     audioHostUnsub?.();
     audioHostUnsub = null;
-    audioHostSender = null;
+    sender?.removeListener?.("destroyed", detachAudioHost);
+    sender?.removeListener?.("render-process-gone", detachAudioHost);
   };
 
   ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE, (event) => {
     detachAudioHost();
     audioHostSender = event.sender;
+    event.sender.once?.("destroyed", detachAudioHost);
+    event.sender.once?.("render-process-gone", detachAudioHost);
     audioHostUnsub = controller.subscribeToTtsAudioStream((frame) => {
-      if (audioHostSender && !audioHostSender.isDestroyed()) {
-        audioHostSender.send(IPC_CHANNELS.TTS_AUDIO_FRAME, frame);
+      if (!audioHostSender || audioHostSender.isDestroyed()) {
+        detachAudioHost();
+        return;
       }
+      audioHostSender.send(IPC_CHANNELS.TTS_AUDIO_FRAME, frame);
     });
   });
 

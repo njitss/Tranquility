@@ -223,11 +223,12 @@ describe("WebAudioPlaybackHost", () => {
   it("pauses and resumes from exact offset within a sentence, and restarts from 0 after external interruption", () => {
     const ctx = new FakeAudioContext();
     const acks: TTSStreamAck[] = [];
+    const controls: TTSControlRequest[] = [];
     const host = new WebAudioPlaybackHost({
       createAudioContext: () => ctx,
       mediaSession: null,
       onAck: (ack) => acks.push(ack),
-      onControl: () => {},
+      onControl: (req) => controls.push(req),
     });
 
     // 1.0 second of audio at 1000 Hz
@@ -265,10 +266,11 @@ describe("WebAudioPlaybackHost", () => {
     expect(host.getPlaybackState()).toBe("playing");
     expect(ctx.sources[1]?.startedAt?.offset).toBeCloseTo(0.35, 3);
 
-    // Simulate external interruption (e.g. Bluetooth / OS audio interrupt) -> resets offset to 0
+    // Simulate external interruption (e.g. Bluetooth / OS audio interrupt) -> notifies worker & resets offset to 0
     ctx.currentTime = 1.2;
     ctx.triggerExternalInterruption();
     expect(host.getPlaybackState()).toBe("paused");
+    expect(controls).toEqual([{ action: "pause", session_id: "sess-p" }]);
 
     host.handleFrame({
       event: { type: "resumed", session_id: "sess-p", sentence_index: 0, timestamp_ms: 40 },
@@ -429,5 +431,106 @@ describe("WebAudioPlaybackHost", () => {
     expect(faster.length).toBe(8000);
     const slower = timeStretchMonoPcm(tone, 24000, 0.5);
     expect(slower.length).toBe(24000);
+  });
+
+  it("keeps stretching subsequent sentences after a mid-session speed change on native_speed engines", () => {
+    const ctx = new FakeAudioContext();
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+
+    // Session starts at 1.0x on a native_speed=true engine
+    host.setPlaybackConfig({ speed: 1.0, volume: 1.0, nativeSpeed: true });
+    const samples = Array.from({ length: 4800 }, (_, i) =>
+      Math.sin((2 * Math.PI * 220 * i) / 24000),
+    );
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-native", total_sentences: 2, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-native",
+        index: 0,
+        total: 2,
+        text: "First sentence.",
+        sampleRate: 24000,
+        samples,
+      }),
+    );
+    expect(ctx.createdBuffers[0]?.length).toBe(4800);
+
+    // User bumps speed to 2.0x mid-session -> sentence 0 re-stretches AND sentence 1 (synthesized at 1.0x) also stretches to ~2400
+    host.setPlaybackConfig({ speed: 2.0, volume: 1.0, nativeSpeed: true });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-native",
+        index: 1,
+        total: 2,
+        text: "Second sentence.",
+        sampleRate: 24000,
+        samples,
+      }),
+    );
+    ctx.sources[1]?.finish();
+    expect(ctx.createdBuffers[2]?.length).toBeCloseTo(2400, -1);
+
+    host.dispose();
+  });
+
+  it("flushes active and queued sentences on forward seek or skip_next", () => {
+    const ctx = new FakeAudioContext();
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-seek", total_sentences: 5, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-seek",
+        index: 0,
+        total: 5,
+        text: "Sentence 0.",
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-seek",
+        index: 1,
+        total: 5,
+        text: "Sentence 1.",
+        samples: [0.5, 0.6, 0.7, 0.8],
+      }),
+    );
+    expect(ctx.sources).toHaveLength(1);
+
+    // Forward seek to sentence 3 interrupts sentence 0 and drops queued sentence 1
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-seek",
+        index: 3,
+        total: 5,
+        text: "Sentence 3.",
+        samples: [0.9, 0.8, 0.7, 0.6],
+      }),
+    );
+    expect(ctx.sources[0]?.stopped).toBe(true);
+    expect(ctx.sources).toHaveLength(2);
+    expect(Array.from(ctx.createdBuffers[1]?.channels[0] ?? [])).toEqual([
+      expect.closeTo(0.9, 5),
+      expect.closeTo(0.8, 5),
+      expect.closeTo(0.7, 5),
+      expect.closeTo(0.6, 5),
+    ]);
+
+    host.dispose();
   });
 });

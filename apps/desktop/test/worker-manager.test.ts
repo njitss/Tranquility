@@ -283,5 +283,33 @@ describe("WorkerManager", () => {
       await manager.stop();
       expect(existsSync(customPath)).toBe(false);
     });
+
+    it("removes the discovery file if the managed worker exits unexpectedly", async () => {
+      const userDataDir = mkdtempSync(join(tmpdir(), "tranquility-wm-crash-"));
+      tempDirs.push(userDataDir);
+      const discoveryPath = join(userDataDir, "inference-worker.json");
+
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(
+        async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+      );
+
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/nonexistent-inference",
+        userDataDir,
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19132,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      expect(existsSync(discoveryPath)).toBe(true);
+
+      fakeChild.emit("exit", 1, null);
+      expect(existsSync(discoveryPath)).toBe(false);
+    });
   });
 });

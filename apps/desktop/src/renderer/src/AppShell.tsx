@@ -43,7 +43,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [route, setRoute] = useState<AppRoute>("library");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [activeTtsNativeSpeed, setActiveTtsNativeSpeed] = useState(true);
+  const [ttsProviderState, setTtsProviderState] = useState<{
+    activeProviderId: string | null;
+    providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
+  }>({ activeProviderId: null, providers: [] });
   const updateSeqRef = useRef(0);
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
@@ -102,13 +105,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
 
     let active = true;
-    const syncNativeSpeed = (state: {
+    const syncTtsProviders = (state: {
       workerHealth: { active_tts: { provider_id: string | null } } | null;
       providers: { tts: Array<{ id: string; capabilities: { native_speed: boolean } }> };
     }) => {
-      const providerId = state.workerHealth?.active_tts.provider_id;
-      const provider = state.providers.tts.find((p) => p.id === providerId);
-      setActiveTtsNativeSpeed(provider?.capabilities.native_speed ?? true);
+      setTtsProviderState({
+        activeProviderId: state.workerHealth?.active_tts.provider_id ?? null,
+        providers: state.providers.tts,
+      });
     };
 
     if (typeof bridge.getState === "function") {
@@ -116,7 +120,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         .getState()
         .then((nextState) => {
           if (active && nextState) {
-            syncNativeSpeed(nextState);
+            syncTtsProviders(nextState);
           }
         })
         .catch(() => {});
@@ -125,7 +129,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       typeof bridge.onStateChanged === "function"
         ? bridge.onStateChanged((nextState) => {
             if (active && nextState) {
-              syncNativeSpeed(nextState);
+              syncTtsProviders(nextState);
             }
           })
         : undefined;
@@ -143,6 +147,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
 
   const ttsSpeed = settings?.tts.speed;
   const ttsVolume = settings?.tts.volume;
+  const resolvedTtsProviderId = ttsProviderState.activeProviderId ?? settings?.tts.providerId;
+  const activeTtsNativeSpeed =
+    ttsProviderState.providers.find((p) => p.id === resolvedTtsProviderId)?.capabilities
+      .native_speed ?? true;
 
   useEffect(() => {
     if (ttsSpeed === undefined || ttsVolume === undefined || !audioHostRef.current) {

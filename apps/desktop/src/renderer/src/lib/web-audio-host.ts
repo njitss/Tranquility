@@ -209,13 +209,12 @@ export class WebAudioPlaybackHost {
   private sourceOffsetSec = 0;
   private segmentStartContextTime = 0;
   private activeEffectiveSpeed = 1.0;
+  private sessionSynthesizedSpeed: number | null = null;
   private config: WebAudioPlaybackConfig = {
     speed: 1.0,
     volume: 1.0,
     nativeSpeed: true,
   };
-  private mediaTitle: string | null = null;
-  private mediaArtist = "Tranquility";
   private disposed = false;
 
   constructor(options: WebAudioHostOptions) {
@@ -233,16 +232,6 @@ export class WebAudioPlaybackHost {
 
   getPlaybackState(): "idle" | "playing" | "paused" {
     return this.playbackState;
-  }
-
-  setMediaMetadata(meta: { title?: string | null; artist?: string }): void {
-    if (meta.title !== undefined) {
-      this.mediaTitle = meta.title;
-    }
-    if (meta.artist !== undefined) {
-      this.mediaArtist = meta.artist;
-    }
-    this.syncMediaSessionMetadata();
   }
 
   setPlaybackConfig(next: WebAudioPlaybackConfig): void {
@@ -283,6 +272,7 @@ export class WebAudioPlaybackHost {
         if (this.activeSessionId !== event.session_id) {
           this.resetPlayback();
           this.activeSessionId = event.session_id;
+          this.sessionSynthesizedSpeed = this.config.speed;
         }
         break;
 
@@ -291,9 +281,13 @@ export class WebAudioPlaybackHost {
           this.resetPlayback();
         }
         this.activeSessionId = event.session_id;
+        if (this.sessionSynthesizedSpeed === null) {
+          this.sessionSynthesizedSpeed = this.config.speed;
+        }
 
-        // Backwards seek or replay of an already-active sentence replaces local buffer.
-        if (this.currentSentence && event.sentence_index <= this.currentSentence.sentenceIndex) {
+        // Non-sequential sentence index (backwards seek, forward seek, or skip_next) flushes local buffer.
+        const lastIndex = this.queue.at(-1)?.sentenceIndex ?? this.currentSentence?.sentenceIndex;
+        if (lastIndex !== undefined && event.sentence_index !== lastIndex + 1) {
           this.stopActiveSource();
           this.currentSentence = null;
           this.queue.length = 0;
@@ -309,7 +303,7 @@ export class WebAudioPlaybackHost {
           sampleRate: event.sample_rate,
           samples,
           durationSec: samples.length / event.sample_rate,
-          synthesizedSpeed: this.config.speed,
+          synthesizedSpeed: this.sessionSynthesizedSpeed,
           nativeSpeed: this.config.nativeSpeed,
         };
         this.queue.push(queued);
@@ -372,10 +366,11 @@ export class WebAudioPlaybackHost {
           this.playbackState === "playing" &&
           (ctx.state === "interrupted" || ctx.state === "suspended")
         ) {
-          // External OS/Bluetooth interruption: pause and restart sentence from beginning on resume.
+          // External OS/Bluetooth interruption: pause worker and restart sentence from beginning on resume.
           this.stopActiveSource();
           this.sourceOffsetSec = 0;
           this.setPlaybackState("paused");
+          this.dispatchControl("pause");
         }
       };
       this.audioContext = ctx;
@@ -537,6 +532,7 @@ export class WebAudioPlaybackHost {
     this.queue.length = 0;
     this.sourceOffsetSec = 0;
     this.activeSessionId = null;
+    this.sessionSynthesizedSpeed = null;
     this.setPlaybackState("idle");
   }
 
@@ -552,10 +548,9 @@ export class WebAudioPlaybackHost {
     if (!this.mediaSession || !this.createMediaMetadata) {
       return;
     }
-    const title = this.mediaTitle || this.currentSentence?.text || "Tranquility Read-Aloud";
     this.mediaSession.metadata = this.createMediaMetadata({
-      title,
-      artist: this.mediaArtist,
+      title: this.currentSentence?.text || "Tranquility Read-Aloud",
+      artist: "Tranquility",
     });
   }
 

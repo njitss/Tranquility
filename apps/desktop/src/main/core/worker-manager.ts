@@ -9,7 +9,6 @@ export type SpawnFn = typeof spawn;
 export interface WorkerManagerOptions {
   inferenceDir: string;
   userDataDir?: string;
-  discoveryFilePath?: string;
   mockMode: boolean;
   attachUrl?: string;
   attachToken?: string;
@@ -172,6 +171,7 @@ export class WorkerManager {
       if (this.child === child) {
         this.child = null;
         this.info = null;
+        this.removeDiscoveryFile();
       }
     });
 
@@ -192,7 +192,6 @@ export class WorkerManager {
 
   private resolveDiscoveryPath(): string | null {
     const configured =
-      this.options.discoveryFilePath ||
       process.env.TRANQUILITY_DISCOVERY_FILE ||
       (this.options.userDataDir ? join(this.options.userDataDir, "inference-worker.json") : "");
     return configured || null;

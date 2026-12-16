@@ -436,4 +436,45 @@ describe("registerIpcHandlers", () => {
     emitAudioFrame(frame);
     expect(audioHostSender.send).not.toHaveBeenCalled();
   });
+
+  it("detaches the audio host subscription when the subscribed renderer is destroyed", async () => {
+    const { controller, emitAudioFrame } = createFakeController();
+    const listeners = new Map<string, Set<() => void>>();
+    let destroyed = false;
+    const audioHostSender = {
+      isDestroyed: () => destroyed,
+      send: vi.fn(),
+      once: vi.fn((event: string, fn: () => void) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(fn);
+        listeners.set(event, set);
+      }),
+      removeListener: vi.fn((event: string, fn: () => void) => {
+        listeners.get(event)?.delete(fn);
+      }),
+    };
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    const subscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    await subscribeHandler?.({ sender: audioHostSender });
+
+    destroyed = true;
+    for (const fn of listeners.get("destroyed") ?? []) {
+      fn();
+    }
+
+    const frame = {
+      event: { type: "started", session_id: "sess-d", total_sentences: 1, timestamp_ms: 10 },
+    };
+    emitAudioFrame(frame);
+    expect(audioHostSender.send).not.toHaveBeenCalled();
+    expect(audioHostSender.removeListener).toHaveBeenCalledWith(
+      "render-process-gone",
+      expect.any(Function),
+    );
+  });
 });

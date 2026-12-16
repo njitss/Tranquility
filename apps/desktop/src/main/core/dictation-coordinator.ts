@@ -164,16 +164,7 @@ export class DictationCoordinator {
       });
       return result.text;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.deps.onOverlayUpdate({
-        phase: "error",
-        subtitle: null,
-        sessionId: null,
-        sentenceIndex: null,
-        totalSentences: null,
-        activeWord: null,
-        errorMessage: message,
-      });
+      this.reportError(err);
       throw err;
     } finally {
       this.busy = false;
