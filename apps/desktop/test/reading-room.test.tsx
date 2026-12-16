@@ -552,5 +552,22 @@ describe("ReadingRoomView", () => {
     expect(canvas).toHaveClass("overflow-hidden");
     expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
     expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+  });
+
+  it("hides Read-Aloud FAB on non-EPUB legacy fixtures and reserves Space for next-page navigation", async () => {
+    const repo = new InMemoryLibraryRepository();
+    render(<ReadingRoomView repository={repo} bookId="book-poetics-of-space" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/Every corner in a house/i);
+
+    expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
+
+    const footer = region.querySelector("#reader-footer") as HTMLElement;
+    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: " " });
+    expect(within(footer).getByText("183")).toBeInTheDocument();
   });
 });

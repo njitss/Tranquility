@@ -175,6 +175,9 @@ async function bootstrapApplication(): Promise<void> {
     onWindowCountChange: (count) => {
       dockPolicy.setOpenReaderWindowCount(count);
     },
+    onBookWindowClosed: (bookId) => {
+      void appController.handleReaderWindowClosed(bookId);
+    },
   });
   cleanupSteps.push(() => readerWindowManager.destroyAll());
 
@@ -200,6 +203,13 @@ async function bootstrapApplication(): Promise<void> {
     libraryRepository,
     async (bookId) => {
       await readerWindowManager.openBook(bookId);
+    },
+    {
+      onOpenSettings: async () => {
+        await settingsWindow?.openRoute("settings");
+      },
+      resolveOwnerBookId: (webContentsId) =>
+        readerWindowManager.getBookIdForWebContents(webContentsId),
     },
   );
   cleanupSteps.push(() => unregisterIpc());

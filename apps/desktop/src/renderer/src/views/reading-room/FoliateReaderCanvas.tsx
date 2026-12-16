@@ -1,5 +1,5 @@
 import type { Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
   type FoliateTocItem,
   buildFoliatePaginatorAttributes,
@@ -7,6 +7,14 @@ import {
   getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "./foliate-helpers.js";
+import type { CurrentSectionInfo } from "./read-aloud-controller.js";
+import { normalizeLanguageCode } from "./read-aloud-sentences.js";
+
+export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
+
+function getTransientReadAloudColor(theme: "light" | "dark"): string {
+  return theme === "dark" ? "rgba(169, 209, 166, 0.24)" : "rgba(89, 125, 88, 0.22)";
+}
 
 export interface FoliateLocationUpdate {
   cfi: EpubCfi;
@@ -25,12 +33,26 @@ export interface FoliateTextSelection {
   chapterId: string;
   chapterTitle: string;
   pageNumber: number;
+  range?: Range;
 }
 
 export interface FoliateReaderHandle {
   prev: () => Promise<void>;
   next: () => Promise<void>;
-  goTo: (target: string) => Promise<void>;
+  goTo: (target: string | number) => Promise<void>;
+  getCurrentSection: () => CurrentSectionInfo | null;
+  getSectionCount: () => number;
+  getBookLanguage: () => string | undefined;
+  getCfiForRange: (sectionIndex: number, range: Range) => EpubCfi | null;
+  setTransientHighlight: (sectionIndex: number, range: Range | null) => void;
+  clearTransientHighlight: () => void;
+  scrollToRange: (sectionIndex: number, range: Range) => Promise<void>;
+  goToSection: (
+    sectionIndex: number,
+  ) => Promise<{ index: number; doc: Document; language?: string | null } | null>;
+  loadSectionDocument: (
+    sectionIndex: number,
+  ) => Promise<{ doc: Document; language?: string | null } | null>;
 }
 
 export interface FoliateReaderCanvasProps {
@@ -45,12 +67,32 @@ export interface FoliateReaderCanvasProps {
   onRelocate: (location: FoliateLocationUpdate) => void;
   onTextSelected: (selection: FoliateTextSelection) => void;
   onSelectHighlight: (highlight: Highlight) => void;
+  onManualNavigation?: () => void;
+}
+
+interface FoliateOverlayerLike {
+  add: (
+    key: string,
+    range: Range,
+    draw: (rects: DOMRect[], options?: { color?: string }) => SVGElement,
+    options?: { color?: string },
+  ) => void;
+  remove: (key: string) => void;
+  redraw?: () => void;
+}
+
+interface FoliateContentEntry {
+  index: number;
+  doc?: Document;
+  overlayer?: FoliateOverlayerLike;
 }
 
 interface FoliateRendererElement extends HTMLElement {
   atStart?: boolean;
   atEnd?: boolean;
   setStyles: (css: string) => void;
+  getContents?: () => FoliateContentEntry[];
+  scrollToAnchor?: (anchor: Range | Element | number, select?: boolean) => Promise<void>;
 }
 
 function applyFoliateRendererSettings(
@@ -70,14 +112,23 @@ function applyFoliateRendererSettings(
   renderer.setAttribute("max-column-count", attrs.maxColumnCount);
 }
 
+interface FoliateSectionLike {
+  createDocument?: () => Promise<Document>;
+}
+
 interface FoliateViewElement extends HTMLElement {
-  book?: { toc?: FoliateTocItem[] };
+  book?: {
+    toc?: FoliateTocItem[];
+    sections?: FoliateSectionLike[];
+    metadata?: { language?: string | string[] };
+  };
+  lastLocation?: { range?: Range };
   renderer?: FoliateRendererElement;
   open: (url: string) => Promise<void>;
   init: (opts: { lastLocation?: string; showTextStart?: boolean }) => Promise<void>;
   prev: () => Promise<void>;
   next: () => Promise<void>;
-  goTo: (target: string) => Promise<unknown>;
+  goTo: (target: string | number) => Promise<unknown>;
   close: () => void;
   getCFI: (index: number, range: Range) => string;
   addAnnotation: (annotation: { value: string; color?: string; id?: string }) => Promise<unknown>;
@@ -117,11 +168,16 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onRelocate,
       onTextSelected,
       onSelectHighlight,
+      onManualNavigation,
     },
     ref,
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<FoliateViewElement | null>(null);
+    const overlayerDrawRef = useRef<
+      ((rects: DOMRect[], options?: { color?: string }) => SVGElement) | null
+    >(null);
+    const activeTransientRef = useRef<{ sectionIndex: number; range: Range } | null>(null);
     const [ready, setReady] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -144,11 +200,45 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onRelocate,
       onTextSelected,
       onSelectHighlight,
+      onManualNavigation,
     });
-    callbacksRef.current = { onTocLoaded, onRelocate, onTextSelected, onSelectHighlight };
+    callbacksRef.current = {
+      onTocLoaded,
+      onRelocate,
+      onTextSelected,
+      onSelectHighlight,
+      onManualNavigation,
+    };
 
     const formattingRef = useRef({ formatting, resolvedTheme, viewportWidth });
     formattingRef.current = { formatting, resolvedTheme, viewportWidth };
+
+    const applyTransientHighlightToOverlayer = useCallback(
+      (sectionIndex: number, range: Range | null): void => {
+        const view = viewRef.current;
+        const drawFn = overlayerDrawRef.current;
+        const contents = view?.renderer?.getContents?.() ?? [];
+        for (const entry of contents) {
+          entry.overlayer?.remove(TRANSIENT_READ_ALOUD_KEY);
+        }
+        if (!range || !drawFn) {
+          activeTransientRef.current = null;
+          return;
+        }
+        activeTransientRef.current = { sectionIndex, range };
+        const target = contents.find((entry) => entry.index === sectionIndex);
+        if (target?.overlayer) {
+          try {
+            target.overlayer.add(TRANSIENT_READ_ALOUD_KEY, range, drawFn, {
+              color: getTransientReadAloudColor(formattingRef.current.resolvedTheme),
+            });
+          } catch {
+            // Ignore detached range errors during rapid section transitions.
+          }
+        }
+      },
+      [],
+    );
 
     useImperativeHandle(
       ref,
@@ -159,11 +249,90 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         next: async () => {
           await viewRef.current?.next();
         },
-        goTo: async (target: string) => {
+        goTo: async (target: string | number) => {
           await viewRef.current?.goTo(target);
         },
+        getCurrentSection: () => {
+          const view = viewRef.current;
+          const entry = view?.renderer?.getContents?.()[0];
+          if (!view || !entry?.doc) {
+            return null;
+          }
+          const totalSections = view.book?.sections?.length ?? 1;
+          const lang =
+            entry.doc.documentElement?.lang || normalizeLanguageCode(view.book?.metadata?.language);
+          return {
+            index: entry.index,
+            doc: entry.doc,
+            language: lang,
+            totalSections,
+            visibleRange: view.lastLocation?.range ?? null,
+          };
+        },
+        getSectionCount: () => viewRef.current?.book?.sections?.length ?? 0,
+        getBookLanguage: () => normalizeLanguageCode(viewRef.current?.book?.metadata?.language),
+        getCfiForRange: (sectionIndex: number, range: Range) => {
+          const view = viewRef.current;
+          if (!view) {
+            return null;
+          }
+          try {
+            const cfi = view.getCFI(sectionIndex, range);
+            return /^epubcfi\(.+\)$/.test(cfi) ? (cfi as EpubCfi) : null;
+          } catch {
+            return null;
+          }
+        },
+        setTransientHighlight: (sectionIndex: number, range: Range | null) => {
+          applyTransientHighlightToOverlayer(sectionIndex, range);
+        },
+        clearTransientHighlight: () => {
+          applyTransientHighlightToOverlayer(-1, null);
+        },
+        scrollToRange: async (sectionIndex: number, range: Range) => {
+          const view = viewRef.current;
+          if (!view?.renderer) {
+            return;
+          }
+          const current = view.renderer.getContents?.()[0];
+          if (!current || current.index !== sectionIndex) {
+            await view.goTo(sectionIndex);
+          }
+          await view.renderer.scrollToAnchor?.(range, false);
+        },
+        goToSection: async (sectionIndex: number) => {
+          const view = viewRef.current;
+          if (!view) {
+            return null;
+          }
+          await view.goTo(sectionIndex);
+          const entry = view.renderer?.getContents?.().find((item) => item.index === sectionIndex);
+          if (!entry?.doc) {
+            return null;
+          }
+          return {
+            index: entry.index,
+            doc: entry.doc,
+            language:
+              entry.doc.documentElement?.lang ||
+              normalizeLanguageCode(view.book?.metadata?.language),
+          };
+        },
+        loadSectionDocument: async (sectionIndex: number) => {
+          const view = viewRef.current;
+          const section = view?.book?.sections?.[sectionIndex];
+          if (!section?.createDocument) {
+            return null;
+          }
+          const doc = await section.createDocument();
+          return {
+            doc,
+            language:
+              doc.documentElement?.lang || normalizeLanguageCode(view?.book?.metadata?.language),
+          };
+        },
       }),
-      [],
+      [applyTransientHighlightToOverlayer],
     );
 
     useEffect(() => {
@@ -189,6 +358,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           const OverlayerClass = overlayerMod.Overlayer as {
             highlight: (rects: DOMRect[], options?: { color?: string }) => SVGElement;
           };
+          overlayerDrawRef.current = OverlayerClass.highlight;
 
           const view = document.createElement("foliate-view") as FoliateViewElement;
           view.style.display = "block";
@@ -261,6 +431,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 chapterId: latestLocRef.current.chapterId,
                 chapterTitle: latestLocRef.current.chapterTitle,
                 pageNumber: latestLocRef.current.pageNumber,
+                range: range.cloneRange(),
               });
             };
             const onKeyDown = (keyEvent: KeyboardEvent) => {
@@ -269,9 +440,11 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               }
               if (keyEvent.key === "ArrowLeft") {
                 keyEvent.preventDefault();
+                callbacksRef.current.onManualNavigation?.();
                 void view.prev();
-              } else if (keyEvent.key === "ArrowRight") {
+              } else if (keyEvent.key === "ArrowRight" || keyEvent.key === " ") {
                 keyEvent.preventDefault();
+                callbacksRef.current.onManualNavigation?.();
                 void view.next();
               }
             };
@@ -286,13 +459,21 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             activeDocCleanup = cleanup;
           });
 
-          view.addEventListener("create-overlay", () => {
+          view.addEventListener("create-overlay", (event) => {
+            const detail = (event as CustomEvent<{ index?: number }>).detail;
             for (const hl of highlightsRef.current) {
               void view.addAnnotation({
                 value: hl.anchor.cfi,
                 color: hl.color,
                 id: hl.id,
               });
+            }
+            const activeTransient = activeTransientRef.current;
+            if (activeTransient && detail?.index === activeTransient.sectionIndex) {
+              applyTransientHighlightToOverlayer(
+                activeTransient.sectionIndex,
+                activeTransient.range,
+              );
             }
           });
 
@@ -374,7 +555,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           mountedView.remove();
         }
       };
-    }, [epubSha256, bookTitle, initialCfi]);
+    }, [epubSha256, bookTitle, initialCfi, applyTransientHighlightToOverlayer]);
 
     useEffect(() => {
       const view = viewRef.current;
@@ -382,7 +563,11 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         return;
       }
       applyFoliateRendererSettings(view.renderer, formatting, resolvedTheme, viewportWidth);
-    }, [ready, formatting, resolvedTheme, viewportWidth]);
+      const activeTransient = activeTransientRef.current;
+      if (activeTransient) {
+        applyTransientHighlightToOverlayer(activeTransient.sectionIndex, activeTransient.range);
+      }
+    }, [ready, formatting, resolvedTheme, viewportWidth, applyTransientHighlightToOverlayer]);
 
     useEffect(() => {
       const view = viewRef.current;

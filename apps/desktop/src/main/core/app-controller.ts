@@ -40,6 +40,7 @@ const INITIAL_OVERLAY_STATE: OverlayViewState = {
   phase: "idle",
   subtitle: null,
   sessionId: null,
+  ownerBookId: null,
   sentenceIndex: null,
   totalSentences: null,
   activeWord: null,
@@ -266,8 +267,16 @@ export class AppController {
     return result;
   }
 
-  async speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
-    return this.tts.speakText(request);
+  async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {
+    return this.tts.speakText(request, ownerBookId);
+  }
+
+  getActiveOwnerBookId(): string | null {
+    return this.tts.getActiveOwnerBookId();
+  }
+
+  async handleReaderWindowClosed(bookId: string): Promise<void> {
+    await this.tts.stopIfOwnedByBook(bookId);
   }
 
   async controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse> {

@@ -23,6 +23,9 @@ export class TTSQueueCoordinator {
   private unsubHotkey: (() => void) | null = null;
   private unsubStream: (() => void) | null = null;
   private activeSessionId: string | null = null;
+  private activeOwnerBookId: string | null = null;
+  private pendingOwnerBookId: string | null = null;
+  private speakSeq = 0;
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
@@ -32,8 +35,13 @@ export class TTSQueueCoordinator {
     this.deps = deps;
   }
 
+  getActiveOwnerBookId(): string | null {
+    return this.activeOwnerBookId;
+  }
+
   private clearSessionCache(): void {
     this.activeSessionId = null;
+    this.activeOwnerBookId = null;
     this.lastSubtitle = null;
     this.lastSentenceIndex = null;
     this.lastTotalSentences = null;
@@ -56,6 +64,7 @@ export class TTSQueueCoordinator {
       phase: "error",
       subtitle: null,
       sessionId,
+      ownerBookId: null,
       sentenceIndex: null,
       totalSentences: null,
       activeWord: null,
@@ -87,6 +96,9 @@ export class TTSQueueCoordinator {
 
     switch (event.type) {
       case "started":
+        if (this.activeSessionId !== event.session_id) {
+          this.activeOwnerBookId = this.pendingOwnerBookId;
+        }
         this.activeSessionId = event.session_id;
         this.recordSessionState(event.session_id, "active");
         this.lastTotalSentences = event.total_sentences;
@@ -95,6 +107,7 @@ export class TTSQueueCoordinator {
           phase: "speaking",
           subtitle: this.lastSubtitle ?? "Preparing speech...",
           sessionId: event.session_id,
+          ownerBookId: this.activeOwnerBookId,
           sentenceIndex: 0,
           totalSentences: event.total_sentences,
           activeWord: null,
@@ -102,6 +115,9 @@ export class TTSQueueCoordinator {
         });
         break;
       case "sentence":
+        if (this.activeSessionId !== event.session_id) {
+          this.activeOwnerBookId = this.pendingOwnerBookId;
+        }
         this.activeSessionId = event.session_id;
         this.recordSessionState(event.session_id, "active");
         this.lastSubtitle = event.text;
@@ -111,6 +127,7 @@ export class TTSQueueCoordinator {
           phase: "speaking",
           subtitle: event.text,
           sessionId: event.session_id,
+          ownerBookId: this.activeOwnerBookId,
           sentenceIndex: event.sentence_index,
           totalSentences: event.total_sentences,
           activeWord: null,
@@ -123,6 +140,7 @@ export class TTSQueueCoordinator {
           phase: "paused",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
+          ownerBookId: this.activeOwnerBookId,
           sentenceIndex: event.sentence_index,
           totalSentences: this.lastTotalSentences,
           activeWord: null,
@@ -135,6 +153,7 @@ export class TTSQueueCoordinator {
           phase: "speaking",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
+          ownerBookId: this.activeOwnerBookId,
           sentenceIndex: event.sentence_index,
           totalSentences: this.lastTotalSentences,
           activeWord: null,
@@ -149,6 +168,7 @@ export class TTSQueueCoordinator {
           phase: "idle",
           subtitle: null,
           sessionId: null,
+          ownerBookId: null,
           sentenceIndex: null,
           totalSentences: null,
           activeWord: null,
@@ -162,6 +182,7 @@ export class TTSQueueCoordinator {
           phase: "error",
           subtitle: null,
           sessionId: event.session_id,
+          ownerBookId: null,
           sentenceIndex: null,
           totalSentences: null,
           activeWord: null,
@@ -188,12 +209,31 @@ export class TTSQueueCoordinator {
     }
   }
 
-  async speakText(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
+  async speakText(
+    request: TTSSpeakRequest,
+    ownerBookId?: string | null,
+  ): Promise<TTSSpeakResponse> {
     this.start();
-    await this.ensureTtsModelReady();
-    if (request.policy !== "append") {
+    const isAppend = request.policy === "append";
+    const seq = isAppend ? this.speakSeq : ++this.speakSeq;
+    if (!isAppend) {
       this.clearSessionCache();
+      this.pendingOwnerBookId = ownerBookId ?? null;
     }
+
+    try {
+      await this.ensureTtsModelReady();
+    } catch (error) {
+      if (!isAppend && seq === this.speakSeq) {
+        this.pendingOwnerBookId = null;
+      }
+      throw error;
+    }
+
+    if (!isAppend && seq !== this.speakSeq) {
+      return { session_id: "cancelled", sentence_count: 0, status: "queued" };
+    }
+
     const settings = this.deps.settingsStore.get();
     const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
     const rawInstruct = providerConfig.instruct;
@@ -202,16 +242,39 @@ export class TTSQueueCoordinator {
         ? rawInstruct.trim()
         : undefined;
     const instruct = request.instruct ?? configuredInstruct;
-    const response = await this.deps.workerClient.speak({
-      ...request,
-      voice_id: request.voice_id ?? settings.tts.voiceId,
-      speed: request.speed ?? settings.tts.speed,
-      pitch: request.pitch ?? settings.tts.pitch,
-      volume: request.volume ?? settings.tts.volume,
-      sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
-      ...(instruct ? { instruct } : {}),
-      options: request.options ?? providerConfig,
-    });
+    let response: TTSSpeakResponse;
+    try {
+      response = await this.deps.workerClient.speak({
+        ...request,
+        voice_id: request.voice_id ?? settings.tts.voiceId,
+        speed: request.speed ?? settings.tts.speed,
+        pitch: request.pitch ?? settings.tts.pitch,
+        volume: request.volume ?? settings.tts.volume,
+        sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
+        ...(instruct ? { instruct } : {}),
+        options: request.options ?? providerConfig,
+      });
+    } catch (error) {
+      if (!isAppend && seq === this.speakSeq) {
+        this.pendingOwnerBookId = null;
+      }
+      throw error;
+    }
+
+    if (!isAppend && seq !== this.speakSeq) {
+      // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
+      if (this.activeSessionId === null) {
+        void this.deps.workerClient
+          .controlSpeech({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
+      }
+      return response;
+    }
+
+    const resolvedOwner = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
+    if (!isAppend) {
+      this.pendingOwnerBookId = null;
+    }
 
     const streamState = this.handledSessions.get(response.session_id);
     if (streamState === "terminal") {
@@ -220,6 +283,7 @@ export class TTSQueueCoordinator {
 
     if (streamState !== "active") {
       this.activeSessionId = response.session_id;
+      this.activeOwnerBookId = resolvedOwner;
       this.lastSubtitle = request.text;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
@@ -227,6 +291,7 @@ export class TTSQueueCoordinator {
         phase: "speaking",
         subtitle: request.text,
         sessionId: response.session_id,
+        ownerBookId: this.activeOwnerBookId,
         sentenceIndex: 0,
         totalSentences: response.sentence_count,
         activeWord: null,
@@ -234,6 +299,34 @@ export class TTSQueueCoordinator {
       });
     }
     return response;
+  }
+
+  async stopIfOwnedByBook(bookId: string): Promise<boolean> {
+    let owned = false;
+    if (this.pendingOwnerBookId === bookId) {
+      this.speakSeq += 1;
+      this.pendingOwnerBookId = null;
+      owned = true;
+    }
+    if (this.activeOwnerBookId !== bookId) {
+      return owned;
+    }
+    try {
+      await this.control({ action: "cancel" });
+    } catch {
+      this.clearSessionCache();
+      this.deps.onOverlayUpdate({
+        phase: "idle",
+        subtitle: null,
+        sessionId: null,
+        ownerBookId: null,
+        sentenceIndex: null,
+        totalSentences: null,
+        activeWord: null,
+        errorMessage: null,
+      });
+    }
+    return true;
   }
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
@@ -254,6 +347,7 @@ export class TTSQueueCoordinator {
         phase: "paused",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
+        ownerBookId: this.activeOwnerBookId,
         sentenceIndex: res.sentence_index,
         totalSentences: this.lastTotalSentences,
         activeWord: null,
@@ -264,6 +358,7 @@ export class TTSQueueCoordinator {
         phase: "speaking",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
+        ownerBookId: this.activeOwnerBookId,
         sentenceIndex: res.sentence_index,
         totalSentences: this.lastTotalSentences,
         activeWord: null,
@@ -278,6 +373,7 @@ export class TTSQueueCoordinator {
         phase: "idle",
         subtitle: null,
         sessionId: null,
+        ownerBookId: null,
         sentenceIndex: null,
         totalSentences: null,
         activeWord: null,

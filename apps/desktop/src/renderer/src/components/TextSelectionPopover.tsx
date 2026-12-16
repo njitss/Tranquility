@@ -9,6 +9,7 @@ import {
   StickyNote,
   Text,
   Trash2,
+  Volume2,
   cn,
   tokens,
 } from "@tranquility/design-system";
@@ -102,6 +103,7 @@ export interface TextSelectionPopoverProps {
   onSaveNote: (body: string) => Promise<void> | void;
   onLookupDefinition: (term: string) => Promise<DefinitionLookupResult>;
   onRemoveHighlight: () => Promise<void> | void;
+  onReadAloudFromHere?: () => void;
 }
 
 /**
@@ -120,6 +122,7 @@ export function TextSelectionPopover({
   onSaveNote,
   onLookupDefinition,
   onRemoveHighlight,
+  onReadAloudFromHere,
 }: TextSelectionPopoverProps) {
   const activeColor = highlight?.color ?? null;
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
@@ -252,6 +255,12 @@ export function TextSelectionPopover({
           <Icon icon={BookOpen} size="xs" />
           <span>Look up definition</span>
         </Button>
+        {onReadAloudFromHere ? (
+          <Button variant="secondary" size="sm" onClick={onReadAloudFromHere}>
+            <Icon icon={Volume2} size="xs" />
+            <span>Read aloud from here</span>
+          </Button>
+        ) : null}
         {highlight ? (
           <Button
             variant="tertiary"

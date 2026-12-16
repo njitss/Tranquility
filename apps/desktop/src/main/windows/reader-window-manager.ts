@@ -7,6 +7,7 @@ export interface ReaderWindowManagerOptions {
   rendererDevUrl?: string;
   libraryRepository: LibraryRepository;
   onWindowCountChange?: (count: number) => void;
+  onBookWindowClosed?: (bookId: string) => void;
 }
 
 /**
@@ -30,6 +31,15 @@ export class ReaderWindowManager {
       }
     }
     return ids;
+  }
+
+  getBookIdForWebContents(webContentsId: number): string | null {
+    for (const [bookId, win] of this.windows.entries()) {
+      if (!win.isDestroyed() && win.webContents?.id === webContentsId) {
+        return bookId;
+      }
+    }
+    return null;
   }
 
   async openBook(bookId: string): Promise<BrowserWindow> {
@@ -99,6 +109,7 @@ export class ReaderWindowManager {
       if (this.windows.get(bookId) === win) {
         this.windows.delete(bookId);
         this.notifyWindowCountChange();
+        this.options.onBookWindowClosed?.(bookId);
       }
     });
 

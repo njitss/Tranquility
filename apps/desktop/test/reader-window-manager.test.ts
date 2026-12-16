@@ -286,4 +286,20 @@ describe("ReaderWindowManager", () => {
     expect(electronMocks.instances).toHaveLength(0);
     expect(manager.getOpenBookIds()).toEqual([]);
   });
+
+  it("invokes onBookWindowClosed when a Reading Room window closes", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onBookWindowClosed = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onBookWindowClosed,
+    });
+
+    await manager.openBook("book-poetics-of-space");
+    electronMocks.instances[0]?.handlers.closed?.();
+
+    expect(onBookWindowClosed).toHaveBeenCalledWith("book-poetics-of-space");
+  });
 });

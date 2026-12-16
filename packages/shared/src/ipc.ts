@@ -42,6 +42,7 @@ export const OverlayViewStateSchema = z.object({
   phase: OverlayPhaseSchema,
   subtitle: z.string().nullable(),
   sessionId: z.string().nullable(),
+  ownerBookId: z.string().nullable().optional(),
   sentenceIndex: z.number().int().nonnegative().nullable(),
   totalSentences: z.number().int().nonnegative().nullable(),
   activeWord: ActiveWordHighlightSchema.nullable().default(null),
@@ -84,6 +85,7 @@ export interface TranquilityBridge {
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
   openBookWindow?(bookId: string): Promise<void>;
+  openSettings?(): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;

@@ -47,8 +47,13 @@ import {
   type FoliateReaderHandle,
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
+import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 import { FONT_FAMILY_MAP } from "./reading-room/foliate-helpers.js";
+import {
+  type ReadAloudSnapshot,
+  ReadingRoomReadAloudController,
+} from "./reading-room/read-aloud-controller.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
 
@@ -282,6 +287,7 @@ interface ActiveSelectionState {
   pageNumber: number;
   cfi: ChapterPage["cfi"];
   textOffset: number;
+  range?: Range;
 }
 
 function findParagraphHighlights(
@@ -344,7 +350,21 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
   const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
   const [foliateLocation, setFoliateLocation] = useState<FoliateLocationUpdate | null>(null);
+  const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
+  const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
+    status: "idle",
+    autoFollow: true,
+    errorMessage: null,
+    isUnsupportedLanguage: false,
+    activeCfi: null,
+    resumeCfi: null,
+  });
   const foliateRef = useRef<FoliateReaderHandle | null>(null);
+  const foliateLocationRef = useRef<FoliateLocationUpdate | null>(null);
+  foliateLocationRef.current = foliateLocation;
+  const bookRef = useRef<Book | null>(null);
+  bookRef.current = book;
+  const readAloudControllerRef = useRef<ReadingRoomReadAloudController | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
@@ -480,6 +500,118 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
+
+  useEffect(() => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+    let active = true;
+    void bridge
+      .getSettings()
+      .then((settings) => {
+        if (active && typeof settings?.tts?.speed === "number") {
+          setReadAloudSpeed(settings.tts.speed);
+        }
+      })
+      .catch(() => {});
+    const unsub = bridge.onSettingsChanged((settings) => {
+      if (typeof settings?.tts?.speed === "number") {
+        setReadAloudSpeed(settings.tts.speed);
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFoliateBook) {
+      readAloudControllerRef.current?.dispose();
+      readAloudControllerRef.current = null;
+      return;
+    }
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId,
+      reader: {
+        getCurrentSection: () => foliateRef.current?.getCurrentSection() ?? null,
+        getSectionCount: () => foliateRef.current?.getSectionCount() ?? 0,
+        getBookLanguage: () => foliateRef.current?.getBookLanguage(),
+        getCfiForRange: (sectionIndex, range) =>
+          foliateRef.current?.getCfiForRange(sectionIndex, range) ?? null,
+        setTransientHighlight: (sectionIndex, range) => {
+          foliateRef.current?.setTransientHighlight(sectionIndex, range);
+        },
+        clearTransientHighlight: () => {
+          foliateRef.current?.clearTransientHighlight();
+        },
+        scrollToRange: async (sectionIndex, range) => {
+          await foliateRef.current?.scrollToRange(sectionIndex, range);
+        },
+        goToSection: async (sectionIndex) =>
+          (await foliateRef.current?.goToSection(sectionIndex)) ?? null,
+        loadSectionDocument: async (sectionIndex) =>
+          (await foliateRef.current?.loadSectionDocument(sectionIndex)) ?? null,
+        persistProgress: (cfi) => {
+          const currentBook = bookRef.current;
+          const loc = foliateLocationRef.current;
+          if (!currentBook) {
+            return;
+          }
+          const seq = ++progressSeqRef.current;
+          void repository
+            .updateReadingProgress(currentBook.id, {
+              currentPage: loc?.currentPage ?? currentBook.currentPage,
+              totalPages: loc?.totalPages ?? currentBook.totalPages,
+              progressPercent: loc?.progressPercent ?? currentBook.progressPercent,
+              currentChapterId: loc?.chapterId ?? currentBook.currentChapterId ?? undefined,
+              currentCfi: cfi,
+            })
+            .then((updated) => {
+              if (progressSeqRef.current === seq && updated) {
+                setBook(updated);
+              }
+            })
+            .catch(() => {});
+        },
+      },
+      tts: {
+        speak: (request) => {
+          if (!window.tranquility?.speak) {
+            return Promise.reject(new Error("Read-Aloud bridge unavailable"));
+          }
+          return window.tranquility.speak(request);
+        },
+        controlSpeech: (request) => {
+          if (!window.tranquility?.controlSpeech) {
+            return Promise.reject(new Error("Read-Aloud bridge unavailable"));
+          }
+          return window.tranquility.controlSpeech(request);
+        },
+      },
+      onChange: (snapshot) => {
+        setReadAloudState(snapshot);
+      },
+    });
+
+    readAloudControllerRef.current = controller;
+    const unsubState = window.tranquility?.onStateChanged?.((nextState) => {
+      if (nextState?.overlay) {
+        controller.handleOverlayState(nextState.overlay);
+      }
+    });
+
+    return () => {
+      unsubState?.();
+      controller.dispose();
+      if (readAloudControllerRef.current === controller) {
+        readAloudControllerRef.current = null;
+      }
+    };
+  }, [isFoliateBook, bookId, repository]);
+
   const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
   const canGoNext = isFoliateBook
     ? (foliateLocation?.canGoNext ?? true)
@@ -518,6 +650,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     (delta: -1 | 1) => {
       if (isFoliateBook) {
         setSelectionState(null);
+        readAloudControllerRef.current?.notifyManualNavigation();
         if (delta < 0) {
           void foliateRef.current?.prev();
         } else {
@@ -551,6 +684,15 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           event.preventDefault();
           navigateStep(1);
         }
+      } else if (event.key === " ") {
+        const target = event.target;
+        const isInteractiveTarget =
+          target instanceof HTMLElement &&
+          Boolean(target.closest("button, a, [role='button'], [role='menuitem'], [role='tab']"));
+        if (!isInteractiveTarget && canGoNext) {
+          event.preventDefault();
+          navigateStep(1);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -576,6 +718,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
 
   const handleSelectChapter = (chapterId: string) => {
     if (isFoliateBook) {
+      readAloudControllerRef.current?.notifyManualNavigation();
       const targetHref = foliateHrefMap.get(chapterId);
       if (targetHref) {
         void foliateRef.current?.goTo(targetHref);
@@ -598,6 +741,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     cfi?: string;
   }) => {
     if (isFoliateBook) {
+      readAloudControllerRef.current?.notifyManualNavigation();
       if (cfi) {
         void foliateRef.current?.goTo(cfi);
       }
@@ -744,6 +888,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       pageNumber: sel.pageNumber,
       textOffset: 0,
       highlightId: null,
+      range: sel.range,
     });
   }, []);
 
@@ -1259,6 +1404,9 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
               onRelocate={handleFoliateRelocate}
               onTextSelected={handleFoliateTextSelected}
               onSelectHighlight={handleFoliateSelectHighlight}
+              onManualNavigation={() => {
+                readAloudControllerRef.current?.notifyManualNavigation();
+              }}
             />
           ) : (
             <div
@@ -1334,6 +1482,41 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           onSaveNote={handleSaveNote}
           onLookupDefinition={(term) => repository.lookupDefinition(term)}
           onRemoveHighlight={handleRemoveHighlight}
+          onReadAloudFromHere={
+            isFoliateBook
+              ? () => {
+                  const target = selectionState;
+                  setSelectionState(null);
+                  void readAloudControllerRef.current?.playFromPassage(
+                    target.cfi,
+                    target.quote,
+                    target.range,
+                  );
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
+      {!loading && isFoliateBook ? (
+        <ReadAloudFab
+          status={readAloudState.status}
+          autoFollow={readAloudState.autoFollow}
+          speed={readAloudSpeed}
+          errorMessage={readAloudState.errorMessage}
+          isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
+          onPlay={() => void readAloudControllerRef.current?.play()}
+          onPause={() => void readAloudControllerRef.current?.pause()}
+          onStop={() => void readAloudControllerRef.current?.stop()}
+          onPrev={() => void readAloudControllerRef.current?.prevSentence()}
+          onNext={() => void readAloudControllerRef.current?.nextSentence()}
+          onSpeedChange={(nextSpeed) => {
+            setReadAloudSpeed(nextSpeed);
+            void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
+          }}
+          onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
+          onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
+          onDismissError={() => readAloudControllerRef.current?.dismissError()}
         />
       ) : null}
 
