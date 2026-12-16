@@ -338,10 +338,28 @@ export class TTSQueueCoordinator {
   }
 
   async control(request: TTSControlRequest): Promise<TTSControlResponse> {
-    const res = await this.deps.workerClient.controlSpeech({
-      ...request,
-      session_id: request.session_id ?? this.activeSessionId ?? undefined,
-    });
+    let res: TTSControlResponse;
+    try {
+      res = await this.deps.workerClient.controlSpeech({
+        ...request,
+        session_id: request.session_id ?? this.activeSessionId ?? undefined,
+      });
+    } catch (err) {
+      if (request.action === "cancel") {
+        this.clearSessionCache();
+        this.deps.onOverlayUpdate({
+          phase: "idle",
+          subtitle: null,
+          sessionId: null,
+          ownerBookId: null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+      }
+      throw err;
+    }
     if (res.status === "paused") {
       this.deps.onOverlayUpdate({
         phase: "paused",
@@ -364,7 +382,12 @@ export class TTSQueueCoordinator {
         activeWord: null,
         errorMessage: null,
       });
-    } else if (res.status === "cancelled" || res.status === "idle" || res.status === "completed") {
+    } else if (
+      res.status === "cancelled" ||
+      res.status === "idle" ||
+      res.status === "completed" ||
+      (request.action === "cancel" && res.status === "error")
+    ) {
       if (res.session_id) {
         this.recordSessionState(res.session_id, "terminal");
       }

@@ -8,6 +8,7 @@ export interface ReaderWindowManagerOptions {
   libraryRepository: LibraryRepository;
   onWindowCountChange?: (count: number) => void;
   onBookWindowClosed?: (bookId: string) => void;
+  onFocusedBookChange?: (bookId: string | null) => void;
 }
 
 /**
@@ -17,10 +18,15 @@ export class ReaderWindowManager {
   private readonly windows = new Map<string, BrowserWindow>();
   private readonly pendingOpens = new Map<string, Promise<BrowserWindow>>();
   private readonly options: ReaderWindowManagerOptions;
+  private focusedBookId: string | null = null;
   private destroyed = false;
 
   constructor(options: ReaderWindowManagerOptions) {
     this.options = options;
+  }
+
+  getFocusedBookId(): string | null {
+    return this.focusedBookId;
   }
 
   getOpenBookIds(): string[] {
@@ -105,9 +111,24 @@ export class ReaderWindowManager {
       }
     });
 
+    win.on("focus", () => {
+      if (this.windows.get(bookId) === win) {
+        this.setFocusedBookId(bookId);
+      }
+    });
+
+    win.on("blur", () => {
+      if (this.focusedBookId === bookId) {
+        this.setFocusedBookId(null);
+      }
+    });
+
     win.on("closed", () => {
       if (this.windows.get(bookId) === win) {
         this.windows.delete(bookId);
+        if (this.focusedBookId === bookId) {
+          this.setFocusedBookId(null);
+        }
         this.notifyWindowCountChange();
         this.options.onBookWindowClosed?.(bookId);
       }
@@ -151,6 +172,7 @@ export class ReaderWindowManager {
 
   destroyAll(): void {
     this.destroyed = true;
+    this.setFocusedBookId(null);
     const activeWindows = [...this.windows.values()];
     this.windows.clear();
     for (const win of activeWindows) {
@@ -159,6 +181,14 @@ export class ReaderWindowManager {
       }
     }
     this.notifyWindowCountChange();
+  }
+
+  private setFocusedBookId(bookId: string | null): void {
+    if (this.focusedBookId === bookId) {
+      return;
+    }
+    this.focusedBookId = bookId;
+    this.options.onFocusedBookChange?.(bookId);
   }
 
   private notifyWindowCountChange(): void {

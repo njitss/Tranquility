@@ -302,4 +302,52 @@ describe("ReaderWindowManager", () => {
 
     expect(onBookWindowClosed).toHaveBeenCalledWith("book-poetics-of-space");
   });
+
+  it("tracks Reading Room window focus, blur, cross-window focus, and close/destroy transitions", async () => {
+    const libraryRepository = new InMemoryLibraryRepository();
+    const onFocusedBookChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onFocusedBookChange,
+    });
+
+    await manager.openBook("book-poetics-of-space");
+    await manager.openBook("book-invisible-cities");
+    const winA = electronMocks.instances[0];
+    const winB = electronMocks.instances[1];
+
+    winA?.handlers.focus?.();
+    expect(manager.getFocusedBookId()).toBe("book-poetics-of-space");
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-poetics-of-space");
+
+    // Switching to another Reading Room where winB focuses before winA blurs
+    winB?.handlers.focus?.();
+    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-invisible-cities");
+
+    // Late blur from winA must not clobber winB's focus
+    winA?.handlers.blur?.();
+    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
+
+    // Blurring winB clears focused bookId
+    winB?.handlers.blur?.();
+    expect(manager.getFocusedBookId()).toBeNull();
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
+
+    // Focusing winB then closing it clears focused bookId
+    winB?.handlers.focus?.();
+    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
+    winB?.handlers.closed?.();
+    expect(manager.getFocusedBookId()).toBeNull();
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
+
+    // Focusing winA then destroyAll clears focused bookId
+    winA?.handlers.focus?.();
+    expect(manager.getFocusedBookId()).toBe("book-poetics-of-space");
+    manager.destroyAll();
+    expect(manager.getFocusedBookId()).toBeNull();
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
+  });
 });
