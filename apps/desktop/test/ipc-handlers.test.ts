@@ -504,4 +504,27 @@ describe("registerIpcHandlers", () => {
       expect.any(Function),
     );
   });
+
+  it("resolves Reading Room ownerBookId on TTS_SPEAK and opens Settings on WINDOW_OPEN_SETTINGS", async () => {
+    const { controller } = createFakeController();
+    const onOpenSettings = vi.fn(async () => {});
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      undefined,
+      undefined,
+      {
+        onOpenSettings,
+        resolveOwnerBookId: (webContentsId) => (webContentsId === 42 ? "book-epub-1" : null),
+      },
+    );
+
+    const speakHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_SPEAK);
+    await speakHandler?.({ sender: { id: 42 } }, { text: "Hello chapter." });
+    expect(controller.speak).toHaveBeenCalledWith({ text: "Hello chapter." }, "book-epub-1");
+
+    await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
 });

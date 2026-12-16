@@ -51,6 +51,7 @@ const bridge: TranquilityBridge = {
   onNavigate: (listener: (route: AppRoute) => void) =>
     subscribeChannel(IPC_CHANNELS.NAVIGATE, listener),
   openBookWindow: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, bookId),
+  openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS),
   libraryCall: (request: LibraryRpcRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>

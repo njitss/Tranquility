@@ -19,11 +19,17 @@ import { dispatchLibraryRpc } from "./core/library-ipc.js";
 const OverlayToggleVisibleSchema = z.boolean().optional();
 const OpenBookIdSchema = z.string().trim().min(1);
 
+export interface IpcHandlerOptions {
+  onOpenSettings?: () => Promise<void>;
+  resolveOwnerBookId?: (webContentsId: number) => string | null;
+}
+
 export function registerIpcHandlers(
   controller: AppController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
   libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
   onOpenBookWindow?: (bookId: string) => Promise<void>,
+  options: IpcHandlerOptions = {},
 ): () => void {
   const broadcast = (channel: string, payload: unknown): void => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -63,9 +69,13 @@ export function registerIpcHandlers(
     return controller.deleteModelCache(req);
   });
 
-  ipcMain.handle(IPC_CHANNELS.TTS_SPEAK, (_event, rawRequest: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.TTS_SPEAK, (event, rawRequest: unknown) => {
     const req = TTSSpeakRequestSchema.parse(rawRequest);
-    return controller.speak(req);
+    const ownerBookId =
+      typeof event?.sender?.id === "number"
+        ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
+        : undefined;
+    return ownerBookId !== undefined ? controller.speak(req, ownerBookId) : controller.speak(req);
   });
 
   ipcMain.handle(IPC_CHANNELS.TTS_CONTROL, (_event, rawRequest: unknown) => {
@@ -126,6 +136,13 @@ export function registerIpcHandlers(
       return Promise.reject(new Error("ReaderWindowManager is unavailable"));
     }
     return onOpenBookWindow(bookId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, () => {
+    if (!options.onOpenSettings) {
+      return Promise.reject(new Error("SettingsWindowController is unavailable"));
+    }
+    return options.onOpenSettings();
   });
 
   const unsubSettings = controller.onSettingsChanged((settings) => {

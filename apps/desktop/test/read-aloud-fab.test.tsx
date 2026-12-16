@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
+import {
+  READ_ALOUD_SPEEDS,
+  ReadAloudFab,
+} from "../src/renderer/src/views/reading-room/ReadAloudFab.js";
+import { UNSUPPORTED_LANGUAGE_MESSAGE } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
+
+describe("ReadAloudFab", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("renders Idle, Loading, Playing, and Paused states and invokes Prev, Play/Pause, Next, Stop, and Speed controls", () => {
+    const onPlay = vi.fn();
+    const onPause = vi.fn();
+    const onStop = vi.fn();
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    const onSpeedChange = vi.fn();
+
+    const { rerender } = render(
+      <ReadAloudFab
+        status="idle"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onPrev={onPrev}
+        onNext={onNext}
+        onSpeedChange={onSpeedChange}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+      />,
+    );
+
+    const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
+    expect(region).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Play Read-Aloud/i }));
+    expect(onPlay).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Previous sentence/i }));
+    expect(onPrev).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Next sentence/i }));
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Stop Read-Aloud/i }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    const speedBtn = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    expect(speedBtn).toHaveTextContent("1.0×");
+    fireEvent.click(speedBtn);
+    expect(onSpeedChange).toHaveBeenCalledWith(1.25);
+
+    // Loading state shows loading label and disables play/pause click
+    rerender(
+      <ReadAloudFab
+        status="loading"
+        autoFollow={true}
+        speed={1.25}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onPrev={onPrev}
+        onNext={onNext}
+        onSpeedChange={onSpeedChange}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Loading Read-Aloud/i })).toBeDisabled();
+
+    // Playing state toggles Pause
+    rerender(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={2.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onPrev={onPrev}
+        onNext={onNext}
+        onSpeedChange={onSpeedChange}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
+    expect(onPause).toHaveBeenCalledTimes(1);
+
+    // Speed wraps from 2.0× back to 0.75×
+    fireEvent.click(screen.getByRole("button", { name: /Read-Aloud playback speed/i }));
+    expect(onSpeedChange).toHaveBeenLastCalledWith(READ_ALOUD_SPEEDS[0]);
+  });
+
+  it("dims after inactivity and restores full opacity on hover or focus", () => {
+    vi.useFakeTimers();
+    render(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        inactivityDimMs={3000}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+      />,
+    );
+
+    const root = screen.getByTestId("read-aloud-fab");
+    expect(root).toHaveAttribute("data-dimmed", "false");
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(root).toHaveAttribute("data-dimmed", "true");
+
+    fireEvent.mouseEnter(root);
+    expect(root).toHaveAttribute("data-dimmed", "false");
+
+    fireEvent.mouseLeave(root);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(root).toHaveAttribute("data-dimmed", "true");
+
+    fireEvent.focus(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
+    expect(root).toHaveAttribute("data-dimmed", "false");
+  });
+
+  it("shows Return to audio when detached, and shows 422 unsupported_language toast with Open Settings button", () => {
+    const onReturnToAudio = vi.fn();
+    const onOpenSettings = vi.fn();
+    const onDismissError = vi.fn();
+
+    const { rerender } = render(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={false}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={onReturnToAudio}
+        onOpenSettings={onOpenSettings}
+        onDismissError={onDismissError}
+      />,
+    );
+
+    const returnBtn = screen.getByRole("button", { name: /Return to audio/i });
+    fireEvent.click(returnBtn);
+    expect(onReturnToAudio).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ReadAloudFab
+        status="error"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={UNSUPPORTED_LANGUAGE_MESSAGE}
+        isUnsupportedLanguage={true}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={onReturnToAudio}
+        onOpenSettings={onOpenSettings}
+        onDismissError={onDismissError}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(UNSUPPORTED_LANGUAGE_MESSAGE);
+    fireEvent.click(screen.getByRole("button", { name: /Open Settings/i }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss Read-Aloud error/i }));
+    expect(onDismissError).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Read aloud from here inside TextSelectionPopover when handler is provided", () => {
+    const onReadAloudFromHere = vi.fn();
+    render(
+      <TextSelectionPopover
+        open={true}
+        onOpenChange={vi.fn()}
+        passageQuote="It was a quiet morning."
+        chapterTitle="Chapter 1"
+        pageNumber={1}
+        highlight={null}
+        note={null}
+        onSelectColor={vi.fn()}
+        onSaveNote={vi.fn()}
+        onLookupDefinition={vi.fn(async () => ({
+          term: "quiet",
+          definition: null,
+          message: "Not found",
+        }))}
+        onRemoveHighlight={vi.fn()}
+        onReadAloudFromHere={onReadAloudFromHere}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Read aloud from here/i }));
+    expect(onReadAloudFromHere).toHaveBeenCalledTimes(1);
+  });
+});

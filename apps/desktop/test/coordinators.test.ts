@@ -508,4 +508,46 @@ describe("AppController & Coordinators", () => {
 
     await controller.dispose();
   });
+
+  it("tracks Reading Room ownerBookId, enforces latest-request-wins, and stops playback only when the owning window closes", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    await controller.speak({ text: "Book A sentence 1." }, "book-a");
+    expect(controller.getActiveOwnerBookId()).toBe("book-a");
+    expect(controller.getState().overlay.ownerBookId).toBe("book-a");
+
+    // Closing a non-owning book window does not cancel Book A's Read-Aloud
+    await controller.handleReaderWindowClosed("book-b");
+    expect(workerClient.controlCalls).toHaveLength(0);
+    expect(controller.getActiveOwnerBookId()).toBe("book-a");
+
+    // Latest-request-wins: Book B takes ownership from Book A
+    await controller.speak({ text: "Book B sentence 1." }, "book-b");
+    expect(controller.getActiveOwnerBookId()).toBe("book-b");
+    expect(controller.getState().overlay.ownerBookId).toBe("book-b");
+
+    // Closing Book A now does not cancel Book B
+    await controller.handleReaderWindowClosed("book-a");
+    expect(workerClient.controlCalls).toHaveLength(0);
+
+    // Closing Book B cancels its active Read-Aloud session
+    await controller.handleReaderWindowClosed("book-b");
+    expect(workerClient.controlCalls).toHaveLength(1);
+    expect(workerClient.controlCalls[0]?.action).toBe("cancel");
+    expect(controller.getActiveOwnerBookId()).toBeNull();
+    expect(controller.getState().overlay.ownerBookId).toBeNull();
+
+    // External (MCP) session starting on the stream has null ownerBookId
+    workerClient.emitStreamEvent({
+      type: "started",
+      session_id: "mcp-session-1",
+      total_sentences: 1,
+      timestamp_ms: Date.now(),
+    });
+    expect(controller.getActiveOwnerBookId()).toBeNull();
+    expect(controller.getState().overlay.ownerBookId).toBeNull();
+
+    await controller.dispose();
+  });
 });
