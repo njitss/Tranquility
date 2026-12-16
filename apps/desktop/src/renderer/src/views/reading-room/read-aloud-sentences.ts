@@ -68,27 +68,70 @@ function resolveSegmenterLocale(doc: Document, language?: string | null): string
   }
 }
 
-function collectLeafBlocks(root: Element): Element[] {
-  const blocks: Element[] = [];
-  const visit = (el: Element): boolean => {
+function hasBlockDescendant(el: Element): boolean {
+  for (const child of Array.from(el.children)) {
+    const tag = child.tagName.toUpperCase();
+    if (SKIP_TAGS.has(tag)) {
+      continue;
+    }
+    if (BLOCK_TAGS.has(tag) || hasBlockDescendant(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectWalkTargets(root: Element, doc: Document): Array<Element | Range> {
+  const targets: Array<Element | Range> = [];
+
+  const visit = (el: Element): void => {
     if (SKIP_TAGS.has(el.tagName.toUpperCase())) {
-      return false;
+      return;
     }
-    let hasChildBlock = false;
-    for (const child of Array.from(el.children)) {
-      if (visit(child)) {
-        hasChildBlock = true;
+    if (!hasBlockDescendant(el)) {
+      targets.push(el);
+      return;
+    }
+
+    let runStart: ChildNode | null = null;
+    let runEnd: ChildNode | null = null;
+    const flushRun = (): void => {
+      if (!runStart || !runEnd) {
+        return;
       }
+      const range = doc.createRange();
+      range.setStartBefore(runStart);
+      range.setEndAfter(runEnd);
+      if (range.toString().trim().length > 0) {
+        targets.push(range);
+      }
+      runStart = null;
+      runEnd = null;
+    };
+
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const childEl = child as Element;
+        const tag = childEl.tagName.toUpperCase();
+        if (SKIP_TAGS.has(tag)) {
+          continue;
+        }
+        if (BLOCK_TAGS.has(tag) || hasBlockDescendant(childEl)) {
+          flushRun();
+          visit(childEl);
+          continue;
+        }
+      }
+      if (!runStart) {
+        runStart = child;
+      }
+      runEnd = child;
     }
-    const isBlock = BLOCK_TAGS.has(el.tagName.toUpperCase());
-    if (isBlock && !hasChildBlock) {
-      blocks.push(el);
-    }
-    return isBlock || hasChildBlock;
+    flushRun();
   };
 
   visit(root);
-  return blocks.length > 0 ? blocks : [root];
+  return targets.length > 0 ? targets : [root];
 }
 
 function locateOffset(
@@ -170,11 +213,11 @@ export function extractSectionSentences({
 
   const locale = resolveSegmenterLocale(doc, language);
   const segmenter = new Intl.Segmenter(locale, { granularity: "sentence" });
-  const blocks = collectLeafBlocks(root);
+  const targets = collectWalkTargets(root, doc);
   const sentences: ReadAloudSentence[] = [];
 
-  for (const block of blocks) {
-    const walked = textWalker(block, (strs, makeRange) =>
+  for (const target of targets) {
+    const walked = textWalker(target, (strs, makeRange) =>
       segmentBlockText(strs, makeRange, segmenter),
     );
 

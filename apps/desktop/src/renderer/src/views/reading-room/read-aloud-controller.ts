@@ -96,6 +96,7 @@ export class ReadingRoomReadAloudController {
   private sessionSentences: ReadAloudSentence[] = [];
   private nextEnqueuedSectionIdx = 0;
   private activeWorkerSentenceIdx = -1;
+  private latestWorkerSentenceIdx = -1;
   private activeSentence: ReadAloudSentence | null = null;
   private resumePosition: { sectionIndex: number; cfi: EpubCfi; quote: string } | null = null;
 
@@ -124,10 +125,6 @@ export class ReadingRoomReadAloudController {
     };
   }
 
-  isProgrammaticScroll(): boolean {
-    return this.programmaticScrollDepth > 0;
-  }
-
   private emit(): void {
     if (!this.disposed) {
       this.onChange(this.getSnapshot());
@@ -139,6 +136,24 @@ export class ReadingRoomReadAloudController {
       clearTimeout(this.chapterPauseTimer);
       this.chapterPauseTimer = null;
     }
+  }
+
+  private resetToIdle(incrementToken: boolean): void {
+    this.clearChapterTimer();
+    if (incrementToken) {
+      this.runToken += 1;
+    }
+    this.activeSessionId = null;
+    this.status = "idle";
+    this.errorMessage = null;
+    this.isUnsupportedLanguage = false;
+    this.autoFollow = true;
+    this.reader.clearTransientHighlight();
+    if (this.activeSentence) {
+      this.reader.persistProgress(this.activeSentence.cfi);
+    }
+    this.activeSentence = null;
+    this.emit();
   }
 
   private async scrollToSentence(sentence: ReadAloudSentence): Promise<void> {
@@ -167,6 +182,24 @@ export class ReadingRoomReadAloudController {
       language: language ?? this.reader.getBookLanguage(),
       getCfi: (idx, range) => this.reader.getCfiForRange(idx, range),
     });
+  }
+
+  private refreshSectionSentences(
+    sectionIndex: number,
+    doc: Document,
+    language?: string | null,
+  ): ReadAloudSentence[] {
+    const fresh = this.extractForSection(sectionIndex, doc, language);
+    if (sectionIndex === this.currentSectionIndex && fresh.length > 0) {
+      this.sectionSentences = fresh;
+      this.sessionSentences = this.sessionSentences.map((entry) =>
+        entry.sectionIndex === sectionIndex ? (fresh[entry.indexInSection] ?? entry) : entry,
+      );
+      if (this.activeSentence && this.activeSentence.sectionIndex === sectionIndex) {
+        this.activeSentence = fresh[this.activeSentence.indexInSection] ?? this.activeSentence;
+      }
+    }
+    return fresh;
   }
 
   private async loadNextNonEmptySection(
@@ -242,6 +275,7 @@ export class ReadingRoomReadAloudController {
     this.sessionSentences = [];
     this.nextEnqueuedSectionIdx = clampedStart;
     this.activeWorkerSentenceIdx = -1;
+    this.latestWorkerSentenceIdx = -1;
     this.activeSessionId = null;
     this.errorMessage = null;
     this.isUnsupportedLanguage = false;
@@ -257,8 +291,9 @@ export class ReadingRoomReadAloudController {
       if (this.disposed || this.runToken !== token) {
         return;
       }
+      const slotCount = Math.max(1, response.sentence_count);
       this.activeSessionId = response.session_id;
-      this.sessionSentences = [first];
+      this.sessionSentences = Array.from({ length: slotCount }, () => first);
       this.nextEnqueuedSectionIdx = clampedStart + 1;
       this.status = "playing";
       this.activateSentence(0, token);
@@ -289,19 +324,22 @@ export class ReadingRoomReadAloudController {
     }
     this.feeding = true;
     try {
-      while (
-        !this.disposed &&
-        this.runToken === token &&
-        this.activeSessionId &&
-        this.nextEnqueuedSectionIdx < this.sectionSentences.length &&
-        this.sessionSentences.length - Math.max(0, this.activeWorkerSentenceIdx) < LOOKAHEAD_WINDOW
-      ) {
+      while (!this.disposed && this.runToken === token && this.activeSessionId) {
+        const currentClientIdx =
+          this.activeSentence?.indexInSection ?? Math.max(0, this.nextEnqueuedSectionIdx - 1);
+        if (
+          this.nextEnqueuedSectionIdx >= this.sectionSentences.length ||
+          this.nextEnqueuedSectionIdx - currentClientIdx >= LOOKAHEAD_WINDOW
+        ) {
+          break;
+        }
         const nextSentence = this.sectionSentences[this.nextEnqueuedSectionIdx];
         if (!nextSentence) {
           break;
         }
         const sessionId: string = this.activeSessionId;
-        await this.tts.speak({
+        const prevSlotCount = this.sessionSentences.length;
+        const response = await this.tts.speak({
           text: nextSentence.text,
           policy: "append",
           session_id: sessionId,
@@ -310,8 +348,19 @@ export class ReadingRoomReadAloudController {
         if (this.disposed || this.runToken !== token || this.activeSessionId !== sessionId) {
           return;
         }
-        this.sessionSentences.push(nextSentence);
+        const addedSlots = Math.max(1, response.sentence_count - prevSlotCount);
+        for (let i = 0; i < addedSlots; i += 1) {
+          this.sessionSentences.push(nextSentence);
+        }
         this.nextEnqueuedSectionIdx += 1;
+
+        if (
+          this.latestWorkerSentenceIdx > this.activeWorkerSentenceIdx &&
+          this.sessionSentences[this.latestWorkerSentenceIdx]
+        ) {
+          this.activateSentence(this.latestWorkerSentenceIdx, token);
+          this.emit();
+        }
       }
     } catch {
       // Errors on lookahead append will surface if session fails.
@@ -354,6 +403,7 @@ export class ReadingRoomReadAloudController {
       return;
     }
 
+    const token = this.runToken;
     this.autoFollow = true;
 
     // Resume from last spoken sentence if we have a saved resume position.
@@ -364,6 +414,9 @@ export class ReadingRoomReadAloudController {
       let lang = current && current.index === saved.sectionIndex ? current.language : undefined;
       if (!doc) {
         const navigated = await this.reader.goToSection(saved.sectionIndex);
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
         if (navigated) {
           doc = navigated.doc;
           lang = navigated.language;
@@ -403,6 +456,9 @@ export class ReadingRoomReadAloudController {
 
     // Current section is empty/image-only; skip to next non-empty spine section.
     const nextSection = await this.loadNextNonEmptySection(current.index + 1, true);
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
     if (nextSection) {
       await this.startFromSentenceList(
         nextSection.sectionIndex,
@@ -413,7 +469,7 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  async playFromPassage(cfi: EpubCfi, quote: string): Promise<void> {
+  async playFromPassage(cfi: EpubCfi, quote: string, range?: Range | null): Promise<void> {
     const current = this.reader.getCurrentSection();
     if (!current) {
       return;
@@ -423,7 +479,11 @@ export class ReadingRoomReadAloudController {
       return;
     }
     this.autoFollow = true;
-    const startIdx = findSentenceIndexForCfiOrQuote(sentences, cfi, quote);
+    const sameDocumentRange =
+      range && range.startContainer.ownerDocument === current.doc ? range : null;
+    const startIdx = sameDocumentRange
+      ? findSentenceIndexForRange(sentences, sameDocumentRange)
+      : findSentenceIndexForCfiOrQuote(sentences, cfi, quote);
     await this.startFromSentenceList(
       current.index,
       sentences,
@@ -433,37 +493,28 @@ export class ReadingRoomReadAloudController {
   }
 
   async pause(): Promise<void> {
-    if (this.status !== "playing" || !this.activeSessionId) {
+    if (this.status !== "playing" || (!this.activeSessionId && this.chapterPauseTimer === null)) {
       return;
     }
+    const sessionId = this.activeSessionId;
     this.clearChapterTimer();
     this.status = "paused";
     if (this.activeSentence) {
       this.reader.persistProgress(this.activeSentence.cfi);
     }
     this.emit();
-    try {
-      await this.tts.controlSpeech({ action: "pause", session_id: this.activeSessionId });
-    } catch {
-      // Best-effort pause.
+    if (sessionId) {
+      try {
+        await this.tts.controlSpeech({ action: "pause", session_id: sessionId });
+      } catch {
+        // Best-effort pause.
+      }
     }
   }
 
   async stop(): Promise<void> {
-    this.clearChapterTimer();
     const sessionId = this.activeSessionId;
-    this.runToken += 1;
-    this.activeSessionId = null;
-    this.status = "idle";
-    this.errorMessage = null;
-    this.isUnsupportedLanguage = false;
-    this.autoFollow = true;
-    this.reader.clearTransientHighlight();
-    if (this.activeSentence) {
-      this.reader.persistProgress(this.activeSentence.cfi);
-    }
-    this.activeSentence = null;
-    this.emit();
+    this.resetToIdle(true);
     if (sessionId) {
       try {
         await this.tts.controlSpeech({ action: "cancel", session_id: sessionId });
@@ -478,10 +529,21 @@ export class ReadingRoomReadAloudController {
       await this.play();
       return;
     }
+    const token = this.runToken;
     this.autoFollow = true;
     const currentInSection = this.activeSentence?.indexInSection ?? 0;
     const targetIdx = currentInSection + 1;
     if (targetIdx < this.sectionSentences.length) {
+      const visible = this.reader.getCurrentSection();
+      if (!visible || visible.index !== this.currentSectionIndex) {
+        const navigated = await this.reader.goToSection(this.currentSectionIndex);
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+        if (navigated) {
+          this.refreshSectionSentences(this.currentSectionIndex, navigated.doc, navigated.language);
+        }
+      }
       await this.startFromSentenceList(
         this.currentSectionIndex,
         this.sectionSentences,
@@ -491,6 +553,9 @@ export class ReadingRoomReadAloudController {
       return;
     }
     const nextSection = await this.loadNextNonEmptySection(this.currentSectionIndex + 1, true);
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
     if (nextSection) {
       await this.startFromSentenceList(
         nextSection.sectionIndex,
@@ -508,10 +573,21 @@ export class ReadingRoomReadAloudController {
       await this.play();
       return;
     }
+    const token = this.runToken;
     this.autoFollow = true;
     const currentInSection = this.activeSentence?.indexInSection ?? 0;
     const targetIdx = currentInSection - 1;
     if (targetIdx >= 0) {
+      const visible = this.reader.getCurrentSection();
+      if (!visible || visible.index !== this.currentSectionIndex) {
+        const navigated = await this.reader.goToSection(this.currentSectionIndex);
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+        if (navigated) {
+          this.refreshSectionSentences(this.currentSectionIndex, navigated.doc, navigated.language);
+        }
+      }
       await this.startFromSentenceList(
         this.currentSectionIndex,
         this.sectionSentences,
@@ -521,6 +597,9 @@ export class ReadingRoomReadAloudController {
       return;
     }
     const prevSection = await this.loadPrevNonEmptySection(this.currentSectionIndex - 1);
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
     if (prevSection) {
       await this.startFromSentenceList(
         prevSection.sectionIndex,
@@ -549,47 +628,29 @@ export class ReadingRoomReadAloudController {
   }
 
   async returnToAudio(): Promise<void> {
+    const token = this.runToken;
     this.autoFollow = true;
     this.emit();
-    if (this.activeSentence) {
-      const current = this.reader.getCurrentSection();
-      if (!current || current.index !== this.activeSentence.sectionIndex) {
-        const navigated = await this.reader.goToSection(this.activeSentence.sectionIndex);
-        if (navigated) {
-          const freshSentences = this.extractForSection(
-            this.activeSentence.sectionIndex,
-            navigated.doc,
-            navigated.language,
-          );
-          const freshIdx = findSentenceIndexForCfiOrQuote(
-            freshSentences,
-            this.activeSentence.cfi,
-            this.activeSentence.text,
-          );
-          const freshSentence = freshSentences[freshIdx];
-          if (freshSentence) {
-            this.activeSentence = freshSentence;
-            this.reader.setTransientHighlight(freshSentence.sectionIndex, freshSentence.range);
-            await this.scrollToSentence(freshSentence);
-            return;
-          }
-        }
+    const target = this.activeSentence;
+    if (!target) {
+      return;
+    }
+    const current = this.reader.getCurrentSection();
+    if (!current || current.index !== target.sectionIndex) {
+      const navigated = await this.reader.goToSection(target.sectionIndex);
+      if (this.disposed || this.runToken !== token || !this.activeSentence) {
+        return;
       }
-      this.reader.setTransientHighlight(
-        this.activeSentence.sectionIndex,
-        this.activeSentence.range,
-      );
-      await this.scrollToSentence(this.activeSentence);
+      if (navigated) {
+        this.refreshSectionSentences(target.sectionIndex, navigated.doc, navigated.language);
+      }
     }
-  }
-
-  reapplyActiveHighlight(): void {
-    if ((this.status === "playing" || this.status === "paused") && this.activeSentence) {
-      this.reader.setTransientHighlight(
-        this.activeSentence.sectionIndex,
-        this.activeSentence.range,
-      );
+    const live = this.activeSentence;
+    if (!live || this.disposed || this.runToken !== token) {
+      return;
     }
+    this.reader.setTransientHighlight(live.sectionIndex, live.range);
+    await this.scrollToSentence(live);
   }
 
   dismissError(): void {
@@ -602,39 +663,34 @@ export class ReadingRoomReadAloudController {
   }
 
   handleOverlayState(overlay: OverlayViewState): void {
-    if (this.disposed || !this.activeSessionId) {
+    if (this.disposed || (!this.activeSessionId && this.chapterPauseTimer === null)) {
       return;
     }
 
-    // Latest-request-wins: another Reading Room window or MCP took over playback.
-    if (
-      overlay.sessionId &&
-      overlay.sessionId !== this.activeSessionId &&
-      (overlay.phase === "speaking" || overlay.phase === "paused")
-    ) {
-      this.yieldToExternalSession();
-      return;
-    }
-    if (
-      overlay.ownerBookId &&
-      overlay.ownerBookId !== this.bookId &&
-      (overlay.phase === "speaking" || overlay.phase === "paused")
-    ) {
-      this.yieldToExternalSession();
+    // Latest-request-wins: another Reading Room window or MCP took over playback (including during chapter pause).
+    const isExternalActive =
+      (overlay.phase === "speaking" || overlay.phase === "paused") &&
+      ((overlay.sessionId !== null && overlay.sessionId !== this.activeSessionId) ||
+        (overlay.ownerBookId != null && overlay.ownerBookId !== this.bookId));
+    if (isExternalActive) {
+      this.resetToIdle(true);
       return;
     }
 
-    if (overlay.sessionId === this.activeSessionId) {
+    if (this.activeSessionId && overlay.sessionId === this.activeSessionId) {
       if (overlay.phase === "speaking") {
         if (this.status !== "playing") {
           this.status = "playing";
         }
-        if (
-          typeof overlay.sentenceIndex === "number" &&
-          overlay.sentenceIndex !== this.activeWorkerSentenceIdx
-        ) {
-          this.activateSentence(overlay.sentenceIndex);
-          void this.fillLookahead(this.runToken);
+        if (typeof overlay.sentenceIndex === "number") {
+          this.latestWorkerSentenceIdx = Math.max(
+            this.latestWorkerSentenceIdx,
+            overlay.sentenceIndex,
+          );
+          if (overlay.sentenceIndex !== this.activeWorkerSentenceIdx) {
+            this.activateSentence(overlay.sentenceIndex);
+            void this.fillLookahead(this.runToken);
+          }
         }
         this.emit();
         return;
@@ -668,11 +724,15 @@ export class ReadingRoomReadAloudController {
     }
 
     // Current section's worker session finished cleanly -> advance to next spine section after chapter pause.
-    if (overlay.phase === "idle" && overlay.sessionId === null && this.status === "playing") {
+    if (
+      this.activeSessionId &&
+      overlay.phase === "idle" &&
+      overlay.sessionId === null &&
+      this.status === "playing"
+    ) {
       const token = this.runToken;
       this.activeSessionId = null;
       if (this.nextEnqueuedSectionIdx < this.sectionSentences.length) {
-        // Still have sentences left in this section (e.g. worker finished before append arrived)
         void this.startFromSentenceList(
           this.currentSectionIndex,
           this.sectionSentences,
@@ -684,7 +744,7 @@ export class ReadingRoomReadAloudController {
 
       const nextStartSection = this.currentSectionIndex + 1;
       if (nextStartSection >= this.reader.getSectionCount()) {
-        this.finishBookCleanly();
+        this.resetToIdle(false);
         return;
       }
 
@@ -699,44 +759,13 @@ export class ReadingRoomReadAloudController {
             return;
           }
           if (!next) {
-            this.finishBookCleanly();
+            this.resetToIdle(false);
             return;
           }
           void this.startFromSentenceList(next.sectionIndex, next.sentences, 0, next.language);
         });
       }, this.chapterPauseMs);
     }
-  }
-
-  private yieldToExternalSession(): void {
-    this.clearChapterTimer();
-    this.runToken += 1;
-    this.activeSessionId = null;
-    this.status = "idle";
-    this.errorMessage = null;
-    this.isUnsupportedLanguage = false;
-    this.autoFollow = true;
-    this.reader.clearTransientHighlight();
-    if (this.activeSentence) {
-      this.reader.persistProgress(this.activeSentence.cfi);
-    }
-    this.activeSentence = null;
-    this.emit();
-  }
-
-  private finishBookCleanly(): void {
-    this.clearChapterTimer();
-    this.activeSessionId = null;
-    this.status = "idle";
-    this.errorMessage = null;
-    this.isUnsupportedLanguage = false;
-    this.autoFollow = true;
-    this.reader.clearTransientHighlight();
-    if (this.activeSentence) {
-      this.reader.persistProgress(this.activeSentence.cfi);
-    }
-    this.activeSentence = null;
-    this.emit();
   }
 
   dispose(): void {

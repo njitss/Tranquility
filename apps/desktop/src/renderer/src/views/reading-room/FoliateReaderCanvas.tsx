@@ -33,6 +33,7 @@ export interface FoliateTextSelection {
   chapterId: string;
   chapterTitle: string;
   pageNumber: number;
+  range?: Range;
 }
 
 export interface FoliateReaderHandle {
@@ -430,6 +431,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 chapterId: latestLocRef.current.chapterId,
                 chapterTitle: latestLocRef.current.chapterTitle,
                 pageNumber: latestLocRef.current.pageNumber,
+                range: range.cloneRange(),
               });
             };
             const onKeyDown = (keyEvent: KeyboardEvent) => {

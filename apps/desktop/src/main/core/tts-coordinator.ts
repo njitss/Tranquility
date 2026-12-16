@@ -25,6 +25,7 @@ export class TTSQueueCoordinator {
   private activeSessionId: string | null = null;
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
+  private speakSeq = 0;
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
@@ -213,12 +214,26 @@ export class TTSQueueCoordinator {
     ownerBookId?: string | null,
   ): Promise<TTSSpeakResponse> {
     this.start();
-    await this.ensureTtsModelReady();
     const isAppend = request.policy === "append";
+    const seq = isAppend ? this.speakSeq : ++this.speakSeq;
     if (!isAppend) {
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId ?? null;
     }
+
+    try {
+      await this.ensureTtsModelReady();
+    } catch (error) {
+      if (!isAppend && seq === this.speakSeq) {
+        this.pendingOwnerBookId = null;
+      }
+      throw error;
+    }
+
+    if (!isAppend && seq !== this.speakSeq) {
+      return { session_id: "cancelled", sentence_count: 0, status: "queued" };
+    }
+
     const settings = this.deps.settingsStore.get();
     const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
     const rawInstruct = providerConfig.instruct;
@@ -240,10 +255,20 @@ export class TTSQueueCoordinator {
         options: request.options ?? providerConfig,
       });
     } catch (error) {
-      if (!isAppend) {
+      if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
       }
       throw error;
+    }
+
+    if (!isAppend && seq !== this.speakSeq) {
+      // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
+      if (this.activeSessionId === null) {
+        void this.deps.workerClient
+          .controlSpeech({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
+      }
+      return response;
     }
 
     const resolvedOwner = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
@@ -277,8 +302,14 @@ export class TTSQueueCoordinator {
   }
 
   async stopIfOwnedByBook(bookId: string): Promise<boolean> {
+    let owned = false;
+    if (this.pendingOwnerBookId === bookId) {
+      this.speakSeq += 1;
+      this.pendingOwnerBookId = null;
+      owned = true;
+    }
     if (this.activeOwnerBookId !== bookId) {
-      return false;
+      return owned;
     }
     try {
       await this.control({ action: "cancel" });

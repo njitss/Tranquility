@@ -130,4 +130,27 @@ describe("read-aloud-sentences", () => {
     expect(overlayer.hitTest({ x: 20, y: 15 })[0]).toBe(persistedCfi);
     expect(overlayer.hitTest({ x: 110, y: 15 })).toEqual([]);
   });
+
+  it("extracts sentences from mixed-content blocks without dropping inline runs around nested blocks", () => {
+    const doc = createSectionDoc(
+      "<div>Intro <em>here</em>.<p>Body text.</p>Trailing note.</div><ul><li>Parent item.<ul><li>Nested item.</li></ul></li></ul>",
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual([
+      "Intro here.",
+      "Body text.",
+      "Trailing note.",
+      "Parent item.",
+      "Nested item.",
+    ]);
+  });
 });

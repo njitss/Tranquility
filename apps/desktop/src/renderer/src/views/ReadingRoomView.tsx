@@ -287,6 +287,7 @@ interface ActiveSelectionState {
   pageNumber: number;
   cfi: ChapterPage["cfi"];
   textOffset: number;
+  range?: Range;
 }
 
 function findParagraphHighlights(
@@ -887,6 +888,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       pageNumber: sel.pageNumber,
       textOffset: 0,
       highlightId: null,
+      range: sel.range,
     });
   }, []);
 
@@ -1485,7 +1487,11 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
               ? () => {
                   const target = selectionState;
                   setSelectionState(null);
-                  void readAloudControllerRef.current?.playFromPassage(target.cfi, target.quote);
+                  void readAloudControllerRef.current?.playFromPassage(
+                    target.cfi,
+                    target.quote,
+                    target.range,
+                  );
                 }
               : undefined
           }

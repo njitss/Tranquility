@@ -402,4 +402,189 @@ describe("ReadingRoomReadAloudController", () => {
 
     controller.dispose();
   });
+
+  it("aligns highlight mapping when backend splits a sentence into multiple backend slots", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>She whispered... softly. He opened the window. The room felt cool.</p>" },
+    ]);
+    const speakCalls: TTSSpeakRequest[] = [];
+    let totalBackendSentences = 0;
+    const tts = {
+      speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
+        speakCalls.push(req);
+        const added = req.text.includes("...") ? 2 : 1;
+        totalBackendSentences = req.policy === "append" ? totalBackendSentences + added : added;
+        return {
+          session_id: "sess-abbr",
+          sentence_count: totalBackendSentences,
+          status: "started",
+        };
+      },
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => ({
+        session_id: req.session_id ?? "sess-abbr",
+        status: "cancelled",
+        sentence_index: 0,
+      }),
+    };
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    expect(speakCalls).toHaveLength(2);
+    expect(speakCalls[0]?.text).toBe("She whispered... softly.");
+    expect(speakCalls[1]?.text).toBe("He opened the window.");
+
+    // Backend index 0 and 1 both map to "She whispered... softly."
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-abbr",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("She whispered... softly.");
+
+    // Backend index 2 maps cleanly to "He opened the window." (zero drift) and prefetches 3rd sentence
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-abbr",
+        ownerBookId: "book-1",
+        sentenceIndex: 2,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("He opened the window.");
+    await vi.waitFor(() => expect(speakCalls).toHaveLength(3));
+    expect(speakCalls[2]?.text).toBe("The room felt cool.");
+
+    controller.dispose();
+  });
+
+  it("activates early worker sentenceIndex after delayed lookahead append resolves", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Sentence one. Sentence two. Sentence three.</p>" },
+    ]);
+    const speakCalls: TTSSpeakRequest[] = [];
+    let resolveAppend: ((res: TTSSpeakResponse) => void) | undefined;
+    const tts = {
+      speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
+        speakCalls.push(req);
+        if (req.policy === "append" && speakCalls.length === 2) {
+          return new Promise((resolve) => {
+            resolveAppend = resolve;
+          });
+        }
+        return {
+          session_id: "sess-race",
+          sentence_count: speakCalls.length,
+          status: "started",
+        };
+      },
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => ({
+        session_id: req.session_id ?? "sess-race",
+        status: "cancelled",
+        sentence_index: 0,
+      }),
+    };
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    const playPromise = controller.play();
+    await vi.waitFor(() => expect(resolveAppend).toBeDefined());
+
+    // Stream advances to sentence 1 BEFORE the append HTTP response resolves
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-race",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+
+    resolveAppend?.({ session_id: "sess-race", sentence_count: 2, status: "started" });
+    await playPromise;
+
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
+    expect(speakCalls).toHaveLength(3);
+    expect(speakCalls[2]?.text).toBe("Sentence three.");
+
+    controller.dispose();
+  });
+
+  it("yields to external session and supports pause during the 800ms chapter pause", async () => {
+    vi.useFakeTimers();
+    const reader = createFakeReaderPort([
+      { html: "<p>End of chapter one.</p>" },
+      { html: "<p>Start of chapter two.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+
+    // Chapter 1 ends -> 800ms chapter pause timer starts
+    controller.handleOverlayState(overlayState({ phase: "idle", sessionId: null }));
+    expect(tts.speakCalls).toHaveLength(1);
+
+    // External session starts during chapter pause -> cancels timer and yields cleanly
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-external",
+        ownerBookId: "book-2",
+        sentenceIndex: 0,
+      }),
+    );
+    expect(controller.getSnapshot().status).toBe("idle");
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tts.speakCalls).toHaveLength(1);
+
+    // Restart and test pause() during chapter pause
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-2",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+    controller.handleOverlayState(overlayState({ phase: "idle", sessionId: null }));
+    await controller.pause();
+    expect(controller.getSnapshot().status).toBe("paused");
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tts.speakCalls).toHaveLength(2);
+
+    controller.dispose();
+  });
 });
