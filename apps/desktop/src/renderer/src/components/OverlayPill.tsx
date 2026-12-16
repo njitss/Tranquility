@@ -22,9 +22,9 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
     overlay.errorMessage ?? overlay.subtitle ?? (overlay.phase === "idle" ? "" : overlay.phase);
   const isSpeaking = overlay.phase === "speaking";
   const isPaused = overlay.phase === "paused";
-  const isError = overlay.phase === "error";
+  const isReadAloudError = overlay.phase === "error" && overlay.sessionId !== null;
   const showPlayPause = isSpeaking || isPaused;
-  const showStop = isSpeaking || isPaused || isError;
+  const showStop = isSpeaking || isPaused || isReadAloudError;
 
   return (
     <div className="w-screen h-screen flex items-center justify-center p-1.5">

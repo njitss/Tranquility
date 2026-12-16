@@ -149,7 +149,7 @@ describe("OverlayPill & OverlayApp", () => {
       <OverlayPill
         overlay={makeOverlay({
           phase: "error",
-          errorMessage: "Speech synthesis failed",
+          errorMessage: "Read-Aloud failed",
           sessionId: "sess-1",
         })}
         onPause={onPause}
@@ -158,11 +158,28 @@ describe("OverlayPill & OverlayApp", () => {
       />,
     );
 
-    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("Speech synthesis failed");
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("Read-Aloud failed");
     expect(screen.queryByRole("button", { name: /Pause Read-Aloud/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Play Read-Aloud/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Stop Read-Aloud/i }));
     expect(onStop).toHaveBeenCalledTimes(2);
+
+    // Dictation error (sessionId: null) renders no Read-Aloud Stop button
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          errorMessage: "Dictation failed",
+          sessionId: null,
+        })}
+        onPause={onPause}
+        onResume={onResume}
+        onStop={onStop}
+      />,
+    );
+
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("Dictation failed");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("dispatches controlSpeech pause, resume, and cancel from OverlayApp buttons", async () => {

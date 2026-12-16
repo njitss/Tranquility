@@ -234,9 +234,36 @@ describe("Window Controllers", () => {
       sentenceIndex: null,
       totalSentences: null,
       activeWord: null,
-      errorMessage: "Synthesis failed",
+      errorMessage: "Read-Aloud failed",
     });
     expect(overlayController.isVisible()).toBe(true);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    // Dictation error (sessionId: null) stays click-through
+    overlayController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Dictation failed",
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    // Restore Read-Aloud error before testing showOverlay toggle
+    overlayController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: "sess-2",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Read-Aloud failed",
+    });
     expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
 
     // Disabling showOverlay hides immediately; re-enabling restores visibility

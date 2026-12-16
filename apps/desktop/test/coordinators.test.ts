@@ -608,4 +608,62 @@ describe("AppController & Coordinators", () => {
 
     await controller.dispose();
   });
+
+  it("resets overlay to idle on cancel when worker reports error status or throws", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    // Case 1: errored session dismissed via cancel when worker returns status: "error"
+    await controller.speak({ text: "Sentence one." });
+    workerClient.emitStreamEvent({
+      type: "error",
+      session_id: "sess-1",
+      message: "Read-Aloud failed",
+      recoverable: false,
+      timestamp_ms: 1000,
+    });
+    expect(controller.getState().overlay.phase).toBe("error");
+
+    const origControl = workerClient.controlSpeech.bind(workerClient);
+    workerClient.controlSpeech = async (req) => ({
+      session_id: req.session_id ?? "sess-1",
+      status: "error",
+      sentence_index: 0,
+    });
+
+    await controller.controlSpeech({ action: "cancel", session_id: "sess-1" });
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      errorMessage: null,
+    });
+
+    // Case 2: worker throws during cancel -> still clears session cache and resets overlay to idle
+    workerClient.controlSpeech = origControl;
+    workerClient.speakHook = async () => ({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Sentence two." }, "book-err");
+    expect(controller.getState().overlay.phase).toBe("speaking");
+    expect(controller.getActiveOwnerBookId()).toBe("book-err");
+
+    workerClient.controlSpeech = async () => {
+      throw new Error("Worker disconnected");
+    };
+
+    await expect(controller.controlSpeech({ action: "cancel" })).rejects.toThrow(
+      "Worker disconnected",
+    );
+    expect(controller.getActiveOwnerBookId()).toBeNull();
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      ownerBookId: null,
+      errorMessage: null,
+    });
+
+    await controller.dispose();
+  });
 });

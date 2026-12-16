@@ -7,8 +7,6 @@ export interface OverlayControllerOptions {
   overlayDevUrl?: string;
 }
 
-const INTERACTIVE_PHASES = new Set<OverlayPhase>(["speaking", "paused", "error"]);
-
 export class OverlayController {
   private window: BrowserWindow | null = null;
   private enabled = true;
@@ -17,16 +15,13 @@ export class OverlayController {
   private windowShown = false;
   private ignoreMouseEvents = true;
   private overlayPhase: OverlayPhase = "idle";
+  private overlaySessionId: string | null = null;
   private ownerBookId: string | null = null;
   private focusedReaderBookId: string | null = null;
   private readonly options: OverlayControllerOptions;
 
   constructor(options: OverlayControllerOptions) {
     this.options = options;
-  }
-
-  isEnabled(): boolean {
-    return this.enabled;
   }
 
   isVisible(): boolean {
@@ -109,6 +104,7 @@ export class OverlayController {
 
   setOverlayState(overlay: OverlayViewState): void {
     this.overlayPhase = overlay.phase;
+    this.overlaySessionId = overlay.sessionId ?? null;
     this.ownerBookId = overlay.ownerBookId ?? null;
     this.syncWindow();
   }
@@ -132,7 +128,14 @@ export class OverlayController {
   }
 
   private shouldAcceptMouseEvents(): boolean {
-    return this.shouldShowWindow() && INTERACTIVE_PHASES.has(this.overlayPhase);
+    if (!this.shouldShowWindow()) {
+      return false;
+    }
+    return (
+      this.overlayPhase === "speaking" ||
+      this.overlayPhase === "paused" ||
+      (this.overlayPhase === "error" && this.overlaySessionId !== null)
+    );
   }
 
   private syncWindow(): void {
