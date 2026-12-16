@@ -1,120 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  type ElectronApplication,
-  type Page,
-  _electron as electron,
-  expect,
-  test,
-} from "@playwright/test";
+import { join } from "node:path";
+import { type ElectronApplication, type Page, expect, test } from "@playwright/test";
 import { createZipBuffer } from "../helpers/zip-test-helper.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const desktopDir = resolve(__dirname, "../..");
-const mainEntry = resolve(desktopDir, "out/main/index.js");
-const require = createRequire(import.meta.url);
-const electronExecutablePath = require("electron") as unknown as string;
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ESRCH") {
-      return false;
-    }
-    throw err;
-  }
-}
-
-async function waitForWindowByUrl(
-  electronApp: ElectronApplication,
-  predicate: (url: string) => boolean,
-  description: string,
-): Promise<Page> {
-  let matched: Page | undefined;
-  await expect
-    .poll(
-      () => {
-        matched = electronApp.windows().find((win) => predicate(win.url()));
-        return Boolean(matched);
-      },
-      { timeout: 15_000 },
-    )
-    .toBe(true);
-  if (!matched) {
-    throw new Error(`Expected Electron window (${description}) to exist.`);
-  }
-  return matched;
-}
-
-async function launchTranquilityApp(userDataDir: string): Promise<{
-  electronApp: ElectronApplication;
-  mainPage: Page;
-  overlayPage: Page;
-}> {
-  const electronApp = await electron.launch({
-    executablePath: electronExecutablePath,
-    args: ["--mute-audio", mainEntry],
-    env: {
-      ...process.env,
-      TRANQUILITY_MOCK_MODE: "1",
-      TRANQUILITY_E2E_HEADLESS: "1",
-      TRANQUILITY_USER_DATA_DIR: userDataDir,
-    },
-  });
-
-  await expect
-    .poll(() => electronApp.windows().length, { timeout: 15_000 })
-    .toBeGreaterThanOrEqual(2);
-
-  const mainPage = await waitForWindowByUrl(
-    electronApp,
-    (url) => url.endsWith("index.html"),
-    'ending with "index.html"',
-  );
-  const overlayPage = await waitForWindowByUrl(
-    electronApp,
-    (url) => url.endsWith("overlay.html"),
-    'ending with "overlay.html"',
-  );
-  return { electronApp, mainPage, overlayPage };
-}
-
-async function waitForLiveWorkerPid(page: Page): Promise<number> {
-  let pid: number | null = null;
-  await expect
-    .poll(
-      async () => {
-        const state = await page.evaluate(() => window.tranquility.getState());
-        if (state.workerHealth?.status === "ok" && state.workerHealth.pid > 0) {
-          pid = state.workerHealth.pid;
-          return pid;
-        }
-        return null;
-      },
-      { timeout: 15_000 },
-    )
-    .not.toBeNull();
-  if (pid === null) {
-    throw new Error("Expected live Python worker PID from getState().");
-  }
-  expect(isProcessAlive(pid)).toBe(true);
-  return pid;
-}
-
-async function closeAndVerifyWorkerShutdown(
-  electronApp: ElectronApplication,
-  workerPid: number | null,
-): Promise<void> {
-  await electronApp.close();
-  if (workerPid !== null) {
-    await expect.poll(() => isProcessAlive(workerPid), { timeout: 5_000 }).toBe(false);
-  }
-}
+import {
+  closeAndVerifyWorkerShutdown,
+  launchTranquilityApp,
+  waitForLiveWorkerPid,
+  waitForWindowByUrl,
+} from "./harness.js";
 
 async function getOverlayWindowState(electronApp: ElectronApplication): Promise<{
   visible: boolean;
@@ -340,14 +234,21 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
 
     // 4. Overlay Pill appears during Settings Read-Aloud with working Play/Pause and Stop controls.
     await mainPage.evaluate(() =>
-      window.tranquility.updateSettings({ tts: { sentencePauseMs: 500 } }),
+      window.tranquility.updateSettings({
+        tts: {
+          sentencePauseMs: 500,
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 80 },
+          },
+        },
+      }),
     );
     const playbackPanel = settingsSection.getByRole("region", {
       name: "Test Streaming Playback Queue",
     });
     const testTextInput = playbackPanel.getByLabel("Test speech text");
     await testTextInput.fill(
-      "First sentence in Settings playback. Second sentence keeps the queue active. Third sentence continues smoothly. Fourth sentence finishes the test.",
+      "First sentence in Settings playback. Second sentence keeps the queue active. Third sentence continues smoothly. Fourth sentence maintains steady cadence. Fifth sentence provides generous runway. Sixth sentence finishes the test.",
     );
     await playbackPanel.getByRole("button", { name: "Speak", exact: true }).click();
 
@@ -383,10 +284,13 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
       .poll(() => getOverlayWindowState(activeApp as ElectronApplication), { timeout: 10_000 })
       .toEqual({ visible: false, focusable: false, alwaysOnTop: true });
   } finally {
-    if (activeApp) {
-      await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+    try {
+      if (activeApp) {
+        await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+      }
+    } finally {
+      rmSync(tempUserData, { recursive: true, force: true });
     }
-    rmSync(tempUserData, { recursive: true, force: true });
   }
 });
 
@@ -599,9 +503,12 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     await readerPage.close();
   } finally {
-    if (activeApp) {
-      await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+    try {
+      if (activeApp) {
+        await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+      }
+    } finally {
+      rmSync(tempUserData, { recursive: true, force: true });
     }
-    rmSync(tempUserData, { recursive: true, force: true });
   }
 });

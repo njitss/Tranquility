@@ -61,10 +61,7 @@ function runCleanupSteps(): Promise<void> {
 }
 
 async function bootstrapApplication(): Promise<void> {
-  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir);
-  if (runtime.headlessE2e && process.platform === "darwin") {
-    app.dock?.hide();
-  }
+  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
@@ -269,7 +266,11 @@ app.on("before-quit", (event) => {
   });
 });
 
-if (process.env.TRANQUILITY_E2E_HEADLESS === "1" && process.platform === "darwin") {
+if (
+  !app.isPackaged &&
+  process.env.TRANQUILITY_E2E_HEADLESS === "1" &&
+  process.platform === "darwin"
+) {
   app.dock?.hide();
 }
 
