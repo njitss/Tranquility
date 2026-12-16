@@ -20,8 +20,11 @@ from tranquility_inference.config import WorkerConfig
 from tranquility_inference.core.lifecycle import ModelLifecycleManager
 from tranquility_inference.core.playback_queue import StreamingPlaybackQueue, UnknownSessionError
 from tranquility_inference.core.registry import ProviderNotFoundError, ProviderRegistry
+from tranquility_inference.providers.apple_tts import AppleTTSProvider
+from tranquility_inference.providers.kokoro_tts import KokoroTTSProvider
 from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
+from tranquility_inference.providers.qwen3_tts import Qwen3TTSProvider
 from tranquility_inference.schemas import (
     HealthResponse,
     LoadModelRequest,
@@ -60,10 +63,13 @@ async def _handle_client_message(
 def create_default_registry(config: WorkerConfig) -> ProviderRegistry:
     """Create the default provider registry from explicit worker configuration."""
     registry = ProviderRegistry()
-    # Mock providers are always registered when mock_mode is active (or as Phase 0 defaults
-    # until Phase 1/2 real engines such as faster-whisper and Qwen TTS are added).
-    _ = config
     registry.register_stt(MockSTTProvider())
+    if config.mock_mode:
+        registry.register_tts(MockTTSProvider())
+        return registry
+    registry.register_tts(KokoroTTSProvider())
+    registry.register_tts(Qwen3TTSProvider())
+    registry.register_tts(AppleTTSProvider())
     registry.register_tts(MockTTSProvider())
     return registry
 
@@ -82,6 +88,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         resolved_queue.start()
+        with contextlib.suppress(ProviderNotFoundError, Exception):
+            apple = resolved_registry.get_tts(AppleTTSProvider.PROVIDER_ID)
+            if isinstance(apple, AppleTTSProvider):
+                await apple.refresh_voices()
         try:
             yield
         finally:

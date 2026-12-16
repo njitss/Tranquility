@@ -57,7 +57,10 @@ class WorkerConfig:
         resolved_mock = (
             mock_mode
             if mock_mode is not None
-            else os.environ.get("TRANQUILITY_MOCK_MODE", "0") == "1"
+            else (
+                os.environ.get("TRANQUILITY_MOCK_MODE", "0") == "1"
+                or os.environ.get("TRANQUILITY_INFERENCE_MOCK", "0") == "1"
+            )
         )
         return cls(
             host=resolved_host,

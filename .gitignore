@@ -8,6 +8,7 @@ venv/
 dist/
 out/
 build/
+services/inference/bin/
 *.tsbuildinfo
 *.egg-info/
 .eggs/
