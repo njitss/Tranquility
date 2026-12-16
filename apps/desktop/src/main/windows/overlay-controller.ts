@@ -1,3 +1,4 @@
+import type { OverlayPhase, OverlayViewState } from "@tranquility/shared";
 import { BrowserWindow, screen } from "electron";
 
 export interface OverlayControllerOptions {
@@ -6,13 +7,26 @@ export interface OverlayControllerOptions {
   overlayDevUrl?: string;
 }
 
+const INTERACTIVE_PHASES = new Set<OverlayPhase>(["speaking", "paused", "error"]);
+
 export class OverlayController {
   private window: BrowserWindow | null = null;
-  private visible = true;
+  private enabled = true;
+  private visible = false;
+  private loaded = false;
+  private windowShown = false;
+  private ignoreMouseEvents = true;
+  private overlayPhase: OverlayPhase = "idle";
+  private ownerBookId: string | null = null;
+  private focusedReaderBookId: string | null = null;
   private readonly options: OverlayControllerOptions;
 
   constructor(options: OverlayControllerOptions) {
     this.options = options;
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
   }
 
   isVisible(): boolean {
@@ -21,13 +35,16 @@ export class OverlayController {
 
   async create(showOverlay: boolean): Promise<BrowserWindow> {
     if (this.window && !this.window.isDestroyed()) {
-      this.setVisible(showOverlay);
+      this.setEnabled(showOverlay);
       return this.window;
     }
-    this.visible = showOverlay;
+    this.enabled = showOverlay;
+    this.loaded = false;
+    this.windowShown = false;
+    this.ignoreMouseEvents = true;
 
     const display = screen.getPrimaryDisplay();
-    const width = 360;
+    const width = 380;
     const height = 84;
     const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
     const y = Math.round(display.workArea.y + display.workArea.height - height - 24);
@@ -60,10 +77,14 @@ export class OverlayController {
     win.on("closed", () => {
       if (this.window === win) {
         this.window = null;
+        this.loaded = false;
+        this.windowShown = false;
+        this.ignoreMouseEvents = true;
       }
     });
 
     this.window = win;
+    this.syncWindow();
 
     if (this.options.overlayDevUrl) {
       const base = this.options.overlayDevUrl.replace(/\/+$/, "");
@@ -72,23 +93,74 @@ export class OverlayController {
       await win.loadFile(this.options.overlayHtmlPath);
     }
 
-    if (!win.isDestroyed() && this.visible) {
-      win.showInactive();
+    if (this.window === win && !win.isDestroyed()) {
+      this.loaded = true;
+      this.syncWindow();
     }
 
     return win;
   }
 
-  setVisible(visible: boolean): boolean {
-    this.visible = visible;
-    if (this.window && !this.window.isDestroyed()) {
-      if (visible) {
+  setEnabled(enabled: boolean): boolean {
+    this.enabled = enabled;
+    this.syncWindow();
+    return this.enabled;
+  }
+
+  setOverlayState(overlay: OverlayViewState): void {
+    this.overlayPhase = overlay.phase;
+    this.ownerBookId = overlay.ownerBookId ?? null;
+    this.syncWindow();
+  }
+
+  setFocusedReaderBookId(bookId: string | null): void {
+    this.focusedReaderBookId = bookId;
+    this.syncWindow();
+  }
+
+  private shouldShowWindow(): boolean {
+    if (!this.enabled) {
+      return false;
+    }
+    if (this.overlayPhase === "idle") {
+      return false;
+    }
+    if (this.ownerBookId !== null && this.focusedReaderBookId === this.ownerBookId) {
+      return false;
+    }
+    return true;
+  }
+
+  private shouldAcceptMouseEvents(): boolean {
+    return this.shouldShowWindow() && INTERACTIVE_PHASES.has(this.overlayPhase);
+  }
+
+  private syncWindow(): void {
+    const nextVisible = this.shouldShowWindow();
+    const nextIgnoreMouse = !this.shouldAcceptMouseEvents();
+    this.visible = nextVisible;
+
+    if (!this.window || this.window.isDestroyed() || !this.loaded) {
+      return;
+    }
+
+    if (nextIgnoreMouse !== this.ignoreMouseEvents) {
+      this.ignoreMouseEvents = nextIgnoreMouse;
+      if (nextIgnoreMouse) {
+        this.window.setIgnoreMouseEvents(true, { forward: true });
+      } else {
+        this.window.setIgnoreMouseEvents(false);
+      }
+    }
+
+    if (nextVisible !== this.windowShown) {
+      this.windowShown = nextVisible;
+      if (nextVisible) {
         this.window.showInactive();
       } else {
         this.window.hide();
       }
     }
-    return this.visible;
   }
 
   destroy(): void {
@@ -96,5 +168,8 @@ export class OverlayController {
       this.window.destroy();
     }
     this.window = null;
+    this.loaded = false;
+    this.windowShown = false;
+    this.ignoreMouseEvents = true;
   }
 }

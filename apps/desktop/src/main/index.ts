@@ -124,7 +124,7 @@ async function bootstrapApplication(): Promise<void> {
     workerClient,
     adapters,
     onOverlayVisibilityChange: (visible) => {
-      overlayController.setVisible(visible);
+      overlayController.setEnabled(visible);
     },
     onDockModeChange: (mode) => {
       dockPolicy.setMode(mode);
@@ -134,6 +134,10 @@ async function bootstrapApplication(): Promise<void> {
     },
   });
   cleanupSteps.push(() => appController.dispose());
+  const unsubOverlayState = appController.onStateChanged((state) => {
+    overlayController.setOverlayState(state.overlay);
+  });
+  cleanupSteps.push(() => unsubOverlayState());
 
   const blobStore = new BookBlobStore(runtime.userDataDir);
   protocol.handle("tranquility-blob", (request) => {
@@ -178,6 +182,9 @@ async function bootstrapApplication(): Promise<void> {
     onBookWindowClosed: (bookId) => {
       void appController.handleReaderWindowClosed(bookId);
     },
+    onFocusedBookChange: (bookId) => {
+      overlayController.setFocusedReaderBookId(bookId);
+    },
   });
   cleanupSteps.push(() => readerWindowManager.destroyAll());
 
@@ -196,7 +203,8 @@ async function bootstrapApplication(): Promise<void> {
   const unregisterIpc = registerIpcHandlers(
     appController,
     async (visible) => {
-      const next = visible !== undefined ? visible : !overlayController.isVisible();
+      const next =
+        visible !== undefined ? visible : !appController.getSettings().general.showOverlay;
       await appController.updateSettings({ general: { showOverlay: next } });
       return next;
     },

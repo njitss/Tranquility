@@ -9,13 +9,14 @@ const INITIAL_OVERLAY: OverlayViewState = {
   phase: "idle",
   subtitle: null,
   sessionId: null,
+  ownerBookId: null,
   sentenceIndex: null,
   totalSentences: null,
   activeWord: null,
   errorMessage: null,
 };
 
-function OverlayApp() {
+export function OverlayApp() {
   const [overlay, setOverlay] = useState<OverlayViewState>(INITIAL_OVERLAY);
   const [theme, setTheme] = useState<AppTheme>("system");
 
@@ -40,15 +41,19 @@ function OverlayApp() {
       setTheme(settings.general.theme);
     });
 
-    void Promise.all([bridge.getState(), bridge.getSettings()])
-      .then(([state, settings]) => {
-        if (!active) {
-          return;
-        }
-        if (!receivedLiveState) {
+    void bridge
+      .getState()
+      .then((state) => {
+        if (active && !receivedLiveState) {
           setOverlay(state.overlay);
         }
-        if (!receivedLiveSettings) {
+      })
+      .catch(() => {});
+
+    void bridge
+      .getSettings()
+      .then((settings) => {
+        if (active && !receivedLiveSettings) {
           setTheme(settings.general.theme);
         }
       })
@@ -61,7 +66,25 @@ function OverlayApp() {
     };
   }, []);
 
-  return <OverlayPill overlay={overlay} />;
+  const dispatchControl = (action: "pause" | "resume" | "cancel"): void => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+    const sessionId = overlay.sessionId ?? undefined;
+    void bridge
+      .controlSpeech(sessionId ? { action, session_id: sessionId } : { action })
+      .catch(() => {});
+  };
+
+  return (
+    <OverlayPill
+      overlay={overlay}
+      onPause={() => dispatchControl("pause")}
+      onResume={() => dispatchControl("resume")}
+      onStop={() => dispatchControl("cancel")}
+    />
+  );
 }
 
 const rootEl = document.getElementById("overlay-root");
