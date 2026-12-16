@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DiscoveringSpeechClient } from "../src/client.js";
 import { discoverWorker, parseLoopbackUrl, resolveDiscoveryPath } from "../src/discovery.js";
 
 function makeHealthPayload() {
@@ -162,5 +163,52 @@ describe("discovery & loopback validation", () => {
 
     statusToReturn = 500;
     await expect(discoverWorker({ discoveryPath })).rejects.toThrow(/open Tranquility/i);
+  });
+
+  it("DiscoveringSpeechClient reconnects when discovery file rotates to a new worker and fails cleanly when removed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-mcp-rotate-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const discoveryPath = join(dir, "inference-worker.json");
+
+    async function startMiniWorker(token: string, sessionId: string) {
+      const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+        if (req.headers.authorization !== `Bearer ${token}`) {
+          res.writeHead(401).end("Unauthorized");
+          return;
+        }
+        if (req.url === "/health") {
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end(JSON.stringify(makeHealthPayload()));
+          return;
+        }
+        if (req.url === "/v1/tts/speak") {
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end(JSON.stringify({ session_id: sessionId, sentence_count: 1, status: "started" }));
+          return;
+        }
+        res.writeHead(404).end("Not Found");
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+      const { port } = server.address() as AddressInfo;
+      return `http://127.0.0.1:${port}`;
+    }
+
+    const urlA = await startMiniWorker("token-a", "sess-a");
+    const urlB = await startMiniWorker("token-b", "sess-b");
+
+    writeFileSync(discoveryPath, JSON.stringify({ url: urlA, token: "token-a" }), "utf-8");
+    const client = new DiscoveringSpeechClient({ discoveryPath });
+    const first = await client.speak({ text: "Hello A" });
+    expect(first.sessionId).toBe("sess-a");
+
+    writeFileSync(discoveryPath, JSON.stringify({ url: urlB, token: "token-b" }), "utf-8");
+    const second = await client.speak({ text: "Hello B" });
+    expect(second.sessionId).toBe("sess-b");
+
+    unlinkSync(discoveryPath);
+    await expect(client.speak({ text: "Hello C" })).rejects.toThrow(/open Tranquility/i);
   });
 });

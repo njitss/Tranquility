@@ -34,6 +34,18 @@ export const ListVoicesToolInputShape = {
   engine_id: z.string().min(1).optional(),
 };
 
+function toToolResult(payload: unknown, isError = false) {
+  return {
+    isError,
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(payload),
+      },
+    ],
+  };
+}
+
 function toToolError(err: unknown) {
   return {
     isError: true,
@@ -70,15 +82,7 @@ export function createMcpBridgeServer(speechPort: SpeechServicePort): McpServer 
           { wait: args.wait ?? false },
         );
 
-        return {
-          isError: result.status === "error",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(result),
-            },
-          ],
-        };
+        return toToolResult(result, result.status === "error");
       } catch (err) {
         return toToolError(err);
       }
@@ -100,15 +104,7 @@ export function createMcpBridgeServer(speechPort: SpeechServicePort): McpServer 
           instruct: args.instruct,
         });
 
-        return {
-          isError: result.status === "error",
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(result),
-            },
-          ],
-        };
+        return toToolResult(result, result.status === "error");
       } catch (err) {
         return toToolError(err);
       }
@@ -126,15 +122,7 @@ export function createMcpBridgeServer(speechPort: SpeechServicePort): McpServer 
           session_id: args.session_id,
         });
 
-        return {
-          isError: false,
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(result),
-            },
-          ],
-        };
+        return toToolResult(result);
       } catch (err) {
         return toToolError(err);
       }
@@ -151,15 +139,7 @@ export function createMcpBridgeServer(speechPort: SpeechServicePort): McpServer 
           engine_id: args.engine_id,
         });
 
-        return {
-          isError: false,
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(result),
-            },
-          ],
-        };
+        return toToolResult(result);
       } catch (err) {
         return toToolError(err);
       }

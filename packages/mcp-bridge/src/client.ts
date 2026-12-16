@@ -265,6 +265,9 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
       };
 
       const resetTimer = (): void => {
+        if (settled) {
+          return;
+        }
         clearTimer();
         inactivityTimer = setTimeout(() => {
           fail(new Error(`Timed out waiting for TTS stream after ${this.wsTimeoutMs}ms.`));
@@ -305,6 +308,9 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
       });
 
       ws.on("message", (raw) => {
+        if (settled) {
+          return;
+        }
         try {
           const event = TTSStreamEventSchema.parse(JSON.parse(raw.toString()));
           if (targetSessionId === null) {
@@ -320,12 +326,18 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
       });
 
       ws.on("open", () => {
+        if (settled) {
+          return;
+        }
         resetTimer();
         this.requestJson("/v1/tts/speak", {
           method: "POST",
           body: JSON.stringify(request),
         })
           .then((rawRes) => {
+            if (settled) {
+              return;
+            }
             const speakRes = TTSSpeakResponseSchema.parse(rawRes);
             targetSessionId = speakRes.session_id;
             sentenceCount = speakRes.sentence_count;
@@ -348,31 +360,13 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
   }
 
   async speakStreaming(request: SpeakStreamingRequest): Promise<SpeechResult> {
-    await this.ensureTtsReady();
-
-    const policy = request.session_id ? "append" : "interrupt";
-    const payload: TTSSpeakRequest = {
-      text: request.text,
-      policy,
-      ...(request.session_id ? { session_id: request.session_id } : {}),
-      ...(request.voice_id ? { voice_id: request.voice_id } : {}),
-      ...(request.speed !== undefined ? { speed: request.speed } : {}),
-      ...(request.language ? { language: request.language } : {}),
-      ...(request.instruct ? { instruct: request.instruct } : {}),
-    };
-
-    const speakRes = TTSSpeakResponseSchema.parse(
-      await this.requestJson("/v1/tts/speak", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }),
+    return this.speak(
+      {
+        ...request,
+        policy: request.session_id ? "append" : "interrupt",
+      },
+      { wait: false },
     );
-
-    return {
-      sessionId: speakRes.session_id,
-      status: speakRes.status,
-      sentenceCount: speakRes.sentence_count,
-    };
   }
 
   async control(request: ControlSpeechRequest): Promise<TTSControlResponse> {
