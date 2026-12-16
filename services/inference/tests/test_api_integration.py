@@ -331,3 +331,92 @@ def test_websocket_requires_bearer_header_and_rejects_query_token() -> None:
             "/v1/tts/stream", headers={"Authorization": f"Bearer {token}"}
         ):
             pass
+
+
+def test_metadata_only_websocket_acks_do_not_advance_audio_backpressure() -> None:
+    token = "meta-ack-token"
+    app = create_app(_make_config(token))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        load_res = client.post(
+            "/v1/models/load",
+            headers=headers,
+            json={
+                "kind": "tts",
+                "provider_id": "mock-tts",
+                "model_id": "mock-tts-qwen-warm",
+                "config": {},
+            },
+        )
+        assert load_res.status_code == 200
+
+        with (
+            client.websocket_connect("/v1/tts/stream?audio=true", headers=headers) as audio_ws,
+            client.websocket_connect("/v1/tts/stream?audio=false", headers=headers) as meta_ws,
+        ):
+            speak_res = client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={"text": "One. Two. Three. Four."},
+            )
+            assert speak_res.status_code == 200
+            session_id = speak_res.json()["session_id"]
+
+            # Drain first two sentences from both sockets; only meta_ws sends acks.
+            meta_sentences: list[int] = []
+            while len(meta_sentences) < 2:
+                event = meta_ws.receive_json()
+                if event["session_id"] != session_id:
+                    continue
+                if event["type"] == "sentence":
+                    meta_sentences.append(event["sentence_index"])
+                    meta_ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": event["sentence_index"],
+                        }
+                    )
+
+            audio_sentences: list[int] = []
+            while len(audio_sentences) < 2:
+                msg = audio_ws.receive()
+                if msg.get("bytes") is not None:
+                    continue
+                event = json.loads(msg["text"])
+                if event["session_id"] != session_id:
+                    continue
+                if event["type"] == "sentence":
+                    audio_sentences.append(event["sentence_index"])
+                    pcm_msg = audio_ws.receive()
+                    assert pcm_msg.get("bytes") is not None
+
+            assert audio_sentences == [0, 1]
+            # Trigger a round-trip on the ASGI loop so meta_ws's acks are processed first.
+            assert client.get("/health", headers=headers).status_code == 200
+            assert app.state.playback_queue._sessions[session_id].ack_cursor == -1
+            # Now audio_ws acks sentence 0 so sentence 2 is released and the session can finish.
+            audio_ws.send_json({"type": "ack", "session_id": session_id, "sentence_index": 0})
+            while True:
+                msg = audio_ws.receive()
+                if msg.get("bytes") is not None:
+                    continue
+                event = json.loads(msg["text"])
+                if event["session_id"] != session_id:
+                    continue
+                if event["type"] == "sentence":
+                    audio_sentences.append(event["sentence_index"])
+                    pcm_msg = audio_ws.receive()
+                    assert pcm_msg.get("bytes") is not None
+                    audio_ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": event["sentence_index"],
+                        }
+                    )
+                if event["type"] == "completed":
+                    break
+
+            assert audio_sentences == [0, 1, 2, 3]

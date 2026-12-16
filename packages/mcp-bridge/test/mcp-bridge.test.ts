@@ -251,7 +251,7 @@ describe("@tranquility/mcp-bridge", () => {
     ]);
   });
 
-  it("acknowledges streamed sentences over a JSON-only subscription", async () => {
+  it("observes streamed sentences over a JSON-only subscription without sending acks", async () => {
     const token = "bridge-secret";
     const sockets: InMemoryWebSocket[] = [];
     const requestedUrls: string[] = [];
@@ -348,8 +348,6 @@ describe("@tranquility/mcp-bridge", () => {
 
     expect(result.status).toBe("completed");
     expect(requestedUrls).toEqual(["ws://127.0.0.1:8765/v1/tts/stream?audio=false"]);
-    expect(sockets[0]?.sent.map((payload) => JSON.parse(payload))).toEqual([
-      { type: "ack", session_id: "ack-sess-1", sentence_index: 0 },
-    ]);
+    expect(sockets[0]?.sent).toEqual([]);
   });
 });

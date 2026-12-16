@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from tranquility_inference.providers.mock_tts import MockTTSProvider
@@ -28,16 +26,17 @@ async def test_cancel_generation_only_stops_streams_started_before_it() -> None:
 
 
 @pytest.mark.asyncio
-async def test_unload_during_transcribe_does_not_null_the_model_mid_call() -> None:
+async def test_unload_during_synthesis_does_not_null_the_model_mid_call() -> None:
     tts = MockTTSProvider()
-    await tts.load_model("mock-tts-qwen-warm", config={"simulated_latency_ms": 50})
+    await tts.load_model("mock-tts-qwen-warm")
+    stream = tts.synthesize_stream(
+        "slow words here",
+        params={"streaming_chunk_words": 1},
+    )
 
-    async def drain() -> None:
-        async for _ in tts.synthesize_stream("slow words here", params={}):
-            pass
-
-    task = asyncio.create_task(drain())
-    await asyncio.sleep(0.01)
+    first_chunk = await stream.__anext__()
+    assert first_chunk.pcm_bytes
     await tts.unload()
-    await task
+    async for _ in stream:
+        pass
     assert tts.status().state == "unloaded"

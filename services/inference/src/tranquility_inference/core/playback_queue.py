@@ -89,8 +89,9 @@ class _PlaybackSession:
 
 
 class _Subscriber:
-    def __init__(self, session_id: str | None) -> None:
+    def __init__(self, session_id: str | None, *, include_audio: bool = True) -> None:
         self.session_id = session_id
+        self.include_audio = include_audio
         self.queue: asyncio.Queue[StreamFrame | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
 
 
@@ -141,14 +142,18 @@ class StreamingPlaybackQueue:
             self._drop_subscriber(sub)
         self._subscribers.clear()
 
-    def subscribe(self, session_id: str | None = None) -> _Subscriber:
-        sub = _Subscriber(session_id=session_id)
+    def subscribe(
+        self, session_id: str | None = None, *, include_audio: bool = True
+    ) -> _Subscriber:
+        sub = _Subscriber(session_id=session_id, include_audio=include_audio)
         self._subscribers.add(sub)
         return sub
 
     def unsubscribe(self, subscriber: _Subscriber) -> None:
         self._subscribers.discard(subscriber)
         for session in self._sessions.values():
+            if not self._has_audience(session):
+                session.ack_cursor = max(session.ack_cursor, session.published_cursor)
             session.ack_event.set()
 
     async def acknowledge(self, session_id: str, sentence_index: int) -> None:
@@ -161,7 +166,7 @@ class StreamingPlaybackQueue:
 
     def _has_audience(self, session: _PlaybackSession) -> bool:
         return any(
-            sub.session_id is None or sub.session_id == session.session_id
+            sub.include_audio and (sub.session_id is None or sub.session_id == session.session_id)
             for sub in self._subscribers
         )
 
@@ -169,10 +174,18 @@ class StreamingPlaybackQueue:
         while (
             self._has_audience(session)
             and not session.cancelled
+            and session.seek_target is None
+            and not session.skip_requested
             and index - session.ack_cursor > ACK_WINDOW
         ):
             session.ack_event.clear()
-            if not self._has_audience(session) or index - session.ack_cursor <= ACK_WINDOW:
+            if (
+                not self._has_audience(session)
+                or session.cancelled
+                or session.seek_target is not None
+                or session.skip_requested
+                or index - session.ack_cursor <= ACK_WINDOW
+            ):
                 break
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(session.ack_event.wait(), timeout=1.0)
@@ -224,6 +237,10 @@ class StreamingPlaybackQueue:
             params["pitch"] = request.pitch
         if request.volume is not None:
             params["volume"] = request.volume
+        if request.language is not None:
+            params["language"] = request.language
+        if request.instruct is not None:
+            params["instruct"] = request.instruct
 
         loop = asyncio.get_running_loop()
         session = _PlaybackSession(
@@ -537,7 +554,7 @@ class StreamingPlaybackQueue:
 
                 idx = session.cursor
                 await self._wait_for_ack_window(session, idx)
-                if session.cancelled:
+                if session.cancelled or session.seek_target is not None or session.skip_requested:
                     continue
                 self._schedule_prefetch(session, idx)
                 try:
@@ -570,6 +587,8 @@ class StreamingPlaybackQueue:
 
                 session.cursor = idx + 1
                 session.published_cursor = idx
+                if not self._has_audience(session):
+                    session.ack_cursor = max(session.ack_cursor, idx)
                 if session.cursor < total:
                     self._schedule_prefetch(session, session.cursor)
                     await self._interruptible_pause(session, session.sentence_pause_ms)

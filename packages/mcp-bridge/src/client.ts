@@ -132,15 +132,7 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
         if (event.session_id !== targetSessionId) {
           return;
         }
-        if (event.type === "sentence") {
-          ws.send(
-            JSON.stringify({
-              type: "ack",
-              session_id: event.session_id,
-              sentence_index: event.sentence_index,
-            }),
-          );
-        } else if (event.type === "completed") {
+        if (event.type === "completed") {
           finish({
             sessionId: targetSessionId,
             status: "completed",

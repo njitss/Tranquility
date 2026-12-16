@@ -271,7 +271,7 @@ def create_app(
         await websocket.accept()
         send_audio = websocket.query_params.get("audio", "true").lower() != "false"
         session_filter = websocket.query_params.get("session_id")
-        subscriber = resolved_queue.subscribe(session_id=session_filter)
+        subscriber = resolved_queue.subscribe(session_id=session_filter, include_audio=send_audio)
         recv_task: asyncio.Task[dict[str, Any]] = asyncio.create_task(websocket.receive())
         try:
             while True:
@@ -298,7 +298,8 @@ def create_app(
                     if message.get("type") == "websocket.disconnect":
                         break
                     recv_task = asyncio.create_task(websocket.receive())
-                    await _handle_client_message(resolved_queue, message)
+                    if send_audio:
+                        await _handle_client_message(resolved_queue, message)
         except WebSocketDisconnect:
             pass
         finally:

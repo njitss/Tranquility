@@ -49,7 +49,7 @@ vi.mock("ws", () => {
 });
 
 describe("InferenceWorkerClient TTS stream", () => {
-  it("subscribes without audio and acknowledges each sentence", () => {
+  it("subscribes without audio and does not send acks on metadata-only streams", () => {
     const client = new InferenceWorkerClient("http://127.0.0.1:8765", "secret");
     const seen: TTSStreamEvent[] = [];
     const unsubscribe = client.subscribeToTtsStream((event) => seen.push(event));
@@ -72,9 +72,7 @@ describe("InferenceWorkerClient TTS stream", () => {
     } as const;
 
     socket?.emit("message", Buffer.from(JSON.stringify(sentence)));
-    expect(socket?.sent.map((payload) => JSON.parse(payload))).toEqual([
-      { type: "ack", session_id: "sess-1", sentence_index: 1 },
-    ]);
+    expect(socket?.sent).toEqual([]);
     expect(seen).toEqual([sentence]);
 
     socket?.emit("message", Buffer.from([1, 2, 3]));

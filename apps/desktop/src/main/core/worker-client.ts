@@ -136,15 +136,6 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
         // Ignore binary or malformed stream payload; contract tests enforce schema parity.
         return;
       }
-      if (event.type === "sentence") {
-        socket.send(
-          JSON.stringify({
-            type: "ack",
-            session_id: event.session_id,
-            sentence_index: event.sentence_index,
-          }),
-        );
-      }
       for (const listener of this.streamListeners) {
         listener(event);
       }
