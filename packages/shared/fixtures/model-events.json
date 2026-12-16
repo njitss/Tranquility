@@ -1,0 +1,19 @@
+[
+  {
+    "type": "model_state",
+    "kind": "tts",
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16",
+    "state": "downloading",
+    "error_message": null
+  },
+  {
+    "type": "model_download_progress",
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16",
+    "downloaded_bytes": 52428800,
+    "total_bytes": 104857600,
+    "percent": 50.0,
+    "state": "downloading"
+  }
+]

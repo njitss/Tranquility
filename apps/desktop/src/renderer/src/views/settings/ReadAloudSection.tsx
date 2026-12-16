@@ -19,6 +19,7 @@ import type {
   ActiveSlotStatus,
   AppSettings,
   JsonSchemaProperty,
+  ModelDownloadProgressEvent,
   ModelLifecycleState,
   OverlayPhase,
   PartialAppSettings,
@@ -34,6 +35,7 @@ export interface ReadAloudSectionProps {
   settings: AppSettings;
   providers: readonly ProviderDescriptor[];
   activeSlot: ActiveSlotStatus | null;
+  downloadProgress: ModelDownloadProgressEvent | null;
   playbackPhase: OverlayPhase;
   hasBridge: boolean;
   open: boolean;
@@ -41,12 +43,28 @@ export interface ReadAloudSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   modelBusy: boolean;
+  cacheBusy: boolean;
   playbackBusy: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
   onLoadModel: () => void;
   onUnloadModel: () => void;
+  onCancelDownload: () => void;
+  onDeleteCache: () => void;
   onSpeak: (text: string) => void;
   onControlSpeech: (action: TTSControlAction) => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) {
+    return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  }
+  if (bytes >= 1024 ** 2) {
+    return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${bytes} B`;
 }
 
 const PHASE_LABELS: Record<OverlayPhase, string> = {
@@ -78,6 +96,7 @@ export function ReadAloudSection({
   settings,
   providers,
   activeSlot,
+  downloadProgress,
   playbackPhase,
   hasBridge,
   open,
@@ -85,10 +104,13 @@ export function ReadAloudSection({
   searchQuery,
   sectionMatches,
   modelBusy,
+  cacheBusy,
   playbackBusy,
   onUpdateSettings,
   onLoadModel,
   onUnloadModel,
+  onCancelDownload,
+  onDeleteCache,
   onSpeak,
   onControlSpeech,
 }: ReadAloudSectionProps) {
@@ -107,11 +129,20 @@ export function ReadAloudSection({
   );
 
   const slotState: ModelLifecycleState =
-    activeSlot &&
-    activeSlot.provider_id === settings.tts.providerId &&
-    activeSlot.model_id === settings.tts.modelId
-      ? activeSlot.state
-      : (selectedModel?.state ?? "unloaded");
+    downloadProgress &&
+    (downloadProgress.state === "downloading" || downloadProgress.state === "loading")
+      ? downloadProgress.state
+      : activeSlot &&
+          activeSlot.provider_id === settings.tts.providerId &&
+          activeSlot.model_id === settings.tts.modelId
+        ? activeSlot.state
+        : (selectedModel?.state ?? "unloaded");
+
+  const isDownloading = slotState === "downloading" || downloadProgress?.state === "downloading";
+  const downloadPercent = Math.min(100, Math.max(0, Math.round(downloadProgress?.percent ?? 0)));
+  const cachedSizeBytes = selectedModel?.size_bytes ?? null;
+  const canDeleteCache =
+    cachedSizeBytes !== null && (slotState === "unloaded" || slotState === "error");
 
   const mergedProperties: Record<string, JsonSchemaProperty> = {
     ...(selectedProvider?.settings_schema.properties ?? {}),
@@ -152,7 +183,7 @@ export function ReadAloudSection({
             <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
               <Text variant="ui-md" tone="muted">
                 {selectedProvider?.description ??
-                  "Select a TTS provider, voice, and prosody defaults."}
+                  "Select a Speech Engine, Model, Voice, and prosody defaults."}
               </Text>
               <div className="flex items-center gap-gutter-sm">
                 <Button
@@ -181,10 +212,56 @@ export function ReadAloudSection({
             </Text>
           ) : null}
 
+          {isDownloading ? (
+            <div className="rounded-default border border-outline-variant bg-surface-container p-gutter-sm flex flex-col gap-gutter-xs">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <Text variant="ui-md">
+                  Downloading Model… {downloadPercent}%
+                  {downloadProgress?.total_bytes
+                    ? ` (${formatBytes(downloadProgress.downloaded_bytes)} / ${formatBytes(downloadProgress.total_bytes)})`
+                    : ""}
+                </Text>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasBridge}
+                  onClick={onCancelDownload}
+                >
+                  Cancel Download
+                </Button>
+              </div>
+              <progress
+                aria-label="Model download progress"
+                max={100}
+                value={downloadPercent}
+                className="h-2 w-full overflow-hidden rounded-full accent-primary"
+              />
+            </div>
+          ) : null}
+
+          {cachedSizeBytes !== null &&
+            shouldShowRow(searchQuery, sectionMatches, "Delete Cache", "Cached") && (
+              <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <Text variant="ui-md" tone="muted">
+                  Cached Model size: {formatBytes(cachedSizeBytes)}
+                </Text>
+                {canDeleteCache ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!hasBridge || cacheBusy}
+                    onClick={onDeleteCache}
+                  >
+                    Delete Cache
+                  </Button>
+                ) : null}
+              </div>
+            )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
-            {shouldShowRow(searchQuery, sectionMatches, "Provider") && (
+            {shouldShowRow(searchQuery, sectionMatches, "Speech Engine", "Provider") && (
               <Field>
-                <FieldLabel htmlFor="tts-provider">Provider</FieldLabel>
+                <FieldLabel htmlFor="tts-provider">Speech Engine</FieldLabel>
                 <Select
                   id="tts-provider"
                   value={settings.tts.providerId}

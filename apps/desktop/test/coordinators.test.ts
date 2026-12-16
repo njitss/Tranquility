@@ -2,8 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+  CancelModelDownloadRequest,
+  CancelModelDownloadResponse,
+  DeleteModelCacheRequest,
+  DeleteModelCacheResponse,
   HealthResponse,
   LoadModelRequest,
+  ModelEvent,
   ModelStateResponse,
   ProvidersResponse,
   STTTranscribeRequest,
@@ -32,6 +37,9 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   public failTranscribe = false;
   public speakHook?: (request: TTSSpeakRequest) => Promise<TTSSpeakResponse>;
   private streamListeners = new Set<(event: TTSStreamEvent) => void>();
+  private modelEventListeners = new Set<(event: ModelEvent) => void>();
+  public cancelDownloadCalls: CancelModelDownloadRequest[] = [];
+  public deleteCacheCalls: DeleteModelCacheRequest[] = [];
 
   async health(): Promise<HealthResponse> {
     this.healthCalls += 1;
@@ -90,6 +98,31 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
       state: "unloaded",
       error_message: null,
     };
+  }
+
+  async cancelModelDownload(
+    request: CancelModelDownloadRequest,
+  ): Promise<CancelModelDownloadResponse> {
+    this.cancelDownloadCalls.push(request);
+    return { ...request, cancelled: true };
+  }
+
+  async deleteModelCache(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse> {
+    this.deleteCacheCalls.push(request);
+    return { ...request, deleted: true, freed_bytes: 2048 };
+  }
+
+  subscribeToModelEvents(listener: (event: ModelEvent) => void): () => void {
+    this.modelEventListeners.add(listener);
+    return () => {
+      this.modelEventListeners.delete(listener);
+    };
+  }
+
+  emitModelEvent(event: ModelEvent): void {
+    for (const listener of this.modelEventListeners) {
+      listener(event);
+    }
   }
 
   async transcribe(_request: STTTranscribeRequest): Promise<STTTranscribeResponse> {
@@ -423,6 +456,56 @@ describe("AppController & Coordinators", () => {
     await controller.controlSpeech({ action: "resume" });
 
     expect(workerClient.listProvidersCalls).toBe(providersBefore);
+    await controller.dispose();
+  });
+
+  it("tracks live SSE model download progress, refreshes on completion, and forwards Qwen3 instruct on speak", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    const providersBefore = workerClient.listProvidersCalls;
+    workerClient.emitModelEvent({
+      type: "model_download_progress",
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      downloaded_bytes: 512,
+      total_bytes: 1024,
+      percent: 50,
+      state: "downloading",
+    });
+
+    expect(
+      controller.getState().modelDownloads?.["kokoro-tts:mlx-community/Kokoro-82M-bf16"]?.percent,
+    ).toBe(50);
+
+    workerClient.emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      state: "ready",
+      error_message: null,
+    });
+
+    await vi.waitFor(() => {
+      expect(workerClient.listProvidersCalls).toBeGreaterThan(providersBefore);
+    });
+    expect(
+      controller.getState().modelDownloads?.["kokoro-tts:mlx-community/Kokoro-82M-bf16"],
+    ).toBeUndefined();
+
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+        providerConfig: {
+          "qwen3-tts": { instruct: "Speak calmly and warmly" },
+        },
+      },
+    });
+    await controller.speak({ text: "Hello Qwen." });
+    expect(workerClient.speakCalls.at(-1)?.instruct).toBe("Speak calmly and warmly");
+
     await controller.dispose();
   });
 });

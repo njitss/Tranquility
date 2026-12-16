@@ -65,6 +65,7 @@ export const ModelDescriptorSchema = z.object({
   provider_id: z.string(),
   kind: ProviderKindSchema,
   installed: z.boolean(),
+  size_bytes: z.number().int().nonnegative().nullable().default(null),
   state: ModelLifecycleStateSchema,
   supported_languages: z.array(z.string()),
   voices: z.array(VoiceDescriptorSchema).default([]),

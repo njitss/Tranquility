@@ -638,4 +638,288 @@ describe("SettingsView", () => {
     expect(screen.getByText("Disconnected")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Speak$/i })).toBeDisabled();
   });
+
+  it("uses canonical Read-Aloud glossary labels, shows live download progress with Cancel, manages cache delete, and exposes Qwen3 instruct", async () => {
+    const providers = createTestProviders();
+    providers.tts = [
+      {
+        id: "kokoro-tts",
+        name: "Kokoro-82M",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Fast local Speech Engine.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: true,
+          voice_cloning: false,
+          offline: true,
+        },
+        supported_languages: ["en"],
+        voices: [{ id: "af_heart", name: "Heart (US English)", language: "en", gender: "female" }],
+        settings_schema: {
+          type: "object",
+          properties: {},
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "mlx-community/Kokoro-82M-bf16",
+            name: "Kokoro-82M (BF16)",
+            provider_id: "kokoro-tts",
+            kind: "tts",
+            installed: true,
+            size_bytes: 167_772_160,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [
+              { id: "af_heart", name: "Heart (US English)", language: "en", gender: "female" },
+            ],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 800,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+      {
+        id: "qwen3-tts",
+        name: "Qwen3-TTS CustomVoice",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Expressive multilingual Speech Engine.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: false,
+          voice_cloning: false,
+          offline: true,
+        },
+        supported_languages: ["en"],
+        voices: [{ id: "Ryan", name: "Ryan (English)", language: "en", gender: "male" }],
+        settings_schema: {
+          type: "object",
+          properties: {
+            instruct: {
+              type: "string",
+              title: "Style Instruction",
+              description: "Optional tone or pacing guidance.",
+              default: "",
+            },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+            name: "Qwen3-TTS 1.7B CustomVoice (8-bit)",
+            provider_id: "qwen3-tts",
+            kind: "tts",
+            installed: false,
+            size_bytes: null,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [{ id: "Ryan", name: "Ryan (English)", language: "en", gender: "male" }],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 5500,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {
+                instruct: {
+                  type: "string",
+                  title: "Style Instruction",
+                  description: "Optional tone or pacing guidance.",
+                  default: "",
+                },
+              },
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+    ];
+
+    const cancelModelDownload = vi.fn().mockResolvedValue({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      cancelled: true,
+    });
+    const deleteModelCache = vi.fn().mockResolvedValue({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      deleted: true,
+      freed_bytes: 167_772_160,
+    });
+    const speakMock = vi.fn().mockResolvedValue({
+      session_id: "sess-qwen",
+      sentence_count: 1,
+      status: "started",
+    });
+
+    const initialState = createTestState({
+      providers,
+      workerHealth: {
+        status: "ok",
+        version: "0.1.0",
+        pid: 4242,
+        mock_mode: false,
+        active_stt: {
+          provider_id: null,
+          model_id: null,
+          state: "unloaded",
+          error_message: null,
+        },
+        active_tts: {
+          provider_id: null,
+          model_id: null,
+          state: "unloaded",
+          error_message: null,
+        },
+        playback_state: "idle",
+      },
+    });
+
+    const { bridge, emitState } = createBridgeMock(initialState, {
+      cancelModelDownload,
+      deleteModelCache,
+      speak: speakMock,
+    });
+
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.providerId = "kokoro-tts";
+    settings.tts.modelId = "mlx-community/Kokoro-82M-bf16";
+    settings.tts.voiceId = "af_heart";
+
+    const onUpdateSettings = vi.fn();
+    const { rerender } = render(
+      <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
+    );
+
+    const ttsCard = (
+      await screen.findByRole("button", { name: /Read-Aloud \(Text-to-Speech\)/i })
+    ).closest("section") as HTMLElement;
+
+    // 1. Canonical glossary labels: Speech Engine, Model, Voice
+    expect(within(ttsCard).getByLabelText("Speech Engine")).toBeInTheDocument();
+    expect(within(ttsCard).getByLabelText("Model")).toBeInTheDocument();
+    expect(within(ttsCard).getByLabelText("Voice")).toBeInTheDocument();
+
+    // 2. Unloaded cached model shows size and Delete Cache button
+    expect(within(ttsCard).getByText(/160\.0 MB/i)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(ttsCard).getByRole("button", { name: /Delete Cache/i }));
+    });
+    expect(deleteModelCache).toHaveBeenCalledWith({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+
+    // 3. Live download progress + Cancel Download button
+    act(() => {
+      emitState({
+        ...initialState,
+        modelDownloads: {
+          "kokoro-tts:mlx-community/Kokoro-82M-bf16": {
+            type: "model_download_progress",
+            provider_id: "kokoro-tts",
+            model_id: "mlx-community/Kokoro-82M-bf16",
+            downloaded_bytes: 52_428_800,
+            total_bytes: 104_857_600,
+            percent: 50,
+            state: "downloading",
+          },
+        },
+      });
+    });
+
+    const progressBar = within(ttsCard).getByRole("progressbar");
+    expect(progressBar).toHaveValue(50);
+    await act(async () => {
+      fireEvent.click(within(ttsCard).getByRole("button", { name: /Cancel Download/i }));
+    });
+    expect(cancelModelDownload).toHaveBeenCalledWith({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+
+    // 4. Loaded model hides Delete Cache button
+    const loadedHealth = initialState.workerHealth;
+    if (!loadedHealth) {
+      throw new Error("Expected initial workerHealth");
+    }
+    act(() => {
+      emitState({
+        ...initialState,
+        workerHealth: {
+          ...loadedHealth,
+          active_tts: {
+            provider_id: "kokoro-tts",
+            model_id: "mlx-community/Kokoro-82M-bf16",
+            state: "ready",
+            error_message: null,
+          },
+        },
+        modelDownloads: {},
+      });
+    });
+    expect(
+      within(ttsCard).queryByRole("button", { name: /Delete Cache/i }),
+    ).not.toBeInTheDocument();
+
+    // 5. Qwen3-TTS exposes Style Instruction (instruct) and forwards it on speak
+    const qwenSettings: AppSettings = structuredClone(settings);
+    qwenSettings.tts.providerId = "qwen3-tts";
+    qwenSettings.tts.modelId = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
+    qwenSettings.tts.voiceId = "Ryan";
+    qwenSettings.tts.providerConfig["qwen3-tts"] = { instruct: "Warm literary narration" };
+
+    rerender(
+      <SettingsView bridge={bridge} settings={qwenSettings} onUpdateSettings={onUpdateSettings} />,
+    );
+
+    const instructInput = within(ttsCard).getByLabelText("Style Instruction");
+    expect(instructInput).toHaveValue("Warm literary narration");
+    fireEvent.change(instructInput, { target: { value: "Calm and measured" } });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerConfig: {
+          "qwen3-tts": { instruct: "Calm and measured" },
+        },
+      },
+    });
+
+    await act(async () => {
+      fireEvent.click(within(ttsCard).getByRole("button", { name: /^Speak$/i }));
+    });
+    expect(speakMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: { instruct: "Warm literary narration" },
+      }),
+    );
+  });
 });

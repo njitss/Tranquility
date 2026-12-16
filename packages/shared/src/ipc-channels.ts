@@ -7,6 +7,8 @@ export const IPC_CHANNELS = {
   PROVIDERS_LIST: "tranquility:providers:list",
   MODEL_LOAD: "tranquility:model:load",
   MODEL_UNLOAD: "tranquility:model:unload",
+  MODEL_DOWNLOAD_CANCEL: "tranquility:model:download-cancel",
+  MODEL_CACHE_DELETE: "tranquility:model:cache-delete",
   TTS_SPEAK: "tranquility:tts:speak",
   TTS_CONTROL: "tranquility:tts:control",
   TTS_AUDIO_SUBSCRIBE: "tranquility:tts:audio-subscribe",

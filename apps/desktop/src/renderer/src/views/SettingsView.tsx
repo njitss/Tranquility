@@ -87,6 +87,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     stt: false,
     tts: false,
   });
+  const [cacheBusy, setCacheBusy] = useState(false);
   const [playbackBusy, setPlaybackBusy] = useState(false);
   const [localPlayback, setLocalPlayback] = useState<{
     phase: OverlayPhase;
@@ -206,9 +207,13 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       searchQuery,
       "Load TTS Model",
       "Unload",
+      "Speech Engine",
       "Provider",
       "Model",
       "Voice",
+      "Delete Cache",
+      "Cancel Download",
+      "Style Instruction",
       "Speed",
       "Pitch",
       "Volume",
@@ -323,8 +328,41 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
   };
 
+  const handleCancelDownload = async () => {
+    if (!bridge || typeof bridge.cancelModelDownload !== "function") {
+      return;
+    }
+    try {
+      await bridge.cancelModelDownload({
+        provider_id: settings.tts.providerId,
+        model_id: settings.tts.modelId,
+      });
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
+  const handleDeleteCache = async () => {
+    if (!bridge || typeof bridge.deleteModelCache !== "function" || cacheBusy) {
+      return;
+    }
+    setCacheBusy(true);
+    try {
+      await bridge.deleteModelCache({
+        provider_id: settings.tts.providerId,
+        model_id: settings.tts.modelId,
+      });
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+
   const activePlaybackPhase = localPlayback?.phase ?? desktopState.overlay.phase;
   const activeSessionId = localPlayback?.sessionId ?? desktopState.overlay.sessionId;
+  const ttsDownloadProgress =
+    desktopState.modelDownloads?.[`${settings.tts.providerId}:${settings.tts.modelId}`] ?? null;
 
   const handleSpeak = async (text: string) => {
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
@@ -524,6 +562,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
               settings={settings}
               providers={desktopState.providers.tts}
               activeSlot={desktopState.workerHealth?.active_tts ?? null}
+              downloadProgress={ttsDownloadProgress}
               playbackPhase={activePlaybackPhase}
               hasBridge={Boolean(bridge)}
               open={isSearching ? true : openSections.tts}
@@ -531,10 +570,13 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
               searchQuery={searchQuery}
               sectionMatches={ttsTitleMatch}
               modelBusy={busyModels.tts}
+              cacheBusy={cacheBusy}
               playbackBusy={playbackBusy}
               onUpdateSettings={onUpdateSettings}
               onLoadModel={() => void handleLoadModel("tts")}
               onUnloadModel={() => void handleUnloadModel("tts")}
+              onCancelDownload={() => void handleCancelDownload()}
+              onDeleteCache={() => void handleDeleteCache()}
               onSpeak={(text) => void handleSpeak(text)}
               onControlSpeech={(action) => void handleControlSpeech(action)}
             />

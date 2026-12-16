@@ -63,6 +63,7 @@ class ModelDescriptor(StrictModel):
     provider_id: str
     kind: ProviderKind
     installed: bool
+    size_bytes: int | None = Field(default=None, ge=0)
     state: ModelLifecycleState
     supported_languages: list[str]
     voices: list[VoiceDescriptor] = Field(default_factory=list)
@@ -125,6 +126,54 @@ class ModelStateResponse(StrictModel):
     model_id: str | None
     state: ModelLifecycleState
     error_message: str | None = None
+
+
+class CancelModelDownloadRequest(StrictModel):
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+
+
+class CancelModelDownloadResponse(StrictModel):
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    cancelled: bool
+
+
+class DeleteModelCacheRequest(StrictModel):
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+
+
+class DeleteModelCacheResponse(StrictModel):
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    deleted: bool
+    freed_bytes: int = Field(ge=0)
+
+
+class ModelStateEvent(StrictModel):
+    type: Literal["model_state"] = "model_state"
+    kind: ProviderKind
+    provider_id: str | None = None
+    model_id: str | None = None
+    state: ModelLifecycleState
+    error_message: str | None = None
+
+
+class ModelDownloadProgressEvent(StrictModel):
+    type: Literal["model_download_progress"] = "model_download_progress"
+    provider_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    downloaded_bytes: int = Field(ge=0)
+    total_bytes: int | None = Field(default=None, ge=0)
+    percent: float = Field(ge=0.0, le=100.0)
+    state: ModelLifecycleState
+
+
+ModelEvent = Annotated[
+    ModelStateEvent | ModelDownloadProgressEvent,
+    Field(discriminator="type"),
+]
 
 
 class STTTranscribeRequest(StrictModel):

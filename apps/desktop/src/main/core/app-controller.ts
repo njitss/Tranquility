@@ -1,9 +1,14 @@
 import type {
   AppSettings,
   AppTheme,
+  CancelModelDownloadRequest,
+  CancelModelDownloadResponse,
+  DeleteModelCacheRequest,
+  DeleteModelCacheResponse,
   DesktopAppState,
   DockMode,
   LoadModelRequest,
+  ModelEvent,
   ModelStateResponse,
   OverlayViewState,
   PartialAppSettings,
@@ -57,11 +62,13 @@ export class AppController {
     providers: { stt: [], tts: [] },
     overlay: { ...INITIAL_OVERLAY_STATE },
     permissions: { microphone: "prompt", accessibility: "prompt" },
+    modelDownloads: {},
   };
 
   private readonly stateListeners = new Set<(state: DesktopAppState) => void>();
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
   private unsubSettingsStore: (() => void) | null = null;
+  private unsubModelEvents: (() => void) | null = null;
 
   constructor(deps: AppControllerDeps) {
     this.settingsStore = deps.settingsStore;
@@ -118,7 +125,57 @@ export class AppController {
 
     this.dictation.start();
     this.tts.start();
+    this.unsubModelEvents =
+      this.workerClient.subscribeToModelEvents?.((event) => {
+        this.handleModelEvent(event);
+      }) ?? null;
     return this.refreshWorker();
+  }
+
+  private handleModelEvent(event: ModelEvent): void {
+    if (event.type === "model_download_progress") {
+      const key = `${event.provider_id}:${event.model_id}`;
+      const nextDownloads = { ...(this.state.modelDownloads ?? {}) };
+      if (event.state === "downloading" || event.state === "loading") {
+        nextDownloads[key] = event;
+      } else {
+        delete nextDownloads[key];
+      }
+      this.setState({ modelDownloads: nextDownloads });
+      return;
+    }
+
+    const slot = {
+      provider_id: event.provider_id,
+      model_id: event.model_id,
+      state: event.state,
+      error_message: event.error_message,
+    };
+    const nextHealth = this.state.workerHealth
+      ? {
+          ...this.state.workerHealth,
+          active_stt: event.kind === "stt" ? slot : this.state.workerHealth.active_stt,
+          active_tts: event.kind === "tts" ? slot : this.state.workerHealth.active_tts,
+        }
+      : this.state.workerHealth;
+
+    const nextDownloads = { ...(this.state.modelDownloads ?? {}) };
+    if (
+      (event.state === "ready" || event.state === "unloaded" || event.state === "error") &&
+      event.provider_id &&
+      event.model_id
+    ) {
+      delete nextDownloads[`${event.provider_id}:${event.model_id}`];
+    }
+
+    this.setState({
+      workerHealth: nextHealth,
+      modelDownloads: nextDownloads,
+    });
+
+    if (event.state === "ready" || event.state === "unloaded" || event.state === "error") {
+      void this.refreshWorker();
+    }
   }
 
   getSettings(): AppSettings {
@@ -189,6 +246,26 @@ export class AppController {
     return result;
   }
 
+  async cancelModelDownload(
+    request: CancelModelDownloadRequest,
+  ): Promise<CancelModelDownloadResponse> {
+    if (!this.workerClient.cancelModelDownload) {
+      return { ...request, cancelled: false };
+    }
+    const result = await this.workerClient.cancelModelDownload(request);
+    await this.refreshWorker();
+    return result;
+  }
+
+  async deleteModelCache(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse> {
+    if (!this.workerClient.deleteModelCache) {
+      return { ...request, deleted: false, freed_bytes: 0 };
+    }
+    const result = await this.workerClient.deleteModelCache(request);
+    await this.refreshWorker();
+    return result;
+  }
+
   async speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
     return this.tts.speakText(request);
   }
@@ -224,6 +301,8 @@ export class AppController {
     this.tts.dispose();
     this.unsubSettingsStore?.();
     this.unsubSettingsStore = null;
+    this.unsubModelEvents?.();
+    this.unsubModelEvents = null;
     await this.adapters.hotkeys.dispose();
     this.workerClient.close();
     this.stateListeners.clear();

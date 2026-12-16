@@ -52,6 +52,60 @@ export const ModelStateResponseSchema = z.object({
 });
 export type ModelStateResponse = z.infer<typeof ModelStateResponseSchema>;
 
+export const CancelModelDownloadRequestSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+});
+export type CancelModelDownloadRequest = z.infer<typeof CancelModelDownloadRequestSchema>;
+
+export const CancelModelDownloadResponseSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  cancelled: z.boolean(),
+});
+export type CancelModelDownloadResponse = z.infer<typeof CancelModelDownloadResponseSchema>;
+
+export const DeleteModelCacheRequestSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+});
+export type DeleteModelCacheRequest = z.infer<typeof DeleteModelCacheRequestSchema>;
+
+export const DeleteModelCacheResponseSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  deleted: z.boolean(),
+  freed_bytes: z.number().int().nonnegative(),
+});
+export type DeleteModelCacheResponse = z.infer<typeof DeleteModelCacheResponseSchema>;
+
+export const ModelStateEventSchema = z.object({
+  type: z.literal("model_state"),
+  kind: ProviderKindSchema,
+  provider_id: z.string().nullable(),
+  model_id: z.string().nullable(),
+  state: ModelLifecycleStateSchema,
+  error_message: z.string().nullable().default(null),
+});
+export type ModelStateEvent = z.infer<typeof ModelStateEventSchema>;
+
+export const ModelDownloadProgressEventSchema = z.object({
+  type: z.literal("model_download_progress"),
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  downloaded_bytes: z.number().int().nonnegative(),
+  total_bytes: z.number().int().nonnegative().nullable(),
+  percent: z.number().min(0).max(100),
+  state: ModelLifecycleStateSchema,
+});
+export type ModelDownloadProgressEvent = z.infer<typeof ModelDownloadProgressEventSchema>;
+
+export const ModelEventSchema = z.discriminatedUnion("type", [
+  ModelStateEventSchema,
+  ModelDownloadProgressEventSchema,
+]);
+export type ModelEvent = z.infer<typeof ModelEventSchema>;
+
 export const STTTranscribeRequestSchema = z.object({
   audio_base64: z.string().min(1),
   sample_rate: z.number().int().positive().default(16000),

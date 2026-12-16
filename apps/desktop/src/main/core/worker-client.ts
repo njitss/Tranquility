@@ -1,7 +1,15 @@
 import {
+  type CancelModelDownloadRequest,
+  type CancelModelDownloadResponse,
+  CancelModelDownloadResponseSchema,
+  type DeleteModelCacheRequest,
+  type DeleteModelCacheResponse,
+  DeleteModelCacheResponseSchema,
   type HealthResponse,
   HealthResponseSchema,
   type LoadModelRequest,
+  type ModelEvent,
+  ModelEventSchema,
   type ModelStateResponse,
   ModelStateResponseSchema,
   type ProvidersResponse,
@@ -28,11 +36,14 @@ export interface InferenceWorkerClientPort {
   listProviders(): Promise<ProvidersResponse>;
   loadModel(request: LoadModelRequest): Promise<ModelStateResponse>;
   unloadModel(request: UnloadModelRequest): Promise<ModelStateResponse>;
+  cancelModelDownload?(request: CancelModelDownloadRequest): Promise<CancelModelDownloadResponse>;
+  deleteModelCache?(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse>;
   transcribe(request: STTTranscribeRequest): Promise<STTTranscribeResponse>;
   speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
   controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
   subscribeToTtsStream(listener: (event: TTSStreamEvent) => void): () => void;
   subscribeToTtsAudioStream?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
+  subscribeToModelEvents?(listener: (event: ModelEvent) => void): () => void;
   sendTtsAck?(ack: TTSStreamAck): void;
   close(): void;
 }
@@ -72,6 +83,10 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
   private readonly reconnectMaxDelayMs: number;
   private readonly streamListeners = new Set<(event: TTSStreamEvent) => void>();
   private readonly audioStreamListeners = new Set<(frame: TTSAudioStreamFrame) => void>();
+  private readonly modelEventListeners = new Set<(event: ModelEvent) => void>();
+  private modelEventsAbort: AbortController | null = null;
+  private modelEventsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private modelEventsReconnectAttempt = 0;
   private pendingAudioSentence: Extract<TTSStreamEvent, { type: "sentence" }> | null = null;
   private readonly metadataChannel: StreamChannel;
   private readonly audioChannel: StreamChannel;
@@ -184,6 +199,26 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
   async unloadModel(request: UnloadModelRequest): Promise<ModelStateResponse> {
     return ModelStateResponseSchema.parse(
       await this.requestJson("/v1/models/unload", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    );
+  }
+
+  async cancelModelDownload(
+    request: CancelModelDownloadRequest,
+  ): Promise<CancelModelDownloadResponse> {
+    return CancelModelDownloadResponseSchema.parse(
+      await this.requestJson("/v1/models/download/cancel", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    );
+  }
+
+  async deleteModelCache(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse> {
+    return DeleteModelCacheResponseSchema.parse(
+      await this.requestJson("/v1/models/cache/delete", {
         method: "POST",
         body: JSON.stringify(request),
       }),
@@ -314,11 +349,123 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
     }
   }
 
+  private clearModelEventsReconnectTimer(): void {
+    if (this.modelEventsReconnectTimer !== null) {
+      clearTimeout(this.modelEventsReconnectTimer);
+      this.modelEventsReconnectTimer = null;
+    }
+  }
+
+  private scheduleModelEventsReconnect(): void {
+    if (
+      this.closed ||
+      this.modelEventListeners.size === 0 ||
+      this.modelEventsReconnectTimer !== null
+    ) {
+      return;
+    }
+    const delay = Math.min(
+      this.reconnectBaseDelayMs * 2 ** this.modelEventsReconnectAttempt,
+      this.reconnectMaxDelayMs,
+    );
+    this.modelEventsReconnectAttempt += 1;
+    this.modelEventsReconnectTimer = setTimeout(() => {
+      this.modelEventsReconnectTimer = null;
+      this.ensureModelEventsStream();
+    }, delay);
+  }
+
+  private ensureModelEventsStream(): void {
+    if (this.closed || this.modelEventsAbort !== null || this.modelEventListeners.size === 0) {
+      return;
+    }
+    this.clearModelEventsReconnectTimer();
+    const controller = new AbortController();
+    this.modelEventsAbort = controller;
+
+    void (async () => {
+      try {
+        const response = await this.fetchFn(`${this.baseUrl}/v1/models/events`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            Accept: "text/event-stream",
+          },
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE HTTP ${response.status}`);
+        }
+        this.modelEventsReconnectAttempt = 0;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!this.closed && !controller.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const rawLine of lines) {
+            const line = rawLine.trimEnd();
+            if (!line.startsWith("data:")) {
+              continue;
+            }
+            const data = line.slice(5).trim();
+            if (!data) {
+              continue;
+            }
+            try {
+              const event = ModelEventSchema.parse(JSON.parse(data));
+              for (const listener of this.modelEventListeners) {
+                listener(event);
+              }
+            } catch {
+              // Ignore malformed SSE frames.
+            }
+          }
+        }
+      } catch {
+        // Reconnect below if listeners are still active.
+      } finally {
+        if (this.modelEventsAbort === controller) {
+          this.modelEventsAbort = null;
+          this.scheduleModelEventsReconnect();
+        }
+      }
+    })();
+  }
+
+  private closeModelEventsStream(): void {
+    this.clearModelEventsReconnectTimer();
+    this.modelEventsReconnectAttempt = 0;
+    if (this.modelEventsAbort !== null) {
+      const controller = this.modelEventsAbort;
+      this.modelEventsAbort = null;
+      controller.abort();
+    }
+  }
+
+  subscribeToModelEvents(listener: (event: ModelEvent) => void): () => void {
+    this.modelEventListeners.add(listener);
+    this.ensureModelEventsStream();
+    return () => {
+      this.modelEventListeners.delete(listener);
+      if (this.modelEventListeners.size === 0) {
+        this.closeModelEventsStream();
+      }
+    };
+  }
+
   close(): void {
     this.closed = true;
     this.streamListeners.clear();
     this.audioStreamListeners.clear();
+    this.modelEventListeners.clear();
     this.closeChannel(this.metadataChannel);
     this.closeChannel(this.audioChannel);
+    this.closeModelEventsStream();
   }
 }

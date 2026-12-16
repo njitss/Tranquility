@@ -193,6 +193,7 @@ class KokoroTTSProvider(_MLXTTSProviderBase):
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
                 installed=self._cache_probe(KOKORO_DEFAULT_MODEL_ID),
+                size_bytes=self._model_size_bytes(KOKORO_DEFAULT_MODEL_ID),
                 state=self._model_state(KOKORO_DEFAULT_MODEL_ID),
                 supported_languages=list(KOKORO_SUPPORTED_LANGUAGES),
                 voices=list(KOKORO_VOICES),

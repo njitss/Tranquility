@@ -1,6 +1,8 @@
 import type {
   AppRoute,
   AppSettings,
+  CancelModelDownloadRequest,
+  DeleteModelCacheRequest,
   DesktopAppState,
   LibraryChangeEvent,
   LibraryRpcRequest,
@@ -34,6 +36,10 @@ const bridge: TranquilityBridge = {
   loadModel: (request: LoadModelRequest) => ipcRenderer.invoke(IPC_CHANNELS.MODEL_LOAD, request),
   unloadModel: (request: UnloadModelRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL_UNLOAD, request),
+  cancelModelDownload: (request: CancelModelDownloadRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, request),
+  deleteModelCache: (request: DeleteModelCacheRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODEL_CACHE_DELETE, request),
   speak: (request: TTSSpeakRequest) => ipcRenderer.invoke(IPC_CHANNELS.TTS_SPEAK, request),
   controlSpeech: (request: TTSControlRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_CONTROL, request),
