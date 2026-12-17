@@ -80,8 +80,9 @@ describe("@tranquility/design-system tokens", () => {
     expect(tokens.dark["card-shadow"]).toContain("rgba(0, 0, 0, 0.35)");
   });
 
-  it("emits .dark selector parity and Zen radii, glass, and FAB geometry CSS tokens", () => {
+  it("emits .light and .dark selector parity and Zen radii, glass, and FAB geometry CSS tokens", () => {
     const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    expect(themesCss).toContain(':root,\n[data-theme="light"],\n.light {');
     expect(themesCss).toContain('[data-theme="dark"],\n.dark {');
     expect(themesCss).toContain("--tq-surface-card: #FFFFFF;");
     expect(themesCss).toContain("--tq-surface-card: #212221;");

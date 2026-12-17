@@ -14,6 +14,14 @@ function installMockCanvas2d() {
     });
   });
 
+  const createImageData = vi.fn(
+    (width: number, height: number) =>
+      ({
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4),
+      }) as ImageData,
+  );
   const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((
     contextId: string,
   ) => {
@@ -21,17 +29,12 @@ function installMockCanvas2d() {
       return null;
     }
     return {
-      createImageData: (width: number, height: number) =>
-        ({
-          width,
-          height,
-          data: new Uint8ClampedArray(width * height * 4),
-        }) as ImageData,
+      createImageData,
       putImageData,
     } as unknown as CanvasRenderingContext2D;
   }) as unknown as HTMLCanvasElement["getContext"]);
 
-  return { frames, putImageData, getContextSpy };
+  return { frames, putImageData, createImageData, getContextSpy };
 }
 
 function mockReducedMotion(matches: boolean) {
@@ -175,5 +178,33 @@ describe("@tranquility/design-system VoiceOrb", () => {
 
     expect(putImageData).toHaveBeenCalledTimes(1);
     expect(rafSpy).not.toHaveBeenCalled();
+  });
+
+  it("reuses a single ImageData buffer and anchors animation time to the first rAF timestamp", () => {
+    mockReducedMotion(false);
+    const { frames, createImageData, putImageData } = installMockCanvas2d();
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+
+    render(<VoiceOrb palette="sage" seed={1.7} resolution={96} aria-label="Smooth orb" />);
+
+    expect(createImageData).toHaveBeenCalledTimes(1);
+    expect(putImageData).toHaveBeenCalledTimes(1);
+
+    // First rAF arrives long after page load (e.g. 50s): frame 2 starts smoothly at time = 0
+    rafCallbacks.shift()?.(50_000);
+    expect(putImageData).toHaveBeenCalledTimes(2);
+    expect(createImageData).toHaveBeenCalledTimes(1);
+    expect(frames[1]?.data).toEqual(frames[0]?.data);
+
+    // Subsequent frame advances relative to startTime (50_000)
+    rafCallbacks.shift()?.(55_000);
+    expect(putImageData).toHaveBeenCalledTimes(3);
+    expect(createImageData).toHaveBeenCalledTimes(1);
+    expect(frames[2]?.data).not.toEqual(frames[0]?.data);
   });
 });

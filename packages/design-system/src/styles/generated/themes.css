@@ -1,7 +1,8 @@
 /* AUTO-GENERATED from packages/design-system/tokens/*.tokens.json — do not edit directly */
 
 :root,
-[data-theme="light"] {
+[data-theme="light"],
+.light {
   color-scheme: light;
   --tq-primary: #597D58;
   --tq-on-primary: #FFFFFF;

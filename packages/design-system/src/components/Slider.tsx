@@ -53,11 +53,9 @@ export function Slider({
   const pct = computeSliderPct(currentNum, minNum, maxNum);
 
   const syncPct = (target: HTMLInputElement) => {
-    const nextNum = Number(target.value);
     if (!isControlled) {
-      setUncontrolledValue(nextNum);
+      setUncontrolledValue(Number(target.value));
     }
-    target.style.setProperty("--pct", computeSliderPct(nextNum, minNum, maxNum));
   };
 
   return (
@@ -100,7 +98,7 @@ export function Slider({
           syncPct(event.currentTarget);
           onChange?.(event);
         }}
-        className="tq-slider w-full rounded-pill cursor-pointer disabled:cursor-not-allowed"
+        className="tq-slider w-full rounded-pill cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         {...props}
       />
       {datalistId && ticks ? (
@@ -167,7 +165,7 @@ export function RangeSlider({
           aria-label={lowAriaLabel}
           style={{ "--pct": computeSliderPct(lowValue, min, max) } as CSSProperties}
           onChange={(e) => onLowChange(Math.min(Number(e.target.value), highValue))}
-          className="tq-slider w-full rounded-pill cursor-pointer"
+          className="tq-slider w-full rounded-pill cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         />
         <input
           type="range"
@@ -178,7 +176,7 @@ export function RangeSlider({
           aria-label={highAriaLabel}
           style={{ "--pct": computeSliderPct(highValue, min, max) } as CSSProperties}
           onChange={(e) => onHighChange(Math.max(Number(e.target.value), lowValue))}
-          className="tq-slider w-full rounded-pill cursor-pointer"
+          className="tq-slider w-full rounded-pill cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         />
       </div>
     </fieldset>

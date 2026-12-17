@@ -26,11 +26,15 @@ export function FabPill({
       data-expanded={expanded ? "true" : undefined}
       className={cn(
         "tq-fab-pill relative flex items-center justify-center overflow-hidden rounded-pill tq-glass border border-outline-variant/85",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
         className,
       )}
       {...props}
     >
-      <div className="tq-fab-rest-icon absolute inset-0 flex items-center justify-center">
+      <div
+        aria-hidden="true"
+        className="tq-fab-rest-icon absolute inset-0 flex items-center justify-center"
+      >
         {rest}
       </div>
       <div className="tq-fab-expanded-bar w-full flex items-center justify-between gap-1">

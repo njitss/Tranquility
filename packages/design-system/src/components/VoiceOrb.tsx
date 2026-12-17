@@ -52,6 +52,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 function renderVoiceOrbFrame(
   ctx: CanvasRenderingContext2D,
+  img: ImageData,
   width: number,
   height: number,
   paletteName: VoiceOrbPaletteName,
@@ -59,7 +60,7 @@ function renderVoiceOrbFrame(
   time: number,
 ): void {
   const pal = tokens.voiceOrb[paletteName] ?? tokens.voiceOrb.sage;
-  const img = ctx.createImageData(width, height);
+  img.data.fill(0);
   const data = img.data;
 
   const cx = width * 0.5;
@@ -185,7 +186,8 @@ export function VoiceOrb({
       return;
     }
 
-    renderVoiceOrbFrame(ctx, resolution, resolution, palette, seed, 0);
+    const img = ctx.createImageData(resolution, resolution);
+    renderVoiceOrbFrame(ctx, img, resolution, resolution, palette, seed, 0);
 
     const reducedMotion =
       typeof window !== "undefined" &&
@@ -196,11 +198,21 @@ export function VoiceOrb({
     }
 
     let rafId = 0;
+    let startTime: number | null = null;
     let lastFrame = 0;
     const tick = (now: number) => {
+      startTime ??= now;
       if (now - lastFrame >= FRAME_INTERVAL_MS) {
         lastFrame = now;
-        renderVoiceOrbFrame(ctx, resolution, resolution, palette, seed, now * TIME_SCALE);
+        renderVoiceOrbFrame(
+          ctx,
+          img,
+          resolution,
+          resolution,
+          palette,
+          seed,
+          (now - startTime) * TIME_SCALE,
+        );
       }
       rafId = requestAnimationFrame(tick);
     };

@@ -237,7 +237,7 @@ function buildThemesCss(resolved) {
 
   const lines = [BANNER, ""];
 
-  lines.push(":root,", '[data-theme="light"] {', "  color-scheme: light;");
+  lines.push(":root,", '[data-theme="light"],', ".light {", "  color-scheme: light;");
   for (const [key, token] of Object.entries(resolved.semantic.light)) {
     lines.push(`  --tq-${key}: ${token.value};`);
   }

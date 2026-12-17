@@ -201,7 +201,19 @@ describe("@tranquility/design-system components", () => {
     expect(tempSlider).toHaveClass("tq-slider");
     expect(tempSlider).not.toHaveClass("h-1.5", "bg-surface-container-highest");
     expect(tempSlider.style.getPropertyValue("--pct")).toBe("70%");
-    fireEvent.change(screen.getByLabelText("Context Window minimum"), { target: { value: "200" } });
+    const lowRange = screen.getByLabelText("Context Window minimum");
+    const highRange = screen.getByLabelText("Context Window maximum");
+    expect(lowRange).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+    expect(highRange).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+    fireEvent.change(lowRange, { target: { value: "200" } });
     expect(onLow).toHaveBeenCalledWith(128);
   });
 
@@ -214,6 +226,15 @@ describe("@tranquility/design-system components", () => {
 
     rerender(<Slider label="Speed" min={50} max={200} value={155} onChange={() => {}} />);
     expect(controlled.style.getPropertyValue("--pct")).toBe("70%");
+
+    fireEvent.input(controlled, { target: { value: "200" } });
+    expect(controlled.style.getPropertyValue("--pct")).toBe("70%");
+
+    expect(controlled).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
 
     render(<Slider label="Uncontrolled" min={0} max={100} defaultValue={25} />);
     const uncontrolled = screen.getByLabelText("Uncontrolled") as HTMLInputElement;
