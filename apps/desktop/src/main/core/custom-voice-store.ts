@@ -8,7 +8,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -63,17 +62,20 @@ export function validateCustomVoiceWav(wavBytes: Uint8Array): { durationSec: num
   }
 
   const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+  const riffSize = view.getUint32(4, true);
+  const riffEnd =
+    riffSize === 0xffffffff ? wavBytes.byteLength : Math.min(wavBytes.byteLength, 8 + riffSize);
   let offset = 12;
   let fmtParsed = false;
   let dataSize: number | null = null;
 
-  while (offset + 8 <= wavBytes.byteLength) {
+  while (offset + 8 <= riffEnd) {
     const chunkId = readFourCC(wavBytes, offset);
     const chunkSize = view.getUint32(offset + 4, true);
     const dataStart = offset + 8;
     const dataEnd = dataStart + chunkSize;
 
-    if (dataEnd > wavBytes.byteLength) {
+    if (dataEnd > riffEnd) {
       throw new Error(`Invalid WAV chunk '${chunkId}': truncated payload.`);
     }
 
@@ -106,6 +108,9 @@ export function validateCustomVoiceWav(wavBytes: Uint8Array): { durationSec: num
       }
       fmtParsed = true;
     } else if (chunkId === "data") {
+      if (!fmtParsed || dataSize !== null) {
+        throw new Error("Invalid WAV chunk ordering or duplicate 'data' chunk.");
+      }
       dataSize = chunkSize;
     }
 
@@ -165,6 +170,9 @@ export class CustomVoiceStore {
 
   private resolveSafeBundleDir(voiceId: string): string | null {
     const id = CustomVoiceIdSchema.parse(voiceId);
+    if (!existsSync(this.voicesDir)) {
+      return null;
+    }
     const rootReal = realpathSync(this.voicesDir);
     const candidate = join(rootReal, id);
     if (!existsSync(candidate)) {
@@ -192,10 +200,9 @@ export class CustomVoiceStore {
       if (!existsSync(metaPath) || !existsSync(wavPath)) {
         return null;
       }
-      if (lstatSync(metaPath).isSymbolicLink() || lstatSync(wavPath).isSymbolicLink()) {
-        return null;
-      }
-      if (statSync(wavPath).size <= 0) {
+      const metaStat = lstatSync(metaPath);
+      const wavStat = lstatSync(wavPath);
+      if (!metaStat.isFile() || !wavStat.isFile() || wavStat.size <= 0) {
         return null;
       }
       const parsed = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
@@ -308,19 +315,9 @@ export class CustomVoiceStore {
   }
 
   delete(voiceId: string): boolean {
-    const id = CustomVoiceIdSchema.parse(voiceId);
-    const rootReal = existsSync(this.voicesDir) ? realpathSync(this.voicesDir) : null;
-    if (!rootReal) {
-      return false;
-    }
-    const candidate = join(rootReal, id);
-    if (!existsSync(candidate)) {
-      return false;
-    }
-    const bundleDir = this.resolveSafeBundleDir(id);
+    const bundleDir = this.resolveSafeBundleDir(voiceId);
     if (!bundleDir) {
-      rmSync(candidate, { recursive: true, force: true });
-      return true;
+      return false;
     }
     rmSync(bundleDir, { recursive: true, force: true });
     return true;

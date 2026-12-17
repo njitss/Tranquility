@@ -775,7 +775,7 @@ describe("AppController & Coordinators", () => {
     });
     expect(workerClient.listProvidersCalls).toBe(initialListCalls + 5);
 
-    // Deleting active Custom Voice under mock-tts also falls back to Kokoro
+    // Deleting active Custom Voice under mock-tts falls back to mock-tts built-in voice (not kokoro)
     const createdC = await controller.createCustomVoice({
       name: "Voice C",
       language: "en",
@@ -791,10 +791,56 @@ describe("AppController & Coordinators", () => {
     });
     await expect(controller.deleteCustomVoice(createdC.id)).resolves.toBe(true);
     expect(controller.getSettings().tts).toMatchObject({
-      providerId: "kokoro-tts",
-      modelId: "mlx-community/Kokoro-82M-bf16",
-      voiceId: "af_heart",
+      providerId: "mock-tts",
+      modelId: "mock-tts-qwen-warm",
+      voiceId: "alba-en",
     });
+
+    // Stale listProviders response must not overwrite newer state.providers
+    let resolveStale!: (value: Awaited<ReturnType<typeof workerClient.listProviders>>) => void;
+    const stalePromise = new Promise<Awaited<ReturnType<typeof workerClient.listProviders>>>(
+      (resolve) => {
+        resolveStale = resolve;
+      },
+    );
+    const origListProviders = workerClient.listProviders.bind(workerClient);
+    let call = 0;
+    workerClient.listProviders = () => {
+      call += 1;
+      if (call === 1) {
+        return stalePromise;
+      }
+      return Promise.resolve({ stt: [], tts: [] });
+    };
+    const p1 = controller.listProviders();
+    const p2 = controller.listProviders();
+    await p2;
+    resolveStale({
+      stt: [],
+      tts: [
+        {
+          id: "stale-engine",
+          name: "Stale Engine",
+          kind: "tts",
+          installed: true,
+          capabilities: {
+            streaming_input: false,
+            streaming_output: true,
+            native_speed: true,
+            native_pitch: false,
+            expressiveness: false,
+            voice_cloning: false,
+            offline: true,
+          },
+          supported_languages: ["en"],
+          voices: [],
+          models: [],
+        },
+      ],
+    });
+    await p1;
+    workerClient.listProviders = origListProviders;
+    expect(controller.getState().providers.tts).toEqual([]);
 
     // Microphone permission request updates AppController state
     adapters.permissions.microphone = "prompt";

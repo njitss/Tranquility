@@ -16,7 +16,6 @@ export interface RuntimeConfig {
 
 export interface CreateAdaptersOptions {
   headlessE2e?: boolean;
-  micPermissionOverride?: PermissionStatus;
 }
 
 function parsePermissionOverride(raw: string | undefined): PermissionStatus | undefined {
@@ -64,18 +63,45 @@ function createMacPermissionAdapter(): PermissionAdapter {
   };
 }
 
+function isTrustedMicrophoneOrigin(requestingUrl: string): boolean {
+  if (!requestingUrl || requestingUrl.startsWith("blob:")) {
+    return false;
+  }
+  if (requestingUrl.startsWith("file://")) {
+    return true;
+  }
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (!devUrl) {
+    return false;
+  }
+  try {
+    return new URL(requestingUrl).origin === new URL(devUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
 function registerMicrophonePermissionHandler(permissions: PermissionAdapter): void {
   const defaultSession = session?.defaultSession;
   if (typeof defaultSession?.setPermissionRequestHandler !== "function") {
     return;
   }
-  defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
-    const mediaTypes = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes;
+  defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const reqDetails = details as
+      | { mediaTypes?: unknown; isMainFrame?: boolean; requestingUrl?: string }
+      | undefined;
+    const mediaTypes = reqDetails?.mediaTypes;
+    const requestingUrl =
+      reqDetails?.requestingUrl ??
+      (webContents as { getURL?: () => string } | null | undefined)?.getURL?.() ??
+      "";
     const isMicRequest =
       permission === "media" &&
-      (!Array.isArray(mediaTypes) ||
-        mediaTypes.length === 0 ||
-        (mediaTypes.includes("audio") && !mediaTypes.includes("video")));
+      reqDetails?.isMainFrame !== false &&
+      isTrustedMicrophoneOrigin(requestingUrl) &&
+      Array.isArray(mediaTypes) &&
+      mediaTypes.includes("audio") &&
+      !mediaTypes.includes("video");
 
     if (!isMicRequest) {
       callback(false);
@@ -118,9 +144,7 @@ export function createAdaptersForRuntime(
 ): PlatformAdapterSet {
   const mockAdapters = createMockAdapters();
   const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
-  const override =
-    options.micPermissionOverride ??
-    parsePermissionOverride(process.env.TRANQUILITY_MIC_PERMISSION);
+  const override = parsePermissionOverride(process.env.TRANQUILITY_MIC_PERMISSION);
   const isTestMode = mockMode || headlessE2e || override !== undefined;
 
   let permissions: PermissionAdapter = mockAdapters.permissions;

@@ -19,7 +19,7 @@ function buildPcmWav(options: {
   bitsPerSample?: number;
   audioFormat?: number;
   durationSec?: number;
-  withJunkChunk?: boolean;
+  junkPayloadSize?: number;
 }): Uint8Array {
   const sampleRate = options.sampleRate ?? 24000;
   const channels = options.channels ?? 1;
@@ -33,8 +33,9 @@ function buildPcmWav(options: {
   const frameCount = Math.round(sampleRate * durationSec);
   const dataSize = frameCount * blockAlign;
 
-  const junkPayloadSize = options.withJunkChunk ? 10 : 0;
-  const junkChunkSize = options.withJunkChunk ? 8 + junkPayloadSize : 0;
+  const junkPayloadSize = options.junkPayloadSize ?? 0;
+  const paddedJunkPayload = junkPayloadSize + (junkPayloadSize % 2);
+  const junkChunkSize = junkPayloadSize > 0 ? 8 + paddedJunkPayload : 0;
   const totalSize = 12 + junkChunkSize + 24 + 8 + dataSize;
   const buffer = new ArrayBuffer(totalSize);
   const view = new DataView(buffer);
@@ -52,7 +53,7 @@ function buildPcmWav(options: {
   writeAscii(offset + 8, "WAVE");
   offset += 12;
 
-  if (options.withJunkChunk) {
+  if (junkPayloadSize > 0) {
     writeAscii(offset, "JUNK");
     view.setUint32(offset + 4, junkPayloadSize, true);
     offset += junkChunkSize;
@@ -165,12 +166,52 @@ describe("CustomVoiceStore", () => {
         wavBytes: truncated,
       }),
     ).toThrow();
+
+    // Small RIFF header payload size rejects before fmt/data
+    const badRiffSize = buildPcmWav({ durationSec: 4 });
+    new DataView(badRiffSize.buffer).setUint32(4, 16, true);
+    expect(() =>
+      store.create({
+        name: "Bad RIFF",
+        language: "en",
+        source: "cloned",
+        wavBytes: badRiffSize,
+      }),
+    ).toThrow();
+
+    // data chunk before fmt chunk rejected (parity with Python wave.open)
+    const dataFirst = new Uint8Array(12 + 12 + 24);
+    const dataFirstView = new DataView(dataFirst.buffer);
+    const write = (off: number, s: string) => {
+      for (let i = 0; i < s.length; i += 1) dataFirst[off + i] = s.charCodeAt(i);
+    };
+    write(0, "RIFF");
+    dataFirstView.setUint32(4, dataFirst.byteLength - 8, true);
+    write(8, "WAVE");
+    write(12, "data");
+    dataFirstView.setUint32(16, 4, true);
+    write(24, "fmt ");
+    dataFirstView.setUint32(28, 16, true);
+    dataFirstView.setUint16(32, 1, true);
+    dataFirstView.setUint16(34, 1, true);
+    dataFirstView.setUint32(36, 24000, true);
+    dataFirstView.setUint32(40, 48000, true);
+    dataFirstView.setUint16(44, 2, true);
+    dataFirstView.setUint16(46, 16, true);
+    expect(() =>
+      store.create({
+        name: "Data First",
+        language: "en",
+        source: "cloned",
+        wavBytes: dataFirst,
+      }),
+    ).toThrow(/ordering|fmt/i);
   });
 
-  it("persists Custom Voice bundle with voice.json and 24 kHz reference.wav across reloads", () => {
+  it("persists Custom Voice bundle with odd-padded chunks and 24 kHz reference.wav across reloads", () => {
     const voicesDir = makeVoicesDir();
     const store = new CustomVoiceStore({ voicesDir });
-    const wavBytes = buildPcmWav({ durationSec: 5.0, withJunkChunk: true });
+    const wavBytes = buildPcmWav({ durationSec: 5.0, junkPayloadSize: 9 });
 
     const created = store.create({
       name: "  Clara  ",
@@ -236,13 +277,29 @@ describe("CustomVoiceStore", () => {
     writeFileSync(join(outsideDir, "reference.wav"), buildPcmWav({ durationSec: 3.0 }));
     symlinkSync(outsideDir, join(voicesDir, "escape"));
 
+    // Symlinked directory escape and directory-named reference.wav are ignored, and delete("escape") must not delete symlink
     expect(store.list()).toEqual([updated]);
     expect(store.get("escape")).toBeNull();
+    expect(store.delete("escape")).toBe(false);
+    expect(existsSync(join(outsideDir, "voice.json"))).toBe(true);
+
+    const dirAsWav = join(voicesDir, "dir-wav-voice");
+    mkdirSync(join(dirAsWav, "reference.wav"), { recursive: true });
+    writeFileSync(
+      join(dirAsWav, "voice.json"),
+      JSON.stringify({ ...created, id: "dir-wav-voice" }),
+    );
+    expect(store.get("dir-wav-voice")).toBeNull();
 
     expect(() => store.delete("../outside")).toThrow();
     expect(store.delete("nonexistent")).toBe(false);
     expect(store.delete(created.id)).toBe(true);
     expect(existsSync(join(voicesDir, created.id))).toBe(false);
     expect(store.list()).toEqual([]);
+
+    // Removing voicesDir externally does not crash get/update/delete
+    rmSync(voicesDir, { recursive: true, force: true });
+    expect(store.get("nonexistent")).toBeNull();
+    expect(store.delete("nonexistent")).toBe(false);
   });
 });

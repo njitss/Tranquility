@@ -41,6 +41,12 @@ const KOKORO_FALLBACK_TTS = {
   voiceId: "af_heart",
 } as const;
 
+const MOCK_FALLBACK_TTS = {
+  providerId: "mock-tts",
+  modelId: "mock-tts-qwen-warm",
+  voiceId: "alba-en",
+} as const;
+
 export interface AppControllerDeps {
   settingsStore: SettingsStore;
   customVoiceStore?: CustomVoiceStore;
@@ -86,6 +92,7 @@ export class AppController {
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
+  private providersSeq = 0;
 
   constructor(deps: AppControllerDeps) {
     this.settingsStore = deps.settingsStore;
@@ -225,6 +232,7 @@ export class AppController {
 
   async refreshWorker(): Promise<DesktopAppState> {
     const permissions = await this.adapters.permissions.checkPermissions();
+    const seq = ++this.providersSeq;
     try {
       const [health, providers] = await Promise.all([
         this.workerClient.health(),
@@ -233,7 +241,7 @@ export class AppController {
       this.setState({
         workerConnected: true,
         workerHealth: health,
-        providers,
+        ...(seq === this.providersSeq ? { providers } : {}),
         permissions,
       });
     } catch {
@@ -247,8 +255,11 @@ export class AppController {
   }
 
   async listProviders(): Promise<ProvidersResponse> {
+    const seq = ++this.providersSeq;
     const providers = await this.workerClient.listProviders();
-    this.setState({ providers });
+    if (seq === this.providersSeq) {
+      this.setState({ providers });
+    }
     return providers;
   }
 
@@ -322,8 +333,13 @@ export class AppController {
       (currentTts.providerId === "qwen3-tts-base" || currentTts.providerId === "mock-tts") &&
       currentTts.voiceId === voiceId
     ) {
+      const useMockFallback =
+        currentTts.providerId === "mock-tts" ||
+        (this.state.workerHealth?.mock_mode === true &&
+          this.state.providers.tts.some((provider) => provider.id === "mock-tts") &&
+          !this.state.providers.tts.some((provider) => provider.id === "kokoro-tts"));
       await this.updateSettings({
-        tts: { ...KOKORO_FALLBACK_TTS },
+        tts: useMockFallback ? { ...MOCK_FALLBACK_TTS } : { ...KOKORO_FALLBACK_TTS },
       });
     }
 

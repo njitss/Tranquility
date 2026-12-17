@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type PermissionRequestHandler = (
-  webContents: unknown,
+  webContents: { getURL?: () => string } | null,
   permission: string,
   callback: (granted: boolean) => void,
-  details?: { mediaTypes?: string[] },
+  details?: { mediaTypes?: string[]; isMainFrame?: boolean; requestingUrl?: string },
 ) => void;
 
 const electronMocks = vi.hoisted(() => {
@@ -94,21 +94,57 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.requestMicrophonePermission()).resolves.toBe("denied");
     expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
 
-    // Session permission handler: allows audio media, rejects video/geolocation
+    // Session permission handler: allows main-frame trusted file:// or dev-server audio media only
     electronMocks.getMediaAccessStatus.mockReturnValueOnce("not-determined");
     electronMocks.askForMediaAccess.mockResolvedValueOnce(true);
+    const appWebContents = { getURL: () => "file:///app/index.html" };
     const audioResult = await new Promise<boolean>((resolve) => {
-      handler?.({}, "media", resolve, { mediaTypes: ["audio"] });
+      handler?.(appWebContents, "media", resolve, {
+        mediaTypes: ["audio"],
+        isMainFrame: true,
+      });
     });
     expect(audioResult).toBe(true);
 
+    // Denies when OS user rejects askForMediaAccess
+    electronMocks.getMediaAccessStatus.mockReturnValueOnce("not-determined");
+    electronMocks.askForMediaAccess.mockResolvedValueOnce(false);
+    const userDeniedResult = await new Promise<boolean>((resolve) => {
+      handler?.(appWebContents, "media", resolve, {
+        mediaTypes: ["audio"],
+        isMainFrame: true,
+      });
+    });
+    expect(userDeniedResult).toBe(false);
+
+    // Rejects subframes (e.g. untrusted EPUB iframes), blob:, https:, mixed audio+video, and empty/missing mediaTypes
+    for (const [wc, details] of [
+      [appWebContents, { mediaTypes: ["audio"], isMainFrame: false }],
+      [
+        appWebContents,
+        { mediaTypes: ["audio"], isMainFrame: true, requestingUrl: "blob:file:///1" },
+      ],
+      [
+        appWebContents,
+        { mediaTypes: ["audio"], isMainFrame: true, requestingUrl: "https://evil.example" },
+      ],
+      [appWebContents, { mediaTypes: ["audio", "video"], isMainFrame: true }],
+      [appWebContents, { mediaTypes: [], isMainFrame: true }],
+      [appWebContents, { isMainFrame: true }],
+    ] as const) {
+      const denied = await new Promise<boolean>((resolve) => {
+        handler?.(wc, "media", resolve, details);
+      });
+      expect(denied).toBe(false);
+    }
+
     const videoResult = await new Promise<boolean>((resolve) => {
-      handler?.({}, "media", resolve, { mediaTypes: ["video"] });
+      handler?.(appWebContents, "media", resolve, { mediaTypes: ["video"] });
     });
     expect(videoResult).toBe(false);
 
     const geoResult = await new Promise<boolean>((resolve) => {
-      handler?.({}, "geolocation", resolve);
+      handler?.(appWebContents, "geolocation", resolve);
     });
     expect(geoResult).toBe(false);
   });
