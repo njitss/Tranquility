@@ -75,25 +75,23 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={isChecked}
+        data-checked={isChecked ? "true" : "false"}
         aria-describedby={ariaDescribedBy ?? descriptionId}
         disabled={disabled}
         onClick={handleClick}
         className={cn(
-          "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-state-change ease-state-change",
+          "tq-switch relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-pill border-0 p-0 transition-colors duration-state-change ease-state-change",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           "disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer",
-          isChecked
-            ? "bg-primary border-primary"
-            : "bg-surface-container-highest border-outline-variant",
+          isChecked ? "bg-primary" : "bg-switch-off",
         )}
         {...props}
       >
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none inline-block h-4 w-4 rounded-full bg-on-primary shadow-sm transition-transform duration-state-change ease-state-change",
-            isChecked ? "translate-x-5.5" : "translate-x-1",
-            !isChecked && "bg-on-surface-variant",
+            "tq-switch-knob pointer-events-none inline-block h-[14px] w-[14px] rounded-pill bg-white shadow-sm transition-transform duration-state-change ease-state-change",
+            isChecked ? "translate-x-[16px]" : "translate-x-[2px]",
           )}
         />
       </button>

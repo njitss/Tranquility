@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,10 +9,13 @@ import {
   Badge,
   BookOpen,
   CollapsibleSection,
+  FabPill,
   Icon,
+  Modal,
   Popover,
   ProgressBar,
   SegmentedControl,
+  Sparkles,
   Stepper,
   Switch,
   Tab,
@@ -105,6 +110,15 @@ describe("@tranquility/design-system primitives", () => {
 
     const spreadSwitch = screen.getByRole("switch", { name: "Two-page spread" });
     expect(spreadSwitch).toHaveAttribute("aria-checked", "false");
+    expect(spreadSwitch).toHaveAttribute("data-checked", "false");
+    expect(spreadSwitch).toHaveClass("tq-switch", "w-[32px]", "h-[18px]", "bg-switch-off");
+    expect(spreadSwitch.firstElementChild).toHaveClass(
+      "tq-switch-knob",
+      "w-[14px]",
+      "h-[14px]",
+      "bg-white",
+      "translate-x-[2px]",
+    );
     expect(spreadSwitch).toHaveAccessibleDescription("Show facing pages in wide windows");
 
     fireEvent.click(spreadSwitch);
@@ -112,6 +126,9 @@ describe("@tranquility/design-system primitives", () => {
 
     const lockedSwitch = screen.getByRole("switch", { name: "Locked option" });
     expect(lockedSwitch).toHaveAttribute("aria-checked", "true");
+    expect(lockedSwitch).toHaveAttribute("data-checked", "true");
+    expect(lockedSwitch).toHaveClass("bg-primary");
+    expect(lockedSwitch.firstElementChild).toHaveClass("translate-x-[16px]");
     expect(lockedSwitch).toBeDisabled();
     fireEvent.click(lockedSwitch);
     expect(onCheckedChange).toHaveBeenCalledTimes(1);
@@ -273,6 +290,22 @@ describe("@tranquility/design-system primitives", () => {
     expect(screen.getByText("Architecture & Space")).toBeVisible();
   });
 
+  it("renders CollapsibleSection header icon inline without a bordered tile wrapper", () => {
+    render(
+      <CollapsibleSection title="Voice Design" icon={Sparkles}>
+        <p>Controls</p>
+      </CollapsibleSection>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Voice Design" });
+    const icons = trigger.querySelectorAll("svg");
+    expect(icons).toHaveLength(2);
+    const sectionIcon = icons[1];
+    expect(sectionIcon).toHaveAttribute("aria-hidden", "true");
+    expect(sectionIcon?.parentElement?.tagName).toBe("SPAN");
+    expect(sectionIcon?.parentElement).not.toHaveClass("border", "bg-surface-container");
+  });
+
   it("renders Popover dialog and dismisses on Escape and outside click only", () => {
     const onOpenChange = vi.fn();
 
@@ -354,5 +387,62 @@ describe("@tranquility/design-system primitives", () => {
 
     fireEvent.click(outside);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("renders Modal dialog when open and dismisses on backdrop click or Escape only", () => {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <Modal open={false} onOpenChange={onOpenChange} aria-label="Voice Details">
+        <button type="button">Inside button</button>
+      </Modal>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    rerender(
+      <Modal open={true} onOpenChange={onOpenChange} aria-label="Voice Details">
+        <button type="button">Inside button</button>
+      </Modal>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Voice Details" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveClass("rounded-shell", "bg-surface-card", "shadow-card");
+
+    fireEvent.click(screen.getByRole("button", { name: "Inside button" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    const backdrop = dialog.parentElement;
+    expect(backdrop).not.toBeNull();
+    if (backdrop) {
+      fireEvent.click(backdrop);
+    }
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    onOpenChange.mockClear();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("renders FabPill morphing glass capsule with rest icon and expanded bar", () => {
+    render(
+      <FabPill aria-label="Read-Aloud playback controls" rest={<span>Rest Icon</span>}>
+        <button type="button">Play</button>
+      </FabPill>,
+    );
+
+    const region = screen.getByRole("region", { name: "Read-Aloud playback controls" });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toHaveClass("tq-fab-pill", "tq-glass", "rounded-pill");
+    expect(region.querySelector(".tq-fab-rest-icon")).toHaveTextContent("Rest Icon");
+    expect(region.querySelector(".tq-fab-expanded-bar")).toContainElement(
+      screen.getByRole("button", { name: "Play" }),
+    );
+
+    const utilitiesCss = readFileSync(resolve(__dirname, "../src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).toContain(".tq-fab-pill");
+    expect(utilitiesCss).toContain("var(--tq-fab-rest-size)");
+    expect(utilitiesCss).toContain("var(--tq-fab-open-width)");
+    expect(utilitiesCss).toContain("var(--tq-fab-open-height)");
+    expect(utilitiesCss).toContain("cubic-bezier(0.16, 1, 0.3, 1)");
   });
 });

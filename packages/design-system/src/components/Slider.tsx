@@ -1,5 +1,14 @@
-import { type InputHTMLAttributes, useId } from "react";
+import { type CSSProperties, type InputHTMLAttributes, useId, useState } from "react";
 import { cn } from "../utils/cn.js";
+
+function computeSliderPct(value: number, min: number, max: number): string {
+  if (!Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+    return "0%";
+  }
+  const raw = ((value - min) / (max - min)) * 100;
+  const clamped = Math.min(100, Math.max(0, raw));
+  return `${Math.round(clamped * 100) / 100}%`;
+}
 
 export interface SliderTick {
   value: number;
@@ -22,11 +31,34 @@ export function Slider({
   className,
   id,
   disabled,
+  min = 0,
+  max = 100,
+  value,
+  defaultValue,
+  style,
+  onInput,
+  onChange,
   ...props
 }: SliderProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const datalistId = ticks && ticks.length > 0 ? `${inputId}-ticks` : undefined;
+  const minNum = Number(min);
+  const maxNum = Number(max);
+  const [uncontrolledValue, setUncontrolledValue] = useState<number>(() =>
+    defaultValue !== undefined ? Number(defaultValue) : (minNum + maxNum) / 2,
+  );
+  const isControlled = value !== undefined;
+  const currentNum = isControlled ? Number(value) : uncontrolledValue;
+  const pct = computeSliderPct(currentNum, minNum, maxNum);
+
+  const syncPct = (target: HTMLInputElement) => {
+    const nextNum = Number(target.value);
+    if (!isControlled) {
+      setUncontrolledValue(nextNum);
+    }
+    target.style.setProperty("--pct", computeSliderPct(nextNum, minNum, maxNum));
+  };
 
   return (
     <label
@@ -55,7 +87,20 @@ export function Slider({
         type="range"
         disabled={disabled}
         list={datalistId}
-        className="tq-slider w-full h-1.5 rounded-full bg-surface-container-highest cursor-pointer disabled:cursor-not-allowed"
+        min={min}
+        max={max}
+        value={value}
+        defaultValue={defaultValue}
+        style={{ ...style, "--pct": pct } as CSSProperties}
+        onInput={(event) => {
+          syncPct(event.currentTarget);
+          onInput?.(event);
+        }}
+        onChange={(event) => {
+          syncPct(event.currentTarget);
+          onChange?.(event);
+        }}
+        className="tq-slider w-full rounded-pill cursor-pointer disabled:cursor-not-allowed"
         {...props}
       />
       {datalistId && ticks ? (
@@ -120,8 +165,9 @@ export function RangeSlider({
           step={step}
           value={lowValue}
           aria-label={lowAriaLabel}
+          style={{ "--pct": computeSliderPct(lowValue, min, max) } as CSSProperties}
           onChange={(e) => onLowChange(Math.min(Number(e.target.value), highValue))}
-          className="tq-slider w-full h-1.5 rounded-full bg-surface-container-highest cursor-pointer"
+          className="tq-slider w-full rounded-pill cursor-pointer"
         />
         <input
           type="range"
@@ -130,8 +176,9 @@ export function RangeSlider({
           step={step}
           value={highValue}
           aria-label={highAriaLabel}
+          style={{ "--pct": computeSliderPct(highValue, min, max) } as CSSProperties}
           onChange={(e) => onHighChange(Math.max(Number(e.target.value), lowValue))}
-          className="tq-slider w-full h-1.5 rounded-full bg-surface-container-highest cursor-pointer"
+          className="tq-slider w-full rounded-pill cursor-pointer"
         />
       </div>
     </fieldset>
