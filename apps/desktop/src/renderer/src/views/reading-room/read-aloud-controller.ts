@@ -43,7 +43,7 @@ export interface ReadAloudReaderPort {
   getCfiForRange(sectionIndex: number, range: Range): EpubCfi | null;
   setTransientHighlight(sectionIndex: number, range: Range | null): void;
   clearTransientHighlight(): void;
-  scrollToRange(sectionIndex: number, range: Range): Promise<void>;
+  scrollToRange(sectionIndex: number, range: Range, cfi?: EpubCfi): Promise<void>;
   goToSection(
     sectionIndex: number,
   ): Promise<{ index: number; doc: Document; language?: string | null } | null>;
@@ -159,7 +159,7 @@ export class ReadingRoomReadAloudController {
   private async scrollToSentence(sentence: ReadAloudSentence): Promise<void> {
     this.programmaticScrollDepth += 1;
     try {
-      await this.reader.scrollToRange(sentence.sectionIndex, sentence.range);
+      await this.reader.scrollToRange(sentence.sectionIndex, sentence.range, sentence.cfi);
     } finally {
       this.programmaticScrollDepth = Math.max(0, this.programmaticScrollDepth - 1);
     }
@@ -272,14 +272,15 @@ export class ReadingRoomReadAloudController {
     this.currentSectionIndex = sectionIndex;
     this.currentSectionLanguage = language;
     this.sectionSentences = sentences;
-    this.sessionSentences = [];
+    this.sessionSentences = [first];
     this.nextEnqueuedSectionIdx = clampedStart;
-    this.activeWorkerSentenceIdx = -1;
-    this.latestWorkerSentenceIdx = -1;
+    this.activeWorkerSentenceIdx = 0;
+    this.latestWorkerSentenceIdx = 0;
     this.activeSessionId = null;
     this.errorMessage = null;
     this.isUnsupportedLanguage = false;
     this.status = "loading";
+    this.activateSentence(0, token);
     this.emit();
 
     try {
@@ -289,6 +290,9 @@ export class ReadingRoomReadAloudController {
         ...(language ? { language } : {}),
       });
       if (this.disposed || this.runToken !== token) {
+        void this.tts
+          .controlSpeech({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
         return;
       }
       const slotCount = Math.max(1, response.sentence_count);
@@ -296,7 +300,9 @@ export class ReadingRoomReadAloudController {
       this.sessionSentences = Array.from({ length: slotCount }, () => first);
       this.nextEnqueuedSectionIdx = clampedStart + 1;
       this.status = "playing";
-      this.activateSentence(0, token);
+      if (this.activeSentence !== first) {
+        this.activateSentence(0, token);
+      }
       this.emit();
       await this.fillLookahead(token);
     } catch (error) {
@@ -304,6 +310,7 @@ export class ReadingRoomReadAloudController {
         return;
       }
       this.activeSessionId = null;
+      this.activeSentence = null;
       this.reader.clearTransientHighlight();
       if (isUnsupportedLanguageError(error)) {
         this.status = "error";
@@ -388,22 +395,40 @@ export class ReadingRoomReadAloudController {
   }
 
   async play(): Promise<void> {
-    if (this.status === "paused" && this.activeSessionId) {
-      this.status = "playing";
-      this.emit();
-      try {
-        await this.tts.controlSpeech({ action: "resume", session_id: this.activeSessionId });
-      } catch {
-        // Fallback if session expired on worker.
-      }
-      return;
-    }
-
     if (this.status === "loading" || this.status === "playing") {
       return;
     }
 
     const token = this.runToken;
+    if (this.status === "paused" && this.activeSessionId) {
+      this.status = "playing";
+      this.emit();
+      try {
+        const res = await this.tts.controlSpeech({
+          action: "resume",
+          session_id: this.activeSessionId,
+        });
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+        if (
+          res.status !== "idle" &&
+          res.status !== "cancelled" &&
+          res.status !== "completed" &&
+          res.status !== "error"
+        ) {
+          return;
+        }
+      } catch {
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+      }
+      this.activeSessionId = null;
+      this.status = "idle";
+      this.emit();
+    }
+
     this.autoFollow = true;
 
     // Resume from last spoken sentence if we have a saved resume position.
@@ -683,10 +708,7 @@ export class ReadingRoomReadAloudController {
           this.status = "playing";
         }
         if (typeof overlay.sentenceIndex === "number") {
-          this.latestWorkerSentenceIdx = Math.max(
-            this.latestWorkerSentenceIdx,
-            overlay.sentenceIndex,
-          );
+          this.latestWorkerSentenceIdx = overlay.sentenceIndex;
           if (overlay.sentenceIndex !== this.activeWorkerSentenceIdx) {
             this.activateSentence(overlay.sentenceIndex);
             void this.fillLookahead(this.runToken);

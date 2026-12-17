@@ -148,6 +148,13 @@ def test_websocket_streams_json_sentence_metadata_then_f32le_audio() -> None:
                     assert len(audio["bytes"]) == payload["byte_length"]
                     assert len(audio["bytes"]) % 4 == 0
                     audio_frames += 1
+                    ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": payload["sentence_index"],
+                        }
+                    )
                 if payload["type"] in ("completed", "cancelled", "error"):
                     break
 

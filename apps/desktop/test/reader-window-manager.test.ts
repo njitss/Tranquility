@@ -1,5 +1,5 @@
-import { InMemoryLibraryRepository } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 const electronMocks = vi.hoisted(() => {
   const browserWindowCalls: Array<Record<string, unknown>> = [];
@@ -60,7 +60,7 @@ describe("ReaderWindowManager", () => {
   });
 
   it("opens a sandboxed per-book BrowserWindow with native title, query params, and count tracking", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onWindowCountChange = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -69,11 +69,11 @@ describe("ReaderWindowManager", () => {
       onWindowCountChange,
     });
 
-    await manager.openBook("book-poetics-of-space");
+    await manager.openBook("book-sample-1");
 
     expect(electronMocks.browserWindowCalls).toHaveLength(1);
     const options = electronMocks.browserWindowCalls[0];
-    expect(options?.title).toBe("The Poetics of Space");
+    expect(options?.title).toBe("Lanterns at Dusk");
     expect(options?.titleBarStyle).toBe("hiddenInset");
     expect(options?.show).toBe(false);
     expect(options?.webPreferences).toEqual({
@@ -85,17 +85,17 @@ describe("ReaderWindowManager", () => {
 
     const win = electronMocks.instances[0];
     expect(win?.loadFile).toHaveBeenCalledWith("/tmp/index.html", {
-      query: { view: "reader", bookId: "book-poetics-of-space" },
+      query: { view: "reader", bookId: "book-sample-1" },
     });
-    expect(win?.setTitle).toHaveBeenCalledWith("The Poetics of Space");
+    expect(win?.setTitle).toHaveBeenCalledWith("Lanterns at Dusk");
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
     expect(onWindowCountChange).toHaveBeenCalledWith(1);
-    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space"]);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1"]);
   });
 
   it("loads dev URL query parameters when rendererDevUrl is configured", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
@@ -103,17 +103,17 @@ describe("ReaderWindowManager", () => {
       libraryRepository,
     });
 
-    await manager.openBook("book-invisible-cities");
+    await manager.openBook("book-sample-2");
 
     const win = electronMocks.instances[0];
     expect(win?.loadURL).toHaveBeenCalledWith(
-      "http://127.0.0.1:5173/index.html?view=reader&bookId=book-invisible-cities",
+      "http://127.0.0.1:5173/index.html?view=reader&bookId=book-sample-2",
     );
     expect(win?.loadFile).not.toHaveBeenCalled();
   });
 
   it("throws an explicit error when opening a missing bookId", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
@@ -126,14 +126,14 @@ describe("ReaderWindowManager", () => {
   });
 
   it("focuses and restores an existing window on duplicate openBook without creating another", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
       libraryRepository,
     });
 
-    const first = await manager.openBook("book-poetics-of-space");
+    const first = await manager.openBook("book-sample-1");
     const win = electronMocks.instances[0];
     if (!win) {
       throw new Error("Expected window instance");
@@ -142,7 +142,7 @@ describe("ReaderWindowManager", () => {
     win.show.mockClear();
     win.focus.mockClear();
 
-    const second = await manager.openBook("book-poetics-of-space");
+    const second = await manager.openBook("book-sample-1");
 
     expect(second).toBe(first);
     expect(electronMocks.instances).toHaveLength(1);
@@ -152,14 +152,14 @@ describe("ReaderWindowManager", () => {
   });
 
   it("prevents renderer page-title-updated from overwriting the book title", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
       libraryRepository,
     });
 
-    await manager.openBook("book-poetics-of-space");
+    await manager.openBook("book-sample-1");
     const win = electronMocks.instances[0];
     win?.setTitle.mockClear();
 
@@ -167,11 +167,11 @@ describe("ReaderWindowManager", () => {
     win?.handlers["page-title-updated"]?.({ preventDefault }, "Tranquility");
 
     expect(preventDefault).toHaveBeenCalledTimes(1);
-    expect(win?.setTitle).toHaveBeenCalledWith("The Poetics of Space");
+    expect(win?.setTitle).toHaveBeenCalledWith("Lanterns at Dusk");
   });
 
   it("supports multiple simultaneous book windows, unregisters on close, and cleans up on destroyAll", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onWindowCountChange = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -180,15 +180,15 @@ describe("ReaderWindowManager", () => {
       onWindowCountChange,
     });
 
-    await manager.openBook("book-poetics-of-space");
-    await manager.openBook("book-invisible-cities");
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
 
     expect(electronMocks.instances).toHaveLength(2);
-    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space", "book-invisible-cities"]);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1", "book-sample-2"]);
     expect(onWindowCountChange).toHaveBeenLastCalledWith(2);
 
     electronMocks.instances[0]?.handlers.closed?.();
-    expect(manager.getOpenBookIds()).toEqual(["book-invisible-cities"]);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-2"]);
     expect(onWindowCountChange).toHaveBeenLastCalledWith(1);
 
     manager.destroyAll();
@@ -206,7 +206,7 @@ describe("ReaderWindowManager", () => {
         }),
     );
 
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onWindowCountChange = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -215,7 +215,7 @@ describe("ReaderWindowManager", () => {
       onWindowCountChange,
     });
 
-    const openPromise = manager.openBook("book-poetics-of-space");
+    const openPromise = manager.openBook("book-sample-1");
     await vi.waitFor(() => {
       expect(electronMocks.instances).toHaveLength(1);
     });
@@ -233,7 +233,7 @@ describe("ReaderWindowManager", () => {
   it("destroys and removes the window if loadFile rejects, allowing a fresh openBook afterwards", async () => {
     electronMocks.setNextLoadFileImpl(() => Promise.reject(new Error("load failed")));
 
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onWindowCountChange = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -242,24 +242,24 @@ describe("ReaderWindowManager", () => {
       onWindowCountChange,
     });
 
-    await expect(manager.openBook("book-poetics-of-space")).rejects.toThrow("load failed");
+    await expect(manager.openBook("book-sample-1")).rejects.toThrow("load failed");
 
     const failedWin = electronMocks.instances[0];
     expect(failedWin?.destroy).toHaveBeenCalledTimes(1);
     expect(manager.getOpenBookIds()).toEqual([]);
 
     electronMocks.setNextLoadFileImpl(null);
-    const freshWin = await manager.openBook("book-poetics-of-space");
+    const freshWin = await manager.openBook("book-sample-1");
 
     expect(electronMocks.instances).toHaveLength(2);
     expect(freshWin).not.toBe(failedWin);
-    expect(manager.getOpenBookIds()).toEqual(["book-poetics-of-space"]);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1"]);
     expect(onWindowCountChange).toHaveBeenLastCalledWith(1);
   });
 
   it("does not create a BrowserWindow if destroyAll is called while getBook is in flight", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
-    const realBook = await libraryRepository.getBook("book-poetics-of-space");
+    const libraryRepository = createTestLibraryRepository();
+    const realBook = await libraryRepository.getBook("book-sample-1");
     let resolveGetBook: ((book: typeof realBook) => void) | undefined;
     vi.spyOn(libraryRepository, "getBook").mockImplementation(
       () =>
@@ -274,7 +274,7 @@ describe("ReaderWindowManager", () => {
       libraryRepository,
     });
 
-    const openPromise = manager.openBook("book-poetics-of-space");
+    const openPromise = manager.openBook("book-sample-1");
     await vi.waitFor(() => {
       expect(resolveGetBook).toBeDefined();
     });
@@ -288,7 +288,7 @@ describe("ReaderWindowManager", () => {
   });
 
   it("invokes onBookWindowClosed when a Reading Room window closes", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onBookWindowClosed = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -297,14 +297,14 @@ describe("ReaderWindowManager", () => {
       onBookWindowClosed,
     });
 
-    await manager.openBook("book-poetics-of-space");
+    await manager.openBook("book-sample-1");
     electronMocks.instances[0]?.handlers.closed?.();
 
-    expect(onBookWindowClosed).toHaveBeenCalledWith("book-poetics-of-space");
+    expect(onBookWindowClosed).toHaveBeenCalledWith("book-sample-1");
   });
 
   it("tracks Reading Room window focus, blur, cross-window focus, and close/destroy transitions", async () => {
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const onFocusedBookChange = vi.fn();
     const manager = new ReaderWindowManager({
       preloadPath: "/tmp/preload.cjs",
@@ -313,23 +313,23 @@ describe("ReaderWindowManager", () => {
       onFocusedBookChange,
     });
 
-    await manager.openBook("book-poetics-of-space");
-    await manager.openBook("book-invisible-cities");
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
     const winA = electronMocks.instances[0];
     const winB = electronMocks.instances[1];
 
     winA?.handlers.focus?.();
-    expect(manager.getFocusedBookId()).toBe("book-poetics-of-space");
-    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-poetics-of-space");
+    expect(manager.getFocusedBookId()).toBe("book-sample-1");
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-sample-1");
 
     // Switching to another Reading Room where winB focuses before winA blurs
     winB?.handlers.focus?.();
-    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
-    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-invisible-cities");
+    expect(manager.getFocusedBookId()).toBe("book-sample-2");
+    expect(onFocusedBookChange).toHaveBeenLastCalledWith("book-sample-2");
 
     // Late blur from winA must not clobber winB's focus
     winA?.handlers.blur?.();
-    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
+    expect(manager.getFocusedBookId()).toBe("book-sample-2");
 
     // Blurring winB clears focused bookId
     winB?.handlers.blur?.();
@@ -338,14 +338,14 @@ describe("ReaderWindowManager", () => {
 
     // Focusing winB then closing it clears focused bookId
     winB?.handlers.focus?.();
-    expect(manager.getFocusedBookId()).toBe("book-invisible-cities");
+    expect(manager.getFocusedBookId()).toBe("book-sample-2");
     winB?.handlers.closed?.();
     expect(manager.getFocusedBookId()).toBeNull();
     expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
 
     // Focusing winA then destroyAll clears focused bookId
     winA?.handlers.focus?.();
-    expect(manager.getFocusedBookId()).toBe("book-poetics-of-space");
+    expect(manager.getFocusedBookId()).toBe("book-sample-1");
     manager.destroyAll();
     expect(manager.getFocusedBookId()).toBeNull();
     expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);

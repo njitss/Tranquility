@@ -66,7 +66,7 @@ def _instruct_schema() -> ConfigJsonSchema:
             "instruct": JsonSchemaProperty(
                 type="string",
                 title="Style Instruction",
-                description="Optional tone or pacing guidance (best on 1.7B CustomVoice).",
+                description="Optional tone or pacing guidance.",
                 default="",
             )
         },
@@ -174,7 +174,7 @@ class Qwen3TTSProvider(_MLXTTSProviderBase):
             ),
             supported_languages=list(QWEN3_SUPPORTED_LANGUAGES),
             voices=list(QWEN3_VOICES),
-            settings_schema=_instruct_schema(),
+            settings_schema=ConfigJsonSchema(),
             models=self.list_models(),
             active_model_id=self._active_model_id,
             state=self._state,

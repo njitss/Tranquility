@@ -191,6 +191,14 @@ export const TTSStreamAckSchema = z.object({
 });
 export type TTSStreamAck = z.infer<typeof TTSStreamAckSchema>;
 
+export const TTSPlaybackProgressSchema = z.object({
+  session_id: z.string().min(1),
+  sentence_index: z.number().int().nonnegative(),
+  text: z.string(),
+  total_sentences: z.number().int().nonnegative(),
+});
+export type TTSPlaybackProgress = z.infer<typeof TTSPlaybackProgressSchema>;
+
 export const TTSStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("started"),

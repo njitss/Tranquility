@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from tranquility_inference.core.text_filter import sanitize_for_speech
 from tranquility_inference.providers.base import TTSProvider
 from tranquility_inference.schemas import (
     PlaybackStatus,
@@ -40,13 +41,37 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _advance_bracket_depth(text: str, paren_depth: int, bracket_depth: int) -> tuple[int, int]:
+    for ch in text:
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+    return paren_depth, bracket_depth
+
+
 def split_sentences(text: str) -> list[str]:
     """Split text into trimmed, non-empty sentence chunks."""
     normalized = " ".join(text.strip().split())
     if not normalized:
         return []
     parts = [part.strip() for part in SENTENCE_SPLIT_RE.split(normalized) if part.strip()]
-    return parts or [normalized]
+    if not parts:
+        return [normalized]
+    merged: list[str] = []
+    paren_depth = 0
+    bracket_depth = 0
+    for part in parts:
+        if paren_depth > 0 or bracket_depth > 0:
+            merged[-1] = f"{merged[-1]} {part}"
+        else:
+            merged.append(part)
+        paren_depth, bracket_depth = _advance_bracket_depth(part, paren_depth, bracket_depth)
+    return merged
 
 
 @dataclass(frozen=True)
@@ -79,7 +104,6 @@ class _PlaybackSession:
     paused: bool = False
     cancelled: bool = False
     seek_target: int | None = None
-    skip_requested: bool = False
     resume_event: asyncio.Event = field(default_factory=asyncio.Event)
     interrupt_event: asyncio.Event = field(default_factory=asyncio.Event)
     prefetch_tasks: dict[int, asyncio.Task[_SynthesizedSentence]] = field(default_factory=dict)
@@ -175,7 +199,6 @@ class StreamingPlaybackQueue:
             self._has_audience(session)
             and not session.cancelled
             and session.seek_target is None
-            and not session.skip_requested
             and index - session.ack_cursor > ACK_WINDOW
         ):
             session.ack_event.clear()
@@ -183,7 +206,6 @@ class StreamingPlaybackQueue:
                 not self._has_audience(session)
                 or session.cancelled
                 or session.seek_target is not None
-                or session.skip_requested
                 or index - session.ack_cursor <= ACK_WINDOW
             ):
                 break
@@ -220,6 +242,9 @@ class StreamingPlaybackQueue:
             if session is None or session.cancelled or session.completion_future.done():
                 raise UnknownSessionError(f"Unknown session '{request.session_id}'.")
             session.sentences.extend(sentences)
+            if session is self._active_session:
+                self._schedule_prefetch(session, session.cursor)
+                session.ack_event.set()
             status = "started" if session is self._active_session else "queued"
             return TTSSpeakResponse(
                 session_id=session.session_id,
@@ -362,16 +387,14 @@ class StreamingPlaybackQueue:
         inactive = self._inactive_response(session)
         if inactive is not None:
             return inactive
-        target = max(session.cursor, session.published_cursor + 1)
-        session.skip_requested = True
-        session.ack_cursor = max(session.ack_cursor, target - 1)
-        session.ack_event.set()
-        session.interrupt_event.set()
-        return TTSControlResponse(
-            session_id=session.session_id,
-            status=self._status,
-            sentence_index=min(target, max(0, len(session.sentences) - 1)),
+        target = (
+            session.ack_cursor + 2
+            if self._has_audience(session)
+            else max(session.cursor, session.published_cursor + 1)
         )
+        if target >= len(session.sentences):
+            return await self.cancel(session.session_id)
+        return await self.seek_sentence(target, session_id=session.session_id)
 
     async def seek_sentence(
         self, sentence_index: int, session_id: str | None = None
@@ -440,10 +463,13 @@ class StreamingPlaybackQueue:
     async def _synthesize_sentence(
         self, session: _PlaybackSession, index: int
     ) -> _SynthesizedSentence:
+        spoken_text = sanitize_for_speech(session.sentences[index], session.params.get("language"))
+        if not spoken_text:
+            return _SynthesizedSentence(pcm_bytes=b"", sample_rate=24000)
         pcm_buffer = bytearray()
         sample_rate = 24000
         async for chunk in session.provider.synthesize_stream(
-            session.sentences[index],
+            spoken_text,
             voice_id=session.voice_id,
             params=session.params,
         ):
@@ -475,7 +501,7 @@ class StreamingPlaybackQueue:
 
     async def _wait_gate(self, session: _PlaybackSession) -> None:
         while session.paused and not session.cancelled:
-            if session.seek_target is not None or session.skip_requested:
+            if session.seek_target is not None:
                 return
             session.interrupt_event.clear()
             resume_task = asyncio.create_task(session.resume_event.wait())
@@ -518,7 +544,44 @@ class StreamingPlaybackQueue:
         self._schedule_prefetch(session, 0)
 
         try:
-            while session.cursor < len(session.sentences):
+            while True:
+                if session.cursor >= len(session.sentences):
+                    if session.cancelled:
+                        await self._cancel_prefetch_tasks(session)
+                        await self._publish(
+                            TTSCancelledEvent(
+                                session_id=session.session_id,
+                                sentence_index=session.cursor,
+                                timestamp_ms=_now_ms(),
+                            )
+                        )
+                        if not session.completion_future.done():
+                            session.completion_future.set_result("cancelled")
+                        return
+                    if session.seek_target is not None:
+                        session.cursor = session.seek_target
+                        session.published_cursor = session.cursor - 1
+                        session.seek_target = None
+                        session.interrupt_event.clear()
+                        self._schedule_prefetch(session, session.cursor)
+                        continue
+                    if (
+                        self._has_audience(session)
+                        and session.ack_cursor < len(session.sentences) - 1
+                    ):
+                        session.ack_event.clear()
+                        if (
+                            self._has_audience(session)
+                            and not session.cancelled
+                            and session.seek_target is None
+                            and session.cursor >= len(session.sentences)
+                            and session.ack_cursor < len(session.sentences) - 1
+                        ):
+                            with contextlib.suppress(TimeoutError):
+                                await asyncio.wait_for(session.ack_event.wait(), timeout=1.0)
+                        continue
+                    break
+
                 total = len(session.sentences)
                 await self._wait_gate(session)
 
@@ -544,17 +607,9 @@ class StreamingPlaybackQueue:
                     if session.paused:
                         continue
 
-                if session.skip_requested:
-                    session.skip_requested = False
-                    session.interrupt_event.clear()
-                    session.cursor = max(session.cursor, session.published_cursor + 1)
-                    session.ack_cursor = max(session.ack_cursor, session.cursor - 1)
-                    self._schedule_prefetch(session, session.cursor)
-                    continue
-
                 idx = session.cursor
                 await self._wait_for_ack_window(session, idx)
-                if session.cancelled or session.seek_target is not None or session.skip_requested:
+                if session.cancelled or session.seek_target is not None:
                     continue
                 self._schedule_prefetch(session, idx)
                 try:
@@ -569,7 +624,7 @@ class StreamingPlaybackQueue:
                 if session.cancelled:
                     continue
 
-                if session.seek_target is not None or session.skip_requested:
+                if session.seek_target is not None:
                     continue
 
                 await self._publish(

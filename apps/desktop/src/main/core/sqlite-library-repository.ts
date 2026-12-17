@@ -25,6 +25,7 @@ import {
   type ImportEpubResult,
   ImportEpubResultSchema,
   type LibraryRepository,
+  type LibrarySeedData,
   type ListBooksQuery,
   ListBooksQuerySchema,
   type Note,
@@ -58,6 +59,7 @@ export interface SqliteLibraryRepositoryOptions {
   blobStore: BookBlobStore;
   dbFileName?: string;
   pickEpubFile?: () => Promise<string | null>;
+  seed?: LibrarySeedData;
 }
 
 interface BookRow {
@@ -228,6 +230,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   private readonly blobStore: BookBlobStore;
   private readonly deviceId: string;
   private readonly pickEpubFile?: () => Promise<string | null>;
+  private readonly seed?: LibrarySeedData;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
   constructor(options: SqliteLibraryRepositoryOptions) {
@@ -235,6 +238,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
     const dbPath = join(options.userDataDir, options.dbFileName ?? "library.db");
     this.blobStore = options.blobStore;
     this.pickEpubFile = options.pickEpubFile;
+    this.seed = options.seed;
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
@@ -272,13 +276,19 @@ export class SqliteLibraryRepository implements LibraryRepository {
       return;
     }
 
+    const seedCollections = this.seed?.collections ?? SEED_COLLECTIONS;
+    const seedBooks = this.seed?.books ?? SEED_BOOKS;
+    const seedHighlights = this.seed?.highlights ?? SEED_HIGHLIGHTS;
+    const seedNotes = this.seed?.notes ?? SEED_NOTES;
+    const seedBookmarks = this.seed?.bookmarks ?? SEED_BOOKMARKS;
+
     const now = this.nowIso();
     const tx = this.db.transaction(() => {
       const insertCollection = this.db.prepare(`
         INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
         VALUES (?, ?, ?, ?, NULL, ?)
       `);
-      for (const col of SEED_COLLECTIONS) {
+      for (const col of seedCollections) {
         insertCollection.run(col.id, col.name, col.createdAt, now, this.deviceId);
       }
 
@@ -295,7 +305,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
         ) VALUES (?, ?, ?, ?, ?, NULL, ?)
       `);
 
-      for (const book of SEED_BOOKS) {
+      for (const book of seedBooks) {
         insertBook.run(
           book.id,
           book.title,
@@ -333,7 +343,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
         INSERT INTO highlights (id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id)
         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `);
-      for (const hl of SEED_HIGHLIGHTS) {
+      for (const hl of seedHighlights) {
         insertHighlight.run(
           hl.id,
           hl.bookId,
@@ -349,7 +359,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
         INSERT INTO notes (id, book_id, highlight_id, body, created_at, updated_at, deleted_at, device_id)
         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `);
-      for (const note of SEED_NOTES) {
+      for (const note of seedNotes) {
         insertNote.run(
           note.id,
           note.bookId,
@@ -365,7 +375,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
         INSERT INTO bookmarks (id, book_id, anchor_json, label, created_at, updated_at, deleted_at, device_id)
         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
       `);
-      for (const bm of SEED_BOOKMARKS) {
+      for (const bm of seedBookmarks) {
         insertBookmark.run(
           bm.id,
           bm.bookId,

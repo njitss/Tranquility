@@ -885,7 +885,9 @@ export class Paginator extends HTMLElement {
             const offset = this.#getRectMapper()(rect).left - this.#margin
             return this.#scrollTo(offset, reason)
         }
-        const offset = this.#getRectMapper()(rect).left
+        const mapped = this.#getRectMapper()(rect)
+        const span = Math.min(Math.max(0, mapped.right - mapped.left), this.size)
+        const offset = mapped.left + span / 2
         return this.#scrollToPage(Math.floor(offset / this.size) + (this.#rtl ? -1 : 1), reason)
     }
     async #scrollTo(offset, reason, smooth) {
@@ -926,7 +928,9 @@ export class Paginator extends HTMLElement {
             // when the start of the range is immediately after a hyphen in the
             // previous column, there is an extra zero width rect in that column
             const rect = Array.from(rects)
-                .find(r => r.width > 0 && r.height > 0) || rects[0]
+                .find(r => r.width >= 1 && r.height >= 1)
+                || Array.from(rects).find(r => r.width > 0 && r.height > 0)
+                || rects[0]
             if (!rect) return
             await this.#scrollToRect(rect, reason)
             return

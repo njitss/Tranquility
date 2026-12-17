@@ -14,6 +14,24 @@ export interface FoliatePaginatorAttributes {
   maxColumnCount: string;
 }
 
+export interface ViewportPageMetricsInput {
+  rendererPage?: number;
+  rendererPages?: number;
+  sectionSize?: number;
+  totalBookBytes?: number;
+  fraction?: number;
+  locationCurrent?: number;
+  locationTotal?: number;
+}
+
+export interface ViewportPageMetrics {
+  chapterCurrentPage: number;
+  chapterTotalPages: number;
+  pagesLeftInChapter: number;
+  currentPage: number;
+  totalPages: number;
+}
+
 export const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
   gelasio: tokens.fontFamily.serif,
   commissioner: tokens.fontFamily.sans,
@@ -22,15 +40,15 @@ export const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
 };
 
 const HIGHLIGHT_FILL_MAP: Record<string, string> = {
-  "botanical-sage": "rgba(89, 125, 88, 0.28)",
-  "seafoam-teal": "rgba(74, 149, 146, 0.28)",
-  cerulean: "rgba(74, 134, 196, 0.28)",
-  "iris-plum": "rgba(138, 102, 168, 0.28)",
-  "coral-rose": "rgba(212, 106, 114, 0.28)",
+  "botanical-sage": "#597D58",
+  "seafoam-teal": "#4A9592",
+  cerulean: "#4A86C4",
+  "iris-plum": "#8A66A8",
+  "coral-rose": "#D46A72",
 };
 
 export function getHighlightColorCss(color: string): string {
-  return HIGHLIGHT_FILL_MAP[color] ?? "rgba(89, 125, 88, 0.28)";
+  return HIGHLIGHT_FILL_MAP[color] ?? "#597D58";
 }
 
 /**
@@ -145,4 +163,111 @@ export function mapFoliateTocToChapters(toc: readonly FoliateTocItem[] | undefin
   }
 
   return { chapters, hrefByChapterId };
+}
+
+/**
+ * Computes viewport-adaptive chapter page metrics and estimated book-wide page counts
+ * from foliate-paginator state (excluding its 2 blank sentinel pages).
+ */
+export function computeViewportPageMetrics({
+  rendererPage,
+  rendererPages,
+  sectionSize,
+  totalBookBytes,
+  fraction,
+  locationCurrent,
+  locationTotal,
+}: ViewportPageMetricsInput): ViewportPageMetrics {
+  const hasRendererPages =
+    typeof rendererPages === "number" && Number.isFinite(rendererPages) && rendererPages > 0;
+  const safeRendererPage =
+    typeof rendererPage === "number" && Number.isFinite(rendererPage) ? rendererPage : 1;
+
+  const chapterTotalPages = Math.max(1, (hasRendererPages ? rendererPages : 3) - 2);
+  const chapterCurrentPage = Math.min(chapterTotalPages, Math.max(1, safeRendererPage));
+  const pagesLeftInChapter = Math.max(0, chapterTotalPages - chapterCurrentPage);
+
+  const hasLocationTotal =
+    typeof locationTotal === "number" && Number.isFinite(locationTotal) && locationTotal > 0;
+
+  if (
+    hasRendererPages &&
+    typeof sectionSize === "number" &&
+    sectionSize > 0 &&
+    typeof totalBookBytes === "number" &&
+    totalBookBytes > 0
+  ) {
+    let totalPages: number;
+    if (sectionSize >= 1500) {
+      const bytesPerRenderedPage = Math.max(200, sectionSize / chapterTotalPages);
+      totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / bytesPerRenderedPage));
+    } else if (hasLocationTotal) {
+      totalPages = Math.max(chapterTotalPages, Math.round(locationTotal));
+    } else {
+      totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / 1500));
+    }
+    const safeFraction =
+      typeof fraction === "number" && Number.isFinite(fraction)
+        ? Math.min(1, Math.max(0, fraction))
+        : 0;
+    const currentPage = Math.min(
+      totalPages,
+      Math.max(1, Math.round(safeFraction * (totalPages - 1)) + 1),
+    );
+    return {
+      chapterCurrentPage,
+      chapterTotalPages,
+      pagesLeftInChapter,
+      currentPage,
+      totalPages,
+    };
+  }
+
+  if (!hasRendererPages && hasLocationTotal) {
+    const totalPages = Math.max(1, Math.round(locationTotal));
+    const safeLocCurrent =
+      typeof locationCurrent === "number" && Number.isFinite(locationCurrent) ? locationCurrent : 0;
+    const currentPage = Math.min(totalPages, Math.max(1, Math.floor(safeLocCurrent) + 1));
+    return {
+      chapterCurrentPage,
+      chapterTotalPages,
+      pagesLeftInChapter,
+      currentPage,
+      totalPages,
+    };
+  }
+
+  return {
+    chapterCurrentPage,
+    chapterTotalPages,
+    pagesLeftInChapter,
+    currentPage: chapterCurrentPage,
+    totalPages: chapterTotalPages,
+  };
+}
+
+/**
+ * Formats an Apple Books-style viewport page counter label for the active chapter.
+ */
+export function formatViewportPageLabel({
+  chapterCurrentPage,
+  chapterTotalPages,
+  pagesLeftInChapter,
+  currentPage,
+  totalPages,
+}: Pick<ViewportPageMetrics, "chapterCurrentPage" | "chapterTotalPages" | "pagesLeftInChapter"> &
+  Partial<Pick<ViewportPageMetrics, "currentPage" | "totalPages">>): string {
+  if (chapterTotalPages <= 1) {
+    if (typeof totalPages === "number" && totalPages > 1) {
+      return `Page ${currentPage ?? 1} of ${totalPages}`;
+    }
+    return "Page 1 of 1";
+  }
+  if (pagesLeftInChapter === 0) {
+    return `Page ${chapterCurrentPage} of ${chapterTotalPages} · Last page in chapter`;
+  }
+  if (pagesLeftInChapter === 1) {
+    return `Page ${chapterCurrentPage} of ${chapterTotalPages} · 1 page left`;
+  }
+  return `Page ${chapterCurrentPage} of ${chapterTotalPages} · ${pagesLeftInChapter} pages left`;
 }

@@ -97,27 +97,26 @@ def default_snapshot_download(
     cache_dir.mkdir(parents=True, exist_ok=True)
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
+    try:
+        from huggingface_hub.utils import tqdm as base_tqdm  # type: ignore[import-not-found]
+    except ImportError:
+        try:
+            from tqdm.auto import tqdm as base_tqdm  # type: ignore[import-not-found]
+        except ImportError:
+            base_tqdm = None
+
     state_lock = threading.Lock()
     totals: dict[int, int] = {}
     downloaded: dict[int, int] = {}
     bar_counter = 0
 
-    class _CancelableTqdm:
+    class _FallbackTqdm:
         _lock = threading.RLock()
 
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            nonlocal bar_counter
+        def __init__(self, *_args: Any, **kwargs: Any) -> None:
             self.total = kwargs.get("total")
             self.n = int(kwargs.get("initial", 0) or 0)
             self.disable = bool(kwargs.get("disable", False))
-            self._is_byte_bar = kwargs.get("unit") == "B"
-            with state_lock:
-                bar_counter += 1
-                self._bar_id = bar_counter
-                if self._is_byte_bar:
-                    if isinstance(self.total, (int, float)) and self.total > 0:
-                        totals[self._bar_id] = int(self.total)
-                    downloaded[self._bar_id] = self.n
 
         @classmethod
         def get_lock(cls) -> threading.RLock:
@@ -127,19 +126,19 @@ def default_snapshot_download(
         def set_lock(cls, lock: threading.RLock) -> None:
             cls._lock = lock
 
-        def update(self, n: int | float = 1) -> None:
-            if cancel_event.is_set():
-                raise DownloadCancelledError(f"Download cancelled for '{repo_id}'.")
-            self.n += int(n)
-            if not self._is_byte_bar:
-                return
-            with state_lock:
-                downloaded[self._bar_id] = self.n
-                agg_downloaded = sum(downloaded.values())
-                agg_total = sum(totals.values()) if totals else None
-            on_progress(agg_downloaded, agg_total)
+        def update(self, n: int | float | None = 1) -> None:
+            self.n += int(n or 0)
 
         def set_description(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def set_description_str(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def set_postfix(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def set_postfix_str(self, *_args: Any, **_kwargs: Any) -> None:
             return None
 
         def refresh(self, *_args: Any, **_kwargs: Any) -> None:
@@ -148,11 +147,41 @@ def default_snapshot_download(
         def close(self) -> None:
             return None
 
-        def __enter__(self) -> _CancelableTqdm:
+        def __enter__(self) -> _FallbackTqdm:
             return self
 
         def __exit__(self, *_exc: Any) -> None:
             self.close()
+
+    tqdm_base: type[Any] = base_tqdm if base_tqdm is not None else _FallbackTqdm
+
+    class _CancelableTqdm(tqdm_base):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            nonlocal bar_counter
+            self._is_byte_bar = kwargs.get("unit") == "B"
+            total = kwargs.get("total")
+            initial = int(kwargs.get("initial", 0) or 0)
+            self._bytes_downloaded = initial
+            super().__init__(*args, **{**kwargs, "disable": True})
+            with state_lock:
+                bar_counter += 1
+                self._bar_id = bar_counter
+                if self._is_byte_bar:
+                    if isinstance(total, (int, float)) and total > 0:
+                        totals[self._bar_id] = int(total)
+                    downloaded[self._bar_id] = initial
+
+        def update(self, n: int | float | None = 1) -> Any:
+            if cancel_event.is_set():
+                raise DownloadCancelledError(f"Download cancelled for '{repo_id}'.")
+            self._bytes_downloaded += int(n or 0)
+            if self._is_byte_bar:
+                with state_lock:
+                    downloaded[self._bar_id] = self._bytes_downloaded
+                    agg_downloaded = sum(downloaded.values())
+                    agg_total = sum(totals.values()) if totals else None
+                on_progress(agg_downloaded, agg_total)
+            return super().update(n)
 
     result = snapshot_download(
         repo_id=repo_id,

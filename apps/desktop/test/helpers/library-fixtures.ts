@@ -1,0 +1,27 @@
+import { InMemoryLibraryRepository, type LibrarySeedData } from "@tranquility/shared";
+import {
+  TEST_BOOKMARKS,
+  TEST_BOOKS,
+  TEST_COLLECTIONS,
+  TEST_HIGHLIGHTS,
+  TEST_LIBRARY_SEED,
+  TEST_NOTES,
+} from "../../../../packages/shared/test/fixtures.js";
+
+export {
+  TEST_BOOKMARKS,
+  TEST_BOOKS,
+  TEST_COLLECTIONS,
+  TEST_HIGHLIGHTS,
+  TEST_LIBRARY_SEED,
+  TEST_NOTES,
+};
+
+export function createTestLibraryRepository(
+  overrides?: Partial<LibrarySeedData>,
+): InMemoryLibraryRepository {
+  return new InMemoryLibraryRepository({
+    ...TEST_LIBRARY_SEED,
+    ...overrides,
+  });
+}

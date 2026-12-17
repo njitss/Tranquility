@@ -41,6 +41,67 @@ const BLOCK_TAGS = new Set([
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "MATH"]);
 
+const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
+
+const SKIP_SEMANTIC_TOKENS = new Set([
+  "noteref",
+  "footnote",
+  "footnotes",
+  "endnote",
+  "endnotes",
+  "rearnote",
+  "rearnotes",
+  "pagebreak",
+  "page-list",
+  "doc-noteref",
+  "doc-footnote",
+  "doc-footnotes",
+  "doc-endnote",
+  "doc-endnotes",
+  "doc-rearnote",
+  "doc-pagebreak",
+  "doc-pagelist",
+]);
+
+const SUP_MARKER_REGEX = /^[\[\(\s]*(?:\d{1,4}|[*†‡§¶a-z])[\]\)\s]*$/i;
+
+function hasSkippedSemanticAttr(raw: string | null): boolean {
+  if (!raw) {
+    return false;
+  }
+  for (const token of raw.trim().toLowerCase().split(/\s+/)) {
+    if (SKIP_SEMANTIC_TOKENS.has(token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function shouldSkipElement(el: Element): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (SKIP_TAGS.has(tag)) {
+    return true;
+  }
+  if (
+    hasSkippedSemanticAttr(el.getAttribute("epub:type")) ||
+    hasSkippedSemanticAttr(el.getAttributeNS(EPUB_OPS_NS, "type")) ||
+    hasSkippedSemanticAttr(el.getAttribute("role"))
+  ) {
+    return true;
+  }
+  if (tag === "SUP" && SUP_MARKER_REGEX.test((el.textContent ?? "").trim())) {
+    return true;
+  }
+  return false;
+}
+
+function filterReadAloudNode(node: Node): number {
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    return shouldSkipElement(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+  }
+  return NodeFilter.FILTER_ACCEPT;
+}
+
 /**
  * Normalizes a BCP-47 / OPF `<dc:language>` value into an ISO 639-1 two-letter lowercase code.
  */
@@ -70,10 +131,10 @@ function resolveSegmenterLocale(doc: Document, language?: string | null): string
 
 function hasBlockDescendant(el: Element): boolean {
   for (const child of Array.from(el.children)) {
-    const tag = child.tagName.toUpperCase();
-    if (SKIP_TAGS.has(tag)) {
+    if (shouldSkipElement(child)) {
       continue;
     }
+    const tag = child.tagName.toUpperCase();
     if (BLOCK_TAGS.has(tag) || hasBlockDescendant(child)) {
       return true;
     }
@@ -85,7 +146,7 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
   const targets: Array<Element | Range> = [];
 
   const visit = (el: Element): void => {
-    if (SKIP_TAGS.has(el.tagName.toUpperCase())) {
+    if (shouldSkipElement(el)) {
       return;
     }
     if (!hasBlockDescendant(el)) {
@@ -113,7 +174,10 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
       if (child.nodeType === Node.ELEMENT_NODE) {
         const childEl = child as Element;
         const tag = childEl.tagName.toUpperCase();
-        if (SKIP_TAGS.has(tag)) {
+        if (shouldSkipElement(childEl)) {
+          if (BLOCK_TAGS.has(tag) || hasBlockDescendant(childEl)) {
+            flushRun();
+          }
           continue;
         }
         if (BLOCK_TAGS.has(tag) || hasBlockDescendant(childEl)) {
@@ -131,7 +195,7 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
   };
 
   visit(root);
-  return targets.length > 0 ? targets : [root];
+  return targets;
 }
 
 function locateOffset(
@@ -150,6 +214,27 @@ function locateOffset(
   }
   const lastIdx = Math.max(0, lengths.length - 1);
   return { nodeIndex: lastIdx, offset: lengths[lastIdx] ?? 0 };
+}
+
+function advanceBracketDepth(
+  text: string,
+  parenDepth: number,
+  bracketDepth: number,
+): { parenDepth: number; bracketDepth: number } {
+  let parens = parenDepth;
+  let brackets = bracketDepth;
+  for (const ch of text) {
+    if (ch === "(") {
+      parens += 1;
+    } else if (ch === ")") {
+      parens = Math.max(0, parens - 1);
+    } else if (ch === "[") {
+      brackets += 1;
+    } else if (ch === "]") {
+      brackets = Math.max(0, brackets - 1);
+    }
+  }
+  return { parenDepth: parens, bracketDepth: brackets };
 }
 
 function segmentBlockText(
@@ -172,6 +257,26 @@ function segmentBlockText(
   const lengths = strs.map((s) => s.length);
   const results: Array<{ text: string; range: Range }> = [];
 
+  let pendingStartFlat: number | null = null;
+  let pendingEndFlat = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+
+  const flushPending = (): void => {
+    if (pendingStartFlat === null || pendingEndFlat <= pendingStartFlat) {
+      pendingStartFlat = null;
+      return;
+    }
+    const startPos = locateOffset(lengths, pendingStartFlat, false);
+    const endPos = locateOffset(lengths, pendingEndFlat, true);
+    const range = makeRange(startPos.nodeIndex, startPos.offset, endPos.nodeIndex, endPos.offset);
+    results.push({
+      text: fullText.slice(pendingStartFlat, pendingEndFlat).trim().replace(/\s+/g, " "),
+      range,
+    });
+    pendingStartFlat = null;
+  };
+
   for (const part of segmenter.segment(fullText)) {
     const raw = part.segment;
     const leadingWs = raw.length - raw.trimStart().length;
@@ -185,14 +290,16 @@ function segmentBlockText(
     if (endFlat <= startFlat) {
       continue;
     }
-    const startPos = locateOffset(lengths, startFlat, false);
-    const endPos = locateOffset(lengths, endFlat, true);
-    const range = makeRange(startPos.nodeIndex, startPos.offset, endPos.nodeIndex, endPos.offset);
-    results.push({
-      text: trimmed.replace(/\s+/g, " "),
-      range,
-    });
+    if (pendingStartFlat === null) {
+      pendingStartFlat = startFlat;
+    }
+    pendingEndFlat = endFlat;
+    ({ parenDepth, bracketDepth } = advanceBracketDepth(trimmed, parenDepth, bracketDepth));
+    if (parenDepth === 0 && bracketDepth === 0) {
+      flushPending();
+    }
   }
+  flushPending();
 
   return results;
 }
@@ -217,8 +324,10 @@ export function extractSectionSentences({
   const sentences: ReadAloudSentence[] = [];
 
   for (const target of targets) {
-    const walked = textWalker(target, (strs, makeRange) =>
-      segmentBlockText(strs, makeRange, segmenter),
+    const walked = textWalker(
+      target,
+      (strs, makeRange) => segmentBlockText(strs, makeRange, segmenter),
+      filterReadAloudNode,
     );
 
     for (const item of walked) {

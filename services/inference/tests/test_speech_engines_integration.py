@@ -290,6 +290,13 @@ def test_fastapi_websocket_streams_native_f32le_pcm_for_each_engine(
                     assert audio.get("bytes") is not None
                     assert len(audio["bytes"]) == payload["byte_length"]
                     assert len(audio["bytes"]) % 4 == 0
+                    ws.send_json(
+                        {
+                            "type": "ack",
+                            "session_id": session_id,
+                            "sentence_index": payload["sentence_index"],
+                        }
+                    )
                 if payload["type"] in ("completed", "cancelled", "error"):
                     assert payload["type"] == "completed"
                     break

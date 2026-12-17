@@ -58,14 +58,13 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
 
     const librarySection = mainPage.getByRole("region", { name: "Library" });
     await expect(librarySection).toBeVisible();
-    const continueReading = mainPage.getByRole("region", { name: "Continue Reading" });
-    await expect(continueReading).toBeVisible();
-    await expect(continueReading.getByText("The Poetics of Space")).toBeVisible();
+    await expect(mainPage.getByRole("region", { name: "Continue Reading" })).toHaveCount(0);
 
     const bookCovers = librarySection.getByRole("region", { name: "Book covers" });
     await expect(bookCovers).toBeVisible();
     await expect(bookCovers).toHaveClass(/lg:grid-cols-5/);
-    await expect(bookCovers.getByRole("article", { name: "The Poetics of Space" })).toBeVisible();
+    const welcomeCard = bookCovers.getByRole("article", { name: "Welcome to Tranquility" });
+    await expect(welcomeCard).toBeVisible();
 
     // Verify LibrarySidebar is locked at 100% viewport height before and after scrolling <main>.
     await assertSidebarLockedToViewport(mainPage);
@@ -79,8 +78,8 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
 
     await captureScreenshotIfEnabled(mainPage, "library.png");
 
-    // Open a book into a separate Reading Room window while keeping the Library window open.
-    await continueReading.getByRole("button", { name: "Resume The Poetics of Space" }).click();
+    // Open "Welcome to Tranquility" into a separate Reading Room window while keeping the Library window open.
+    await welcomeCard.getByRole("button", { name: /Welcome to Tranquility/i }).click();
 
     const readerPage = await waitForWindowByUrl(
       activeApp,
@@ -95,7 +94,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
       );
       return readerWin?.getTitle() ?? null;
     });
-    expect(readerWindowTitle).toBe("The Poetics of Space");
+    expect(readerWindowTitle).toBe("Welcome to Tranquility");
 
     const readingRoom = readerPage.getByRole("region", { name: "Reading Room" });
     await expect(readingRoom).toBeVisible({ timeout: 15_000 });
@@ -153,17 +152,28 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(formattingDialog).not.toBeVisible();
     await readerPage.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-    // Hover bottom zone to reveal #reader-footer, capture screenshot, and advance a spread.
+    // Hover bottom zone to reveal #reader-footer (without Previous/Next buttons) and advance via side-edge Next page.
     await readingRoom.getByTestId("reader-footer-zone").hover();
     await expect(readerFooter).toHaveAttribute("data-visible", "true");
-    await readerFooter.getByRole("button", { name: "Next spread" }).focus();
     await expect(readerFooter).toHaveCSS("opacity", "1");
-    await expect(readerFooter.getByText("142 / 143")).toBeVisible();
+    await expect(readerFooter.getByRole("button")).toHaveCount(0);
+    await expect(readerFooter.getByText("1", { exact: true })).toBeVisible();
+    await expect(readerFooter.getByText("0%", { exact: true })).toBeVisible();
     await captureScreenshotIfEnabled(readerPage, "reading-room-hover.png");
 
-    await readerFooter.getByRole("button", { name: "Next spread" }).click();
-    await expect(readerFooter.getByText("183")).toBeVisible();
-    await expect(continueReading.getByText(/p\. 183 of/)).toBeVisible({ timeout: 15_000 });
+    await readingRoom.getByTestId("reader-next-zone").hover();
+    const nextPageBtn = readingRoom.getByRole("button", { name: "Next page" });
+    await expect(nextPageBtn).toHaveAttribute("data-visible", "true");
+    await nextPageBtn.click();
+
+    await readingRoom.getByTestId("reader-footer-zone").hover();
+    await expect(readerFooter.getByText("2", { exact: true })).toBeVisible();
+    await expect(readerFooter.getByText("67%", { exact: true })).toBeVisible();
+
+    const continueReading = mainPage.getByRole("region", { name: "Continue Reading" });
+    await expect(continueReading).toBeVisible({ timeout: 15_000 });
+    await expect(continueReading.getByText("Welcome to Tranquility")).toBeVisible();
+    await expect(continueReading.getByText(/p\. 2 of 3/)).toBeVisible({ timeout: 15_000 });
 
     // Close the Reading Room window cleanly while main Library window remains open.
     await readerPage.close();
@@ -238,6 +248,9 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(
       relaunchedPage.getByRole("navigation", { name: "Library navigation" }),
     ).toBeVisible({ timeout: 15_000 });
+    const relaunchedContinue = relaunchedPage.getByRole("region", { name: "Continue Reading" });
+    await expect(relaunchedContinue).toBeVisible({ timeout: 15_000 });
+    await expect(relaunchedContinue.getByText(/p\. 2 of 3/)).toBeVisible();
     await relaunchedPage.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(relaunchedPage.getByTestId("general-dock-mode")).toHaveValue("show-when-open");
 
@@ -331,10 +344,11 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     await expect(foliateHost).toBeVisible({ timeout: 15_000 });
     await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
 
-    // Wait for foliate-view to paginate and emit relocate (page counter appears in footer)
+    // Wait for foliate-view to paginate and emit relocate (viewport-adaptive page counter appears in footer)
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/1 \//)).toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByRole("button")).toHaveCount(0);
+    await expect(readerFooter.getByText(/Page 1 of \d+/)).toBeVisible({ timeout: 15_000 });
 
     // Verify strict renderer CSP meta tag and non-collapsed foliate-view column geometry
     const readerChecks = await readerPage.evaluate(() => {
@@ -352,11 +366,24 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     expect(readerChecks.csp).toContain("script-src 'self'");
     expect(readerChecks.bodyWidth).toBeGreaterThan(200);
 
-    // Jump to Chapter Two via TOC (cross-chapter navigation) and verify book-wide page updates
+    // Jump to Chapter Two via TOC (cross-chapter navigation) and verify section + progress update
     await readerPage.getByTestId("reader-header-zone").hover();
     await readerPage.getByRole("button", { name: "TOC" }).click();
     await readerPage.getByRole("button", { name: /Chapter Two/i }).click();
-    await expect(readerFooter.getByText(/1 \//)).not.toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(
+        () =>
+          readerPage.evaluate(() => {
+            const view = document.querySelector("foliate-view") as {
+              renderer?: { getContents?: () => Array<{ index?: number }> };
+            } | null;
+            return view?.renderer?.getContents?.()?.[0]?.index ?? -1;
+          }),
+        { timeout: 10_000 },
+      )
+      .toBe(1);
+    await readerPage.getByTestId("reader-footer-zone").hover();
+    await expect(readerFooter.getByText(/^(5\d|[6-9]\d|100)%$/)).toBeVisible({ timeout: 10_000 });
 
     // Open Formatting (Aa), switch to Obsidian surface, and toggle Bookmark
     await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();

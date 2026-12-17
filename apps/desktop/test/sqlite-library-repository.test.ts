@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
 import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
 describe("SqliteLibraryRepository", () => {
@@ -32,7 +33,7 @@ describe("SqliteLibraryRepository", () => {
   it("initializes library.db in WAL mode with sync-ready columns and persists CRUD across restarts", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
     openRepos.push(repo1);
 
     // Verify WAL mode and sync-ready columns on all synced tables
@@ -106,7 +107,7 @@ describe("SqliteLibraryRepository", () => {
     repo1.close();
 
     // Reopen from disk and verify state survived
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
     openRepos.push(repo2);
 
     const reloadedBook = await repo2.getBook(targetBook.id);
@@ -186,7 +187,9 @@ describe("SqliteLibraryRepository", () => {
     openRepos.push(repo1);
 
     const initialBooks = await repo1.listBooks();
-    expect(initialBooks.length).toBeGreaterThan(0);
+    expect(initialBooks.map((b) => b.id)).toEqual(["book-welcome-to-tranquility"]);
+    expect(await repo1.listCollections()).toEqual([]);
+    expect(await repo1.listAnnotations("book-welcome-to-tranquility")).toEqual([]);
 
     for (const book of initialBooks) {
       await repo1.removeBook(book.id);
@@ -203,7 +206,7 @@ describe("SqliteLibraryRepository", () => {
   it("soft-deletes book and annotations with deleted_at tombstones and unlinks unreferenced blobs", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
     openRepos.push(repo);
 
     const epubFile = join(userDataDir, "temp-import.epub");
@@ -224,7 +227,7 @@ describe("SqliteLibraryRepository", () => {
     ).run(epubBlob.sha256, coverBlob.sha256, coverBlob.ext, targetBook.id);
     db.close();
 
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
     openRepos.push(repo2);
 
     await repo2.removeBook(targetBook.id);

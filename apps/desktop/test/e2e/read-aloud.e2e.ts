@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ElectronApplication, type Page, expect, test } from "@playwright/test";
+import { type ElectronApplication, type Locator, type Page, expect, test } from "@playwright/test";
 import { createZipBuffer } from "../helpers/zip-test-helper.js";
 import {
   closeAndVerifyWorkerShutdown,
@@ -50,22 +50,34 @@ async function focusWindow(
   }, kind);
 }
 
+async function clickFabButton(fab: Locator, name: string): Promise<void> {
+  const btn = fab.getByRole("button", { name });
+  await fab.hover();
+  await btn.focus();
+  await btn.click();
+}
+
 interface TransientHighlightSnapshot {
   rectCount: number;
   fill: string | null;
+  opacityVar: string;
   signature: string | null;
+  firstRect: { x: number; y: number; width: number; height: number } | null;
 }
 
 async function readTransientHighlight(readerPage: Page): Promise<TransientHighlightSnapshot> {
   return readerPage.evaluate(() => {
-    const view = document.querySelector("foliate-view") as {
-      renderer?: {
-        getContents?: () => Array<{
-          index: number;
-          overlayer?: { element?: SVGSVGElement };
-        }>;
-      };
-    } | null;
+    const view = document.querySelector("foliate-view") as
+      | (HTMLElement & {
+          renderer?: {
+            getContents?: () => Array<{
+              index: number;
+              overlayer?: { element?: SVGSVGElement };
+            }>;
+          };
+        })
+      | null;
+    const opacityVar = view?.style.getPropertyValue("--overlayer-highlight-opacity").trim() ?? "";
     const contents = view?.renderer?.getContents?.() ?? [];
     for (const entry of contents) {
       const svg = entry.overlayer?.element;
@@ -79,16 +91,120 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
           continue;
         }
         const first = rects[0];
+        const x = Number(first?.getAttribute("x") ?? Number.NaN);
+        const y = Number(first?.getAttribute("y") ?? Number.NaN);
+        const width = Number(first?.getAttribute("width") ?? Number.NaN);
+        const height = Number(first?.getAttribute("height") ?? Number.NaN);
         const sig = `${entry.index}:${rects.length}:${first?.getAttribute("x")}:${first?.getAttribute("y")}:${first?.getAttribute("width")}`;
         return {
           rectCount: rects.length,
           fill: group.getAttribute("fill"),
+          opacityVar,
           signature: sig,
+          firstRect:
+            Number.isFinite(x) &&
+            Number.isFinite(y) &&
+            Number.isFinite(width) &&
+            Number.isFinite(height)
+              ? { x, y, width, height }
+              : null,
         };
       }
     }
-    return { rectCount: 0, fill: null, signature: null };
+    return { rectCount: 0, fill: null, opacityVar, signature: null, firstRect: null };
   });
+}
+
+async function readParagraphFirstRect(
+  readerPage: Page,
+  prefix: string,
+): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  return readerPage.evaluate((needle) => {
+    const view = document.querySelector("foliate-view") as {
+      renderer?: { getContents?: () => Array<{ doc?: Document }> };
+    } | null;
+    const doc = view?.renderer?.getContents?.()?.[0]?.doc;
+    if (!doc) {
+      return null;
+    }
+    const para = Array.from(doc.querySelectorAll("p")).find((el) =>
+      (el.textContent ?? "").trim().startsWith(needle),
+    );
+    if (!para) {
+      return null;
+    }
+    const range = doc.createRange();
+    range.selectNodeContents(para);
+    const rect = Array.from(range.getClientRects()).find((r) => r.width >= 1 && r.height >= 1);
+    if (!rect) {
+      return null;
+    }
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+  }, prefix);
+}
+
+async function readPaginatorMetrics(
+  readerPage: Page,
+): Promise<{ page: number; pages: number } | null> {
+  return readerPage.evaluate(() => {
+    const view = document.querySelector("foliate-view") as {
+      renderer?: { page?: number; pages?: number };
+    } | null;
+    if (!view?.renderer || typeof view.renderer.page !== "number") {
+      return null;
+    }
+    return {
+      page: view.renderer.page,
+      pages: view.renderer.pages ?? 0,
+    };
+  });
+}
+
+function buildSingleChapterMultiPageEpub(targetPath: string): void {
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+
+  const opfXml = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Single Chapter Multi-Page Study</dc:title>
+    <dc:creator>Marcus</dc:creator>
+    <dc:subject>Philosophy</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+
+  const navXhtml = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+  <body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Chapter One</a></li></ol></nav></body>
+</html>`;
+
+  const paragraphs = Array.from({ length: 28 }, (_, idx) => {
+    const num = idx + 1;
+    return `<p style="padding-bottom: 48px;">Passage ${num} describes steady attention along the quiet cedar desk while daylight shifts slowly across the wooden floor and brass lamp.</p>`;
+  }).join("\n");
+
+  const ch1Xhtml = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+  <body><h1>Chapter One</h1>${paragraphs}</body>
+</html>`;
+
+  writeFileSync(
+    targetPath,
+    createZipBuffer([
+      { name: "META-INF/container.xml", data: containerXml },
+      { name: "content.opf", data: opfXml },
+      { name: "nav.xhtml", data: navXhtml },
+      { name: "ch1.xhtml", data: ch1Xhtml },
+    ]),
+  );
 }
 
 function buildMultiPageEpub(targetPath: string): void {
@@ -175,8 +291,8 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
       .toEqual({ visible: false, focusable: false, alwaysOnTop: true });
 
     // 2. Non-EPUB fixture hides the floating Read-Aloud FAB.
-    const continueReading = mainPage.getByRole("region", { name: "Continue Reading" });
-    await continueReading.getByRole("button", { name: "Resume The Poetics of Space" }).click();
+    const bookCovers = mainPage.getByRole("region", { name: "Book covers" });
+    await bookCovers.getByRole("button", { name: /Welcome to Tranquility/i }).click();
 
     const fixtureReaderPage = await waitForWindowByUrl(
       activeApp,
@@ -349,7 +465,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/1 \//)).toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByText(/Page 1 of \d+/)).toBeVisible({ timeout: 15_000 });
 
     // Floating Read-Aloud FAB is visible on real EPUBs.
     const fab = readerPage.getByTestId("read-aloud-fab");
@@ -358,8 +474,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     // Ensure Reading Room window is focused, then start Read-Aloud from the floating FAB.
     await focusWindow(activeApp, "reader");
-    await fab.hover();
-    await fab.getByRole("button", { name: "Play Read-Aloud" }).click();
+    await clickFabButton(fab, "Play Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
 
     // Overlay Pill stays hidden while the owning Reading Room window is focused.
@@ -371,7 +486,9 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     let initialHighlight: TransientHighlightSnapshot = {
       rectCount: 0,
       fill: null,
+      opacityVar: "",
       signature: null,
+      firstRect: null,
     };
     await expect
       .poll(
@@ -382,7 +499,8 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
         { timeout: 10_000 },
       )
       .toBeGreaterThan(0);
-    expect(initialHighlight.fill).toContain("rgba(");
+    expect(["#597D58", "#A9D1A6"]).toContain(initialHighlight.fill);
+    expect(initialHighlight.opacityVar).toBe("0.38");
     expect(initialHighlight.signature).not.toBeNull();
 
     // Verify transient highlight advances across sentences and turns past page 1 automatically.
@@ -397,22 +515,21 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .toBe(true);
 
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/1 \//)).not.toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByText(/Page 1 of/)).not.toBeVisible({ timeout: 15_000 });
 
     // Verify FAB Pause, Speed adjustment, and Play resume.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Pause Read-Aloud" }).click();
+    await clickFabButton(fab, "Pause Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
 
     const speedBtn = fab.getByRole("button", { name: "Read-Aloud playback speed" });
     await expect(speedBtn).toHaveText("1.0×");
-    await speedBtn.click();
+    await clickFabButton(fab, "Read-Aloud playback speed");
     await expect(speedBtn).toHaveText("1.25×");
     await expect
       .poll(async () => (await mainPage.evaluate(() => window.tranquility.getSettings())).tts.speed)
       .toBe(1.25);
 
-    await fab.getByRole("button", { name: "Play Read-Aloud" }).click();
+    await clickFabButton(fab, "Play Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 
     // Focusing the main window puts Reading Room Read-Aloud in the background -> Overlay Pill appears.
@@ -431,8 +548,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .toEqual({ visible: false, focusable: false, alwaysOnTop: true });
 
     // Verify FAB Stop returns to idle and clears the transient highlight.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Stop Read-Aloud" }).click();
+    await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
     await expect
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
@@ -490,8 +606,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
       .toBeGreaterThan(0);
 
-    await fab.hover();
-    await fab.getByRole("button", { name: "Stop Read-Aloud" }).click();
+    await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
 
     // Confirm Read-Aloud created zero persisted Annotations.
@@ -501,6 +616,206 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     )) as unknown[];
     expect(persistedAnnotations).toEqual([]);
 
+    await readerPage.close();
+  } finally {
+    try {
+      if (activeApp) {
+        await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+      }
+    } finally {
+      rmSync(tempUserData, { recursive: true, force: true });
+    }
+  }
+});
+
+test("multi-page single-chapter EPUB updates live page counter, auto-turns page on Read-Aloud, and steps back directly on Previous sentence", async () => {
+  test.setTimeout(60_000);
+  const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-read-aloud-multipage-e2e-"));
+  const epubPath = join(tempUserData, "single-chapter-multipage.epub");
+  buildSingleChapterMultiPageEpub(epubPath);
+
+  let activeApp: ElectronApplication | null = null;
+  let activeWorkerPid: number | null = null;
+
+  try {
+    const session = await launchTranquilityApp(tempUserData);
+    activeApp = session.electronApp;
+    const { mainPage } = session;
+
+    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
+      timeout: 15_000,
+    });
+    activeWorkerPid = await waitForLiveWorkerPid(mainPage);
+
+    await mainPage.evaluate(() =>
+      window.tranquility.updateSettings({
+        tts: {
+          sentencePauseMs: 100,
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 40 },
+          },
+        },
+      }),
+    );
+
+    const importRes = (await mainPage.evaluate(
+      (path) => window.tranquility.libraryCall({ method: "importEpub", filePath: path }),
+      epubPath,
+    )) as { status: string };
+    expect(importRes.status).toBe("imported");
+
+    const importedCard = mainPage.getByRole("article", { name: "Single Chapter Multi-Page Study" });
+    await expect(importedCard).toBeVisible({ timeout: 10_000 });
+
+    const readerWindowPromise = activeApp.waitForEvent("window", {
+      predicate: (win) => win.url().includes("view=reader"),
+    });
+    await importedCard.getByRole("button", { name: /Single Chapter Multi-Page Study/i }).click();
+    const readerPage = await readerWindowPromise;
+    await readerPage.waitForLoadState("domcontentloaded");
+
+    const foliateHost = readerPage.getByTestId("foliate-host");
+    await expect(foliateHost).toBeVisible({ timeout: 15_000 });
+    await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
+
+    // 1. Footer shows live "Page 1 of N · ... left" and increments by exactly 1 on Next page turn.
+    const readerFooter = readerPage.locator("#reader-footer");
+    await readerPage.getByTestId("reader-footer-zone").hover();
+    const pageLabel = readerFooter.getByText(/^Page 1 of \d+ · \d+ pages? left$/);
+    await expect(pageLabel).toBeVisible({ timeout: 15_000 });
+
+    const initialLabelText = (await pageLabel.textContent()) ?? "";
+    const totalMatch = /^Page 1 of (\d+) · (\d+) pages? left$/.exec(initialLabelText.trim());
+    expect(totalMatch).not.toBeNull();
+    const chapterTotalPages = Number(totalMatch?.[1]);
+    expect(chapterTotalPages).toBeGreaterThanOrEqual(2);
+    expect(Number(totalMatch?.[2])).toBe(chapterTotalPages - 1);
+
+    const initialMetrics = await readPaginatorMetrics(readerPage);
+    expect(initialMetrics?.page).toBe(1);
+    expect((initialMetrics?.pages ?? 0) - 2).toBe(chapterTotalPages);
+
+    await readerPage.getByTestId("reader-next-zone").hover();
+    await readerPage.getByRole("button", { name: "Next page" }).click();
+
+    await readerPage.getByTestId("reader-footer-zone").hover();
+    const expectedPage2Label =
+      chapterTotalPages === 2
+        ? "Page 2 of 2 · Last page in chapter"
+        : chapterTotalPages === 3
+          ? "Page 2 of 3 · 1 page left"
+          : `Page 2 of ${chapterTotalPages} · ${chapterTotalPages - 2} pages left`;
+    await expect(readerFooter.getByText(expectedPage2Label, { exact: true })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect
+      .poll(async () => (await readPaginatorMetrics(readerPage))?.page, { timeout: 10_000 })
+      .toBe(2);
+
+    // Return to page 1 before starting Read-Aloud (foliate-paginator locks rapid turns for 100ms).
+    await readerPage.getByTestId("reader-prev-zone").hover();
+    const prevPageBtn = readerPage.getByRole("button", { name: "Previous page" });
+    await expect(async () => {
+      if ((await readPaginatorMetrics(readerPage))?.page !== 1) {
+        await prevPageBtn.click();
+      }
+      expect((await readPaginatorMetrics(readerPage))?.page).toBe(1);
+    }).toPass({ timeout: 10_000 });
+
+    // 2. Playing Read-Aloud across the page boundary inside ch1.xhtml turns foliate-paginator from page 1 to >= 2.
+    const fab = readerPage.getByTestId("read-aloud-fab");
+    await focusWindow(activeApp, "reader");
+    await clickFabButton(fab, "Play Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
+
+    await expect
+      .poll(async () => (await readPaginatorMetrics(readerPage))?.page ?? 0, { timeout: 25_000 })
+      .toBeGreaterThanOrEqual(2);
+
+    await readerPage.getByTestId("reader-footer-zone").hover();
+    await expect(readerFooter.getByText(/^Page [2-9]\d* of \d+/)).toBeVisible({ timeout: 10_000 });
+
+    // 3. Transient highlight matches the playing sentence and Previous sentence steps directly back to K - 1.
+    await clickFabButton(fab, "Pause Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
+
+    // Give each sentence a generous pause so Next -> verify -> Previous has zero timer race.
+    await mainPage.evaluate(() =>
+      window.tranquility.updateSettings({
+        tts: {
+          sentencePauseMs: 2500,
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 40 },
+          },
+        },
+      }),
+    );
+
+    await clickFabButton(fab, "Next sentence");
+    await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
+
+    let playingSubtitle = "";
+    await expect
+      .poll(
+        async () => {
+          const state = await mainPage.evaluate(() => window.tranquility.getState());
+          playingSubtitle = state.overlay.subtitle ?? "";
+          return /^Passage \d+ /.test(playingSubtitle);
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    const playingNumMatch = /^Passage (\d+) /.exec(playingSubtitle);
+    const playingNum = Number(playingNumMatch?.[1]);
+    expect(playingNum).toBeGreaterThanOrEqual(2);
+
+    const activeHighlight = await readTransientHighlight(readerPage);
+    expect(["#597D58", "#A9D1A6"]).toContain(activeHighlight.fill);
+    expect(activeHighlight.opacityVar).toBe("0.38");
+    const playingDomRect = await readParagraphFirstRect(readerPage, `Passage ${playingNum} `);
+    expect(activeHighlight.firstRect).not.toBeNull();
+    expect(playingDomRect).not.toBeNull();
+    expect(
+      Math.abs((activeHighlight.firstRect?.x ?? 0) - (playingDomRect?.x ?? 0)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs((activeHighlight.firstRect?.y ?? 0) - (playingDomRect?.y ?? 0)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs((activeHighlight.firstRect?.width ?? 0) - (playingDomRect?.width ?? 0)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs((activeHighlight.firstRect?.height ?? 0) - (playingDomRect?.height ?? 0)),
+    ).toBeLessThanOrEqual(2);
+
+    // Click FAB Previous sentence -> must step directly back to Passage (K - 1), not repeat Passage K.
+    await clickFabButton(fab, "Previous sentence");
+
+    const expectedPrevPrefix = `Passage ${playingNum - 1} `;
+    await expect
+      .poll(
+        async () => {
+          const state = await mainPage.evaluate(() => window.tranquility.getState());
+          return state.overlay.subtitle ?? "";
+        },
+        { timeout: 10_000 },
+      )
+      .toContain(expectedPrevPrefix);
+
+    const prevHighlight = await readTransientHighlight(readerPage);
+    const prevDomRect = await readParagraphFirstRect(readerPage, expectedPrevPrefix);
+    expect(prevHighlight.firstRect).not.toBeNull();
+    expect(prevDomRect).not.toBeNull();
+    expect(Math.abs((prevHighlight.firstRect?.x ?? 0) - (prevDomRect?.x ?? 0))).toBeLessThanOrEqual(
+      2,
+    );
+    expect(Math.abs((prevHighlight.firstRect?.y ?? 0) - (prevDomRect?.y ?? 0))).toBeLessThanOrEqual(
+      2,
+    );
+
+    await clickFabButton(fab, "Stop Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
     await readerPage.close();
   } finally {
     try {

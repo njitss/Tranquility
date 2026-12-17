@@ -1,4 +1,9 @@
-import type { TTSAudioStreamFrame, TTSControlRequest, TTSStreamAck } from "@tranquility/shared";
+import type {
+  TTSAudioStreamFrame,
+  TTSControlRequest,
+  TTSPlaybackProgress,
+  TTSStreamAck,
+} from "@tranquility/shared";
 
 export interface AudioBufferLike {
   readonly length: number;
@@ -51,6 +56,7 @@ export interface WebAudioHostOptions {
   createAudioContext?: () => AudioContextLike;
   onAck: (ack: TTSStreamAck) => void;
   onControl: (request: TTSControlRequest) => void;
+  onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   mediaSession?: MediaSessionLike | null;
   createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 }
@@ -195,6 +201,7 @@ export class WebAudioPlaybackHost {
   private readonly createAudioContext: () => AudioContextLike;
   private readonly onAck: (ack: TTSStreamAck) => void;
   private readonly onControl: (request: TTSControlRequest) => void;
+  private readonly onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   private readonly mediaSession: MediaSessionLike | null;
   private readonly createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 
@@ -204,6 +211,7 @@ export class WebAudioPlaybackHost {
   private activeSessionId: string | null = null;
   private currentSentence: QueuedSentence | null = null;
   private lastSentenceIndex = 0;
+  private lastTotalSentences: number | null = null;
   private readonly queue: QueuedSentence[] = [];
   private playbackState: "idle" | "playing" | "paused" = "idle";
   private sourceOffsetSec = 0;
@@ -221,6 +229,7 @@ export class WebAudioPlaybackHost {
     this.createAudioContext = options.createAudioContext ?? defaultCreateAudioContext;
     this.onAck = options.onAck;
     this.onControl = options.onControl;
+    this.onSentenceStart = options.onSentenceStart;
     this.mediaSession =
       options.mediaSession !== undefined ? options.mediaSession : defaultMediaSession();
     this.createMediaMetadata =
@@ -274,6 +283,9 @@ export class WebAudioPlaybackHost {
           this.activeSessionId = event.session_id;
           this.sessionSynthesizedSpeed = this.config.speed;
         }
+        if (event.total_sentences > 0) {
+          this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
+        }
         break;
 
       case "sentence": {
@@ -284,14 +296,12 @@ export class WebAudioPlaybackHost {
         if (this.sessionSynthesizedSpeed === null) {
           this.sessionSynthesizedSpeed = this.config.speed;
         }
+        this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
 
         // Non-sequential sentence index (backwards seek, forward seek, or skip_next) flushes local buffer.
         const lastIndex = this.queue.at(-1)?.sentenceIndex ?? this.currentSentence?.sentenceIndex;
         if (lastIndex !== undefined && event.sentence_index !== lastIndex + 1) {
-          this.stopActiveSource();
-          this.currentSentence = null;
-          this.queue.length = 0;
-          this.sourceOffsetSec = 0;
+          this.flushPlaybackBuffer();
         }
 
         const samples = pcmBytes ? decodeF32leMono(pcmBytes) : new Float32Array(0);
@@ -448,6 +458,12 @@ export class WebAudioPlaybackHost {
     this.segmentStartContextTime = ctx.currentTime;
     this.setPlaybackState("playing");
     this.syncMediaSessionMetadata();
+    this.onSentenceStart?.({
+      session_id: sentence.sessionId,
+      sentence_index: sentence.sentenceIndex,
+      text: sentence.text,
+      total_sentences: sentence.totalSentences,
+    });
 
     source.onended = () => {
       if (this.activeSource !== source) {
@@ -526,12 +542,17 @@ export class WebAudioPlaybackHost {
     }
   }
 
-  private resetPlayback(): void {
+  private flushPlaybackBuffer(): void {
     this.stopActiveSource();
     this.currentSentence = null;
     this.queue.length = 0;
     this.sourceOffsetSec = 0;
+  }
+
+  private resetPlayback(): void {
+    this.flushPlaybackBuffer();
     this.activeSessionId = null;
+    this.lastTotalSentences = null;
     this.sessionSynthesizedSpeed = null;
     this.setPlaybackState("idle");
   }
@@ -558,11 +579,28 @@ export class WebAudioPlaybackHost {
     const sessionPart = this.activeSessionId ? { session_id: this.activeSessionId } : {};
     if (action === "seek_sentence") {
       const currentIdx = this.currentSentence?.sentenceIndex ?? this.lastSentenceIndex;
+      this.flushPlaybackBuffer();
       void this.onControl({
         action: "seek_sentence",
         sentence_index: Math.max(0, currentIdx - 1),
         ...sessionPart,
       });
+      return;
+    }
+    if (action === "skip_next") {
+      const currentIdx = this.currentSentence?.sentenceIndex ?? this.lastSentenceIndex;
+      const totalSentences =
+        this.lastTotalSentences ?? this.currentSentence?.totalSentences ?? null;
+      this.flushPlaybackBuffer();
+      if (totalSentences !== null && currentIdx + 1 >= totalSentences) {
+        void this.onControl({ action: "skip_next", ...sessionPart });
+      } else {
+        void this.onControl({
+          action: "seek_sentence",
+          sentence_index: currentIdx + 1,
+          ...sessionPart,
+        });
+      }
       return;
     }
     void this.onControl({ action, ...sessionPart });
