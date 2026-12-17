@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import importlib.util
 import os
 import platform
@@ -20,13 +21,55 @@ from tranquility_inference.core.model_cache import (
     is_hf_model_cached,
 )
 from tranquility_inference.providers.base import AudioChunk, TTSProvider
-from tranquility_inference.schemas import ActiveSlotStatus, ModelLifecycleState
+from tranquility_inference.schemas import ActiveSlotStatus, JsonSchemaProperty, ModelLifecycleState
 
 MLX_DEFAULT_SAMPLE_RATE = 24000
+DEFAULT_EXPRESSIVENESS = 0.35
+_MIN_TEMPERATURE = 0.15
+_MAX_TEMPERATURE = 0.95
 _DONE = object()
 
 # Single shared Metal worker serializes MLX load/inference across Kokoro and Qwen3.
 _MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-tts")
+
+
+def expressiveness_to_temperature(expressiveness: Any = None) -> float:
+    """Map expressiveness (0.0-1.0, default 0.35) to Qwen3 sampling temperature (0.15-0.95)."""
+    if expressiveness is None or isinstance(expressiveness, bool):
+        value = DEFAULT_EXPRESSIVENESS
+    else:
+        try:
+            value = float(expressiveness)
+        except (TypeError, ValueError):
+            value = DEFAULT_EXPRESSIVENESS
+    clamped = max(0.0, min(1.0, value))
+    return round(_MIN_TEMPERATURE + clamped * (_MAX_TEMPERATURE - _MIN_TEMPERATURE), 4)
+
+
+def voice_seed(voice_id: str) -> int:
+    """Derive a process-stable 31-bit PRNG seed from a voice ID."""
+    digest = hashlib.sha256(voice_id.encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
+
+
+def default_mlx_seed(seed: int) -> None:
+    """Pin MLX's PRNG seed when mlx.core is loaded in this process."""
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        mx.random.seed(seed)
+
+
+def expressiveness_property() -> JsonSchemaProperty:
+    """Shared JSON Schema property for Qwen3 expressiveness control."""
+    return JsonSchemaProperty(
+        type="number",
+        title="Expressiveness",
+        description="Sampling expressiveness from steady (0.0) to expressive (1.0).",
+        default=DEFAULT_EXPRESSIVENESS,
+        minimum=0.0,
+        maximum=1.0,
+        step=0.05,
+    )
 
 
 def is_apple_silicon() -> bool:

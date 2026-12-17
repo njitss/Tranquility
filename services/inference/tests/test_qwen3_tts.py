@@ -7,6 +7,10 @@ from typing import Any
 
 import pytest
 
+from tranquility_inference.providers._mlx_common import (
+    expressiveness_to_temperature,
+    voice_seed,
+)
 from tranquility_inference.providers.qwen3_tts import (
     QWEN3_MODEL_0_6B,
     QWEN3_MODEL_1_7B,
@@ -34,6 +38,7 @@ class _FakeQwen3Model:
         speaker: str,
         language: str,
         instruct: str | None = None,
+        temperature: float | None = None,
     ) -> Any:
         self.calls.append(
             {
@@ -41,6 +46,7 @@ class _FakeQwen3Model:
                 "speaker": speaker,
                 "language": language,
                 "instruct": instruct,
+                "temperature": temperature,
             }
         )
         for idx in range(self._chunks_per_call):
@@ -97,13 +103,32 @@ def test_qwen3_descriptor_exposes_9_voices_10_languages_models_and_instruct() ->
         == "Optional tone or pacing guidance."
     )
     assert [m.id for m in desc.models] == [QWEN3_MODEL_0_6B, QWEN3_MODEL_1_7B]
+    assert "expressiveness" in desc.settings_schema.properties
+    exp_prop = desc.settings_schema.properties["expressiveness"]
+    assert exp_prop.default == 0.35
+    assert exp_prop.minimum == 0.0
+    assert exp_prop.maximum == 1.0
+
+
+def test_expressiveness_to_temperature_and_voice_seed_mapping() -> None:
+    assert expressiveness_to_temperature(None) == pytest.approx(0.43)
+    assert expressiveness_to_temperature(0.0) == pytest.approx(0.15)
+    assert expressiveness_to_temperature(0.35) == pytest.approx(0.43)
+    assert expressiveness_to_temperature(1.0) == pytest.approx(0.95)
+    assert expressiveness_to_temperature(-0.5) == pytest.approx(0.15)
+    assert expressiveness_to_temperature(1.5) == pytest.approx(0.95)
+    assert voice_seed("Ryan") == voice_seed("Ryan")
+    assert voice_seed("Ryan") != voice_seed("Serena")
 
 
 @pytest.mark.asyncio
 async def test_qwen3_load_synthesize_with_instruct_and_cancel() -> None:
     fake_model = _FakeQwen3Model(chunks_per_call=2)
+    seeds: list[int] = []
     provider = Qwen3TTSProvider(
-        model_loader=lambda _mid: fake_model, runtime_probe=lambda: (True, None)
+        model_loader=lambda _mid: fake_model,
+        runtime_probe=lambda: (True, None),
+        seed_fn=seeds.append,
     )
     await provider.load_model(QWEN3_MODEL_1_7B, config={"instruct": "Default calm tone."})
 
@@ -111,7 +136,7 @@ async def test_qwen3_load_synthesize_with_instruct_and_cancel() -> None:
     async for chunk in provider.synthesize_stream(
         "Guten Tag.",
         voice_id="Serena",
-        params={"language": "de", "instruct": "Warm, literary pacing."},
+        params={"language": "de", "instruct": "Warm, literary pacing.", "expressiveness": 0.5},
     ):
         chunks.append(chunk)
 
@@ -126,8 +151,10 @@ async def test_qwen3_load_synthesize_with_instruct_and_cancel() -> None:
             "speaker": "Serena",
             "language": "German",
             "instruct": "Warm, literary pacing.",
+            "temperature": pytest.approx(0.55),
         }
     ]
+    assert seeds == [voice_seed("Serena")]
 
     # Unsupported language rejected at provider boundary
     with pytest.raises(ValueError, match="Unsupported language"):

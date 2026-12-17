@@ -8,7 +8,11 @@ from typing import Any, Literal
 from tranquility_inference.providers._mlx_common import (
     MLX_DEFAULT_SAMPLE_RATE,
     _MLXTTSProviderBase,
+    default_mlx_seed,
+    expressiveness_property,
+    expressiveness_to_temperature,
     stream_sync_results,
+    voice_seed,
 )
 from tranquility_inference.providers.base import AudioChunk
 from tranquility_inference.schemas import (
@@ -99,6 +103,7 @@ class Qwen3TTSProvider(_MLXTTSProviderBase):
         model_loader: Callable[[str], Any] | None = None,
         runtime_probe: Callable[[], tuple[bool, str | None]] | None = None,
         cache_probe: Callable[[str], bool] | None = None,
+        seed_fn: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(
             require_espeak=False,
@@ -106,6 +111,7 @@ class Qwen3TTSProvider(_MLXTTSProviderBase):
             runtime_probe=runtime_probe,
             cache_probe=cache_probe,
         )
+        self._seed_fn = seed_fn or default_mlx_seed
 
     def list_models(self) -> list[ModelDescriptor]:
         compatible, reason = self._runtime_probe()
@@ -174,7 +180,11 @@ class Qwen3TTSProvider(_MLXTTSProviderBase):
             ),
             supported_languages=list(QWEN3_SUPPORTED_LANGUAGES),
             voices=list(QWEN3_VOICES),
-            settings_schema=ConfigJsonSchema(),
+            settings_schema=ConfigJsonSchema(
+                properties={"expressiveness": expressiveness_property()},
+                required=[],
+                additionalProperties=False,
+            ),
             models=self.list_models(),
             active_model_id=self._active_model_id,
             state=self._state,
@@ -201,22 +211,28 @@ class Qwen3TTSProvider(_MLXTTSProviderBase):
             if isinstance(raw_instruct, str) and raw_instruct.strip()
             else None
         )
+        temperature = expressiveness_to_temperature(merged.get("expressiveness"))
+        seed = voice_seed(resolved_voice)
+        seed_fn = self._seed_fn
         generation = self._cancel_generation
         model = self._model
 
         def _call() -> Any:
+            seed_fn(seed)
             if hasattr(model, "generate_custom_voice"):
                 return model.generate_custom_voice(
                     text=text,
                     speaker=resolved_voice,
                     language=resolved_language,
                     instruct=instruct,
+                    temperature=temperature,
                 )
             return model.generate(
                 text=text,
                 voice=resolved_voice,
                 lang_code=resolved_language,
                 instruct=instruct,
+                temperature=temperature,
             )
 
         async for chunk in stream_sync_results(

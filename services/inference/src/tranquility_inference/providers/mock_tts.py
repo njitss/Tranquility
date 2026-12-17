@@ -6,6 +6,8 @@ import struct
 from collections.abc import AsyncIterator
 from typing import Any
 
+from tranquility_inference.core.voice_store import VoiceStore
+from tranquility_inference.providers._mlx_common import voice_seed
 from tranquility_inference.providers.base import AudioChunk, TTSProvider
 from tranquility_inference.schemas import (
     ActiveSlotStatus,
@@ -39,23 +41,38 @@ class MockTTSProvider(TTSProvider):
 
     PROVIDER_ID = "mock-tts"
 
-    def __init__(self) -> None:
+    def __init__(self, *, voice_store: VoiceStore | None = None) -> None:
         self._state: ModelLifecycleState = "unloaded"
         self._active_model_id: str | None = None
         self._pending_model_id: str | None = None
         self._error_message: str | None = None
         self._config: dict[str, Any] = {}
         self._cancel_generation = 0
+        self._voice_store = voice_store or VoiceStore()
         self.synthesized_texts: list[str] = []
 
     def _voices(self) -> list[VoiceDescriptor]:
-        return [
+        voices = [
             VoiceDescriptor(id="alba-en", name="Alba (English)", language="en", gender="female"),
             VoiceDescriptor(id="stijn-nl", name="Stijn (Dutch)", language="nl", gender="male"),
             VoiceDescriptor(
                 id="serena-en", name="Serena (English)", language="en", gender="female"
             ),
         ]
+        seen = {v.id for v in voices}
+        for custom in self._voice_store.list_voices():
+            if custom.id not in seen:
+                voices.append(custom.to_descriptor())
+                seen.add(custom.id)
+        return voices
+
+    def _supported_languages(self) -> list[str]:
+        langs = ["en", "nl"]
+        for custom in self._voice_store.list_voices():
+            iso = custom.language.strip().lower().split("-")[0]
+            if len(iso) == 2 and iso.isalpha() and iso not in langs:
+                langs.append(iso)
+        return langs
 
     def _settings_schema(self) -> ConfigJsonSchema:
         return ConfigJsonSchema(
@@ -85,6 +102,7 @@ class MockTTSProvider(TTSProvider):
 
     def list_models(self) -> list[ModelDescriptor]:
         voices = self._voices()
+        supported_languages = self._supported_languages()
         empty_schema = ConfigJsonSchema()
         return [
             ModelDescriptor(
@@ -96,7 +114,7 @@ class MockTTSProvider(TTSProvider):
                 state=(
                     self._state if self._active_model_id == "mock-tts-qwen-warm" else "unloaded"
                 ),
-                supported_languages=["en", "nl"],
+                supported_languages=supported_languages,
                 voices=voices,
                 hardware=HardwareCompatibility(
                     cpu=True,
@@ -115,8 +133,8 @@ class MockTTSProvider(TTSProvider):
                 kind="tts",
                 installed=True,
                 state=self._state if self._active_model_id == "mock-tts-light" else "unloaded",
-                supported_languages=["en", "nl"],
-                voices=voices[:2],
+                supported_languages=supported_languages,
+                voices=voices if len(voices) > 3 else voices[:2],
                 hardware=HardwareCompatibility(
                     cpu=True,
                     cuda=False,
@@ -130,6 +148,7 @@ class MockTTSProvider(TTSProvider):
         ]
 
     def descriptor(self) -> ProviderDescriptor:
+        voices = self._voices()
         return ProviderDescriptor(
             id=self.PROVIDER_ID,
             name="Mock TTS",
@@ -143,8 +162,8 @@ class MockTTSProvider(TTSProvider):
                 voice_cloning=False,
                 offline=True,
             ),
-            supported_languages=["en", "nl"],
-            voices=self._voices(),
+            supported_languages=self._supported_languages(),
+            voices=voices,
             settings_schema=self._settings_schema(),
             models=self.list_models(),
             active_model_id=self._active_model_id,
@@ -207,7 +226,12 @@ class MockTTSProvider(TTSProvider):
             self.synthesized_texts.append(text)
         chunk_words = max(1, int(merged.get("streaming_chunk_words", 3)))
         latency_ms = int(merged.get("simulated_latency_ms", 0))
-        freq_hz = 330.0 if voice_id == "stijn-nl" else 440.0
+        if voice_id == "stijn-nl":
+            freq_hz = 330.0
+        elif voice_id and self._voice_store.get_voice(voice_id) is not None:
+            freq_hz = 220.0 + (voice_seed(voice_id) % 300)
+        else:
+            freq_hz = 440.0
 
         words = text.split()
         if not words:

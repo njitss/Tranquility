@@ -258,11 +258,32 @@ class ModelLifecycleManager:
                 error_message=slot.error_message,
             )
 
-    async def _run_download_and_load(
+    def emit_download_progress(
         self,
-        job: _DownloadJob,
-        config: dict[str, Any],
+        provider_id: str,
+        model_id: str,
+        state: ModelLifecycleState,
+        *,
+        downloaded_bytes: int = 0,
+        total_bytes: int | None = None,
+        percent: float | None = None,
     ) -> None:
+        """Publish a model_download_progress SSE event for a provider/model pair."""
+        resolved_percent = (
+            percent if percent is not None else _calc_percent(downloaded_bytes, total_bytes)
+        )
+        self._publish_event(
+            ModelDownloadProgressEvent(
+                provider_id=provider_id,
+                model_id=model_id,
+                downloaded_bytes=downloaded_bytes,
+                total_bytes=total_bytes,
+                percent=resolved_percent,
+                state=state,
+            )
+        )
+
+    async def _execute_download(self, job: _DownloadJob) -> None:
         loop = asyncio.get_running_loop()
         last_emit_at = 0.0
 
@@ -292,28 +313,84 @@ class ModelLifecycleManager:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(self._publish_event, event)
 
-        try:
-            cache_dir = resolve_models_cache_dir()
-            await asyncio.to_thread(
-                self._download_fn,
-                job.model_id,
-                cache_dir,
-                _on_progress,
-                job.cancel_event,
-            )
-            if job.cancel_event.is_set():
-                raise DownloadCancelledError(f"Download cancelled for '{job.model_id}'.")
+        cache_dir = resolve_models_cache_dir()
+        await asyncio.to_thread(
+            self._download_fn,
+            job.model_id,
+            cache_dir,
+            _on_progress,
+            job.cancel_event,
+        )
+        if job.cancel_event.is_set():
+            raise DownloadCancelledError(f"Download cancelled for '{job.model_id}'.")
 
-            job.state = "loading"
-            self._publish_event(
-                ModelDownloadProgressEvent(
-                    provider_id=job.provider_id,
-                    model_id=job.model_id,
+    async def download_weights(
+        self,
+        provider_id: str,
+        model_id: str,
+        *,
+        kind: ProviderKind = "tts",
+    ) -> None:
+        """Download standalone model weights with inline SSE progress and cancel support."""
+        existing = self._active_downloads.get((provider_id, model_id))
+        if existing is not None and existing.task is not None and not existing.task.done():
+            await existing.task
+            return
+
+        job = _DownloadJob(kind=kind, provider_id=provider_id, model_id=model_id)
+        self._active_downloads[(provider_id, model_id)] = job
+        self.emit_download_progress(provider_id, model_id, "downloading")
+
+        async def _run() -> None:
+            try:
+                await self._execute_download(job)
+            except (DownloadCancelledError, asyncio.CancelledError) as exc:
+                self.emit_download_progress(
+                    provider_id,
+                    model_id,
+                    "unloaded",
                     downloaded_bytes=job.downloaded_bytes,
                     total_bytes=job.total_bytes,
-                    percent=100.0,
-                    state="loading",
                 )
+                if isinstance(exc, asyncio.CancelledError):
+                    raise DownloadCancelledError(f"Download cancelled for '{model_id}'.") from exc
+                raise
+            except Exception:
+                self.emit_download_progress(
+                    provider_id,
+                    model_id,
+                    "error",
+                    downloaded_bytes=job.downloaded_bytes,
+                    total_bytes=job.total_bytes,
+                )
+                raise
+            finally:
+                if self._active_downloads.get((provider_id, model_id)) is job:
+                    del self._active_downloads[(provider_id, model_id)]
+
+        job.task = asyncio.create_task(_run())
+        try:
+            await job.task
+        except asyncio.CancelledError:
+            job.cancel_event.set()
+            raise
+
+    async def _run_download_and_load(
+        self,
+        job: _DownloadJob,
+        config: dict[str, Any],
+    ) -> None:
+        try:
+            await self._execute_download(job)
+
+            job.state = "loading"
+            self.emit_download_progress(
+                job.provider_id,
+                job.model_id,
+                "loading",
+                downloaded_bytes=job.downloaded_bytes,
+                total_bytes=job.total_bytes,
+                percent=100.0,
             )
             self._publish_event(
                 ModelStateEvent(
@@ -332,15 +409,12 @@ class ModelLifecycleManager:
                 emit_loading=False,
             )
         except (DownloadCancelledError, asyncio.CancelledError):
-            self._publish_event(
-                ModelDownloadProgressEvent(
-                    provider_id=job.provider_id,
-                    model_id=job.model_id,
-                    downloaded_bytes=job.downloaded_bytes,
-                    total_bytes=job.total_bytes,
-                    percent=_calc_percent(job.downloaded_bytes, job.total_bytes),
-                    state="unloaded",
-                )
+            self.emit_download_progress(
+                job.provider_id,
+                job.model_id,
+                "unloaded",
+                downloaded_bytes=job.downloaded_bytes,
+                total_bytes=job.total_bytes,
             )
             if self._pending_jobs[job.kind] is job:
                 self._publish_event(
@@ -353,15 +427,12 @@ class ModelLifecycleManager:
                     )
                 )
         except Exception as exc:
-            self._publish_event(
-                ModelDownloadProgressEvent(
-                    provider_id=job.provider_id,
-                    model_id=job.model_id,
-                    downloaded_bytes=job.downloaded_bytes,
-                    total_bytes=job.total_bytes,
-                    percent=_calc_percent(job.downloaded_bytes, job.total_bytes),
-                    state="error",
-                )
+            self.emit_download_progress(
+                job.provider_id,
+                job.model_id,
+                "error",
+                downloaded_bytes=job.downloaded_bytes,
+                total_bytes=job.total_bytes,
             )
             if self._pending_jobs[job.kind] is job:
                 self._last_errors[job.kind] = str(exc)

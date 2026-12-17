@@ -217,6 +217,20 @@ class TTSSpeakResponse(StrictModel):
     status: Literal["queued", "started"]
 
 
+class VoiceDesignPreviewRequest(StrictModel):
+    text: str = Field(min_length=1)
+    instruct: str = Field(min_length=1)
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2}$")
+    expressiveness: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class VoiceDesignPreviewResponse(StrictModel):
+    audio_base64: str = Field(min_length=1)
+    sample_rate: int = 24000
+    channels: Literal[1] = 1
+    duration_sec: float = Field(ge=0.0)
+
+
 class TTSControlRequest(StrictModel):
     session_id: str | None = Field(default=None, min_length=1)
     action: TTSControlAction
