@@ -23,4 +23,11 @@ export const IPC_CHANNELS = {
   WINDOW_OPEN_SETTINGS: "tranquility:window:open-settings",
   LIBRARY_CALL: "tranquility:library:call",
   LIBRARY_CHANGED: "tranquility:library:changed",
+  VOICES_LIST: "tranquility:voices:list",
+  VOICES_CREATE: "tranquility:voices:create",
+  VOICES_UPDATE: "tranquility:voices:update",
+  VOICES_DELETE: "tranquility:voices:delete",
+  VOICES_GET_AUDIO: "tranquility:voices:get-audio",
+  VOICE_DESIGN_PREVIEW: "tranquility:voice-design:preview",
+  PERMISSIONS_REQUEST_MIC: "tranquility:permissions:request-mic",
 } as const;

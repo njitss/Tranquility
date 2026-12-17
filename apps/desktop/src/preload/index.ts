@@ -2,6 +2,7 @@ import type {
   AppRoute,
   AppSettings,
   CancelModelDownloadRequest,
+  CreateCustomVoiceRequest,
   DeleteModelCacheRequest,
   DesktopAppState,
   LibraryChangeEvent,
@@ -15,6 +16,8 @@ import type {
   TTSStreamAck,
   TranquilityBridge,
   UnloadModelRequest,
+  UpdateCustomVoiceRequest,
+  VoiceDesignPreviewRequest,
 } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { contextBridge, ipcRenderer } from "electron";
@@ -68,6 +71,17 @@ const bridge: TranquilityBridge = {
   ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
   reportTtsPlaybackProgress: (progress: TTSPlaybackProgress) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, progress),
+  listCustomVoices: () => ipcRenderer.invoke(IPC_CHANNELS.VOICES_LIST),
+  createCustomVoice: (request: CreateCustomVoiceRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_CREATE, request),
+  updateCustomVoice: (request: UpdateCustomVoiceRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_UPDATE, request),
+  deleteCustomVoice: (voiceId: string) => ipcRenderer.invoke(IPC_CHANNELS.VOICES_DELETE, voiceId),
+  previewVoiceDesign: (request: VoiceDesignPreviewRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, request),
+  getCustomVoiceAudio: (voiceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_GET_AUDIO, voiceId),
+  requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

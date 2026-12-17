@@ -9,6 +9,7 @@ export type SpawnFn = typeof spawn;
 export interface WorkerManagerOptions {
   inferenceDir: string;
   userDataDir?: string;
+  voicesDir?: string;
   mockMode: boolean;
   attachUrl?: string;
   attachToken?: string;
@@ -143,6 +144,10 @@ export class WorkerManager {
     const modelsDir =
       process.env.TRANQUILITY_MODELS_DIR ||
       (this.options.userDataDir ? join(this.options.userDataDir, "models", "hf-cache") : undefined);
+    const voicesDir =
+      this.options.voicesDir ||
+      process.env.TRANQUILITY_VOICES_DIR ||
+      (this.options.userDataDir ? join(this.options.userDataDir, "voices") : undefined);
 
     const child = this.spawnFn(command, args, {
       cwd: this.options.inferenceDir,
@@ -154,6 +159,7 @@ export class WorkerManager {
         TRANQUILITY_WORKER_TOKEN: token,
         TRANQUILITY_MOCK_MODE: this.options.mockMode ? "1" : "0",
         ...(modelsDir ? { TRANQUILITY_MODELS_DIR: modelsDir } : {}),
+        ...(voicesDir ? { TRANQUILITY_VOICES_DIR: voicesDir } : {}),
       },
     });
     this.child = child;

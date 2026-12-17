@@ -3,6 +3,8 @@ import type {
   AppTheme,
   CancelModelDownloadRequest,
   CancelModelDownloadResponse,
+  CreateCustomVoiceRequest,
+  CustomVoice,
   DeleteModelCacheRequest,
   DeleteModelCacheResponse,
   DesktopAppState,
@@ -12,6 +14,7 @@ import type {
   ModelStateResponse,
   OverlayViewState,
   PartialAppSettings,
+  PermissionStatus,
   ProvidersResponse,
   TTSAudioStreamFrame,
   TTSControlRequest,
@@ -21,15 +24,32 @@ import type {
   TTSSpeakResponse,
   TTSStreamAck,
   UnloadModelRequest,
+  UpdateCustomVoiceRequest,
+  VoiceDesignPreviewRequest,
+  VoiceDesignPreviewResponse,
 } from "@tranquility/shared";
 import type { PlatformAdapterSet } from "../adapters/interfaces.js";
+import type { CustomVoiceStore } from "./custom-voice-store.js";
 import { DictationCoordinator } from "./dictation-coordinator.js";
 import type { SettingsStore } from "./settings-store.js";
 import { TTSQueueCoordinator } from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
+const KOKORO_FALLBACK_TTS = {
+  providerId: "kokoro-tts",
+  modelId: "mlx-community/Kokoro-82M-bf16",
+  voiceId: "af_heart",
+} as const;
+
+const MOCK_FALLBACK_TTS = {
+  providerId: "mock-tts",
+  modelId: "mock-tts-qwen-warm",
+  voiceId: "alba-en",
+} as const;
+
 export interface AppControllerDeps {
   settingsStore: SettingsStore;
+  customVoiceStore?: CustomVoiceStore;
   workerClient: InferenceWorkerClientPort;
   adapters: PlatformAdapterSet;
   onOverlayVisibilityChange?: (visible: boolean) => void;
@@ -50,6 +70,7 @@ const INITIAL_OVERLAY_STATE: OverlayViewState = {
 
 export class AppController {
   private readonly settingsStore: SettingsStore;
+  private readonly customVoiceStore?: CustomVoiceStore;
   private readonly workerClient: InferenceWorkerClientPort;
   private readonly adapters: PlatformAdapterSet;
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
@@ -71,9 +92,11 @@ export class AppController {
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
+  private providersSeq = 0;
 
   constructor(deps: AppControllerDeps) {
     this.settingsStore = deps.settingsStore;
+    this.customVoiceStore = deps.customVoiceStore;
     this.workerClient = deps.workerClient;
     this.adapters = deps.adapters;
     this.onOverlayVisibilityChange = deps.onOverlayVisibilityChange;
@@ -209,6 +232,7 @@ export class AppController {
 
   async refreshWorker(): Promise<DesktopAppState> {
     const permissions = await this.adapters.permissions.checkPermissions();
+    const seq = ++this.providersSeq;
     try {
       const [health, providers] = await Promise.all([
         this.workerClient.health(),
@@ -217,7 +241,7 @@ export class AppController {
       this.setState({
         workerConnected: true,
         workerHealth: health,
-        providers,
+        ...(seq === this.providersSeq ? { providers } : {}),
         permissions,
       });
     } catch {
@@ -231,8 +255,11 @@ export class AppController {
   }
 
   async listProviders(): Promise<ProvidersResponse> {
+    const seq = ++this.providersSeq;
     const providers = await this.workerClient.listProviders();
-    this.setState({ providers });
+    if (seq === this.providersSeq) {
+      this.setState({ providers });
+    }
     return providers;
   }
 
@@ -266,6 +293,83 @@ export class AppController {
     const result = await this.workerClient.deleteModelCache(request);
     await this.refreshWorker();
     return result;
+  }
+
+  private requireCustomVoiceStore(): CustomVoiceStore {
+    if (!this.customVoiceStore) {
+      throw new Error("CustomVoiceStore is unavailable.");
+    }
+    return this.customVoiceStore;
+  }
+
+  private async syncWorkerVoices(): Promise<void> {
+    await this.listProviders().catch(() => undefined);
+  }
+
+  listCustomVoices(): CustomVoice[] {
+    return this.customVoiceStore?.list() ?? [];
+  }
+
+  async createCustomVoice(request: CreateCustomVoiceRequest): Promise<CustomVoice> {
+    const created = this.requireCustomVoiceStore().create(request);
+    await this.syncWorkerVoices();
+    return created;
+  }
+
+  async updateCustomVoice(request: UpdateCustomVoiceRequest): Promise<CustomVoice> {
+    const updated = this.requireCustomVoiceStore().update(request);
+    await this.syncWorkerVoices();
+    return updated;
+  }
+
+  async deleteCustomVoice(voiceId: string): Promise<boolean> {
+    const deleted = this.requireCustomVoiceStore().delete(voiceId);
+    if (!deleted) {
+      return false;
+    }
+
+    const currentTts = this.settingsStore.get().tts;
+    if (
+      (currentTts.providerId === "qwen3-tts-base" || currentTts.providerId === "mock-tts") &&
+      currentTts.voiceId === voiceId
+    ) {
+      const useMockFallback =
+        currentTts.providerId === "mock-tts" ||
+        (this.state.workerHealth?.mock_mode === true &&
+          this.state.providers.tts.some((provider) => provider.id === "mock-tts") &&
+          !this.state.providers.tts.some((provider) => provider.id === "kokoro-tts"));
+      await this.updateSettings({
+        tts: useMockFallback ? { ...MOCK_FALLBACK_TTS } : { ...KOKORO_FALLBACK_TTS },
+      });
+    }
+
+    await this.syncWorkerVoices();
+    return true;
+  }
+
+  getCustomVoiceAudio(voiceId: string): Uint8Array {
+    return this.requireCustomVoiceStore().getAudio(voiceId);
+  }
+
+  async previewVoiceDesign(
+    request: VoiceDesignPreviewRequest,
+  ): Promise<VoiceDesignPreviewResponse> {
+    if (!this.workerClient.previewVoiceDesign) {
+      throw new Error("Voice Design preview is unavailable on the current worker client.");
+    }
+    return this.workerClient.previewVoiceDesign(request);
+  }
+
+  async requestMicrophonePermission(): Promise<PermissionStatus> {
+    const microphone = await this.adapters.permissions.requestMicrophonePermission();
+    const permissions = await this.adapters.permissions.checkPermissions();
+    this.setState({
+      permissions: {
+        ...permissions,
+        microphone,
+      },
+    });
+    return microphone;
   }
 
   async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {

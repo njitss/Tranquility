@@ -72,6 +72,19 @@ function createFakeController() {
     sendTtsAck: vi.fn(),
     setAudioHostConnected: vi.fn(),
     reportTtsPlaybackProgress: vi.fn(),
+    listCustomVoices: vi.fn(() => []),
+    createCustomVoice: vi.fn(async (req: unknown) => ({ id: "voice-1", req })),
+    updateCustomVoice: vi.fn(async (req: unknown) => ({ updated: req })),
+    deleteCustomVoice: vi.fn(async (_id: string) => true),
+    getCustomVoiceAudio: vi.fn((_id: string) => new Uint8Array([82, 73, 70, 70])),
+    previewVoiceDesign: vi.fn(async (req: unknown) => ({
+      audio_base64: "UklGRg==",
+      sample_rate: 24000,
+      channels: 1,
+      duration_sec: 3.5,
+      req,
+    })),
+    requestMicrophonePermission: vi.fn(async () => "granted"),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
       return () => unsubSettings(listener);
@@ -589,5 +602,74 @@ describe("registerIpcHandlers", () => {
       fn();
     }
     expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(false);
+  });
+
+  it("validates and delegates Custom Voice CRUD, VoiceDesign preview, audio fetch, and mic permission IPC", async () => {
+    const { controller } = createFakeController();
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    expect(() => invoke(IPC_CHANNELS.VOICES_CREATE, { name: "" })).toThrow();
+    expect(() => invoke(IPC_CHANNELS.VOICES_UPDATE, { id: "../bad" })).toThrow();
+    expect(() => invoke(IPC_CHANNELS.VOICES_DELETE, "../bad")).toThrow();
+    expect(() => invoke(IPC_CHANNELS.VOICES_GET_AUDIO, "a/b")).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, { text: "   ", instruct: "Warm" }),
+    ).toThrow();
+    expect(controller.createCustomVoice).not.toHaveBeenCalled();
+
+    expect(invoke(IPC_CHANNELS.VOICES_LIST)).toEqual([]);
+    expect(controller.listCustomVoices).toHaveBeenCalledTimes(1);
+
+    const wavBytes = new Uint8Array([82, 73, 70, 70]);
+    await invoke(IPC_CHANNELS.VOICES_CREATE, {
+      name: "  Narrator  ",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    expect(controller.createCustomVoice).toHaveBeenCalledWith({
+      name: "Narrator",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+
+    await invoke(IPC_CHANNELS.VOICES_UPDATE, {
+      id: "voice-1",
+      name: "Updated",
+      orbPalette: "sage",
+    });
+    expect(controller.updateCustomVoice).toHaveBeenCalledWith({
+      id: "voice-1",
+      name: "Updated",
+      orbPalette: "sage",
+    });
+
+    await expect(invoke(IPC_CHANNELS.VOICES_DELETE, "voice-1")).resolves.toBe(true);
+    expect(controller.deleteCustomVoice).toHaveBeenCalledWith("voice-1");
+
+    expect(invoke(IPC_CHANNELS.VOICES_GET_AUDIO, "voice-1")).toEqual(
+      new Uint8Array([82, 73, 70, 70]),
+    );
+    expect(controller.getCustomVoiceAudio).toHaveBeenCalledWith("voice-1");
+
+    await invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, {
+      text: "Preview line.",
+      instruct: "Warm voice",
+      language: "en",
+      expressiveness: 0.35,
+    });
+    expect(controller.previewVoiceDesign).toHaveBeenCalledWith({
+      text: "Preview line.",
+      instruct: "Warm voice",
+      language: "en",
+      expressiveness: 0.35,
+    });
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC)).resolves.toBe("granted");
+    expect(controller.requestMicrophonePermission).toHaveBeenCalledTimes(1);
   });
 });

@@ -339,4 +339,48 @@ describe("InferenceWorkerClient", () => {
     unsubscribe();
     client.close();
   });
+
+  it("calls previewVoiceDesign via POST /v1/tts/voice-design/preview with Bearer auth", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          audio_base64: "UklGRg==",
+          sample_rate: 24000,
+          channels: 1,
+          duration_sec: 3.5,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const client = new InferenceWorkerClient("http://127.0.0.1:8765", "preview-secret", {
+      fetchFn: fetchMock,
+    });
+
+    const preview = await client.previewVoiceDesign({
+      text: "Hello from Tranquility.",
+      instruct: "Warm and calm narrator",
+      language: "en",
+      expressiveness: 0.35,
+    });
+
+    expect(preview).toEqual({
+      audio_base64: "UklGRg==",
+      sample_rate: 24000,
+      channels: 1,
+      duration_sec: 3.5,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/v1/tts/voice-design/preview",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer preview-secret",
+          "Content-Type": "application/json",
+        }),
+      }),
+    );
+
+    client.close();
+  });
 });

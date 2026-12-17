@@ -233,6 +233,7 @@ describe("WorkerManager", () => {
         { env: Record<string, string> },
       ];
       expect(opts.env.TRANQUILITY_MODELS_DIR).toBe(join(userDataDir, "models", "hf-cache"));
+      expect(opts.env.TRANQUILITY_VOICES_DIR).toBe(join(userDataDir, "voices"));
 
       expect(existsSync(discoveryPath)).toBe(true);
       if (process.platform !== "win32") {
