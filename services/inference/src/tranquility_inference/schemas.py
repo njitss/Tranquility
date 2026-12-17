@@ -55,6 +55,8 @@ class ProviderCapabilities(StrictModel):
     native_speed: bool
     voice_cloning: bool
     offline: bool
+    native_pitch: bool = False
+    expressiveness: bool = False
 
 
 class ModelDescriptor(StrictModel):

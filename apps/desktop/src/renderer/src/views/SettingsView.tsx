@@ -1,17 +1,4 @@
-import {
-  Badge,
-  Card,
-  Cpu,
-  Icon,
-  Input,
-  Mic,
-  Search,
-  Settings,
-  SlidersHorizontal,
-  Text,
-  Volume2,
-  cn,
-} from "@tranquility/design-system";
+import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
 import type {
   AppSettings,
   DesktopAppState,
@@ -19,7 +6,6 @@ import type {
   OverlayPhase,
   PartialAppSettings,
   PlaybackStatus,
-  ProviderKind,
   TTSControlAction,
   TranquilityBridge,
 } from "@tranquility/shared";
@@ -27,9 +13,7 @@ import { useEffect, useState } from "react";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import { ReadAloudSection } from "./settings/ReadAloudSection.js";
-import { WorkerStatusSection } from "./settings/WorkerStatusSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
-import { permissionTone } from "./settings/status.js";
 
 export interface SettingsViewProps {
   bridge?: TranquilityBridge;
@@ -37,19 +21,7 @@ export interface SettingsViewProps {
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
 }
 
-type SettingsCategoryId = "all" | "worker" | "general" | "stt" | "tts";
-
-const CATEGORIES: ReadonlyArray<{
-  id: SettingsCategoryId;
-  label: string;
-  icon: typeof Settings;
-}> = [
-  { id: "all", label: "All Settings", icon: SlidersHorizontal },
-  { id: "worker", label: "Worker & Status", icon: Cpu },
-  { id: "general", label: "General", icon: Settings },
-  { id: "stt", label: "Dictation (STT)", icon: Mic },
-  { id: "tts", label: "Read-Aloud (TTS)", icon: Volume2 },
-];
+type SettingsSectionKey = "general" | "tts" | "stt";
 
 const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   workerConnected: false,
@@ -78,30 +50,23 @@ function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
 }
 
 /**
- * Settings workspace for worker telemetry, general preferences, Dictation, and Read-Aloud.
+ * Single-column Zen Settings workspace for General, Read-Aloud, and Dictation preferences.
  */
 export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsViewProps) {
   const [desktopState, setDesktopState] = useState<DesktopAppState>(DEFAULT_DESKTOP_STATE);
   const [refreshingWorker, setRefreshingWorker] = useState(false);
-  const [busyModels, setBusyModels] = useState<Record<ProviderKind, boolean>>({
-    stt: false,
-    tts: false,
-  });
+  const [ttsModelBusy, setTtsModelBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
   const [playbackBusy, setPlaybackBusy] = useState(false);
   const [localPlayback, setLocalPlayback] = useState<{
     phase: OverlayPhase;
     sessionId: string | null;
   } | null>(null);
-  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [openSections, setOpenSections] = useState<
-    Record<Exclude<SettingsCategoryId, "all">, boolean>
-  >({
-    worker: true,
+  const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
-    stt: true,
     tts: true,
+    stt: true,
   });
 
   useEffect(() => {
@@ -137,65 +102,32 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     };
   }, [bridge]);
 
+  const isWorkerConnected =
+    desktopState.workerConnected && desktopState.workerHealth?.status === "ok";
   const normalizedQuery = searchQuery.trim();
   const isSearching = normalizedQuery.length > 0;
 
-  const workerTitleMatch = matchesSearch(
-    searchQuery,
-    "Inference Worker & System Status",
-    "Worker & Status",
-  );
-  const generalTitleMatch = matchesSearch(searchQuery, "General Preferences", "General");
-  const sttTitleMatch = matchesSearch(searchQuery, "Dictation (Speech-to-Text)", "Dictation (STT)");
-  const ttsTitleMatch = matchesSearch(
-    searchQuery,
-    "Read-Aloud (Text-to-Speech)",
-    "Read-Aloud (TTS)",
-  );
-
-  const workerMatches =
-    workerTitleMatch ||
-    matchesSearch(
-      searchQuery,
-      "Refresh Worker",
-      "Worker PID",
-      "Runtime Mode",
-      "Active STT",
-      "Active TTS",
-      "Permissions",
-      "Microphone",
-      "Accessibility",
-    );
-
-  const generalRowTerms = {
-    dockMode: ["Dock / Taskbar Visibility", "dock mode", "menu bar"],
-    theme: ["Appearance Theme", "light", "dark", "system"],
-    startMinimized: ["Start minimized to menu bar", "tray"],
-    showOverlay: ["Show floating status overlay", "Overlay Pill"],
-    launchAtLogin: ["Launch at login"],
-  } as const;
+  const generalTitleMatch = matchesSearch(searchQuery, "General");
+  const ttsTitleMatch = matchesSearch(searchQuery, "Read-Aloud", "Text-to-Speech", "TTS");
+  const sttTitleMatch = matchesSearch(searchQuery, "Dictation", "Speech-to-Text", "STT");
 
   const generalMatches =
     generalTitleMatch ||
-    Object.values(generalRowTerms).some((terms) => matchesSearch(searchQuery, ...terms));
-
-  const sttProvider = desktopState.providers.stt.find((p) => p.id === settings.stt.providerId);
-  const sttModel = sttProvider?.models.find((m) => m.id === settings.stt.modelId);
-  const sttSchemaTerms = collectSchemaSearchTerms(sttProvider, sttModel);
-  const sttMatches =
-    sttTitleMatch ||
     matchesSearch(
       searchQuery,
-      "Load STT Model",
-      "Unload",
-      "Provider",
-      "Model",
-      "Language",
-      "Activation Mode",
-      "Hold to talk",
-      "Toggle",
-      "Mock Transcript Override",
-      ...sttSchemaTerms,
+      "Window & Startup",
+      "Dock & Menu Bar",
+      "dock mode",
+      "menu bar",
+      "Launch at login",
+      "Start minimized to menu bar",
+      "tray",
+      "Floating status overlay",
+      "Overlay Pill",
+      "System Permissions",
+      "Permissions",
+      "Microphone",
+      "Accessibility",
     );
 
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
@@ -205,39 +137,33 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     ttsTitleMatch ||
     matchesSearch(
       searchQuery,
-      "Load TTS Model",
+      "Speech Engine & Voice",
+      "Load",
       "Unload",
       "Speech Engine",
-      "Provider",
-      "Model",
       "Voice",
       "Delete Cache",
-      "Cancel Download",
+      "Cancel",
       "Style Instruction",
+      "Prosody & Pacing",
       "Speed",
       "Pitch",
       "Volume",
+      "Expressiveness",
       "Sentence Pause",
-      "Test Streaming Playback Queue",
-      "Speak",
-      "Pause",
-      "Resume",
-      "Skip",
-      "Cancel",
+      "Test Playback",
+      "Play",
+      "Stop",
       ...ttsSchemaTerms,
     );
 
-  const sectionVisible = {
-    worker: (activeCategory === "all" || activeCategory === "worker") && workerMatches,
-    general: (activeCategory === "all" || activeCategory === "general") && generalMatches,
-    stt: (activeCategory === "all" || activeCategory === "stt") && sttMatches,
-    tts: (activeCategory === "all" || activeCategory === "tts") && ttsMatches,
-  };
+  const sttMatches =
+    sttTitleMatch ||
+    matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
 
-  const anySectionVisible =
-    sectionVisible.worker || sectionVisible.general || sectionVisible.stt || sectionVisible.tts;
+  const anySectionVisible = generalMatches || ttsMatches || sttMatches;
 
-  const setSectionOpen = (section: Exclude<SettingsCategoryId, "all">, open: boolean) => {
+  const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
     setOpenSections((prev) => ({ ...prev, [section]: open }));
   };
 
@@ -258,7 +184,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
   };
 
-  const applyModelState = (response: ModelStateResponse) => {
+  const applyTtsModelState = (response: ModelStateResponse) => {
     setDesktopState((prev) => {
       const slot = {
         provider_id: response.provider_id,
@@ -269,8 +195,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       const nextHealth = prev.workerHealth
         ? {
             ...prev.workerHealth,
-            active_stt: response.kind === "stt" ? slot : prev.workerHealth.active_stt,
-            active_tts: response.kind === "tts" ? slot : prev.workerHealth.active_tts,
+            active_tts: slot,
           }
         : null;
       return {
@@ -280,51 +205,46 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     });
   };
 
-  const handleLoadModel = async (kind: ProviderKind) => {
-    if (!bridge || typeof bridge.loadModel !== "function" || busyModels[kind]) {
+  const handleLoadTtsModel = async () => {
+    if (!bridge || typeof bridge.loadModel !== "function" || ttsModelBusy) {
       return;
     }
-    setBusyModels((prev) => ({ ...prev, [kind]: true }));
+    setTtsModelBusy(true);
     try {
-      const request =
-        kind === "stt"
-          ? {
-              kind,
-              provider_id: settings.stt.providerId,
-              model_id: settings.stt.modelId,
-              config: settings.stt.providerConfig[settings.stt.providerId] ?? {},
-            }
-          : {
-              kind,
-              provider_id: settings.tts.providerId,
-              model_id: settings.tts.modelId,
-              config: settings.tts.providerConfig[settings.tts.providerId] ?? {},
-            };
-      const result = await bridge.loadModel(request);
+      const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
+      const result = await bridge.loadModel({
+        kind: "tts",
+        provider_id: settings.tts.providerId,
+        model_id: settings.tts.modelId,
+        config: {
+          ...providerConfig,
+          expressiveness: settings.tts.expressiveness,
+        },
+      });
       if (result) {
-        applyModelState(result);
+        applyTtsModelState(result);
       }
     } catch {
       // Main process remains authoritative via onStateChanged.
     } finally {
-      setBusyModels((prev) => ({ ...prev, [kind]: false }));
+      setTtsModelBusy(false);
     }
   };
 
-  const handleUnloadModel = async (kind: ProviderKind) => {
-    if (!bridge || typeof bridge.unloadModel !== "function" || busyModels[kind]) {
+  const handleUnloadTtsModel = async () => {
+    if (!bridge || typeof bridge.unloadModel !== "function" || ttsModelBusy) {
       return;
     }
-    setBusyModels((prev) => ({ ...prev, [kind]: true }));
+    setTtsModelBusy(true);
     try {
-      const result = await bridge.unloadModel({ kind });
+      const result = await bridge.unloadModel({ kind: "tts" });
       if (result) {
-        applyModelState(result);
+        applyTtsModelState(result);
       }
     } catch {
       // Main process remains authoritative via onStateChanged.
     } finally {
-      setBusyModels((prev) => ({ ...prev, [kind]: false }));
+      setTtsModelBusy(false);
     }
   };
 
@@ -370,6 +290,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
     setPlaybackBusy(true);
     try {
+      const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
       const response = await bridge.speak({
         text,
         voice_id: settings.tts.voiceId,
@@ -377,7 +298,10 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
         pitch: settings.tts.pitch,
         volume: settings.tts.volume,
         sentence_pause_ms: settings.tts.sentencePauseMs,
-        options: settings.tts.providerConfig[settings.tts.providerId] ?? {},
+        options: {
+          ...providerConfig,
+          expressiveness: settings.tts.expressiveness,
+        },
       });
       if (response) {
         setLocalPlayback({
@@ -417,172 +341,105 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
   };
 
   return (
-    <section aria-label="Settings" className="max-w-5xl flex flex-col gap-gutter-lg">
-      <div>
+    <section
+      aria-label="Settings"
+      className="w-full max-w-[660px] mx-auto flex flex-col gap-gutter-md"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
         <Text as="h1" variant="headline-md">
           Settings
         </Text>
-        <Text variant="ui-md" tone="muted">
-          Worker telemetry, general preferences, Dictation, and Read-Aloud configuration.
-        </Text>
-      </div>
-
-      <div className="flex flex-col md:flex-row gap-gutter-lg items-start">
-        <aside className="w-full md:w-64 shrink-0 flex flex-col gap-gutter-md">
-          <nav
-            aria-label="Settings categories"
-            className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md flex flex-col gap-gutter-md"
-          >
-            <div className="relative flex items-center">
-              <Icon
-                icon={Search}
-                size="sm"
-                className="pointer-events-none absolute left-3 text-on-surface-variant"
-              />
-              <Input
-                aria-label="Search settings"
-                placeholder="Search settings…"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                className="pl-9"
-              />
-            </div>
-
-            <div className="flex flex-col gap-gutter-xs">
-              {CATEGORIES.map((category) => {
-                const isActive = activeCategory === category.id;
-                return (
-                  <button
-                    key={category.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => {
-                      setActiveCategory(category.id);
-                      if (category.id !== "all") {
-                        setSectionOpen(category.id, true);
-                      }
-                    }}
-                    className={cn(
-                      "w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-2 text-left",
-                      "font-ui text-ui-md transition-colors duration-state-change ease-state-change cursor-pointer",
-                      "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                      isActive
-                        ? "bg-primary-container text-on-primary-container"
-                        : "text-on-surface hover:bg-surface-container",
-                    )}
-                  >
-                    <Icon icon={category.icon} size="sm" />
-                    <span className="truncate">{category.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <section
-              aria-label="Permissions"
-              className="pt-gutter-sm border-t border-outline-variant flex flex-col gap-gutter-xs"
-            >
-              <Text as="h2" variant="label-md" tone="muted">
-                Permissions
-              </Text>
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <Text as="span" variant="ui-md">
-                  Microphone
-                </Text>
-                <Badge variant="status" tone={permissionTone(desktopState.permissions.microphone)}>
-                  {desktopState.permissions.microphone}
-                </Badge>
-              </div>
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <Text as="span" variant="ui-md">
-                  Accessibility
-                </Text>
-                <Badge
-                  variant="status"
-                  tone={permissionTone(desktopState.permissions.accessibility)}
-                >
-                  {desktopState.permissions.accessibility}
-                </Badge>
-              </div>
-            </section>
-          </nav>
-        </aside>
-
-        <div className="flex-1 min-w-0 w-full flex flex-col gap-gutter-md">
-          {!anySectionVisible ? (
-            <Card>
-              <Text variant="ui-md" tone="muted">
-                No settings match &ldquo;{normalizedQuery}&rdquo;.
-              </Text>
-            </Card>
-          ) : null}
-
-          {sectionVisible.worker && (
-            <WorkerStatusSection
-              state={desktopState}
-              open={isSearching ? true : openSections.worker}
-              onOpenChange={(open) => setSectionOpen("worker", open)}
-              searchQuery={searchQuery}
-              sectionMatches={workerTitleMatch}
-              refreshing={refreshingWorker}
-              onRefreshWorker={() => void handleRefreshWorker()}
-            />
-          )}
-
-          {sectionVisible.general && (
-            <GeneralSection
-              settings={settings}
-              open={isSearching ? true : openSections.general}
-              onOpenChange={(open) => setSectionOpen("general", open)}
-              searchQuery={searchQuery}
-              sectionMatches={generalTitleMatch}
-              onUpdateSettings={onUpdateSettings}
-            />
-          )}
-
-          {sectionVisible.stt && (
-            <DictationSection
-              settings={settings}
-              providers={desktopState.providers.stt}
-              activeSlot={desktopState.workerHealth?.active_stt ?? null}
-              mockMode={Boolean(desktopState.workerHealth?.mock_mode)}
-              open={isSearching ? true : openSections.stt}
-              onOpenChange={(open) => setSectionOpen("stt", open)}
-              searchQuery={searchQuery}
-              sectionMatches={sttTitleMatch}
-              modelBusy={busyModels.stt}
-              onUpdateSettings={onUpdateSettings}
-              onLoadModel={() => void handleLoadModel("stt")}
-              onUnloadModel={() => void handleUnloadModel("stt")}
-            />
-          )}
-
-          {sectionVisible.tts && (
-            <ReadAloudSection
-              settings={settings}
-              providers={desktopState.providers.tts}
-              activeSlot={desktopState.workerHealth?.active_tts ?? null}
-              downloadProgress={ttsDownloadProgress}
-              playbackPhase={activePlaybackPhase}
-              hasBridge={Boolean(bridge)}
-              open={isSearching ? true : openSections.tts}
-              onOpenChange={(open) => setSectionOpen("tts", open)}
-              searchQuery={searchQuery}
-              sectionMatches={ttsTitleMatch}
-              modelBusy={busyModels.tts}
-              cacheBusy={cacheBusy}
-              playbackBusy={playbackBusy}
-              onUpdateSettings={onUpdateSettings}
-              onLoadModel={() => void handleLoadModel("tts")}
-              onUnloadModel={() => void handleUnloadModel("tts")}
-              onCancelDownload={() => void handleCancelDownload()}
-              onDeleteCache={() => void handleDeleteCache()}
-              onSpeak={(text) => void handleSpeak(text)}
-              onControlSpeech={(action) => void handleControlSpeech(action)}
-            />
-          )}
+        <div className="relative w-52">
+          <Icon
+            icon={Search}
+            size="xs"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+          />
+          <Input
+            aria-label="Search settings"
+            placeholder="Search settings…"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="pl-8 py-1.5"
+          />
         </div>
       </div>
+
+      {!isWorkerConnected ? (
+        <output
+          data-testid="worker-offline-banner"
+          className="flex items-center justify-between gap-gutter-sm rounded-control border border-outline-variant bg-surface-container-low px-3 py-2"
+        >
+          <div className="flex items-center gap-gutter-sm min-w-0">
+            <Icon icon={AlertCircle} size="xs" className="text-status-warn" />
+            <Text variant="ui-md" tone="muted" className="truncate">
+              Inference worker is unreachable.
+            </Text>
+          </div>
+          {bridge?.refreshWorker ? (
+            <Button
+              variant="utility"
+              size="sm"
+              disabled={refreshingWorker}
+              onClick={() => void handleRefreshWorker()}
+            >
+              {refreshingWorker ? "Refreshing…" : "Retry"}
+            </Button>
+          ) : null}
+        </output>
+      ) : null}
+
+      {!anySectionVisible ? (
+        <Card variant="shell">
+          <Text variant="ui-md" tone="muted">
+            No settings match &ldquo;{normalizedQuery}&rdquo;.
+          </Text>
+        </Card>
+      ) : null}
+
+      {generalMatches ? (
+        <GeneralSection
+          settings={settings}
+          permissions={desktopState.permissions}
+          open={isSearching ? true : openSections.general}
+          onOpenChange={(open) => setSectionOpen("general", open)}
+          searchQuery={searchQuery}
+          sectionMatches={generalTitleMatch}
+          onUpdateSettings={onUpdateSettings}
+        />
+      ) : null}
+
+      {ttsMatches ? (
+        <ReadAloudSection
+          settings={settings}
+          providers={desktopState.providers.tts}
+          activeSlot={desktopState.workerHealth?.active_tts ?? null}
+          downloadProgress={ttsDownloadProgress}
+          playbackPhase={activePlaybackPhase}
+          hasBridge={Boolean(bridge)}
+          open={isSearching ? true : openSections.tts}
+          onOpenChange={(open) => setSectionOpen("tts", open)}
+          searchQuery={searchQuery}
+          sectionMatches={ttsTitleMatch}
+          modelBusy={ttsModelBusy}
+          cacheBusy={cacheBusy}
+          playbackBusy={playbackBusy}
+          onUpdateSettings={onUpdateSettings}
+          onLoadModel={() => void handleLoadTtsModel()}
+          onUnloadModel={() => void handleUnloadTtsModel()}
+          onCancelDownload={() => void handleCancelDownload()}
+          onDeleteCache={() => void handleDeleteCache()}
+          onSpeak={(text) => void handleSpeak(text)}
+          onControlSpeech={(action) => void handleControlSpeech(action)}
+        />
+      ) : null}
+
+      {sttMatches ? (
+        <DictationSection
+          open={isSearching ? true : openSections.stt}
+          onOpenChange={(open) => setSectionOpen("stt", open)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -11,7 +11,9 @@
         "streaming_output": false,
         "native_speed": false,
         "voice_cloning": false,
-        "offline": true
+        "offline": true,
+        "native_pitch": false,
+        "expressiveness": false
       },
       "supported_languages": ["auto", "en", "nl"],
       "voices": [],
@@ -88,7 +90,9 @@
         "streaming_output": true,
         "native_speed": true,
         "voice_cloning": false,
-        "offline": true
+        "offline": true,
+        "native_pitch": true,
+        "expressiveness": true
       },
       "supported_languages": ["en", "nl"],
       "voices": [

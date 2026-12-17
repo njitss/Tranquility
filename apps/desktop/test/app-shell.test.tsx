@@ -512,7 +512,7 @@ describe("AppShell", () => {
       await screen.findByText("Lanterns at Dusk");
 
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
-      const speakButton = await screen.findByRole("button", { name: /^Speak$/i });
+      const speakButton = await screen.findByRole("button", { name: /^Play$/i });
       await act(async () => {
         fireEvent.click(speakButton);
       });

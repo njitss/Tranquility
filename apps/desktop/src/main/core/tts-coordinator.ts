@@ -268,7 +268,10 @@ export class TTSQueueCoordinator {
         kind: "tts",
         provider_id: settings.tts.providerId,
         model_id: settings.tts.modelId,
-        config: settings.tts.providerConfig[settings.tts.providerId] ?? {},
+        config: {
+          ...(settings.tts.providerConfig[settings.tts.providerId] ?? {}),
+          expressiveness: settings.tts.expressiveness,
+        },
       });
     }
   }
@@ -316,7 +319,11 @@ export class TTSQueueCoordinator {
         volume: request.volume ?? settings.tts.volume,
         sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
         ...(instruct ? { instruct } : {}),
-        options: request.options ?? providerConfig,
+        options: {
+          ...providerConfig,
+          expressiveness: settings.tts.expressiveness,
+          ...(request.options ?? {}),
+        },
       });
     } catch (error) {
       if (!isAppend && seq === this.speakSeq) {

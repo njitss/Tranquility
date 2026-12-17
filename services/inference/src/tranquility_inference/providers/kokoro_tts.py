@@ -222,6 +222,8 @@ class KokoroTTSProvider(_MLXTTSProviderBase):
                 native_speed=True,
                 voice_cloning=False,
                 offline=True,
+                native_pitch=False,
+                expressiveness=False,
             ),
             supported_languages=list(KOKORO_SUPPORTED_LANGUAGES),
             voices=list(KOKORO_VOICES),

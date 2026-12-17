@@ -190,11 +190,21 @@ async def test_fastapi_provider_discovery_and_language_validation_across_all_thr
                 "apple-tts",
             ]
             assert tts_providers["qwen3-tts-base"]["capabilities"]["voice_cloning"] is True
+            assert tts_providers["qwen3-tts-base"]["capabilities"]["native_pitch"] is False
+            assert tts_providers["qwen3-tts-base"]["capabilities"]["expressiveness"] is True
             assert len(tts_providers["kokoro-tts"]["voices"]) == 54
             assert tts_providers["kokoro-tts"]["capabilities"]["native_speed"] is True
+            assert tts_providers["kokoro-tts"]["capabilities"]["native_pitch"] is False
+            assert tts_providers["kokoro-tts"]["capabilities"]["expressiveness"] is False
             assert len(tts_providers["qwen3-tts"]["voices"]) == 9
             assert tts_providers["qwen3-tts"]["capabilities"]["native_speed"] is False
+            assert tts_providers["qwen3-tts"]["capabilities"]["native_pitch"] is False
+            assert tts_providers["qwen3-tts"]["capabilities"]["expressiveness"] is True
             assert tts_providers["apple-tts"]["capabilities"]["native_speed"] is True
+            assert tts_providers["apple-tts"]["capabilities"]["native_pitch"] is True
+            assert tts_providers["apple-tts"]["capabilities"]["expressiveness"] is False
+            assert tts_providers["mock-tts"]["capabilities"]["native_pitch"] is True
+            assert tts_providers["mock-tts"]["capabilities"]["expressiveness"] is True
             assert "nl" in tts_providers["apple-tts"]["supported_languages"]
 
             # 1. Kokoro rejects Dutch ('nl') with 422 unsupported_language -> apple-tts

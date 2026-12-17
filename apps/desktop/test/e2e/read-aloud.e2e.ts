@@ -308,44 +308,42 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
     await expect(fixtureReaderPage.getByTestId("read-aloud-fab")).toHaveCount(0);
     await fixtureReaderPage.close();
 
-    // 3. Settings displays Speech Engine, Model, Voice, and cache/lifecycle controls cleanly.
+    // 3. Settings displays unified Speech Engine, Voice, and cache/lifecycle controls cleanly.
     await mainPage.getByRole("button", { name: "Settings", exact: true }).click();
     const settingsSection = mainPage.getByRole("region", { name: "Settings" });
     await expect(settingsSection).toBeVisible({ timeout: 15_000 });
 
     const readAloudSection = settingsSection.getByRole("region", {
-      name: "Read-Aloud (Text-to-Speech)",
+      name: "Read-Aloud",
     });
     await expect(readAloudSection).toBeVisible();
 
     const engineSelect = readAloudSection.getByLabel("Speech Engine");
-    const modelSelect = readAloudSection.getByLabel("Model", { exact: true });
     const voiceSelect = readAloudSection.getByLabel("Voice", { exact: true });
 
     await expect(engineSelect).toBeVisible();
-    await expect(engineSelect).toHaveValue("mock-tts");
-    await expect(modelSelect).toBeVisible();
-    await expect(modelSelect).toHaveValue("mock-tts-qwen-warm");
+    await expect(engineSelect).toHaveValue("mock-tts::mock-tts-qwen-warm");
+    await expect(readAloudSection.getByLabel("Model", { exact: true })).toHaveCount(0);
     await expect(voiceSelect).toBeVisible();
     await expect(voiceSelect).toHaveValue("alba-en");
 
     // Verify lifecycle load/unload controls and that in-memory mock models do not show a broken cache row.
-    const loadBtn = readAloudSection.getByRole("button", { name: "Load TTS Model" });
-    const unloadBtn = readAloudSection.getByRole("button", { name: "Unload" });
+    const loadBtn = readAloudSection.getByRole("button", { name: "Load", exact: true });
+    const unloadBtn = readAloudSection.getByRole("button", { name: "Unload", exact: true });
     await loadBtn.click();
     await expect(unloadBtn).toBeEnabled({ timeout: 10_000 });
-    await expect(readAloudSection.getByText(/Cached Model size:/i)).toHaveCount(0);
+    await expect(readAloudSection.getByText(/Cached/i)).toHaveCount(0);
     await expect(readAloudSection.getByRole("button", { name: "Delete Cache" })).toHaveCount(0);
 
     await unloadBtn.click();
     await expect(unloadBtn).toBeDisabled({ timeout: 10_000 });
 
-    // Verify switching Model and Voice persists cleanly.
-    await modelSelect.selectOption("mock-tts-light");
-    await expect(modelSelect).toHaveValue("mock-tts-light");
+    // Verify switching unified Speech Engine and Voice persists cleanly.
+    await engineSelect.selectOption("mock-tts::mock-tts-light");
+    await expect(engineSelect).toHaveValue("mock-tts::mock-tts-light");
     await voiceSelect.selectOption("stijn-nl");
     await expect(voiceSelect).toHaveValue("stijn-nl");
-    await modelSelect.selectOption("mock-tts-qwen-warm");
+    await engineSelect.selectOption("mock-tts::mock-tts-qwen-warm");
     await voiceSelect.selectOption("alba-en");
 
     // 4. Overlay Pill appears during Settings Read-Aloud with working Play/Pause and Stop controls.
@@ -359,14 +357,12 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
         },
       }),
     );
-    const playbackPanel = settingsSection.getByRole("region", {
-      name: "Test Streaming Playback Queue",
-    });
-    const testTextInput = playbackPanel.getByLabel("Test speech text");
+    const playbackPanel = settingsSection.getByTestId("test-playback-card");
+    const testTextInput = playbackPanel.getByLabel("Test Playback");
     await testTextInput.fill(
       "First sentence in Settings playback. Second sentence keeps the queue active. Third sentence continues smoothly. Fourth sentence maintains steady cadence. Fifth sentence provides generous runway. Sixth sentence finishes the test.",
     );
-    await playbackPanel.getByRole("button", { name: "Speak", exact: true }).click();
+    await playbackPanel.getByRole("button", { name: "Play", exact: true }).click();
 
     await expect
       .poll(() => getOverlayWindowState(activeApp as ElectronApplication), { timeout: 10_000 })
@@ -376,12 +372,9 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
     });
     await expect(overlayPage.getByTestId("overlay-subtitle")).toContainText(/sentence/i);
 
-    // Pause via Overlay Pill button and verify both Overlay Pill and Settings reflect paused state.
+    // Pause via Overlay Pill button and verify Overlay Pill reflects paused state.
     await overlayPage.getByRole("button", { name: "Pause Read-Aloud" }).click();
     await expect(overlayPage.getByTestId("overlay-phase")).toHaveText("paused", {
-      timeout: 10_000,
-    });
-    await expect(playbackPanel.getByText("Paused", { exact: true })).toBeVisible({
       timeout: 10_000,
     });
 

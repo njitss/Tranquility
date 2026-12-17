@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from tranquility_inference.core.playback_queue import StreamingPlaybackQueue
 from tranquility_inference.providers._mlx_common import (
     expressiveness_to_temperature,
     voice_seed,
@@ -17,6 +18,7 @@ from tranquility_inference.providers.qwen3_tts import (
     QWEN3_SAMPLE_RATE,
     Qwen3TTSProvider,
 )
+from tranquility_inference.schemas import TTSSpeakRequest
 
 
 @dataclass
@@ -182,3 +184,40 @@ async def test_qwen3_load_synthesize_with_instruct_and_cancel() -> None:
 
     await provider.unload()
     assert provider.status().state == "unloaded"
+
+
+@pytest.mark.asyncio
+async def test_qwen3_streaming_queue_pins_voice_seed_per_sentence_and_maps_expressiveness() -> None:
+    fake_model = _FakeQwen3Model(chunks_per_call=1)
+    seeds: list[int] = []
+    provider = Qwen3TTSProvider(
+        model_loader=lambda _mid: fake_model,
+        runtime_probe=lambda: (True, None),
+        seed_fn=seeds.append,
+    )
+    await provider.load_model(QWEN3_MODEL_1_7B)
+
+    queue = StreamingPlaybackQueue()
+    queue.start()
+    try:
+        res = await queue.enqueue(
+            TTSSpeakRequest(
+                text="First sentence. Second sentence. Third sentence.",
+                voice_id="Ryan",
+                options={"expressiveness": 0.75},
+            ),
+            provider,
+        )
+        assert res.sentence_count == 3
+        status = await queue.wait_for_session(res.session_id)
+        assert status == "completed"
+    finally:
+        await queue.shutdown()
+
+    expected_seed = voice_seed("Ryan")
+    assert seeds == [expected_seed, expected_seed, expected_seed]
+    assert [c["temperature"] for c in fake_model.calls] == [
+        pytest.approx(0.75),
+        pytest.approx(0.75),
+        pytest.approx(0.75),
+    ]

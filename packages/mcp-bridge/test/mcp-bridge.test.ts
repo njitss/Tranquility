@@ -75,6 +75,8 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
           native_speed: true,
           voice_cloning: false,
           offline: true,
+          native_pitch: false,
+          expressiveness: false,
         },
         supported_languages: ["en", "ja"],
         voices: [
@@ -132,6 +134,8 @@ async function startStubWorker(): Promise<StubWorkerHarness> {
           native_speed: true,
           voice_cloning: false,
           offline: true,
+          native_pitch: true,
+          expressiveness: false,
         },
         supported_languages: ["en", "nl"],
         voices: [{ id: "ellen-nl", name: "Ellen", language: "nl", gender: "female" }],

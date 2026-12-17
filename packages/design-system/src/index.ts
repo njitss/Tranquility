@@ -38,8 +38,12 @@ export {
   Textarea,
 } from "./components/FormControls.js";
 export {
+  Accessibility,
+  AlertCircle,
+  AppWindow,
   ArrowLeft,
   ArrowRight,
+  AudioLines,
   Book,
   BookOpen,
   Bookmark,
@@ -48,6 +52,8 @@ export {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleCheck,
+  Clock,
   Copy,
   Cpu,
   Download,
@@ -72,13 +78,16 @@ export {
   Minus,
   Moon,
   MoreHorizontal,
+  Network,
   Palette,
   Pause,
   PenLine,
   Play,
   Plus,
+  Power,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -90,6 +99,7 @@ export {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from "./components/Icon.js";
 export { Modal, type ModalProps } from "./components/Modal.js";
 export { Popover, type PopoverProps } from "./components/Popover.js";

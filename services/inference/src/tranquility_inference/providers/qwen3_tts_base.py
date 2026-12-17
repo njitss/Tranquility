@@ -119,6 +119,8 @@ class Qwen3TTSBaseProvider(_MLXTTSProviderBase):
                 native_speed=False,
                 voice_cloning=True,
                 offline=True,
+                native_pitch=False,
+                expressiveness=True,
             ),
             supported_languages=list(QWEN3_SUPPORTED_LANGUAGES),
             voices=voices,
