@@ -220,6 +220,10 @@ class StreamingPlaybackQueue:
             if session is None or session.cancelled or session.completion_future.done():
                 raise UnknownSessionError(f"Unknown session '{request.session_id}'.")
             session.sentences.extend(sentences)
+            if session is self._active_session:
+                self._schedule_prefetch(session, session.cursor)
+                session.ack_event.set()
+                session.interrupt_event.set()
             status = "started" if session is self._active_session else "queued"
             return TTSSpeakResponse(
                 session_id=session.session_id,
@@ -518,7 +522,44 @@ class StreamingPlaybackQueue:
         self._schedule_prefetch(session, 0)
 
         try:
-            while session.cursor < len(session.sentences):
+            while True:
+                if session.cursor >= len(session.sentences):
+                    if session.cancelled:
+                        await self._cancel_prefetch_tasks(session)
+                        await self._publish(
+                            TTSCancelledEvent(
+                                session_id=session.session_id,
+                                sentence_index=session.cursor,
+                                timestamp_ms=_now_ms(),
+                            )
+                        )
+                        if not session.completion_future.done():
+                            session.completion_future.set_result("cancelled")
+                        return
+                    if session.seek_target is not None:
+                        session.cursor = session.seek_target
+                        session.published_cursor = session.cursor - 1
+                        session.seek_target = None
+                        session.interrupt_event.clear()
+                        self._schedule_prefetch(session, session.cursor)
+                        continue
+                    if (
+                        self._has_audience(session)
+                        and session.ack_cursor < len(session.sentences) - 1
+                    ):
+                        session.ack_event.clear()
+                        if (
+                            self._has_audience(session)
+                            and not session.cancelled
+                            and session.seek_target is None
+                            and session.cursor >= len(session.sentences)
+                            and session.ack_cursor < len(session.sentences) - 1
+                        ):
+                            with contextlib.suppress(TimeoutError):
+                                await asyncio.wait_for(session.ack_event.wait(), timeout=1.0)
+                        continue
+                    break
+
                 total = len(session.sentences)
                 await self._wait_gate(session)
 

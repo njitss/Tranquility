@@ -373,7 +373,10 @@ def test_default_snapshot_download_filters_byte_units_and_cancels(
     def fake_snapshot_download(*, repo_id: str, cache_dir: str, tqdm_class: type[Any]) -> str:
         # Outer file-count progress bar (unit="it") must not pollute byte totals.
         with tqdm_class(total=2, unit="it") as file_bar:
+            file_bar.set_description_str("Fetching 2 files")
             with tqdm_class(total=1000, unit="B") as byte_bar:
+                byte_bar.set_description_str("model.safetensors")
+                byte_bar.set_postfix_str("10MB/s")
                 byte_bar.update(400)
                 byte_bar.update(600)
             file_bar.update(1)

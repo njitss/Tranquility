@@ -18,11 +18,15 @@ async def _collect_until(
     queue: asyncio.Queue[StreamFrame | None],
     predicate,
     collected: list[TTSStreamEvent],
+    *,
+    ack_on: StreamingPlaybackQueue | None = None,
 ) -> None:
     while True:
         frame = await asyncio.wait_for(queue.get(), timeout=2.0)
         assert frame is not None
         collected.append(frame.event)
+        if ack_on is not None and frame.event.type == "sentence":
+            await ack_on.acknowledge(frame.event.session_id, frame.event.sentence_index)
         if predicate(frame.event):
             return
 
@@ -76,7 +80,7 @@ async def test_playback_queue_prefetches_pauses_resumes_and_completes() -> None:
 
         resume_res = await playback.resume(speak_res.session_id)
         assert resume_res.status == "speaking"
-        await _collect_until(sub.queue, lambda e: e.type == "completed", events)
+        await _collect_until(sub.queue, lambda e: e.type == "completed", events, ack_on=playback)
 
         final_status = await playback.wait_for_session(speak_res.session_id)
         assert final_status == "completed"
@@ -165,6 +169,7 @@ async def test_ack_window_limits_playback_to_two_sentences_ahead() -> None:
             sub.queue,
             lambda e: e.type == "completed",
             events,
+            ack_on=playback,
         )
         assert [e.sentence_index for e in events if e.type == "sentence"] == [0, 1, 2, 3]
     finally:
@@ -176,7 +181,7 @@ async def test_interrupt_policy_cancels_active_and_queued_sessions() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
-    sub = playback.subscribe()
+    sub = playback.subscribe(include_audio=False)
     events: list[TTSStreamEvent] = []
 
     try:
@@ -254,6 +259,7 @@ async def test_append_policy_extends_the_active_session() -> None:
             sub.queue,
             lambda e: e.type == "completed" and e.session_id == first.session_id,
             events,
+            ack_on=playback,
         )
         assert [e.text for e in events if e.type == "sentence"] == [
             "Alpha.",
@@ -269,7 +275,7 @@ async def test_append_to_unknown_session_raises() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
-    sub = playback.subscribe()
+    sub = playback.subscribe(include_audio=False)
 
     try:
         with pytest.raises(UnknownSessionError):
@@ -335,6 +341,7 @@ async def test_cancel_mid_synthesis_emits_cancelled_and_keeps_queue_alive() -> N
             sub.queue,
             lambda e: e.type == "completed" and e.session_id == follow_up.session_id,
             events,
+            ack_on=playback,
         )
         assert playback.status == "idle"
     finally:
@@ -346,7 +353,7 @@ async def test_controls_on_terminal_sessions_do_not_corrupt_status() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
-    sub = playback.subscribe()
+    sub = playback.subscribe(include_audio=False)
     events: list[TTSStreamEvent] = []
 
     try:
@@ -626,7 +633,7 @@ async def test_playback_queue_recovers_after_provider_error() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
-    sub = playback.subscribe()
+    sub = playback.subscribe(include_audio=False)
     events: list[TTSStreamEvent] = []
 
     try:
@@ -837,5 +844,58 @@ async def test_metadata_only_subscriber_does_not_gate_or_defeat_ack_window() -> 
             if frame is not None:
                 seen_types.append(frame.event.type)
         assert "completed" in seen_types
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_session_waits_for_final_ack_so_append_extends_seamlessly() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    audio_sub = playback.subscribe(include_audio=True)
+    events: list[TTSStreamEvent] = []
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(text="First sentence.", sentence_pause_ms=0),
+            tts,
+        )
+        await _collect_until(
+            audio_sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 0,
+            events,
+        )
+
+        # While sentence 0 is still playing (not yet acked), session must NOT complete early.
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(audio_sub.queue.get(), timeout=0.15)
+        assert playback.active_session_id == speak.session_id
+
+        # Appending sentence 1 wakes the session immediately and publishes it ahead of ack(0).
+        appended = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Second sentence.",
+                policy="append",
+                session_id=speak.session_id,
+            ),
+            tts,
+        )
+        assert appended.sentence_count == 2
+        await _collect_until(
+            audio_sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 1,
+            events,
+        )
+
+        # Only after the final sentence is acked does the session emit completed.
+        await playback.acknowledge(speak.session_id, 0)
+        await playback.acknowledge(speak.session_id, 1)
+        await _collect_until(
+            audio_sub.queue,
+            lambda e: e.type == "completed" and e.session_id == speak.session_id,
+            events,
+        )
+        assert await playback.wait_for_session(speak.session_id) == "completed"
     finally:
         await playback.shutdown()
