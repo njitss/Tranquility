@@ -2,6 +2,8 @@ export const VOICE_SAMPLE_RATE = 24_000;
 export const VOICE_MAX_WAV_BYTES = 10 * 1024 * 1024;
 export const VOICE_MIN_DURATION_SEC = 3;
 export const VOICE_MAX_DURATION_SEC = 30;
+const VOICE_MIN_FRAMES = VOICE_SAMPLE_RATE * VOICE_MIN_DURATION_SEC;
+const VOICE_MAX_FRAMES = VOICE_SAMPLE_RATE * VOICE_MAX_DURATION_SEC;
 
 export interface EncodedCustomVoiceWav {
   wavBytes: Uint8Array;
@@ -86,7 +88,7 @@ export function encodeFloat32To24kMonoWav(
   const frameCount = mono24k.length;
   const durationSec = Number((frameCount / VOICE_SAMPLE_RATE).toFixed(4));
 
-  if (durationSec < VOICE_MIN_DURATION_SEC || durationSec > VOICE_MAX_DURATION_SEC) {
+  if (frameCount < VOICE_MIN_FRAMES || frameCount > VOICE_MAX_FRAMES) {
     throw new Error(
       `Reference audio duration (${durationSec.toFixed(1)} s) must be between ${VOICE_MIN_DURATION_SEC} and ${VOICE_MAX_DURATION_SEC} seconds.`,
     );
@@ -187,8 +189,14 @@ export async function playWavBytes(
 ): Promise<() => void> {
   const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(wavBytes)], { type: "audio/wav" }));
   const audio = new Audio(blobUrl);
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) {
+      return;
+    }
+    cleaned = true;
     audio.onended = null;
+    audio.onerror = null;
     audio.pause();
     URL.revokeObjectURL(blobUrl);
   };
@@ -196,7 +204,15 @@ export async function playWavBytes(
     cleanup();
     onEnded?.();
   };
-  await audio.play();
+  audio.onerror = () => {
+    cleanup();
+  };
+  try {
+    await audio.play();
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
   return () => {
     cleanup();
   };

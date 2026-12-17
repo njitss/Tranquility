@@ -41,7 +41,7 @@ function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
             voice_cloning: true,
             offline: true,
           },
-          supported_languages: ["en", "nl"],
+          supported_languages: ["en", "de"],
           voices: [],
           models: [],
         },
@@ -253,6 +253,8 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       />,
     );
 
+    expect(await screen.findByText(/No saved Custom Voices yet/i)).toBeInTheDocument();
+
     // Denied microphone request surfaces guidance without throwing
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Record$/i }));
@@ -261,7 +263,8 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
     expect(await screen.findByText(/Microphone access is required/i)).toBeInTheDocument();
 
     // Upload WAV and save with blank optional Spoken Transcript
-    const fileInput = screen.getByLabelText("Upload audio clip") as HTMLInputElement;
+    const cloneSection = screen.getByTestId("clone-from-audio-section");
+    const fileInput = within(cloneSection).getByLabelText("Upload audio clip") as HTMLInputElement;
     const file = new File([wavBytes], "sample.wav", { type: "audio/wav" });
     Object.defineProperty(file, "arrayBuffer", {
       value: async () => wavBytes.buffer.slice(0),
@@ -270,19 +273,23 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       fireEvent.change(fileInput, { target: { files: [file] } });
     });
 
-    expect((screen.getByLabelText("Voice Name") as HTMLInputElement).value).toBe("sample");
-    fireEvent.change(screen.getByLabelText("Voice Name"), { target: { value: "Dutch Reader" } });
-    fireEvent.change(screen.getByLabelText("Language", { selector: "#clone-voice-language" }), {
-      target: { value: "nl" },
+    expect((within(cloneSection).getByLabelText("Voice Name") as HTMLInputElement).value).toBe(
+      "sample",
+    );
+    fireEvent.change(within(cloneSection).getByLabelText("Voice Name"), {
+      target: { value: "German Reader" },
+    });
+    fireEvent.change(within(cloneSection).getByLabelText("Language"), {
+      target: { value: "de" },
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Save Cloned Voice/i }));
+      fireEvent.click(within(cloneSection).getByRole("button", { name: /Save Custom Voice/i }));
     });
     expect(createCustomVoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "Dutch Reader",
-        language: "nl",
+        name: "German Reader",
+        language: "de",
         source: "cloned",
       }),
     );
@@ -369,14 +376,12 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       expressiveness: DEFAULT_APP_SETTINGS.tts.expressiveness,
     });
 
-    fireEvent.change(
-      await screen.findByLabelText("Voice Name", { selector: "#design-voice-name" }),
-      {
-        target: { value: "Arthur" },
-      },
-    );
+    const designSection = screen.getByTestId("design-from-prompt-section");
+    fireEvent.change(await within(designSection).findByLabelText("Voice Name"), {
+      target: { value: "Arthur" },
+    });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Save Designed Voice/i }));
+      fireEvent.click(within(designSection).getByRole("button", { name: /Save Custom Voice/i }));
     });
     expect(createCustomVoice).toHaveBeenCalledWith(
       expect.objectContaining({

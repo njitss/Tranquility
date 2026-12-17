@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateCustomVoiceWav } from "../src/main/core/custom-voice-store.js";
 import {
   base64ToUint8Array,
   decodeAudioBlobTo24kMonoWav,
   encodeFloat32To24kMonoWav,
+  playWavBytes,
   resampleChannelsTo24kMono,
+  startMicRecording,
 } from "../src/renderer/src/lib/wav-encoder.js";
 
 describe("renderer 24 kHz WAV encoder", () => {
@@ -24,11 +27,16 @@ describe("renderer 24 kHz WAV encoder", () => {
     expect(validateCustomVoiceWav(encoded.wavBytes)).toEqual({ durationSec: 4 });
   });
 
-  it("enforces 3-30 s duration and 10 MB file size bounds", async () => {
-    const tooShort = new Float32Array(24_000 * 2);
-    expect(() => encodeFloat32To24kMonoWav(tooShort, 24_000)).toThrow(/3 and 30/);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
-    const tooLong = new Float32Array(24_000 * 31);
+  it("enforces exact 24 kHz frame bounds and 10 MB file size bounds", async () => {
+    const justUnderMinFrames = new Float32Array(24_000 * 3 - 1);
+    expect(() => encodeFloat32To24kMonoWav(justUnderMinFrames, 24_000)).toThrow(/3 and 30/);
+
+    const tooLong = new Float32Array(24_000 * 30 + 1);
     expect(() => encodeFloat32To24kMonoWav(tooLong, 24_000)).toThrow(/3 and 30/);
 
     const oversizedBlob = {
@@ -38,8 +46,65 @@ describe("renderer 24 kHz WAV encoder", () => {
     await expect(decodeAudioBlobTo24kMonoWav(oversizedBlob)).rejects.toThrow(/10 MB/);
   });
 
+  it("revokes object URLs on playback end, stop, and play() rejection, and stops mic tracks on recording cancel", async () => {
+    const createObjectURL = vi.fn(() => "blob:mock-wav");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+
+    const fakeAudio = {
+      pause: vi.fn(),
+      onended: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      play: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("autoplay blocked"))
+        .mockResolvedValue(undefined),
+    };
+    vi.stubGlobal(
+      "Audio",
+      vi.fn(() => fakeAudio),
+    );
+
+    await expect(playWavBytes(new Uint8Array([1, 2]))).rejects.toThrow("autoplay blocked");
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+
+    const stop = await playWavBytes(new Uint8Array([1, 2]));
+    stop();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+
+    const stopTrack = vi.fn();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] }),
+      },
+    });
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(() => ({
+        sampleRate: 48_000,
+        destination: {},
+        createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
+        createScriptProcessor: () => ({
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          onaudioprocess: null,
+        }),
+        createGain: () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }),
+        close: vi.fn().mockResolvedValue(undefined),
+      })),
+    );
+
+    const session = await startMicRecording();
+    session.cancel();
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+  });
+
   it("decodes audio blobs via supplied decoder and round-trips base64 bytes", async () => {
-    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mpeg" });
+    const blob = {
+      size: 3,
+      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    };
     const result = await decodeAudioBlobTo24kMonoWav(blob, async () => ({
       sampleRate: 16_000,
       numberOfChannels: 1,

@@ -73,7 +73,10 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   // Clone from Audio state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<MicRecorderSession | null>(null);
+  const recordingStartRef = useRef(false);
   const clonePlayStopRef = useRef<(() => void) | null>(null);
+  const clonePlaySeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const [recording, setRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
   const [cloneSample, setCloneSample] = useState<EncodedCustomVoiceWav | null>(null);
@@ -86,6 +89,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
   // Design from Prompt state
   const designPlayStopRef = useRef<(() => void) | null>(null);
+  const designPlaySeqRef = useRef(0);
   const [designDescription, setDesignDescription] = useState("");
   const [previewSentence, setPreviewSentence] = useState(DEFAULT_PREVIEW_SENTENCE);
   const [designLanguage, setDesignLanguage] = useState("en");
@@ -108,7 +112,9 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     }
     try {
       const list = await bridge.listCustomVoices();
-      setVoices(list);
+      if (mountedRef.current) {
+        setVoices(list);
+      }
     } catch {
       // Preserve last snapshot if bridge call fails.
     }
@@ -124,7 +130,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       void bridge
         .getState()
         .then((nextState) => {
-          if (active) {
+          if (active && mountedRef.current) {
             setDesktopState(nextState);
           }
         })
@@ -133,7 +139,9 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     const unsubState =
       typeof bridge.onStateChanged === "function"
         ? bridge.onStateChanged((nextState) => {
-            setDesktopState(nextState);
+            if (active && mountedRef.current) {
+              setDesktopState(nextState);
+            }
           })
         : undefined;
     return () => {
@@ -154,7 +162,11 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   }, [recording]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      clonePlaySeqRef.current += 1;
+      designPlaySeqRef.current += 1;
       recorderRef.current?.cancel();
       clonePlayStopRef.current?.();
       designPlayStopRef.current?.();
@@ -216,25 +228,37 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const handleToggleRecording = async () => {
     setCloneError(null);
     if (recording && recorderRef.current) {
+      const session = recorderRef.current;
+      recorderRef.current = null;
+      setRecording(false);
       try {
-        const encoded = await recorderRef.current.stop();
-        recorderRef.current = null;
-        setRecording(false);
-        setCloneSample(encoded);
+        const encoded = await session.stop();
+        if (mountedRef.current) {
+          setCloneSample(encoded);
+        }
       } catch (err) {
-        recorderRef.current = null;
-        setRecording(false);
-        setCloneSample(null);
-        setCloneError(err instanceof Error ? err.message : "Recorded sample was invalid.");
+        if (mountedRef.current) {
+          setCloneSample(null);
+          setCloneError(err instanceof Error ? err.message : "Recorded sample was invalid.");
+        }
       }
       return;
     }
 
+    if (recordingStartRef.current) {
+      return;
+    }
+    recordingStartRef.current = true;
+    clonePlaySeqRef.current += 1;
     clonePlayStopRef.current?.();
+    clonePlayStopRef.current = null;
     setClonePlaying(false);
     try {
       if (bridge?.requestMicrophonePermission) {
         const status = await bridge.requestMicrophonePermission();
+        if (!mountedRef.current) {
+          return;
+        }
         if (status !== "granted") {
           setCloneError(
             "Microphone access is required to record. Grant access in System Settings or upload a clip.",
@@ -243,11 +267,19 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         }
       }
       const session = await startMicRecording();
+      if (!mountedRef.current) {
+        session.cancel();
+        return;
+      }
       recorderRef.current = session;
       setRecording(true);
     } catch (err) {
-      setRecording(false);
-      setCloneError(err instanceof Error ? err.message : "Unable to start microphone recording.");
+      if (mountedRef.current) {
+        setRecording(false);
+        setCloneError(err instanceof Error ? err.message : "Unable to start microphone recording.");
+      }
+    } finally {
+      recordingStartRef.current = false;
     }
   };
 
@@ -256,20 +288,33 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       return;
     }
     if (clonePlaying) {
+      clonePlaySeqRef.current += 1;
       clonePlayStopRef.current?.();
       clonePlayStopRef.current = null;
       setClonePlaying(false);
       return;
     }
+    const seq = ++clonePlaySeqRef.current;
+    setClonePlaying(true);
     try {
-      setClonePlaying(true);
-      clonePlayStopRef.current = await playWavBytes(cloneSample.wavBytes, () => {
-        clonePlayStopRef.current = null;
-        setClonePlaying(false);
+      const stop = await playWavBytes(cloneSample.wavBytes, () => {
+        if (clonePlaySeqRef.current === seq) {
+          clonePlayStopRef.current = null;
+          if (mountedRef.current) {
+            setClonePlaying(false);
+          }
+        }
       });
+      if (!mountedRef.current || clonePlaySeqRef.current !== seq) {
+        stop();
+        return;
+      }
+      clonePlayStopRef.current = stop;
     } catch (err) {
-      setClonePlaying(false);
-      setCloneError(err instanceof Error ? err.message : "Unable to play recorded clip.");
+      if (mountedRef.current && clonePlaySeqRef.current === seq) {
+        setClonePlaying(false);
+        setCloneError(err instanceof Error ? err.message : "Unable to play recorded clip.");
+      }
     }
   };
 
@@ -338,10 +383,14 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   };
 
   const handleCancelVoiceDesignDownload = async () => {
-    await bridge?.cancelModelDownload?.({
-      provider_id: VOICE_DESIGN_PROVIDER_ID,
-      model_id: VOICE_DESIGN_MODEL_ID,
-    });
+    try {
+      await bridge?.cancelModelDownload?.({
+        provider_id: VOICE_DESIGN_PROVIDER_ID,
+        model_id: VOICE_DESIGN_MODEL_ID,
+      });
+    } catch {
+      // Download cancel state propagates cleanly via onStateChanged.
+    }
   };
 
   const handleToggleDesignPreviewPlay = async () => {
@@ -349,20 +398,33 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       return;
     }
     if (designPlaying) {
+      designPlaySeqRef.current += 1;
       designPlayStopRef.current?.();
       designPlayStopRef.current = null;
       setDesignPlaying(false);
       return;
     }
+    const seq = ++designPlaySeqRef.current;
+    setDesignPlaying(true);
     try {
-      setDesignPlaying(true);
-      designPlayStopRef.current = await playWavBytes(designTake.wavBytes, () => {
-        designPlayStopRef.current = null;
-        setDesignPlaying(false);
+      const stop = await playWavBytes(designTake.wavBytes, () => {
+        if (designPlaySeqRef.current === seq) {
+          designPlayStopRef.current = null;
+          if (mountedRef.current) {
+            setDesignPlaying(false);
+          }
+        }
       });
+      if (!mountedRef.current || designPlaySeqRef.current !== seq) {
+        stop();
+        return;
+      }
+      designPlayStopRef.current = stop;
     } catch (err) {
-      setDesignPlaying(false);
-      setDesignError(err instanceof Error ? err.message : "Unable to play preview.");
+      if (mountedRef.current && designPlaySeqRef.current === seq) {
+        setDesignPlaying(false);
+        setDesignError(err instanceof Error ? err.message : "Unable to play preview.");
+      }
     }
   };
 
@@ -422,7 +484,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
             {voices.length === 0 ? (
               <Card as="div" variant="nested">
                 <Text variant="ui-md" tone="muted">
-                  No saved custom voices yet.
+                  No saved Custom Voices yet.
                 </Text>
               </Card>
             ) : (
@@ -581,7 +643,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
                   }
                   onClick={() => void handleSaveClonedVoice()}
                 >
-                  {cloneSaving ? "Saving..." : "Save Cloned Voice"}
+                  {cloneSaving ? "Saving..." : "Save Custom Voice"}
                 </Button>
               </div>
             </Card>
@@ -716,7 +778,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
                     disabled={!bridge?.createCustomVoice || !designName.trim() || designSaving}
                     onClick={() => void handleSaveDesignedVoice()}
                   >
-                    {designSaving ? "Saving..." : "Save Designed Voice"}
+                    {designSaving ? "Saving..." : "Save Custom Voice"}
                   </Button>
                 </div>
               </Card>

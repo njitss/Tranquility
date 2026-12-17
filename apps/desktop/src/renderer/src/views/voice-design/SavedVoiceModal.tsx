@@ -24,12 +24,11 @@ import {
   type OrbPalette,
   type UpdateCustomVoiceRequest,
 } from "@tranquility/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { playWavBytes } from "../../lib/wav-encoder.js";
 
 export const VOICE_LANGUAGE_OPTIONS = [
   { value: "en", label: "English (EN)" },
-  { value: "nl", label: "Dutch (NL)" },
   { value: "de", label: "German (DE)" },
   { value: "fr", label: "French (FR)" },
   { value: "es", label: "Spanish (ES)" },
@@ -65,6 +64,7 @@ export function SavedVoiceModal({
   onDelete,
   onLoadAudio,
 }: SavedVoiceModalProps) {
+  const titleId = useId();
   const [name, setName] = useState("");
   const [language, setLanguage] = useState("en");
   const [description, setDescription] = useState("");
@@ -76,14 +76,27 @@ export function SavedVoiceModal({
   const [playing, setPlaying] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const stopAudioRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  const playSeqRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      playSeqRef.current += 1;
+      stopAudioRef.current?.();
+      stopAudioRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    playSeqRef.current += 1;
     stopAudioRef.current?.();
     stopAudioRef.current = null;
     setPlaying(false);
     setConfirmDelete(false);
     setErrorMessage(null);
-    if (!voice) {
+    if (!voice || !open) {
       return;
     }
     setName(voice.name);
@@ -91,14 +104,7 @@ export function SavedVoiceModal({
     setDescription(voice.description ?? "");
     setRefText(voice.refText ?? "");
     setOrbPalette(voice.orbPalette);
-  }, [voice]);
-
-  useEffect(() => {
-    return () => {
-      stopAudioRef.current?.();
-      stopAudioRef.current = null;
-    };
-  }, []);
+  }, [voice, open]);
 
   if (!voice) {
     return null;
@@ -106,22 +112,38 @@ export function SavedVoiceModal({
 
   const handleTogglePlay = async () => {
     if (playing) {
+      playSeqRef.current += 1;
       stopAudioRef.current?.();
       stopAudioRef.current = null;
       setPlaying(false);
       return;
     }
+    const seq = ++playSeqRef.current;
     setErrorMessage(null);
+    setPlaying(true);
     try {
       const bytes = await onLoadAudio(voice.id);
-      setPlaying(true);
-      stopAudioRef.current = await playWavBytes(bytes, () => {
-        stopAudioRef.current = null;
-        setPlaying(false);
+      if (!mountedRef.current || playSeqRef.current !== seq) {
+        return;
+      }
+      const stop = await playWavBytes(bytes, () => {
+        if (playSeqRef.current === seq) {
+          stopAudioRef.current = null;
+          if (mountedRef.current) {
+            setPlaying(false);
+          }
+        }
       });
+      if (!mountedRef.current || playSeqRef.current !== seq) {
+        stop();
+        return;
+      }
+      stopAudioRef.current = stop;
     } catch (err) {
-      setPlaying(false);
-      setErrorMessage(err instanceof Error ? err.message : "Unable to play reference audio.");
+      if (mountedRef.current && playSeqRef.current === seq) {
+        setPlaying(false);
+        setErrorMessage(err instanceof Error ? err.message : "Unable to play reference audio.");
+      }
     }
   };
 
@@ -166,7 +188,12 @@ export function SavedVoiceModal({
   };
 
   return (
-    <Modal open={open} onOpenChange={(next) => !next && onClose()} className="max-w-md">
+    <Modal
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      aria-labelledby={titleId}
+      className="max-w-md"
+    >
       <div className="flex items-start justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-md min-w-0">
           <VoiceOrb
@@ -177,7 +204,7 @@ export function SavedVoiceModal({
             className="w-16 h-16 shrink-0"
           />
           <div className="min-w-0">
-            <Text as="h2" variant="title-md" className="truncate">
+            <Text as="h2" id={titleId} variant="title-md" className="truncate">
               {voice.name}
             </Text>
             <Text variant="mono-sm" tone="muted">
