@@ -237,6 +237,17 @@ export async function startMicRecording(): Promise<MicRecorderSession> {
   }
 
   const ctx = new AudioCtx();
+  if (ctx.state === "suspended") {
+    try {
+      await ctx.resume();
+    } catch (err) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      await ctx.close().catch(() => {});
+      throw err;
+    }
+  }
   const source = ctx.createMediaStreamSource(stream);
   const processor = ctx.createScriptProcessor(4096, 1, 1);
   const muteGain = ctx.createGain();

@@ -117,6 +117,10 @@ class Qwen3VoiceDesignPreviewer:
         self._model: Any = None
         self._lock = asyncio.Lock()
 
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
     async def unload(self) -> None:
         async with self._lock:
             self._model = None

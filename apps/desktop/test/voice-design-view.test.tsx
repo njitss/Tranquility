@@ -72,20 +72,20 @@ function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
     refText: "Good evening.",
     orbPalette: "sage",
     orbSeed: 4.2,
-    durationSec: 4.0,
+    durationSec: 7.0,
     createdAt: "2026-12-17T10:00:00.000Z",
     updatedAt: "2026-12-17T10:00:00.000Z",
     ...overrides,
   };
 }
 
-describe("VoiceDesignView & SavedVoiceModal", () => {
+describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it("renders Saved Voices grid, opens SavedVoiceModal, and activates/edits/deletes a voice", async () => {
+  it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
     const voice = makeSampleVoice();
     const listCustomVoices = vi.fn().mockResolvedValue([voice]);
     const updateCustomVoice = vi
@@ -112,13 +112,23 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       />,
     );
 
+    const savedSection = screen.getByTestId("saved-voices-section");
+    expect(within(savedSection).getByRole("button", { name: "SAVED VOICES" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
     const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    expect(within(card).getByText("English")).toBeInTheDocument();
+    expect(card.querySelector("canvas[data-voice-orb='sage']")).not.toBeNull();
     fireEvent.click(card);
 
+    // View mode matches Stitch Voice Design — B compact dialog
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/Designed/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Designed · English · 24 kHz · 00:07/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("Warm British studio voice")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Name")).toBeNull();
 
-    // Activate in Read-Aloud switches Settings to qwen3-tts-base + voice.id
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
     });
@@ -130,7 +140,8 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       },
     });
 
-    // Edit name and orb palette
+    // Switch into Edit mode via pencil icon button
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit voice" }));
     fireEvent.change(within(dialog).getByLabelText("Name"), {
       target: { value: "Clara Updated" },
     });
@@ -147,17 +158,17 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       orbPalette: "terra",
     });
 
-    // Reopen and delete with confirmation
+    // Reopen and Discard with confirmation
     fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
-    const deleteDialog = await screen.findByRole("dialog");
-    fireEvent.click(within(deleteDialog).getByRole("button", { name: /^Delete$/i }));
+    const discardDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(discardDialog).getByRole("button", { name: /^Discard$/i }));
     await act(async () => {
-      fireEvent.click(within(deleteDialog).getByRole("button", { name: /Confirm Delete/i }));
+      fireEvent.click(within(discardDialog).getByRole("button", { name: /Confirm Discard/i }));
     });
     expect(deleteCustomVoice).toHaveBeenCalledWith("voice-1");
   });
 
-  it("activates Custom Voice with mock-tts when running in mock mode without qwen3-tts-base", async () => {
+  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
     const voice = makeSampleVoice({ id: "voice-mock" });
     const mockOnlyState = makeBaseState({
       workerHealth: {
@@ -217,9 +228,48 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       />,
     );
     expect(await screen.findByLabelText("Active in Read-Aloud")).toBeInTheDocument();
+
+    // Preserves 0.6B base model when user already selected qwen3-tts-base 0.6B
+    onUpdateSettings.mockClear();
+    rerender(
+      <VoiceDesignView
+        bridge={
+          {
+            getState: vi.fn().mockResolvedValue(makeBaseState()),
+            onStateChanged: vi.fn().mockReturnValue(() => {}),
+            listCustomVoices: vi.fn().mockResolvedValue([voice]),
+          } as unknown as TranquilityBridge
+        }
+        settings={{
+          ...DEFAULT_APP_SETTINGS,
+          tts: {
+            ...DEFAULT_APP_SETTINGS.tts,
+            providerId: "qwen3-tts-base",
+            modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+            voiceId: "other-voice",
+          },
+        }}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    // Allow async getState to resolve before clicking
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Calm Clara/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+        voiceId: "voice-mock",
+      },
+    });
   });
 
-  it("supports Clone from Audio with optional transcript and shows mic permission error when denied", async () => {
+  it("supports Clone from Audio into Preview & Save and surfaces mic permission denial", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const decodeAudioMock = vi.fn().mockResolvedValue({
       sampleRate: 24_000,
@@ -255,15 +305,15 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
 
     expect(await screen.findByText(/No saved Custom Voices yet/i)).toBeInTheDocument();
 
-    // Denied microphone request surfaces guidance without throwing
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Record$/i }));
     });
     expect(requestMicrophonePermission).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/Microphone access is required/i)).toBeInTheDocument();
 
-    // Upload WAV and save with blank optional Spoken Transcript
+    // Upload WAV in Card 1; name populates & Preview & Save Card 3 handles saving
     const cloneSection = screen.getByTestId("clone-from-audio-section");
+    const previewSaveSection = screen.getByTestId("preview-save-section");
     const fileInput = within(cloneSection).getByLabelText("Upload audio clip") as HTMLInputElement;
     const file = new File([wavBytes], "sample.wav", { type: "audio/wav" });
     Object.defineProperty(file, "arrayBuffer", {
@@ -273,18 +323,21 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       fireEvent.change(fileInput, { target: { files: [file] } });
     });
 
-    expect((within(cloneSection).getByLabelText("Voice Name") as HTMLInputElement).value).toBe(
-      "sample",
-    );
-    fireEvent.change(within(cloneSection).getByLabelText("Voice Name"), {
+    expect(within(cloneSection).getByText("sample.wav")).toBeInTheDocument();
+    expect(within(previewSaveSection).getByText("00:04")).toBeInTheDocument();
+    expect(
+      (within(previewSaveSection).getByLabelText("Voice Name") as HTMLInputElement).value,
+    ).toBe("sample");
+
+    fireEvent.change(within(previewSaveSection).getByLabelText("Voice Name"), {
       target: { value: "German Reader" },
     });
-    fireEvent.change(within(cloneSection).getByLabelText("Language"), {
+    fireEvent.change(screen.getByLabelText("Language"), {
       target: { value: "de" },
     });
 
     await act(async () => {
-      fireEvent.click(within(cloneSection).getByRole("button", { name: /Save Custom Voice/i }));
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Save$/i }));
     });
     expect(createCustomVoice).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -296,17 +349,25 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
     expect(createCustomVoice.mock.calls[0]?.[0]?.refText).toBeUndefined();
   });
 
-  it("handles Design from Prompt preview, download progress/cancel, and auto-filled refText save", async () => {
+  it("hides in-box suggestion pills on input, runs Design -> Generate Preview -> Save, and guards short previews", async () => {
     const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
     const previewB64 = Buffer.from(wavBytes).toString("base64");
     let stateListener: ((state: DesktopAppState) => void) | null = null;
 
-    const previewVoiceDesign = vi.fn().mockResolvedValue({
-      audio_base64: previewB64,
-      sample_rate: 24_000,
-      channels: 1,
-      duration_sec: 4.0,
-    });
+    const previewVoiceDesign = vi
+      .fn()
+      .mockResolvedValueOnce({
+        audio_base64: previewB64,
+        sample_rate: 24_000,
+        channels: 1,
+        duration_sec: 1.5,
+      })
+      .mockResolvedValueOnce({
+        audio_base64: previewB64,
+        sample_rate: 24_000,
+        channels: 1,
+        duration_sec: 4.0,
+      });
     const cancelModelDownload = vi.fn().mockResolvedValue({
       provider_id: "qwen3-tts-voice-design",
       model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
@@ -334,7 +395,17 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Warm, composed British narrator/i }));
+    const presetBtn = screen.getByRole("button", { name: "Warm Literary Baritone" });
+    expect(presetBtn).toBeInTheDocument();
+    fireEvent.click(presetBtn);
+
+    // Suggestion pills disappear once description has content; Voice Name auto-populates
+    expect(screen.queryByRole("button", { name: "Warm Literary Baritone" })).toBeNull();
+    const previewSaveSection = screen.getByTestId("preview-save-section");
+    expect(
+      (within(previewSaveSection).getByLabelText("Voice Name") as HTMLInputElement).value,
+    ).toBe("Warm Literary Baritone");
+
     fireEvent.change(screen.getByLabelText("Preview Sentence"), {
       target: { value: "Hello from Voice Design." },
     });
@@ -362,32 +433,39 @@ describe("VoiceDesignView & SavedVoiceModal", () => {
       screen.getByRole("progressbar", { name: /Voice Design model download/i }),
     ).toBeInTheDocument();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Cancel$/i }));
     });
     expect(cancelModelDownload).toHaveBeenCalledTimes(1);
 
+    // First preview is < 3 s: Save stays disabled and warning surfaces
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/1\.5 s/i);
+    expect(within(previewSaveSection).getByRole("button", { name: /^Save$/i })).toBeDisabled();
+
+    // Second preview is 4.0 s: Save succeeds with auto-filled refText
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
     });
     expect(previewVoiceDesign).toHaveBeenCalledWith({
       text: "Hello from Voice Design.",
-      instruct: "Warm, composed British narrator with gentle studio resonance",
+      instruct: expect.stringContaining("Calm, articulate British narrator"),
       language: "en",
       expressiveness: DEFAULT_APP_SETTINGS.tts.expressiveness,
     });
 
-    const designSection = screen.getByTestId("design-from-prompt-section");
-    fireEvent.change(await within(designSection).findByLabelText("Voice Name"), {
+    fireEvent.change(within(previewSaveSection).getByLabelText("Voice Name"), {
       target: { value: "Arthur" },
     });
     await act(async () => {
-      fireEvent.click(within(designSection).getByRole("button", { name: /Save Custom Voice/i }));
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Save$/i }));
     });
     expect(createCustomVoice).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "Arthur",
         source: "designed",
-        description: "Warm, composed British narrator with gentle studio resonance",
+        description: expect.stringContaining("Calm, articulate British narrator"),
         refText: "Hello from Voice Design.",
       }),
     );

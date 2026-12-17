@@ -523,3 +523,71 @@ def test_pcm_f32le_to_wav_bytes_handles_empty_resampling_and_invalid_rates() -> 
         pcm_f32le_to_wav_bytes(pcm_16k, sample_rate=0)
     with pytest.raises(ValueError, match="positive"):
         pcm_f32le_to_wav_bytes(pcm_16k, sample_rate=16000, target_sample_rate=-1)
+
+
+@pytest.mark.asyncio
+async def test_live_preview_unloads_active_tts_while_mock_mode_preserves_it() -> None:
+    token = "vd-mutual-exclusion"
+    preview_payload = {
+        "text": "In a quiet library, every well-turned phrase settles clearly on the ear.",
+        "instruct": "Calm British narrator.",
+        "language": "en",
+    }
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Live mode: active TTS must unload when VoiceDesign is not yet loaded.
+    live_registry = ProviderRegistry()
+    live_registry.register_stt(MockSTTProvider())
+    live_registry.register_tts(MockTTSProvider())
+    live_previewer = Qwen3VoiceDesignPreviewer(
+        model_loader=lambda _mid: _FakeVoiceDesignModel(),
+        runtime_probe=lambda: (True, None),
+        cache_probe=lambda _mid: True,
+    )
+    live_app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=live_registry,
+        voice_design=live_previewer,
+    )
+    async with live_app.router.lifespan_context(live_app):
+        transport = httpx.ASGITransport(app=live_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={"kind": "tts", "provider_id": "mock-tts", "model_id": "mock-tts-light"},
+            )
+            health_before = (await client.get("/health", headers=headers)).json()
+            assert health_before["active_tts"]["state"] == "ready"
+
+            res = await client.post(
+                "/v1/tts/voice-design/preview", headers=headers, json=preview_payload
+            )
+            assert res.status_code == 200
+            assert live_previewer.is_loaded
+
+            health_after = (await client.get("/health", headers=headers)).json()
+            assert health_after["active_tts"]["state"] == "unloaded"
+
+    # Mock mode: active TTS stays loaded cleanly during mock preview.
+    mock_registry = ProviderRegistry()
+    mock_registry.register_stt(MockSTTProvider())
+    mock_registry.register_tts(MockTTSProvider())
+    mock_app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=True),
+        registry=mock_registry,
+    )
+    async with mock_app.router.lifespan_context(mock_app):
+        transport = httpx.ASGITransport(app=mock_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={"kind": "tts", "provider_id": "mock-tts", "model_id": "mock-tts-light"},
+            )
+            res = await client.post(
+                "/v1/tts/voice-design/preview", headers=headers, json=preview_payload
+            )
+            assert res.status_code == 200
+            health = (await client.get("/health", headers=headers)).json()
+            assert health["active_tts"]["state"] == "ready"
