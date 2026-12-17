@@ -290,6 +290,18 @@ describe("AppShell", () => {
       });
       expect(await screen.findByTestId("general-section")).toBeInTheDocument();
 
+      fireEvent.click(screen.getByRole("button", { name: /Voice Design/i }));
+      expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Voice Design/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      act(() => {
+        navigateListener?.("voice-design");
+      });
+      expect(await screen.findByTestId("clone-from-audio-section")).toBeInTheDocument();
+
       act(() => {
         navigateListener?.("library");
       });
