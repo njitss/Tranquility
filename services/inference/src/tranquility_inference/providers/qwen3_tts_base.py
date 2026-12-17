@@ -31,6 +31,11 @@ from tranquility_inference.schemas import (
 QWEN3_BASE_MODEL_1_7B = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
 QWEN3_BASE_MODEL_0_6B = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
 
+_QWEN3_BASE_MODELS: tuple[tuple[str, str, int], ...] = (
+    (QWEN3_BASE_MODEL_1_7B, "Qwen3-TTS 1.7B Base (8-bit)", 5500),
+    (QWEN3_BASE_MODEL_0_6B, "Qwen3-TTS 0.6B Base (8-bit)", 3200),
+)
+
 
 class Qwen3TTSBaseProvider(_MLXTTSProviderBase):
     """Local Custom Voice Speech Engine backed by Qwen3-TTS Base via mlx-audio."""
@@ -56,66 +61,44 @@ class Qwen3TTSBaseProvider(_MLXTTSProviderBase):
         self._voice_store = voice_store or VoiceStore()
         self._seed_fn = seed_fn or default_mlx_seed
 
-    def _custom_voices(self) -> list[CustomVoiceRecord]:
-        return self._voice_store.list_voices()
-
     def _resolve_custom_voice(self, voice_id: str | None) -> CustomVoiceRecord:
         if voice_id is not None:
             record = self._voice_store.get_voice(voice_id)
             if record is None:
                 raise ValueError(f"Unknown Custom Voice '{voice_id}'.")
             return record
-        voices = self._custom_voices()
+        voices = self._voice_store.list_voices()
         if not voices:
             raise ValueError("No Custom Voices are available in TRANQUILITY_VOICES_DIR.")
         return voices[0]
 
     def list_models(self) -> list[ModelDescriptor]:
         compatible, reason = self._runtime_probe()
-        voices = [v.to_descriptor() for v in self._custom_voices()]
+        voices = [v.to_descriptor() for v in self._voice_store.list_voices()]
         languages = list(QWEN3_SUPPORTED_LANGUAGES)
         empty_schema = ConfigJsonSchema()
         return [
             ModelDescriptor(
-                id=QWEN3_BASE_MODEL_1_7B,
-                name="Qwen3-TTS 1.7B Base (8-bit)",
+                id=model_id,
+                name=name,
                 provider_id=self.PROVIDER_ID,
                 kind="tts",
-                installed=self._cache_probe(QWEN3_BASE_MODEL_1_7B),
-                size_bytes=self._model_size_bytes(QWEN3_BASE_MODEL_1_7B),
-                state=self._model_state(QWEN3_BASE_MODEL_1_7B),
+                installed=self._cache_probe(model_id),
+                size_bytes=self._model_size_bytes(model_id),
+                state=self._model_state(model_id),
                 supported_languages=languages,
                 voices=voices,
                 hardware=HardwareCompatibility(
                     cpu=False,
                     cuda=False,
                     mps=True,
-                    estimated_ram_mb=5500,
+                    estimated_ram_mb=estimated_ram_mb,
                     compatible=compatible,
                     reason=reason,
                 ),
                 settings_schema=empty_schema,
-            ),
-            ModelDescriptor(
-                id=QWEN3_BASE_MODEL_0_6B,
-                name="Qwen3-TTS 0.6B Base (8-bit)",
-                provider_id=self.PROVIDER_ID,
-                kind="tts",
-                installed=self._cache_probe(QWEN3_BASE_MODEL_0_6B),
-                size_bytes=self._model_size_bytes(QWEN3_BASE_MODEL_0_6B),
-                state=self._model_state(QWEN3_BASE_MODEL_0_6B),
-                supported_languages=languages,
-                voices=voices,
-                hardware=HardwareCompatibility(
-                    cpu=False,
-                    cuda=False,
-                    mps=True,
-                    estimated_ram_mb=3200,
-                    compatible=compatible,
-                    reason=reason,
-                ),
-                settings_schema=empty_schema,
-            ),
+            )
+            for model_id, name, estimated_ram_mb in _QWEN3_BASE_MODELS
         ]
 
     def descriptor(self) -> ProviderDescriptor:

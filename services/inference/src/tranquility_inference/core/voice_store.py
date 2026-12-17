@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +18,14 @@ def resolve_voices_dir() -> Path | None:
 
 
 def _is_safe_voice_id(voice_id: str) -> bool:
-    return bool(voice_id) and "/" not in voice_id and "\\" not in voice_id and ".." not in voice_id
+    return (
+        bool(voice_id)
+        and voice_id != "."
+        and "\x00" not in voice_id
+        and "/" not in voice_id
+        and "\\" not in voice_id
+        and ".." not in voice_id
+    )
 
 
 @dataclass(frozen=True)
@@ -37,24 +45,29 @@ class CustomVoiceRecord:
 
 
 def _load_voice_dir(root: Path, entry_dir: Path) -> CustomVoiceRecord | None:
-    if not entry_dir.is_dir():
-        return None
     try:
+        if not entry_dir.is_dir():
+            return None
         resolved_dir = entry_dir.resolve()
         if resolved_dir.parent != root:
             return None
-    except OSError:
+        meta_path = resolved_dir / "voice.json"
+        wav_path = resolved_dir / "reference.wav"
+        if not meta_path.is_file() or not wav_path.is_file():
+            return None
+        if meta_path.resolve().parent != resolved_dir or wav_path.resolve().parent != resolved_dir:
+            return None
+    except (OSError, ValueError):
         return None
 
-    meta_path = resolved_dir / "voice.json"
-    wav_path = resolved_dir / "reference.wav"
-    if not meta_path.is_file() or not wav_path.is_file():
-        return None
     try:
         if wav_path.stat().st_size <= 0:
             return None
+        with wave.open(str(wav_path), "rb") as wav:
+            if wav.getnchannels() < 1 or wav.getframerate() <= 0 or wav.getnframes() <= 0:
+                return None
         payload = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, wave.Error, EOFError):
         return None
 
     if not isinstance(payload, dict):

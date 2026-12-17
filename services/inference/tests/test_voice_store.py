@@ -120,3 +120,51 @@ def test_voice_store_loads_refreshes_and_validates_bundles(
     assert refreshed[0].ref_text is None
     assert store.get_voice("voice-c") is not None
     assert store.get_voice("../escape") is None
+    assert store.get_voice("bad\x00id") is None
+    assert store.get_voice(".") is None
+
+
+def test_voice_store_rejects_corrupt_wav_zero_frame_wav_and_symlink_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voices_dir = tmp_path / "voices"
+    voices_dir.mkdir()
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
+    store = VoiceStore()
+
+    # 1. Corrupt WAV bytes.
+    corrupt_dir = _create_voice_bundle(voices_dir, "corrupt-wav", write_wav=False)
+    (corrupt_dir / "reference.wav").write_bytes(b"not a valid riff wav")
+    assert store.get_voice("corrupt-wav") is None
+
+    # 2. Zero-frame WAV header.
+    zero_dir = _create_voice_bundle(voices_dir, "zero-frame-wav", write_wav=False)
+    _write_wav(zero_dir / "reference.wav", num_frames=0)
+    assert store.get_voice("zero-frame-wav") is None
+
+    # 3. Symlinked voice directory pointing outside voices_dir.
+    outside_bundle = _create_voice_bundle(outside_dir, "outside-voice")
+    (voices_dir / "outside-voice").symlink_to(outside_bundle, target_is_directory=True)
+    assert store.get_voice("outside-voice") is None
+
+    # 4. Symlinked reference.wav / voice.json pointing outside the voice directory.
+    outside_wav = outside_dir / "secret.wav"
+    _write_wav(outside_wav)
+    escaped_wav_dir = _create_voice_bundle(voices_dir, "escaped-wav", write_wav=False)
+    (escaped_wav_dir / "reference.wav").symlink_to(outside_wav)
+    assert store.get_voice("escaped-wav") is None
+
+    outside_json = outside_dir / "secret.json"
+    outside_json.write_text(
+        json.dumps({"id": "escaped-json", "name": "Secret", "language": "en"}),
+        encoding="utf-8",
+    )
+    escaped_json_dir = voices_dir / "escaped-json"
+    escaped_json_dir.mkdir()
+    (escaped_json_dir / "voice.json").symlink_to(outside_json)
+    _write_wav(escaped_json_dir / "reference.wav")
+    assert store.get_voice("escaped-json") is None
+
+    assert store.list_voices() == []

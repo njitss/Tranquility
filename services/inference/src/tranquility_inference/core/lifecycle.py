@@ -175,14 +175,16 @@ class ModelLifecycleManager:
             tts=_annotate_list(providers.tts),
         )
 
-    async def _cancel_pending_for_kind(self, kind: ProviderKind) -> None:
-        job = self._pending_jobs[kind]
-        if job is None:
-            return
+    async def _cancel_job(self, job: _DownloadJob) -> None:
         job.cancel_event.set()
         if job.task is not None and not job.task.done():
             with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(job.task), timeout=2.0)
+
+    async def _cancel_pending_for_kind(self, kind: ProviderKind) -> None:
+        job = self._pending_jobs[kind]
+        if job is not None:
+            await self._cancel_job(job)
 
     async def _load_installed_model(
         self,
@@ -344,7 +346,7 @@ class ModelLifecycleManager:
         async def _run() -> None:
             try:
                 await self._execute_download(job)
-            except (DownloadCancelledError, asyncio.CancelledError) as exc:
+            except DownloadCancelledError:
                 self.emit_download_progress(
                     provider_id,
                     model_id,
@@ -352,8 +354,16 @@ class ModelLifecycleManager:
                     downloaded_bytes=job.downloaded_bytes,
                     total_bytes=job.total_bytes,
                 )
-                if isinstance(exc, asyncio.CancelledError):
-                    raise DownloadCancelledError(f"Download cancelled for '{model_id}'.") from exc
+                raise
+            except asyncio.CancelledError:
+                job.cancel_event.set()
+                self.emit_download_progress(
+                    provider_id,
+                    model_id,
+                    "unloaded",
+                    downloaded_bytes=job.downloaded_bytes,
+                    total_bytes=job.total_bytes,
+                )
                 raise
             except Exception:
                 self.emit_download_progress(
@@ -530,10 +540,7 @@ class ModelLifecycleManager:
                 model_id=model_id,
                 cancelled=False,
             )
-        job.cancel_event.set()
-        if job.task is not None:
-            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError, Exception):
-                await asyncio.wait_for(asyncio.shield(job.task), timeout=2.0)
+        await self._cancel_job(job)
         return CancelModelDownloadResponse(
             provider_id=provider_id,
             model_id=model_id,
@@ -542,6 +549,9 @@ class ModelLifecycleManager:
 
     async def unload_model(self, kind: ProviderKind) -> ModelStateResponse:
         await self._cancel_pending_for_kind(kind)
+        for job in list(self._active_downloads.values()):
+            if job.kind == kind:
+                await self._cancel_job(job)
         async with self._locks[kind]:
             current_pid = self._active_provider_ids[kind]
             if current_pid is not None:

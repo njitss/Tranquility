@@ -375,6 +375,12 @@ async def test_mock_mode_exposes_and_synthesizes_custom_voices(
             mock_provider = providers[0]
             assert any(v["id"] == "mock-custom-voice" for v in mock_provider["voices"])
             assert any(v["id"] == "mock-custom-voice" for v in mock_provider["models"][0]["voices"])
+            light_model = next(m for m in mock_provider["models"] if m["id"] == "mock-tts-light")
+            assert [v["id"] for v in light_model["voices"]] == [
+                "alba-en",
+                "stijn-nl",
+                "mock-custom-voice",
+            ]
 
             load_res = await client.post(
                 "/v1/models/load",
@@ -400,3 +406,21 @@ async def test_mock_mode_exposes_and_synthesizes_custom_voices(
             assert speak_res.status_code == 200
             status = await app.state.playback_queue.wait_for_session(speak_res.json()["session_id"])
             assert status == "completed"
+
+
+def test_mock_tts_scans_voice_store_once_per_descriptor_or_list_models() -> None:
+    calls = 0
+    store = MockTTSProvider()._voice_store
+    orig_list_voices = store.list_voices
+
+    def counting_list_voices() -> list[Any]:
+        nonlocal calls
+        calls += 1
+        return orig_list_voices()
+
+    store.list_voices = counting_list_voices  # type: ignore[method-assign]
+    provider = MockTTSProvider(voice_store=store)
+    provider.descriptor()
+    assert calls == 1
+    provider.list_models()
+    assert calls == 2

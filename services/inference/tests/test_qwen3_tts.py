@@ -117,6 +117,9 @@ def test_expressiveness_to_temperature_and_voice_seed_mapping() -> None:
     assert expressiveness_to_temperature(1.0) == pytest.approx(0.95)
     assert expressiveness_to_temperature(-0.5) == pytest.approx(0.15)
     assert expressiveness_to_temperature(1.5) == pytest.approx(0.95)
+    assert expressiveness_to_temperature(float("nan")) == pytest.approx(0.43)
+    assert expressiveness_to_temperature(float("inf")) == pytest.approx(0.43)
+    assert expressiveness_to_temperature(float("-inf")) == pytest.approx(0.43)
     assert voice_seed("Ryan") == voice_seed("Ryan")
     assert voice_seed("Ryan") != voice_seed("Serena")
 

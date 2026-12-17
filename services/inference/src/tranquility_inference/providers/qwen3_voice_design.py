@@ -1,12 +1,10 @@
-"""Qwen3-TTS VoiceDesign audition preview synthesizer (24 kHz mono RIFF WAV)."""
+"""Qwen3-TTS VoiceDesign audition previewer (24 kHz mono RIFF WAV)."""
 
 from __future__ import annotations
 
 import array
 import asyncio
 import io
-import math
-import struct
 import wave
 from collections.abc import Callable
 from typing import Any
@@ -23,6 +21,7 @@ from tranquility_inference.providers._mlx_common import (
     stream_sync_results,
     voice_seed,
 )
+from tranquility_inference.providers.mock_tts import _synthesize_sine_pcm
 from tranquility_inference.providers.qwen3_tts import (
     QWEN3_SAMPLE_RATE,
     _resolve_qwen3_language,
@@ -56,31 +55,33 @@ def pcm_f32le_to_wav_bytes(
     target_sample_rate: int = QWEN3_SAMPLE_RATE,
 ) -> tuple[bytes, float]:
     """Convert mono f32le PCM bytes to 24 kHz 16-bit mono PCM RIFF WAV and return duration_sec."""
+    if sample_rate <= 0 or target_sample_rate <= 0:
+        raise ValueError("Sample rates must be positive integers.")
+
     frame_count = len(pcm_bytes) // 4
     if frame_count == 0:
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(target_sample_rate)
-            wav.writeframes(b"")
-        return buf.getvalue(), 0.0
+        frames = b""
+        duration_sec = 0.0
+    else:
+        floats = array.array("f")
+        floats.frombytes(pcm_bytes[: frame_count * 4])
+        samples = _resample_linear(list(floats), sample_rate, target_sample_rate)
+        pcm16 = array.array(
+            "h",
+            (
+                max(-32768, min(32767, int(round(max(-1.0, min(1.0, s)) * 32767.0))))
+                for s in samples
+            ),
+        )
+        frames = pcm16.tobytes()
+        duration_sec = round(len(samples) / float(target_sample_rate), 4)
 
-    floats = array.array("f")
-    floats.frombytes(pcm_bytes[: frame_count * 4])
-    samples = _resample_linear(list(floats), sample_rate, target_sample_rate)
-
-    pcm16 = array.array(
-        "h",
-        (max(-32768, min(32767, int(round(max(-1.0, min(1.0, s)) * 32767.0)))) for s in samples),
-    )
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(target_sample_rate)
-        wav.writeframes(pcm16.tobytes())
-    duration_sec = round(len(samples) / float(target_sample_rate), 4)
+        wav.writeframes(frames)
     return buf.getvalue(), duration_sec
 
 
@@ -93,17 +94,13 @@ def _synthesize_mock_preview_wav(
     seed = voice_seed(f"{instruct.strip()}:{language or 'auto'}")
     freq_hz = 220.0 + (seed % 300)
     words = max(1, len(text.split()))
-    duration_sec = max(3.0, min(8.0, words * 0.4))
-    total_samples = int(round(duration_sec * QWEN3_SAMPLE_RATE))
-    frames = bytearray(total_samples * 4)
-    for idx in range(total_samples):
-        sample = 0.25 * math.sin(2.0 * math.pi * freq_hz * (idx / QWEN3_SAMPLE_RATE))
-        struct.pack_into("<f", frames, idx * 4, sample)
-    return pcm_f32le_to_wav_bytes(bytes(frames), sample_rate=QWEN3_SAMPLE_RATE)
+    duration_ms = int(round(max(3.0, min(8.0, words * 0.4)) * 1000))
+    pcm = _synthesize_sine_pcm(freq_hz, duration_ms=duration_ms, sample_rate=QWEN3_SAMPLE_RATE)
+    return pcm_f32le_to_wav_bytes(pcm, sample_rate=QWEN3_SAMPLE_RATE)
 
 
-class Qwen3VoiceDesignSynthesizer:
-    """Lazy-downloading VoiceDesign preview synthesizer shared by the FastAPI endpoint."""
+class Qwen3VoiceDesignPreviewer:
+    """Lazy-downloading VoiceDesign previewer shared by the FastAPI endpoint."""
 
     def __init__(
         self,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import struct
 import threading
 import wave
 from dataclasses import dataclass
@@ -22,7 +23,8 @@ from tranquility_inference.providers.mock_tts import MockTTSProvider
 from tranquility_inference.providers.qwen3_voice_design import (
     QWEN3_VOICE_DESIGN_MODEL_ID,
     QWEN3_VOICE_DESIGN_PROVIDER_ID,
-    Qwen3VoiceDesignSynthesizer,
+    Qwen3VoiceDesignPreviewer,
+    pcm_f32le_to_wav_bytes,
 )
 
 
@@ -166,7 +168,7 @@ async def test_voice_design_preview_live_lazy_download_progress_cancel_and_synth
     registry.register_tts(MockTTSProvider())
     lifecycle = ModelLifecycleManager(registry, download_fn=fake_download)
     fake_model = _FakeVoiceDesignModel()
-    vd_synth = Qwen3VoiceDesignSynthesizer(
+    vd_synth = Qwen3VoiceDesignPreviewer(
         model_loader=lambda _mid: fake_model,
         runtime_probe=lambda: (True, None),
         cache_probe=lambda mid: mid in cached_models,
@@ -265,3 +267,259 @@ async def test_voice_design_preview_live_lazy_download_progress_cancel_and_synth
                 and e["state"] == "ready"
                 for e in drained
             )
+
+
+@pytest.mark.asyncio
+async def test_voice_design_preview_task_cancel_sets_cancel_event_and_propagates_cancelled_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRANQUILITY_MODELS_DIR", str(tmp_path))
+    download_started = threading.Event()
+    captured_cancel_events: list[threading.Event] = []
+
+    def fake_download(
+        repo_id: str,
+        cache_dir: Path,
+        _on_progress: Any,
+        cancel_event: threading.Event,
+    ) -> Path:
+        captured_cancel_events.append(cancel_event)
+        download_started.set()
+        cancel_event.wait(timeout=5.0)
+        if cancel_event.is_set():
+            raise DownloadCancelledError("aborted")
+        return cache_dir / repo_id
+
+    registry = ProviderRegistry()
+    lifecycle = ModelLifecycleManager(registry, download_fn=fake_download)
+    vd_previewer = Qwen3VoiceDesignPreviewer(
+        model_loader=lambda _mid: _FakeVoiceDesignModel(),
+        runtime_probe=lambda: (True, None),
+        cache_probe=lambda _mid: False,
+    )
+
+    preview_task = asyncio.create_task(
+        vd_previewer.generate_preview(
+            text="Good evening.",
+            instruct="Crisp alto voice.",
+            language="en",
+            expressiveness=0.5,
+            mock_mode=False,
+            lifecycle=lifecycle,
+        )
+    )
+    assert await asyncio.to_thread(download_started.wait, 2.0)
+
+    preview_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await preview_task
+
+    assert len(captured_cancel_events) == 1
+    assert captured_cancel_events[0].is_set()
+
+
+@pytest.mark.asyncio
+async def test_app_shutdown_cancels_inflight_voice_design_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRANQUILITY_MODELS_DIR", str(tmp_path))
+    token = "vd-shutdown-token"
+    download_started = threading.Event()
+    captured_cancel_events: list[threading.Event] = []
+
+    def fake_download(
+        repo_id: str,
+        cache_dir: Path,
+        _on_progress: Any,
+        cancel_event: threading.Event,
+    ) -> Path:
+        captured_cancel_events.append(cancel_event)
+        download_started.set()
+        cancel_event.wait(timeout=5.0)
+        if cancel_event.is_set():
+            raise DownloadCancelledError("aborted")
+        return cache_dir / repo_id
+
+    registry = ProviderRegistry()
+    registry.register_stt(MockSTTProvider())
+    registry.register_tts(MockTTSProvider())
+    lifecycle = ModelLifecycleManager(registry, download_fn=fake_download)
+    vd_previewer = Qwen3VoiceDesignPreviewer(
+        model_loader=lambda _mid: _FakeVoiceDesignModel(),
+        runtime_probe=lambda: (True, None),
+        cache_probe=lambda _mid: False,
+    )
+    app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=registry,
+        lifecycle=lifecycle,
+        voice_design=vd_previewer,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    lifespan = app.router.lifespan_context(app)
+    await lifespan.__aenter__()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        preview_task = asyncio.create_task(
+            client.post(
+                "/v1/tts/voice-design/preview",
+                headers=headers,
+                json={
+                    "text": "Good evening.",
+                    "instruct": "Crisp alto voice.",
+                    "language": "en",
+                },
+            )
+        )
+        assert await asyncio.to_thread(download_started.wait, 2.0)
+
+        # Shutdown must cancel the in-flight VoiceDesign download promptly rather than hanging 5 s.
+        await asyncio.wait_for(lifespan.__aexit__(None, None, None), timeout=1.5)
+        res = await asyncio.wait_for(preview_task, timeout=1.5)
+
+    assert len(captured_cancel_events) == 1
+    assert captured_cancel_events[0].is_set()
+    assert res.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_tts_load_and_unload_evict_voice_design_model_and_oserror_maps_to_400() -> None:
+    token = "vd-ram-token"
+    load_count = 0
+
+    def counting_loader(_mid: str) -> _FakeVoiceDesignModel:
+        nonlocal load_count
+        load_count += 1
+        return _FakeVoiceDesignModel()
+
+    registry = ProviderRegistry()
+    registry.register_stt(MockSTTProvider())
+    registry.register_tts(MockTTSProvider())
+    vd_previewer = Qwen3VoiceDesignPreviewer(
+        model_loader=counting_loader,
+        runtime_probe=lambda: (True, None),
+        cache_probe=lambda _mid: True,
+    )
+    app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=registry,
+        voice_design=vd_previewer,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    preview_payload = {
+        "text": "Good evening.",
+        "instruct": "Crisp alto voice.",
+        "language": "en",
+    }
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            preview_url = "/v1/tts/voice-design/preview"
+            assert (
+                await client.post(preview_url, headers=headers, json=preview_payload)
+            ).status_code == 200
+            assert load_count == 1
+
+            # Subsequent preview reuses loaded model; STT load does not evict VoiceDesign.
+            assert (
+                await client.post(
+                    "/v1/models/load",
+                    headers=headers,
+                    json={"kind": "stt", "provider_id": "mock-stt", "model_id": "mock-stt-base"},
+                )
+            ).status_code == 200
+            assert (
+                await client.post(preview_url, headers=headers, json=preview_payload)
+            ).status_code == 200
+            assert load_count == 1
+
+            # Loading a TTS model unloads VoiceDesign so both 5.5 GB models are never co-resident.
+            assert (
+                await client.post(
+                    "/v1/models/load",
+                    headers=headers,
+                    json={
+                        "kind": "tts",
+                        "provider_id": "mock-tts",
+                        "model_id": "mock-tts-light",
+                    },
+                )
+            ).status_code == 200
+            assert (
+                await client.post(preview_url, headers=headers, json=preview_payload)
+            ).status_code == 200
+            assert load_count == 2
+
+            # Unloading TTS also unloads VoiceDesign.
+            assert (
+                await client.post("/v1/models/unload", headers=headers, json={"kind": "tts"})
+            ).status_code == 200
+            assert (
+                await client.post(preview_url, headers=headers, json=preview_payload)
+            ).status_code == 200
+            assert load_count == 3
+
+
+@pytest.mark.asyncio
+async def test_voice_design_preview_maps_oserror_to_400() -> None:
+    token = "vd-err-token"
+
+    def failing_loader(_mid: str) -> Any:
+        raise OSError("disk read failed")
+
+    registry = ProviderRegistry()
+    registry.register_stt(MockSTTProvider())
+    registry.register_tts(MockTTSProvider())
+    vd_previewer = Qwen3VoiceDesignPreviewer(
+        model_loader=failing_loader,
+        runtime_probe=lambda: (True, None),
+        cache_probe=lambda _mid: True,
+    )
+    app = create_app(
+        WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False),
+        registry=registry,
+        voice_design=vd_previewer,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            res = await client.post(
+                "/v1/tts/voice-design/preview",
+                headers=headers,
+                json={"text": "Hello.", "instruct": "Warm.", "language": "en"},
+            )
+            assert res.status_code == 400
+            assert res.json()["detail"] == "disk read failed"
+
+
+def test_pcm_f32le_to_wav_bytes_handles_empty_resampling_and_invalid_rates() -> None:
+    empty_wav, empty_dur = pcm_f32le_to_wav_bytes(b"")
+    assert empty_dur == 0.0
+    with wave.open(io.BytesIO(empty_wav), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (
+            1,
+            2,
+            24000,
+            0,
+        )
+
+    # 8000 samples at 16 kHz (0.5 s) resamples to 12000 frames at 24 kHz.
+    pcm_16k = struct.pack("<8000f", *([0.25, -0.25] * 4000))
+    resampled_wav, resampled_dur = pcm_f32le_to_wav_bytes(pcm_16k, sample_rate=16000)
+    assert resampled_dur == pytest.approx(0.5)
+    with wave.open(io.BytesIO(resampled_wav), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (
+            1,
+            2,
+            24000,
+            12000,
+        )
+
+    with pytest.raises(ValueError, match="positive"):
+        pcm_f32le_to_wav_bytes(pcm_16k, sample_rate=0)
+    with pytest.raises(ValueError, match="positive"):
+        pcm_f32le_to_wav_bytes(pcm_16k, sample_rate=16000, target_sample_rate=-1)

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import importlib.util
+import math
 import os
 import platform
 import shutil
@@ -42,6 +43,8 @@ def expressiveness_to_temperature(expressiveness: Any = None) -> float:
             value = float(expressiveness)
         except (TypeError, ValueError):
             value = DEFAULT_EXPRESSIVENESS
+    if not math.isfinite(value):
+        value = DEFAULT_EXPRESSIVENESS
     clamped = max(0.0, min(1.0, value))
     return round(_MIN_TEMPERATURE + clamped * (_MAX_TEMPERATURE - _MIN_TEMPERATURE), 4)
 

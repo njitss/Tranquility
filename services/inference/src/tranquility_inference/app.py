@@ -27,7 +27,7 @@ from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
 from tranquility_inference.providers.qwen3_tts import QWEN3_SUPPORTED_LANGUAGES, Qwen3TTSProvider
 from tranquility_inference.providers.qwen3_tts_base import Qwen3TTSBaseProvider
-from tranquility_inference.providers.qwen3_voice_design import Qwen3VoiceDesignSynthesizer
+from tranquility_inference.providers.qwen3_voice_design import Qwen3VoiceDesignPreviewer
 from tranquility_inference.schemas import (
     CancelModelDownloadRequest,
     CancelModelDownloadResponse,
@@ -90,12 +90,12 @@ def create_app(
     registry: ProviderRegistry | None = None,
     lifecycle: ModelLifecycleManager | None = None,
     playback_queue: StreamingPlaybackQueue | None = None,
-    voice_design: Qwen3VoiceDesignSynthesizer | None = None,
+    voice_design: Qwen3VoiceDesignPreviewer | None = None,
 ) -> FastAPI:
     resolved_registry = registry or create_default_registry(config)
     resolved_lifecycle = lifecycle or ModelLifecycleManager(resolved_registry)
     resolved_queue = playback_queue or StreamingPlaybackQueue()
-    resolved_voice_design = voice_design or Qwen3VoiceDesignSynthesizer()
+    resolved_voice_design = voice_design or Qwen3VoiceDesignPreviewer()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -184,6 +184,7 @@ def create_app(
     async def load_model(payload: LoadModelRequest) -> ModelStateResponse:
         if payload.kind == "tts":
             await resolved_queue.cancel_all()
+            await resolved_voice_design.unload()
         try:
             result = await resolved_lifecycle.load_model(
                 kind=payload.kind,
@@ -211,7 +212,10 @@ def create_app(
     async def unload_model(payload: UnloadModelRequest) -> ModelStateResponse:
         if payload.kind == "tts":
             await resolved_queue.cancel_all()
-        return await resolved_lifecycle.unload_model(payload.kind)
+        result = await resolved_lifecycle.unload_model(payload.kind)
+        if payload.kind == "tts":
+            await resolved_voice_design.unload()
+        return result
 
     @app.post(
         "/v1/models/download/cancel",
@@ -378,7 +382,7 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(exc),
             ) from exc
-        except RuntimeError as exc:
+        except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(exc),

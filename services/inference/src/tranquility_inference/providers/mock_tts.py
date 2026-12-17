@@ -24,10 +24,16 @@ from tranquility_inference.schemas import (
 SAMPLE_RATE = 24000
 MAX_SYNTHESIZED_TEXTS = 64
 
+_BUILTIN_VOICES: tuple[VoiceDescriptor, ...] = (
+    VoiceDescriptor(id="alba-en", name="Alba (English)", language="en", gender="female"),
+    VoiceDescriptor(id="stijn-nl", name="Stijn (Dutch)", language="nl", gender="male"),
+    VoiceDescriptor(id="serena-en", name="Serena (English)", language="en", gender="female"),
+)
+
 
 def _synthesize_sine_pcm(freq_hz: float, duration_ms: int, sample_rate: int = SAMPLE_RATE) -> bytes:
     """Generate deterministic mono f32le audio frames without external deps."""
-    total_samples = max(1, int(sample_rate * (duration_ms / 1000.0)))
+    total_samples = max(1, round(sample_rate * (duration_ms / 1000.0)))
     frames = bytearray(total_samples * 4)
     amplitude = 0.25
     for idx in range(total_samples):
@@ -51,28 +57,20 @@ class MockTTSProvider(TTSProvider):
         self._voice_store = voice_store or VoiceStore()
         self.synthesized_texts: list[str] = []
 
-    def _voices(self) -> list[VoiceDescriptor]:
-        voices = [
-            VoiceDescriptor(id="alba-en", name="Alba (English)", language="en", gender="female"),
-            VoiceDescriptor(id="stijn-nl", name="Stijn (Dutch)", language="nl", gender="male"),
-            VoiceDescriptor(
-                id="serena-en", name="Serena (English)", language="en", gender="female"
-            ),
-        ]
-        seen = {v.id for v in voices}
-        for custom in self._voice_store.list_voices():
-            if custom.id not in seen:
-                voices.append(custom.to_descriptor())
-                seen.add(custom.id)
-        return voices
-
-    def _supported_languages(self) -> list[str]:
+    def _voice_catalog(
+        self,
+    ) -> tuple[list[VoiceDescriptor], list[VoiceDescriptor], list[str]]:
+        custom_records = self._voice_store.list_voices()
+        builtin_ids = {v.id for v in _BUILTIN_VOICES}
+        custom_descriptors = [c.to_descriptor() for c in custom_records if c.id not in builtin_ids]
+        all_voices = [*_BUILTIN_VOICES, *custom_descriptors]
+        light_voices = [*_BUILTIN_VOICES[:2], *custom_descriptors]
         langs = ["en", "nl"]
-        for custom in self._voice_store.list_voices():
+        for custom in custom_records:
             iso = custom.language.strip().lower().split("-")[0]
             if len(iso) == 2 and iso.isalpha() and iso not in langs:
                 langs.append(iso)
-        return langs
+        return all_voices, light_voices, langs
 
     def _settings_schema(self) -> ConfigJsonSchema:
         return ConfigJsonSchema(
@@ -100,9 +98,12 @@ class MockTTSProvider(TTSProvider):
             additionalProperties=False,
         )
 
-    def list_models(self) -> list[ModelDescriptor]:
-        voices = self._voices()
-        supported_languages = self._supported_languages()
+    def _build_models(
+        self,
+        all_voices: list[VoiceDescriptor],
+        light_voices: list[VoiceDescriptor],
+        supported_languages: list[str],
+    ) -> list[ModelDescriptor]:
         empty_schema = ConfigJsonSchema()
         return [
             ModelDescriptor(
@@ -115,7 +116,7 @@ class MockTTSProvider(TTSProvider):
                     self._state if self._active_model_id == "mock-tts-qwen-warm" else "unloaded"
                 ),
                 supported_languages=supported_languages,
-                voices=voices,
+                voices=all_voices,
                 hardware=HardwareCompatibility(
                     cpu=True,
                     cuda=True,
@@ -134,7 +135,7 @@ class MockTTSProvider(TTSProvider):
                 installed=True,
                 state=self._state if self._active_model_id == "mock-tts-light" else "unloaded",
                 supported_languages=supported_languages,
-                voices=voices if len(voices) > 3 else voices[:2],
+                voices=light_voices,
                 hardware=HardwareCompatibility(
                     cpu=True,
                     cuda=False,
@@ -147,8 +148,12 @@ class MockTTSProvider(TTSProvider):
             ),
         ]
 
+    def list_models(self) -> list[ModelDescriptor]:
+        all_voices, light_voices, supported_languages = self._voice_catalog()
+        return self._build_models(all_voices, light_voices, supported_languages)
+
     def descriptor(self) -> ProviderDescriptor:
-        voices = self._voices()
+        all_voices, light_voices, supported_languages = self._voice_catalog()
         return ProviderDescriptor(
             id=self.PROVIDER_ID,
             name="Mock TTS",
@@ -162,10 +167,10 @@ class MockTTSProvider(TTSProvider):
                 voice_cloning=False,
                 offline=True,
             ),
-            supported_languages=self._supported_languages(),
-            voices=voices,
+            supported_languages=supported_languages,
+            voices=all_voices,
             settings_schema=self._settings_schema(),
-            models=self.list_models(),
+            models=self._build_models(all_voices, light_voices, supported_languages),
             active_model_id=self._active_model_id,
             state=self._state,
             error_message=self._error_message,
