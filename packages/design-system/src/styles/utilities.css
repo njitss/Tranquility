@@ -170,6 +170,20 @@
       transform 220ms cubic-bezier(0.16, 1, 0.3, 1) 30ms,
       visibility 0s linear 0s;
   }
+
+  .tq-voice-card {
+    border-radius: var(--tq-radius-card);
+    background-color: var(--tq-surface-card);
+    border: 1px solid var(--tq-outline-variant);
+    box-shadow: var(--tq-card-shadow);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .tq-voice-card:hover {
+    border-color: color-mix(in srgb, var(--tq-primary) 45%, transparent);
+  }
 }
 
 [data-reader-surface="warm"],

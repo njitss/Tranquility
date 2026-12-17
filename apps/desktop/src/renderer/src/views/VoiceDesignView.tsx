@@ -1,20 +1,24 @@
 import {
   AudioLines,
+  BookOpen,
   Button,
-  Card,
-  CollapsibleSection,
-  Field,
-  FieldLabel,
+  ChevronDown,
+  ChevronRight,
+  FileAudio,
+  FileText,
+  Film,
+  Globe,
+  Headphones,
   Icon,
-  Input,
   Mic,
+  Pause,
+  PenLine,
   Play,
   ProgressBar,
-  Select,
-  Sparkles,
+  Save,
   Square,
-  Text,
-  Textarea,
+  Tag,
+  Type,
   Upload,
   VoiceOrb,
   cn,
@@ -27,16 +31,25 @@ import type {
   PartialAppSettings,
   TranquilityBridge,
 } from "@tranquility/shared";
-import { type ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
-  type EncodedCustomVoiceWav,
   type MicRecorderSession,
+  VOICE_MAX_DURATION_SEC,
+  VOICE_MIN_DURATION_SEC,
   base64ToUint8Array,
   decodeAudioBlobTo24kMonoWav,
   playWavBytes,
   startMicRecording,
 } from "../lib/wav-encoder.js";
-import { SavedVoiceModal, VOICE_LANGUAGE_OPTIONS } from "./voice-design/SavedVoiceModal.js";
+import { SavedVoiceModal } from "./voice-design/SavedVoiceModal.js";
+import {
+  LanguageFlag,
+  VOICE_LANGUAGE_OPTIONS,
+  VoiceCollapsibleCard,
+  WaveformBars,
+  formatDurationClock,
+  getLanguageLabel,
+} from "./voice-design/VoiceUiHelpers.js";
 
 const VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
 const VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
@@ -46,12 +59,38 @@ const QWEN3_BASE_PROVIDER_ID = "qwen3-tts-base";
 const QWEN3_BASE_DEFAULT_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
 
 const VOICE_PROMPT_PRESETS = [
-  "Warm, composed British narrator with gentle studio resonance",
-  "Calm late-night storyteller with crisp diction and steady pacing",
-  "Clear conversational baritone with soft warmth",
+  {
+    label: "Warm Literary Baritone",
+    icon: BookOpen,
+    prompt:
+      "Calm, articulate British narrator, warm low-mid resonance, measured literary pacing, clear diction without theatricality.",
+  },
+  {
+    label: "Calm Documentary Narrator",
+    icon: Film,
+    prompt:
+      "Steady, unhurried documentary narrator with grounded neutral warmth, crisp consonants, and natural breath pauses.",
+  },
+  {
+    label: "Crisp Studio Essayist",
+    icon: PenLine,
+    prompt:
+      "Clean, intimate studio essayist voice, light mid-range clarity, poised editorial cadence for long-form nonfiction.",
+  },
 ] as const;
 
-const DEFAULT_PREVIEW_SENTENCE = "Tranquility reads aloud with calm local precision.";
+const DEFAULT_PREVIEW_SENTENCE =
+  "In a quiet library, every well-turned phrase settles clearly on the ear.";
+
+interface ActiveVoiceTake {
+  source: "cloned" | "designed";
+  wavBytes: Uint8Array;
+  durationSec: number;
+  description?: string;
+  refText?: string;
+  language: string;
+  originLabel: string;
+}
 
 export interface VoiceDesignViewProps {
   bridge?: TranquilityBridge;
@@ -60,7 +99,7 @@ export interface VoiceDesignViewProps {
 }
 
 /**
- * Custom Voice management and authoring workspace for Clone from Audio and Design from Prompt.
+ * Custom Voice workspace matching Stitch Voice Design — B across Saved Voices, Clone from Audio, Voice Design, and Preview & Save.
  */
 export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDesignViewProps) {
   const [voices, setVoices] = useState<CustomVoice[]>([]);
@@ -68,43 +107,43 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const [savedOpen, setSavedOpen] = useState(true);
   const [cloneOpen, setCloneOpen] = useState(true);
   const [designOpen, setDesignOpen] = useState(true);
+  const [previewSaveOpen, setPreviewSaveOpen] = useState(true);
   const [selectedVoice, setSelectedVoice] = useState<CustomVoice | null>(null);
 
-  // Clone from Audio state
+  // Clone from Audio & Mic state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<MicRecorderSession | null>(null);
   const recordingStartRef = useRef(false);
-  const clonePlayStopRef = useRef<(() => void) | null>(null);
-  const clonePlaySeqRef = useRef(0);
   const mountedRef = useRef(true);
   const [recording, setRecording] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
-  const [cloneSample, setCloneSample] = useState<EncodedCustomVoiceWav | null>(null);
-  const [clonePlaying, setClonePlaying] = useState(false);
-  const [cloneName, setCloneName] = useState("");
-  const [cloneLanguage, setCloneLanguage] = useState("en");
+  const [dragActive, setDragActive] = useState(false);
   const [cloneTranscript, setCloneTranscript] = useState("");
-  const [cloneSaving, setCloneSaving] = useState(false);
-  const [cloneError, setCloneError] = useState<string | null>(null);
 
-  // Design from Prompt state
-  const designPlayStopRef = useRef<(() => void) | null>(null);
-  const designPlaySeqRef = useRef(0);
+  // Design from Prompt & Shared Preview/Save state
   const [designDescription, setDesignDescription] = useState("");
   const [previewSentence, setPreviewSentence] = useState(DEFAULT_PREVIEW_SENTENCE);
-  const [designLanguage, setDesignLanguage] = useState("en");
+  const [voiceLanguage, setVoiceLanguage] = useState("en");
   const [designBusy, setDesignBusy] = useState(false);
-  const [designTake, setDesignTake] = useState<{
-    wavBytes: Uint8Array;
-    durationSec: number;
-    description: string;
-    refText: string;
-    language: string;
-  } | null>(null);
-  const [designPlaying, setDesignPlaying] = useState(false);
-  const [designName, setDesignName] = useState("");
-  const [designSaving, setDesignSaving] = useState(false);
-  const [designError, setDesignError] = useState<string | null>(null);
+  const [activeTake, setActiveTake] = useState<ActiveVoiceTake | null>(null);
+  const [takePlaying, setTakePlaying] = useState(false);
+  const [voiceName, setVoiceName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  const playStopRef = useRef<(() => void) | null>(null);
+  const playSeqRef = useRef(0);
+  const savedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopTakePlayback = useCallback(() => {
+    playSeqRef.current += 1;
+    playStopRef.current?.();
+    playStopRef.current = null;
+    if (mountedRef.current) {
+      setTakePlaying(false);
+    }
+  }, []);
 
   const refreshVoices = useCallback(async () => {
     if (!bridge?.listCustomVoices) {
@@ -165,11 +204,12 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      clonePlaySeqRef.current += 1;
-      designPlaySeqRef.current += 1;
+      playSeqRef.current += 1;
       recorderRef.current?.cancel();
-      clonePlayStopRef.current?.();
-      designPlayStopRef.current?.();
+      playStopRef.current?.();
+      if (savedFlashTimerRef.current) {
+        clearTimeout(savedFlashTimerRef.current);
+      }
     };
   }, []);
 
@@ -189,6 +229,10 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       (provider) => provider.id === QWEN3_BASE_PROVIDER_ID,
     );
     const useMockEngine = Boolean(desktopState?.workerHealth?.mock_mode && !hasBaseEngine);
+    const preservedBaseModelId =
+      settings?.tts.providerId === QWEN3_BASE_PROVIDER_ID && settings.tts.modelId
+        ? settings.tts.modelId
+        : QWEN3_BASE_DEFAULT_MODEL_ID;
     await onUpdateSettings({
       tts: useMockEngine
         ? {
@@ -198,10 +242,37 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
           }
         : {
             providerId: QWEN3_BASE_PROVIDER_ID,
-            modelId: QWEN3_BASE_DEFAULT_MODEL_ID,
+            modelId: preservedBaseModelId,
             voiceId: voice.id,
           },
     });
+  };
+
+  const ingestAudioFile = async (file: File) => {
+    setWorkspaceError(null);
+    stopTakePlayback();
+    try {
+      const encoded = await decodeAudioBlobTo24kMonoWav(file);
+      if (!mountedRef.current) {
+        return;
+      }
+      setActiveTake({
+        source: "cloned",
+        wavBytes: encoded.wavBytes,
+        durationSec: encoded.durationSec,
+        language: voiceLanguage,
+        originLabel: file.name,
+      });
+      if (!voiceName.trim()) {
+        setVoiceName(file.name.replace(/\.[^.]+$/, ""));
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setWorkspaceError(
+          err instanceof Error ? err.message : "Unable to process selected audio file.",
+        );
+      }
+    }
   };
 
   const handleUploadFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -210,23 +281,23 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     if (!file) {
       return;
     }
-    setCloneError(null);
-    clonePlayStopRef.current?.();
-    setClonePlaying(false);
-    try {
-      const encoded = await decodeAudioBlobTo24kMonoWav(file);
-      setCloneSample(encoded);
-      if (!cloneName.trim()) {
-        setCloneName(file.name.replace(/\.[^.]+$/, ""));
-      }
-    } catch (err) {
-      setCloneSample(null);
-      setCloneError(err instanceof Error ? err.message : "Unable to process selected audio file.");
+    await ingestAudioFile(file);
+  };
+
+  const handleDropAudio = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    if (recording) {
+      return;
+    }
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      void ingestAudioFile(file);
     }
   };
 
   const handleToggleRecording = async () => {
-    setCloneError(null);
+    setWorkspaceError(null);
     if (recording && recorderRef.current) {
       const session = recorderRef.current;
       recorderRef.current = null;
@@ -234,12 +305,17 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       try {
         const encoded = await session.stop();
         if (mountedRef.current) {
-          setCloneSample(encoded);
+          setActiveTake({
+            source: "cloned",
+            wavBytes: encoded.wavBytes,
+            durationSec: encoded.durationSec,
+            language: voiceLanguage,
+            originLabel: "Recorded sample",
+          });
         }
       } catch (err) {
         if (mountedRef.current) {
-          setCloneSample(null);
-          setCloneError(err instanceof Error ? err.message : "Recorded sample was invalid.");
+          setWorkspaceError(err instanceof Error ? err.message : "Recorded sample was invalid.");
         }
       }
       return;
@@ -249,10 +325,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       return;
     }
     recordingStartRef.current = true;
-    clonePlaySeqRef.current += 1;
-    clonePlayStopRef.current?.();
-    clonePlayStopRef.current = null;
-    setClonePlaying(false);
+    stopTakePlayback();
     try {
       if (bridge?.requestMicrophonePermission) {
         const status = await bridge.requestMicrophonePermission();
@@ -260,7 +333,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
           return;
         }
         if (status !== "granted") {
-          setCloneError(
+          setWorkspaceError(
             "Microphone access is required to record. Grant access in System Settings or upload a clip.",
           );
           return;
@@ -276,73 +349,12 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     } catch (err) {
       if (mountedRef.current) {
         setRecording(false);
-        setCloneError(err instanceof Error ? err.message : "Unable to start microphone recording.");
+        setWorkspaceError(
+          err instanceof Error ? err.message : "Unable to start microphone recording.",
+        );
       }
     } finally {
       recordingStartRef.current = false;
-    }
-  };
-
-  const handleToggleClonePreview = async () => {
-    if (!cloneSample) {
-      return;
-    }
-    if (clonePlaying) {
-      clonePlaySeqRef.current += 1;
-      clonePlayStopRef.current?.();
-      clonePlayStopRef.current = null;
-      setClonePlaying(false);
-      return;
-    }
-    const seq = ++clonePlaySeqRef.current;
-    setClonePlaying(true);
-    try {
-      const stop = await playWavBytes(cloneSample.wavBytes, () => {
-        if (clonePlaySeqRef.current === seq) {
-          clonePlayStopRef.current = null;
-          if (mountedRef.current) {
-            setClonePlaying(false);
-          }
-        }
-      });
-      if (!mountedRef.current || clonePlaySeqRef.current !== seq) {
-        stop();
-        return;
-      }
-      clonePlayStopRef.current = stop;
-    } catch (err) {
-      if (mountedRef.current && clonePlaySeqRef.current === seq) {
-        setClonePlaying(false);
-        setCloneError(err instanceof Error ? err.message : "Unable to play recorded clip.");
-      }
-    }
-  };
-
-  const handleSaveClonedVoice = async () => {
-    if (!bridge?.createCustomVoice || !cloneSample || !cloneName.trim() || cloneSaving) {
-      return;
-    }
-    setCloneSaving(true);
-    setCloneError(null);
-    try {
-      const refText = cloneTranscript.trim();
-      await bridge.createCustomVoice({
-        name: cloneName.trim(),
-        language: cloneLanguage,
-        source: "cloned",
-        ...(refText ? { refText } : {}),
-        wavBytes: cloneSample.wavBytes,
-      });
-      clonePlayStopRef.current?.();
-      setClonePlaying(false);
-      setCloneSample(null);
-      setCloneName("");
-      setCloneTranscript("");
-      await refreshVoices();
-    } catch (err) {
-      setCloneError(err instanceof Error ? err.message : "Failed to save Custom Voice.");
-    } finally {
-      setCloneSaving(false);
     }
   };
 
@@ -353,32 +365,48 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     const instruct = designDescription.trim();
     const text = previewSentence.trim();
     if (!instruct || !text) {
-      setDesignError("Enter both a Voice Description and a Preview Sentence.");
+      setWorkspaceError("Enter both a Voice Description and a Preview Sentence.");
       return;
     }
-    designPlayStopRef.current?.();
-    setDesignPlaying(false);
+    stopTakePlayback();
     setDesignBusy(true);
-    setDesignError(null);
+    setWorkspaceError(null);
     try {
       const response = await bridge.previewVoiceDesign({
         text,
         instruct,
-        language: designLanguage,
+        language: voiceLanguage,
         expressiveness: settings?.tts.expressiveness,
       });
+      if (!mountedRef.current) {
+        return;
+      }
       const wavBytes = base64ToUint8Array(response.audio_base64);
-      setDesignTake({
+      setActiveTake({
+        source: "designed",
         wavBytes,
         durationSec: response.duration_sec,
         description: instruct,
         refText: text,
-        language: designLanguage,
+        language: voiceLanguage,
+        originLabel: "Designed preview",
       });
+      if (
+        response.duration_sec < VOICE_MIN_DURATION_SEC ||
+        response.duration_sec > VOICE_MAX_DURATION_SEC
+      ) {
+        setWorkspaceError(
+          `Preview is ${response.duration_sec.toFixed(1)} s. Use a slightly longer Preview Sentence (${VOICE_MIN_DURATION_SEC}–${VOICE_MAX_DURATION_SEC} s) before saving.`,
+        );
+      }
     } catch (err) {
-      setDesignError(err instanceof Error ? err.message : "Voice Design preview failed.");
+      if (mountedRef.current) {
+        setWorkspaceError(err instanceof Error ? err.message : "Voice Design preview failed.");
+      }
     } finally {
-      setDesignBusy(false);
+      if (mountedRef.current) {
+        setDesignBusy(false);
+      }
     }
   };
 
@@ -393,412 +421,519 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     }
   };
 
-  const handleToggleDesignPreviewPlay = async () => {
-    if (!designTake) {
+  const handleToggleTakePlayback = async () => {
+    if (!activeTake) {
       return;
     }
-    if (designPlaying) {
-      designPlaySeqRef.current += 1;
-      designPlayStopRef.current?.();
-      designPlayStopRef.current = null;
-      setDesignPlaying(false);
+    if (takePlaying) {
+      stopTakePlayback();
       return;
     }
-    const seq = ++designPlaySeqRef.current;
-    setDesignPlaying(true);
+    const seq = ++playSeqRef.current;
+    setWorkspaceError(null);
+    setTakePlaying(true);
     try {
-      const stop = await playWavBytes(designTake.wavBytes, () => {
-        if (designPlaySeqRef.current === seq) {
-          designPlayStopRef.current = null;
+      const stop = await playWavBytes(activeTake.wavBytes, () => {
+        if (playSeqRef.current === seq) {
+          playStopRef.current = null;
           if (mountedRef.current) {
-            setDesignPlaying(false);
+            setTakePlaying(false);
           }
         }
       });
-      if (!mountedRef.current || designPlaySeqRef.current !== seq) {
+      if (!mountedRef.current || playSeqRef.current !== seq) {
         stop();
         return;
       }
-      designPlayStopRef.current = stop;
+      playStopRef.current = stop;
     } catch (err) {
-      if (mountedRef.current && designPlaySeqRef.current === seq) {
-        setDesignPlaying(false);
-        setDesignError(err instanceof Error ? err.message : "Unable to play preview.");
+      if (mountedRef.current && playSeqRef.current === seq) {
+        setTakePlaying(false);
+        setWorkspaceError(err instanceof Error ? err.message : "Unable to play preview audio.");
       }
     }
   };
 
-  const handleSaveDesignedVoice = async () => {
-    if (!bridge?.createCustomVoice || !designTake || !designName.trim() || designSaving) {
+  const handleSaveVoice = async () => {
+    if (!bridge?.createCustomVoice || !activeTake || !voiceName.trim() || saving) {
       return;
     }
-    setDesignSaving(true);
-    setDesignError(null);
+    if (
+      activeTake.durationSec < VOICE_MIN_DURATION_SEC ||
+      activeTake.durationSec > VOICE_MAX_DURATION_SEC
+    ) {
+      setWorkspaceError(
+        `Audio clip must be between ${VOICE_MIN_DURATION_SEC} and ${VOICE_MAX_DURATION_SEC} seconds to save.`,
+      );
+      return;
+    }
+    setSaving(true);
+    setWorkspaceError(null);
     try {
+      const transcript = cloneTranscript.trim();
+      const refText =
+        activeTake.source === "designed"
+          ? activeTake.refText
+          : transcript.length > 0
+            ? transcript
+            : undefined;
       await bridge.createCustomVoice({
-        name: designName.trim(),
-        language: designTake.language,
-        source: "designed",
-        description: designTake.description,
-        refText: designTake.refText,
-        wavBytes: designTake.wavBytes,
+        name: voiceName.trim(),
+        language: voiceLanguage,
+        source: activeTake.source,
+        ...(activeTake.source === "designed" && activeTake.description
+          ? { description: activeTake.description }
+          : {}),
+        ...(refText ? { refText } : {}),
+        wavBytes: activeTake.wavBytes,
       });
-      designPlayStopRef.current?.();
-      setDesignPlaying(false);
-      setDesignTake(null);
-      setDesignName("");
+      stopTakePlayback();
+      if (!mountedRef.current) {
+        return;
+      }
+      setActiveTake(null);
+      setVoiceName("");
+      if (activeTake.source === "cloned") {
+        setCloneTranscript("");
+      }
+      setSavedFlash(true);
+      if (savedFlashTimerRef.current) {
+        clearTimeout(savedFlashTimerRef.current);
+      }
+      savedFlashTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) {
+          setSavedFlash(false);
+        }
+      }, 1500);
       await refreshVoices();
     } catch (err) {
-      setDesignError(err instanceof Error ? err.message : "Failed to save designed Custom Voice.");
+      if (mountedRef.current) {
+        setWorkspaceError(err instanceof Error ? err.message : "Failed to save Custom Voice.");
+      }
     } finally {
-      setDesignSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   };
 
   const downloadPercent = Math.min(100, Math.max(0, Math.round(voiceDesignDownload?.percent ?? 0)));
   const showDownloadBar =
     voiceDesignDownload?.state === "downloading" || voiceDesignDownload?.state === "loading";
+  const takeDurationValid =
+    activeTake !== null &&
+    activeTake.durationSec >= VOICE_MIN_DURATION_SEC &&
+    activeTake.durationSec <= VOICE_MAX_DURATION_SEC;
+  const canSaveVoice = Boolean(
+    bridge?.createCustomVoice && takeDurationValid && voiceName.trim() && !saving,
+  );
+  const activeVoice = voices.find((voice) => isVoiceActive(voice)) ?? null;
 
   return (
     <section
       aria-label="Voice Design"
-      className="max-w-[660px] mx-auto w-full flex flex-col gap-gutter-lg pb-gutter-xl"
+      className="w-full max-w-[660px] mx-auto flex flex-col gap-gutter-md pb-10"
     >
-      <header className="flex flex-col gap-1">
-        <Text as="h1" variant="headline-lg">
+      <header className="flex items-center justify-between gap-gutter-sm">
+        <h1 className="font-headline text-[24px] leading-tight font-bold text-on-surface text-balance m-0">
           Voice Design
-        </Text>
-        <Text variant="ui-md" tone="muted">
-          Create local 24 kHz Custom Voices by cloning a sample or describing a voice.
-        </Text>
+        </h1>
+        {activeVoice ? (
+          <span className="sr-only font-label text-label-md">Read-Aloud · {activeVoice.name}</span>
+        ) : null}
       </header>
 
-      <Card variant="shell" data-testid="saved-voices-section">
-        <CollapsibleSection
-          title="Saved Voices"
-          icon={AudioLines}
-          open={savedOpen}
-          onOpenChange={setSavedOpen}
+      {/* Borderless SAVED VOICES grid matching Stitch Voice Design — B */}
+      <section
+        aria-label="Saved Voices"
+        data-testid="saved-voices-section"
+        className="flex flex-col gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => setSavedOpen((prev) => !prev)}
+          aria-expanded={savedOpen}
+          aria-controls="saved-voices-grid"
+          className="w-full px-1 py-0.5 flex items-center justify-between gap-gutter-sm text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
         >
-          <div className="pt-gutter-xs">
-            {voices.length === 0 ? (
-              <Card as="div" variant="nested">
-                <Text variant="ui-md" tone="muted">
-                  No saved Custom Voices yet.
-                </Text>
-              </Card>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
-                {voices.map((voice) => {
-                  const active = isVoiceActive(voice);
-                  return (
-                    <button
-                      key={voice.id}
-                      type="button"
-                      onClick={() => setSelectedVoice(voice)}
-                      className={cn(
-                        "rounded-card border bg-surface-card p-gutter-sm text-left flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
-                        active
-                          ? "border-primary"
-                          : "border-outline-variant hover:bg-surface-container/60",
-                      )}
-                    >
+          <span className="font-label text-[11px] leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
+            SAVED VOICES
+          </span>
+          <Icon
+            icon={savedOpen ? ChevronDown : ChevronRight}
+            size="sm"
+            className="text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change"
+          />
+        </button>
+
+        <div id="saved-voices-grid" hidden={!savedOpen}>
+          {voices.length === 0 ? (
+            <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-[12px] text-on-surface-variant">
+              No saved Custom Voices yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {voices.map((voice) => {
+                const active = isVoiceActive(voice);
+                return (
+                  <button
+                    key={voice.id}
+                    type="button"
+                    onClick={() => setSelectedVoice(voice)}
+                    className="tq-voice-card w-full text-left p-2 flex items-center gap-2 group cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
                       <VoiceOrb
                         palette={voice.orbPalette}
                         seed={voice.orbSeed}
                         resolution={96}
-                        animate={false}
-                        className="w-10 h-10 shrink-0"
+                        animate
+                        className="w-8 h-8 block group-hover:scale-105 transition-transform duration-state-change"
+                        aria-hidden="true"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <Text as="span" variant="ui-md" className="truncate font-medium">
-                            {voice.name}
-                          </Text>
-                          {active ? (
-                            <span
-                              aria-label="Active in Read-Aloud"
-                              className="w-2 h-2 rounded-full bg-primary shrink-0"
-                            />
-                          ) : null}
-                        </div>
-                        <Text variant="mono-sm" tone="muted">
-                          {voice.language.toUpperCase()} · {voice.durationSec.toFixed(1)} s
-                        </Text>
+                    </div>
+                    <div className="flex flex-col gap-0 min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-title text-[13px] leading-snug font-semibold text-on-surface truncate">
+                          {voice.name}
+                        </span>
+                        {active ? (
+                          <span
+                            aria-label="Active in Read-Aloud"
+                            className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"
+                          />
+                        ) : null}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      <div className="flex items-center gap-1 text-on-surface-variant">
+                        <LanguageFlag language={voice.language} className="w-3 h-3" />
+                        <span className="font-ui text-[12px] leading-tight truncate">
+                          {getLanguageLabel(voice.language)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Card 1: Clone from Audio */}
+      <VoiceCollapsibleCard
+        title="Clone from Audio"
+        icon={Mic}
+        open={cloneOpen}
+        onOpenChange={setCloneOpen}
+        testId="clone-from-audio-section"
+      >
+        <div className="flex flex-col gap-1">
+          <span className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface">
+            <Icon icon={FileAudio} size="xs" className="text-on-surface-variant" />
+            <span>Reference Audio</span>
+          </span>
+          <div
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDropAudio}
+            className={cn(
+              "rounded-control bg-transparent border border-dashed px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors duration-state-change",
+              dragActive ? "border-primary bg-primary/5" : "border-outline-variant/80",
             )}
-          </div>
-        </CollapsibleSection>
-      </Card>
-
-      <Card variant="shell" data-testid="clone-from-audio-section">
-        <CollapsibleSection
-          title="Clone from Audio"
-          icon={Mic}
-          open={cloneOpen}
-          onOpenChange={setCloneOpen}
-        >
-          <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
-            <Card as="div" variant="nested" className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".wav,.mp3,.m4a,.flac,.ogg,.webm,audio/*"
-                  aria-label="Upload audio clip"
-                  className="hidden"
-                  onChange={(event) => void handleUploadFile(event)}
-                />
-                <Button
-                  variant="utility"
-                  size="sm"
-                  disabled={recording}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icon icon={Upload} size="xs" />
-                  <span>Upload</span>
-                </Button>
-                <Button variant="utility" size="sm" onClick={() => void handleToggleRecording()}>
-                  <Icon icon={recording ? Square : Mic} size="xs" />
-                  <span>{recording ? `Stop (${recordElapsedSec} s)` : "Record"}</span>
-                </Button>
-              </div>
-              {cloneSample ? (
-                <div className="flex items-center gap-2">
-                  <Text variant="mono-sm" tone="muted">
-                    {cloneSample.durationSec.toFixed(1)} s
-                  </Text>
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    onClick={() => void handleToggleClonePreview()}
-                  >
-                    <Icon icon={clonePlaying ? Square : Play} size="xs" />
-                    <span>{clonePlaying ? "Stop" : "Play"}</span>
-                  </Button>
-                </div>
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {recording ? (
+                <>
+                  <span className="font-ui text-[13px] leading-snug text-on-surface">
+                    Recording sample…
+                  </span>
+                  <span className="font-mono text-[11px] leading-none tabular-nums text-primary">
+                    {formatDurationClock(recordElapsedSec)}
+                  </span>
+                </>
+              ) : activeTake?.source === "cloned" ? (
+                <>
+                  <span className="font-ui text-[13px] leading-snug text-on-surface truncate">
+                    {activeTake.originLabel}
+                  </span>
+                  <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
+                    {formatDurationClock(activeTake.durationSec)}
+                  </span>
+                </>
               ) : (
-                <Text variant="mono-sm" tone="muted">
-                  3–30 s · 24 kHz
-                </Text>
+                <>
+                  <span className="font-ui text-[13px] leading-snug text-on-surface-variant">
+                    Drop audio or record a sample
+                  </span>
+                  <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
+                    Max 10MB
+                  </span>
+                </>
               )}
-            </Card>
-
-            <Card as="div" variant="nested" className="flex flex-col gap-gutter-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                <Field>
-                  <FieldLabel htmlFor="clone-voice-name">Voice Name</FieldLabel>
-                  <Input
-                    id="clone-voice-name"
-                    value={cloneName}
-                    placeholder="e.g. Evening Reader"
-                    onChange={(event) => setCloneName(event.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="clone-voice-language">Language</FieldLabel>
-                  <Select
-                    id="clone-voice-language"
-                    value={cloneLanguage}
-                    onChange={(event) => setCloneLanguage(event.target.value)}
-                  >
-                    {VOICE_LANGUAGE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-
-              <Field>
-                <FieldLabel htmlFor="clone-voice-transcript">
-                  Spoken Transcript (Optional)
-                </FieldLabel>
-                <Textarea
-                  id="clone-voice-transcript"
-                  rows={2}
-                  value={cloneTranscript}
-                  placeholder="Optional: exact words spoken in your clip for higher fidelity"
-                  onChange={(event) => setCloneTranscript(event.target.value)}
-                />
-              </Field>
-
-              {cloneError ? (
-                <Text variant="ui-md" className="text-error">
-                  {cloneError}
-                </Text>
-              ) : null}
-
-              <div className="flex justify-end">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={
-                    !bridge?.createCustomVoice || !cloneSample || !cloneName.trim() || cloneSaving
-                  }
-                  onClick={() => void handleSaveClonedVoice()}
-                >
-                  {cloneSaving ? "Saving..." : "Save Custom Voice"}
-                </Button>
-              </div>
-            </Card>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".wav,.mp3,.m4a,.flac,.ogg,.webm,audio/*"
+                aria-label="Upload audio clip"
+                className="hidden"
+                onChange={(event) => void handleUploadFile(event)}
+              />
+              <button
+                type="button"
+                disabled={recording}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon icon={Upload} size="xs" />
+                <span>Upload</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleRecording()}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+                  recording ? "text-error" : "text-on-surface hover:text-primary",
+                )}
+              >
+                <Icon icon={recording ? Square : Mic} size="xs" />
+                <span>{recording ? `Stop (${recordElapsedSec} s)` : "Record"}</span>
+              </button>
+            </div>
           </div>
-        </CollapsibleSection>
-      </Card>
+        </div>
 
-      <Card variant="shell" data-testid="design-from-prompt-section">
-        <CollapsibleSection
-          title="Design from Prompt"
-          icon={Sparkles}
-          open={designOpen}
-          onOpenChange={setDesignOpen}
-        >
-          <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
-            <Card as="div" variant="nested" className="flex flex-col gap-gutter-sm">
-              <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-col gap-1">
+          <label
+            htmlFor="clone-voice-transcript"
+            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+          >
+            <Icon icon={FileText} size="xs" className="text-on-surface-variant" />
+            <span>Spoken Transcript</span>
+          </label>
+          <div className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
+            <textarea
+              id="clone-voice-transcript"
+              rows={2}
+              value={cloneTranscript}
+              placeholder="Optional: exact words spoken in the reference recording..."
+              onChange={(event) => setCloneTranscript(event.target.value)}
+              className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none resize-none"
+            />
+          </div>
+        </div>
+      </VoiceCollapsibleCard>
+
+      {/* Card 2: Voice Design */}
+      <VoiceCollapsibleCard
+        title="Voice Design"
+        icon={AudioLines}
+        open={designOpen}
+        onOpenChange={setDesignOpen}
+        testId="design-from-prompt-section"
+      >
+        <div className="flex flex-col gap-1">
+          <label
+            htmlFor="design-voice-description"
+            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+          >
+            <Icon icon={Mic} size="xs" className="text-on-surface-variant" />
+            <span>Voice Description</span>
+          </label>
+          <div className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 flex flex-col gap-2 transition-colors duration-state-change">
+            <textarea
+              id="design-voice-description"
+              rows={2}
+              value={designDescription}
+              placeholder="What should the voice sound like?"
+              onChange={(event) => setDesignDescription(event.target.value)}
+              className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none resize-none"
+            />
+
+            {designDescription.trim().length === 0 ? (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 {VOICE_PROMPT_PRESETS.map((preset) => (
-                  <Button
-                    key={preset}
-                    variant="utility"
-                    size="sm"
-                    className="text-label-md"
-                    onClick={() => setDesignDescription(preset)}
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setDesignDescription(preset.prompt);
+                      if (!voiceName.trim()) {
+                        setVoiceName(preset.label);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent border border-dotted border-outline-variant font-label text-[11px] leading-tight font-medium text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                   >
-                    {preset}
-                  </Button>
+                    <Icon icon={preset.icon} size={13} />
+                    <span>{preset.label}</span>
+                  </button>
                 ))}
               </div>
-
-              <Field>
-                <FieldLabel htmlFor="design-voice-description">Voice Description</FieldLabel>
-                <Textarea
-                  id="design-voice-description"
-                  rows={2}
-                  value={designDescription}
-                  placeholder="Describe tone, accent, pace, and atmosphere"
-                  onChange={(event) => setDesignDescription(event.target.value)}
-                />
-              </Field>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                <Field>
-                  <FieldLabel htmlFor="design-preview-sentence">Preview Sentence</FieldLabel>
-                  <Input
-                    id="design-preview-sentence"
-                    value={previewSentence}
-                    onChange={(event) => setPreviewSentence(event.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="design-voice-language">Language</FieldLabel>
-                  <Select
-                    id="design-voice-language"
-                    value={designLanguage}
-                    onChange={(event) => setDesignLanguage(event.target.value)}
-                  >
-                    {VOICE_LANGUAGE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-
-              <div className="flex justify-end">
-                <Button
-                  variant="utility"
-                  size="sm"
-                  className="text-primary hover:text-primary"
-                  disabled={!bridge?.previewVoiceDesign || designBusy}
-                  onClick={() => void handleGeneratePreview()}
-                >
-                  <Icon icon={Sparkles} size="xs" />
-                  <span>{designBusy ? "Generating..." : "Generate Preview"}</span>
-                </Button>
-              </div>
-
-              {showDownloadBar ? (
-                <div className="rounded-control border border-outline-variant bg-surface-container/60 p-gutter-sm flex items-center gap-gutter-sm">
-                  <ProgressBar
-                    value={downloadPercent}
-                    max={100}
-                    aria-label="Voice Design model download progress"
-                    label={`Downloading VoiceDesign… ${downloadPercent}%`}
-                    className="flex-1 min-w-0"
-                  />
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={!bridge?.cancelModelDownload}
-                    onClick={() => void handleCancelVoiceDesignDownload()}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              ) : null}
-            </Card>
-
-            {designTake ? (
-              <Card as="div" variant="nested" className="flex flex-col gap-gutter-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="utility"
-                      size="sm"
-                      onClick={() => void handleToggleDesignPreviewPlay()}
-                    >
-                      <Icon icon={designPlaying ? Square : Play} size="xs" />
-                      <span>{designPlaying ? "Stop" : "Play Preview"}</span>
-                    </Button>
-                    <Text variant="mono-sm" tone="muted">
-                      {designTake.durationSec.toFixed(1)} s
-                    </Text>
-                  </div>
-                </div>
-
-                <div className="flex items-end gap-gutter-sm">
-                  <Field className="flex-1 min-w-0">
-                    <FieldLabel htmlFor="design-voice-name">Voice Name</FieldLabel>
-                    <Input
-                      id="design-voice-name"
-                      value={designName}
-                      placeholder="Name this designed voice"
-                      onChange={(event) => setDesignName(event.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={!bridge?.createCustomVoice || !designName.trim() || designSaving}
-                    onClick={() => void handleSaveDesignedVoice()}
-                  >
-                    {designSaving ? "Saving..." : "Save Custom Voice"}
-                  </Button>
-                </div>
-              </Card>
-            ) : null}
-
-            {designError ? (
-              <Text variant="ui-md" className="text-error">
-                {designError}
-              </Text>
             ) : null}
           </div>
-        </CollapsibleSection>
-      </Card>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-start">
+          <div className="sm:col-span-8 flex flex-col gap-1">
+            <label
+              htmlFor="design-preview-sentence"
+              className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+            >
+              <Icon icon={Type} size="xs" className="text-on-surface-variant" />
+              <span>Preview Sentence</span>
+            </label>
+            <input
+              id="design-preview-sentence"
+              type="text"
+              value={previewSentence}
+              onChange={(event) => setPreviewSentence(event.target.value)}
+              className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus:border-primary px-2.5 py-1.5 font-ui text-[13px] leading-snug text-on-surface focus:outline-none transition-colors duration-state-change"
+            />
+          </div>
+
+          <div className="sm:col-span-4 flex flex-col gap-1">
+            <label
+              htmlFor="design-voice-language"
+              className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+            >
+              <Icon icon={Globe} size="xs" className="text-on-surface-variant" />
+              <span>Language</span>
+            </label>
+            <div className="relative flex items-center rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary transition-colors duration-state-change">
+              <span className="pl-2 flex items-center shrink-0 pointer-events-none">
+                <LanguageFlag language={voiceLanguage} className="w-3.5 h-3.5" />
+              </span>
+              <select
+                id="design-voice-language"
+                value={voiceLanguage}
+                onChange={(event) => setVoiceLanguage(event.target.value)}
+                className="w-full border-0 bg-transparent pl-1.5 pr-2 py-1.5 font-ui text-[13px] leading-snug text-on-surface focus:outline-none cursor-pointer"
+              >
+                {VOICE_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      </VoiceCollapsibleCard>
+
+      {/* Card 3: Preview & Save */}
+      <VoiceCollapsibleCard
+        title="Preview & Save"
+        icon={Headphones}
+        open={previewSaveOpen}
+        onOpenChange={setPreviewSaveOpen}
+        testId="preview-save-section"
+      >
+        <div className="rounded-control bg-transparent border border-outline-variant/80 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <button
+              type="button"
+              disabled={!activeTake}
+              onClick={() => void handleToggleTakePlayback()}
+              aria-label={takePlaying ? "Pause audition take" : "Play audition take"}
+              className="w-7 h-7 bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+            >
+              <Icon icon={takePlaying ? Pause : Play} size="sm" />
+            </button>
+
+            <WaveformBars count={12} playing={takePlaying} muted={!activeTake} />
+
+            <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant shrink-0">
+              {formatDurationClock(activeTake?.durationSec ?? 0)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={!bridge?.previewVoiceDesign || designBusy}
+            onClick={() => void handleGeneratePreview()}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Icon icon={AudioLines} size="xs" />
+            <span>{designBusy ? "Synthesizing…" : "Generate Preview"}</span>
+          </button>
+        </div>
+
+        {showDownloadBar ? (
+          <div className="rounded-control border border-outline-variant bg-surface-container/60 px-3 py-2 flex items-center gap-gutter-sm">
+            <ProgressBar
+              value={downloadPercent}
+              max={100}
+              aria-label="Voice Design model download progress"
+              label={
+                voiceDesignDownload?.state === "loading"
+                  ? "Loading VoiceDesign…"
+                  : `Downloading VoiceDesign… ${downloadPercent}%`
+              }
+              className="flex-1 min-w-0"
+            />
+            <Button
+              variant="utility"
+              size="sm"
+              disabled={!bridge?.cancelModelDownload}
+              onClick={() => void handleCancelVoiceDesignDownload()}
+              className="rounded-control"
+            >
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+
+        <div className="flex flex-col gap-1">
+          <label
+            htmlFor="voice-name-input"
+            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+          >
+            <Icon icon={Tag} size="xs" className="text-on-surface-variant" />
+            <span>Voice Name</span>
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-0 rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
+              <input
+                id="voice-name-input"
+                type="text"
+                value={voiceName}
+                placeholder="What should the voice be called?"
+                onChange={(event) => setVoiceName(event.target.value)}
+                className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none"
+              />
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canSaveVoice}
+              onClick={() => void handleSaveVoice()}
+              className="rounded-control px-3 py-2 text-[12px] leading-tight font-semibold shrink-0"
+            >
+              <Icon icon={Save} size="xs" />
+              <span>{saving ? "Saving…" : savedFlash ? "Saved" : "Save"}</span>
+            </Button>
+          </div>
+        </div>
+
+        {workspaceError ? (
+          <p role="alert" className="font-ui text-[13px] leading-snug text-error m-0">
+            {workspaceError}
+          </p>
+        ) : null}
+      </VoiceCollapsibleCard>
 
       <SavedVoiceModal
         voice={selectedVoice}
         open={selectedVoice !== null}
         isActive={selectedVoice ? isVoiceActive(selectedVoice) : false}
         onClose={() => setSelectedVoice(null)}
-        onActivate={activateCustomVoice}
+        onActivate={async (voice) => {
+          await activateCustomVoice(voice);
+        }}
         onUpdate={async (patch) => {
           if (!bridge?.updateCustomVoice) {
             return;
@@ -817,7 +952,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         }}
         onLoadAudio={async (voiceId) => {
           if (!bridge?.getCustomVoiceAudio) {
-            throw new Error("Audio playback bridge unavailable.");
+            throw new Error("Audio playback bridge is unavailable.");
           }
           return bridge.getCustomVoiceAudio(voiceId);
         }}

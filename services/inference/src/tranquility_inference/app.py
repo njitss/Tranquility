@@ -364,6 +364,9 @@ def create_app(
                 },
             )
         try:
+            if not config.mock_mode and resolved_lifecycle.slot_status("tts").state != "unloaded":
+                await resolved_queue.cancel_all()
+                await resolved_lifecycle.unload_model("tts")
             wav_bytes, duration_sec = await resolved_voice_design.generate_preview(
                 text=text,
                 instruct=instruct,

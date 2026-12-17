@@ -292,10 +292,11 @@ describe("AppShell", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Voice Design/i }));
       expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Voice Design/i })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
+      expect(
+        within(screen.getByRole("navigation", { name: "Library navigation" })).getByRole("button", {
+          name: /Voice Design/i,
+        }),
+      ).toHaveAttribute("aria-current", "page");
 
       act(() => {
         navigateListener?.("voice-design");
