@@ -498,6 +498,7 @@ describe("AppController & Coordinators", () => {
       tts: {
         providerId: "qwen3-tts",
         modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+        expressiveness: 0.75,
         providerConfig: {
           "qwen3-tts": { instruct: "Speak calmly and warmly" },
         },
@@ -505,6 +506,10 @@ describe("AppController & Coordinators", () => {
     });
     await controller.speak({ text: "Hello Qwen." });
     expect(workerClient.speakCalls.at(-1)?.instruct).toBe("Speak calmly and warmly");
+    expect(workerClient.speakCalls.at(-1)?.options).toEqual({
+      instruct: "Speak calmly and warmly",
+      expressiveness: 0.75,
+    });
 
     await controller.dispose();
   });

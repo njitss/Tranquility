@@ -56,6 +56,8 @@ export const ProviderCapabilitiesSchema = z.object({
   native_speed: z.boolean(),
   voice_cloning: z.boolean(),
   offline: z.boolean(),
+  native_pitch: z.boolean().default(false),
+  expressiveness: z.boolean().default(false),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 

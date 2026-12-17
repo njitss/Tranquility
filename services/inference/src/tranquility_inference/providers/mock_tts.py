@@ -166,6 +166,8 @@ class MockTTSProvider(TTSProvider):
                 native_speed=True,
                 voice_cloning=False,
                 offline=True,
+                native_pitch=True,
+                expressiveness=True,
             ),
             supported_languages=supported_languages,
             voices=all_voices,

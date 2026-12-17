@@ -279,6 +279,8 @@ class AppleTTSProvider(TTSProvider):
                 native_speed=True,
                 voice_cloning=False,
                 offline=True,
+                native_pitch=True,
+                expressiveness=False,
             ),
             supported_languages=self._supported_languages(voices),
             voices=voices,

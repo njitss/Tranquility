@@ -52,6 +52,10 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(parsed.tts).toHaveLength(1);
     expect(parsed.tts[0]?.voices).toHaveLength(2);
     expect(parsed.tts[0]?.models[0]?.size_bytes).toBeNull();
+    expect(parsed.stt[0]?.capabilities.native_pitch).toBe(false);
+    expect(parsed.stt[0]?.capabilities.expressiveness).toBe(false);
+    expect(parsed.tts[0]?.capabilities.native_pitch).toBe(true);
+    expect(parsed.tts[0]?.capabilities.expressiveness).toBe(true);
   });
 
   it("validates model lifecycle fixture", () => {
@@ -144,6 +148,19 @@ describe("@tranquility/shared contracts and fixtures", () => {
   it("validates settings fixture and default settings", () => {
     const parsed = AppSettingsSchema.parse(loadFixture("settings.json"));
     expect(parsed).toEqual(DEFAULT_APP_SETTINGS);
+    expect(parsed.tts.expressiveness).toBe(0.35);
+    expect(() =>
+      AppSettingsSchema.parse({
+        ...DEFAULT_APP_SETTINGS,
+        tts: { ...DEFAULT_APP_SETTINGS.tts, expressiveness: 1.5 },
+      }),
+    ).toThrow();
+    expect(() =>
+      AppSettingsSchema.parse({
+        ...DEFAULT_APP_SETTINGS,
+        tts: { ...DEFAULT_APP_SETTINGS.tts, expressiveness: -0.1 },
+      }),
+    ).toThrow();
   });
 
   it("validates desktop app state schema", () => {

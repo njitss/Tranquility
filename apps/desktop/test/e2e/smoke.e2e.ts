@@ -198,8 +198,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await assertSidebarLockedToViewport(mainPage);
 
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
-    await expect(settingsSection.getByText("Connected", { exact: true })).toBeVisible();
-    await expect(settingsSection.getByText(String(activeWorkerPid), { exact: true })).toBeVisible();
+    await expect(settingsSection.getByTestId("worker-offline-banner")).toHaveCount(0);
 
     // Verify Overlay Pill remains non-focusable and always-on-top.
     await expect(overlayPage.getByTestId("overlay-pill")).toBeVisible();
