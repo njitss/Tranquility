@@ -63,3 +63,15 @@ _Avoid_: Speaker, persona, voice preset
 **Model**:
 The downloadable weights package required by a **Speech Engine** to synthesize speech locally.
 _Avoid_: Checkpoint, weights bundle, voice pack
+
+**Voice Design**:
+The workspace where users create, audition, and manage **Custom Voices** from text descriptions or reference audio.
+_Avoid_: Voice studio, cloning lab, voice creator
+
+**Custom Voice**:
+A user-created **Voice** generated from a text description or cloned from reference audio for use in **Read-Aloud**.
+_Avoid_: Cloned voice, voice profile, saved voice preset
+
+**Zen Mode**:
+A distraction-free **Reading Room** state that hides navigation chrome, page numbers, and the idle **Read-Aloud** control until dismissed.
+_Avoid_: Focus mode, minimal mode, immersive view
