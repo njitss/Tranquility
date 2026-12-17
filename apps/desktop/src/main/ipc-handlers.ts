@@ -7,6 +7,7 @@ import {
   LoadModelRequestSchema,
   PartialAppSettingsSchema,
   TTSControlRequestSchema,
+  TTSPlaybackProgressSchema,
   TTSSpeakRequestSchema,
   TTSStreamAckSchema,
   UnloadModelRequestSchema,
@@ -92,6 +93,7 @@ export function registerIpcHandlers(
     audioHostUnsub = null;
     sender?.removeListener?.("destroyed", detachAudioHost);
     sender?.removeListener?.("render-process-gone", detachAudioHost);
+    controller.setAudioHostConnected(false);
   };
 
   ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE, (event) => {
@@ -99,6 +101,7 @@ export function registerIpcHandlers(
     audioHostSender = event.sender;
     event.sender.once?.("destroyed", detachAudioHost);
     event.sender.once?.("render-process-gone", detachAudioHost);
+    controller.setAudioHostConnected(true);
     audioHostUnsub = controller.subscribeToTtsAudioStream((frame) => {
       if (!audioHostSender || audioHostSender.isDestroyed()) {
         detachAudioHost();
@@ -117,6 +120,11 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_ACK, (_event, rawAck: unknown) => {
     const ack = TTSStreamAckSchema.parse(rawAck);
     controller.sendTtsAck(ack);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, (_event, rawProgress: unknown) => {
+    const progress = TTSPlaybackProgressSchema.parse(rawProgress);
+    controller.reportTtsPlaybackProgress(progress);
   });
 
   ipcMain.handle(IPC_CHANNELS.OVERLAY_TOGGLE, (_event, rawVisible?: unknown) => {

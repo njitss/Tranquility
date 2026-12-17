@@ -10,6 +10,7 @@ import {
   type ModelStateResponse,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
   type TTSStreamAck,
@@ -90,4 +91,5 @@ export interface TranquilityBridge {
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
+  reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
 }

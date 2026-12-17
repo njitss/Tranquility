@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildFoliatePaginatorAttributes,
   buildFoliateStyles,
+  computeViewportPageMetrics,
+  formatViewportPageLabel,
+  getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
 
@@ -65,5 +68,129 @@ describe("foliate-helpers", () => {
     expect(mapped.chapters[1]?.title).toBe("Chapter 1");
     expect(mapped.chapters[1]?.parentChapterId).toBe(mapped.chapters[0]?.id);
     expect(mapped.hrefByChapterId.get(mapped.chapters[2]?.id ?? "")).toBe("ch2.xhtml#sec2");
+  });
+
+  it("returns full-alpha hex colors from getHighlightColorCss so overlayer.js does not double-attenuate opacity", () => {
+    expect(getHighlightColorCss("botanical-sage")).toBe("#597D58");
+    expect(getHighlightColorCss("seafoam-teal")).toBe("#4A9592");
+    expect(getHighlightColorCss("cerulean")).toBe("#4A86C4");
+    expect(getHighlightColorCss("iris-plum")).toBe("#8A66A8");
+    expect(getHighlightColorCss("coral-rose")).toBe("#D46A72");
+    expect(getHighlightColorCss("unknown-token")).toBe("#597D58");
+  });
+
+  it("computes viewport-adaptive chapter and book-wide page metrics from foliate-paginator state", () => {
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 1,
+        rendererPages: 5,
+        sectionSize: 4500,
+        totalBookBytes: 90_000,
+        fraction: 0.25,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 3,
+      pagesLeftInChapter: 2,
+      currentPage: 16,
+      totalPages: 60,
+    });
+
+    // Clamps sentinel pages (0 and pages - 1) and enforces 200-byte minimum per page
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 0,
+        rendererPages: 4,
+        sectionSize: 100,
+        totalBookBytes: 2000,
+        fraction: 0,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 2,
+      pagesLeftInChapter: 1,
+      currentPage: 1,
+      totalPages: 10,
+    });
+
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 3,
+        rendererPages: 4,
+        sectionSize: 100,
+        totalBookBytes: 2000,
+        fraction: 1,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 2,
+      chapterTotalPages: 2,
+      pagesLeftInChapter: 0,
+      currentPage: 10,
+      totalPages: 10,
+    });
+
+    // Falls back to chapter pages when byte sizes are unavailable
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 2,
+        rendererPages: 6,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 2,
+      chapterTotalPages: 4,
+      pagesLeftInChapter: 2,
+      currentPage: 2,
+      totalPages: 4,
+    });
+
+    // Falls back to locationCurrent/locationTotal when renderer is non-paginated
+    expect(
+      computeViewportPageMetrics({
+        sectionSize: 4000,
+        totalBookBytes: 20_000,
+        locationCurrent: 4,
+        locationTotal: 12,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 1,
+      pagesLeftInChapter: 0,
+      currentPage: 5,
+      totalPages: 12,
+    });
+  });
+
+  it("formats Apple Books-style viewport page labels for single-page, mid-chapter, penultimate, and final chapter pages", () => {
+    expect(
+      formatViewportPageLabel({
+        chapterCurrentPage: 1,
+        chapterTotalPages: 1,
+        pagesLeftInChapter: 0,
+      }),
+    ).toBe("Page 1 of 1");
+
+    expect(
+      formatViewportPageLabel({
+        chapterCurrentPage: 1,
+        chapterTotalPages: 5,
+        pagesLeftInChapter: 4,
+      }),
+    ).toBe("Page 1 of 5 · 4 pages left");
+
+    expect(
+      formatViewportPageLabel({
+        chapterCurrentPage: 4,
+        chapterTotalPages: 5,
+        pagesLeftInChapter: 1,
+      }),
+    ).toBe("Page 4 of 5 · 1 page left");
+
+    expect(
+      formatViewportPageLabel({
+        chapterCurrentPage: 5,
+        chapterTotalPages: 5,
+        pagesLeftInChapter: 0,
+      }),
+    ).toBe("Page 5 of 5 · Last page in chapter");
   });
 });

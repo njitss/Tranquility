@@ -2,7 +2,10 @@
 import type { EpubCfi } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
 import { Overlayer } from "../src/renderer/src/vendor/foliate-js/overlayer.js";
-import { TRANSIENT_READ_ALOUD_KEY } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
+import {
+  TRANSIENT_READ_ALOUD_KEY,
+  getTransientReadAloudColor,
+} from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
 import {
   extractSectionSentences,
   findSentenceIndexForRange,
@@ -114,13 +117,16 @@ describe("read-aloud-sentences", () => {
 
     const persistedCfi = "epubcfi(/6/2!/4/2/1:0,/4/2/1:12)";
     overlayer.add(persistedCfi, fakeRange(10), Overlayer.highlight, {
-      color: "rgba(89, 125, 88, 0.28)",
+      color: "#597D58",
     });
     overlayer.add(TRANSIENT_READ_ALOUD_KEY, fakeRange(100), Overlayer.highlight, {
-      color: "rgba(89, 125, 88, 0.22)",
+      color: getTransientReadAloudColor("light"),
     });
 
+    expect(getTransientReadAloudColor("light")).toBe("#597D58");
+    expect(getTransientReadAloudColor("dark")).toBe("#A9D1A6");
     expect(overlayer.element.children).toHaveLength(2);
+    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("#597D58");
     overlayer.redraw();
     expect(overlayer.element.children).toHaveLength(2);
 
@@ -152,5 +158,63 @@ describe("read-aloud-sentences", () => {
       "Parent item.",
       "Nested item.",
     ]);
+  });
+
+  it("skips EPUB noteref/footnote/endnote/rearnote/pagebreak elements and inline verse/footnote superscripts while keeping spoken DOM ranges", () => {
+    const doc = createSectionDoc(
+      `<nav epub:type="page-list"><ol><li><a href="#p1">1</a></li></ol></nav>
+       <p>The treaty<sup>1</sup> was signed in the 19<sup>th</sup> century.<a epub:type="noteref" href="#fn1"><sup>[2]</sup></a> Another verse<sup>†</sup> followed.<span epub:type="pagebreak" title="42">42</span> Then peace held.</p>
+       <p><sup>3</sup>In the beginning was the word.<sup>a</sup></p>
+       <aside epub:type="footnote"><p>1. Historical footnote text.</p></aside>
+       <section role="doc-endnote"><p>Endnote text.</p></section>
+       <div role="rearnote"><p>Rearnote text.</p></div>
+       <div role="doc-pagebreak">Page 43</div>`,
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual([
+      "The treaty was signed in the 19th century.",
+      "Another verse followed.",
+      "Then peace held.",
+      "In the beginning was the word.",
+    ]);
+
+    // Verify Range covers the spoken DOM text (starts at "The treaty" and ends at "century.")
+    expect(sentences[0]?.range.startContainer.textContent).toBe("The treaty");
+    expect(sentences[0]?.range.endContainer.textContent).toContain("century.");
+    expect(sentences[3]?.range.startContainer.textContent).toBe("In the beginning was the word.");
+    expect(sentences[3]?.range.endContainer.textContent).toBe("In the beginning was the word.");
+  });
+
+  it("skips namespaced epub:type attributes in XHTML documents and inline superscripts inside mixed-content blocks", () => {
+    const parser = new DOMParser();
+    const xhtmlDoc = parser.parseFromString(
+      `<?xml version="1.0" encoding="utf-8"?>
+       <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
+         <body>
+           <div>Spoken lead<sup>(12)</sup> continues here.<span epub:type="pagebreak">99</span><p>Next block.</p></div>
+           <aside epub:type="rearnote"><p>Skip rearnote.</p></aside>
+         </body>
+       </html>`,
+      "application/xhtml+xml",
+    );
+
+    const sentences = extractSectionSentences({
+      doc: xhtmlDoc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual(["Spoken lead continues here.", "Next block."]);
   });
 });

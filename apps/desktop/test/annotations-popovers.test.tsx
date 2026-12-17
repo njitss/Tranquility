@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("Reading Room annotations popovers", () => {
   afterEach(() => {
@@ -12,14 +12,14 @@ describe("Reading Room annotations popovers", () => {
   });
 
   it("renders existing Highlights interactively and recolors an existing Highlight from TextSelectionPopover", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateHighlightSpy = vi.spyOn(repository, "updateHighlight");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    const highlightedPassage = await within(region).findByText(/Every corner in a house/i);
-    expect(highlightedPassage).toHaveAttribute("data-highlight-id", "hl-poetics-1");
+    const highlightedPassage = await within(region).findByText(/A quiet desk by a north window/i);
+    expect(highlightedPassage).toHaveAttribute("data-highlight-id", "hl-sample-1");
     expect(highlightedPassage).toHaveAttribute("data-highlight-color", "botanical-sage");
 
     fireEvent.click(highlightedPassage);
@@ -38,30 +38,30 @@ describe("Reading Room annotations popovers", () => {
     const coralSwatch = within(popover).getByRole("button", { name: /Coral Rose/i });
     fireEvent.click(coralSwatch);
 
-    expect(updateHighlightSpy).toHaveBeenCalledWith("hl-poetics-1", { color: "coral-rose" });
+    expect(updateHighlightSpy).toHaveBeenCalledWith("hl-sample-1", { color: "coral-rose" });
     expect(await within(popover).findByRole("button", { name: /Coral Rose/i })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(within(region).getByText(/Every corner in a house/i)).toHaveAttribute(
+    expect(within(region).getByText(/A quiet desk by a north window/i)).toHaveAttribute(
       "data-highlight-color",
       "coral-rose",
     );
   });
 
   it("opens TextSelectionPopover on Passage selection and creates a new Highlight via LibraryRepository", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const createHighlightSpy = vi.spyOn(repository, "createHighlight");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     const unhighlightedParagraph = await within(region).findByText(
-      /A corner is a haven that ensures us/i,
+      /Warm lamplight across cedar shelves/i,
     );
 
     const textNode = unhighlightedParagraph.firstChild as Text;
-    const selectedText = "A corner is a haven";
+    const selectedText = "Warm lamplight across";
     const start = textNode.textContent?.indexOf(selectedText) ?? 0;
     const range = document.createRange();
     range.setStart(textNode, start);
@@ -74,23 +74,23 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.mouseUp(unhighlightedParagraph);
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
-    expect(within(popover).getByText(/IV\. Corners · p\. 142/i)).toBeInTheDocument();
+    expect(within(popover).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
 
     fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
 
     expect(createHighlightSpy).toHaveBeenCalledWith({
-      bookId: "book-poetics-of-space",
+      bookId: "book-sample-1",
       color: "seafoam-teal",
       anchor: {
-        cfi: "epubcfi(/6/8!/4/2,/1:0,/1:19)",
-        chapterId: "poetics-ch-04",
-        pageNumber: 142,
+        cfi: "epubcfi(/6/4!/4/2,/1:0,/1:21)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
         textOffset: 0,
-        quote: "A corner is a haven",
+        quote: "Warm lamplight across",
       },
     });
 
-    const createdMark = await within(region).findByText("A corner is a haven");
+    const createdMark = await within(region).findByText("Warm lamplight across");
     expect(createdMark.tagName).toBe("MARK");
     expect(createdMark).toHaveAttribute("data-highlight-color", "seafoam-teal");
     expect(within(popover).getByRole("button", { name: /Seafoam Teal/i })).toHaveAttribute(
@@ -100,20 +100,20 @@ describe("Reading Room annotations popovers", () => {
   });
 
   it("toggles inline Note composer, previews passage quote, and attaches a Note via LibraryRepository", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const createHighlightSpy = vi.spyOn(repository, "createHighlight");
     const createNoteSpy = vi.spyOn(repository, "createNote");
     const updateNoteSpy = vi.spyOn(repository, "updateNote");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     const unhighlightedParagraph = await within(region).findByText(
-      /A corner is a haven that ensures us/i,
+      /Warm lamplight across cedar shelves/i,
     );
 
     const textNode = unhighlightedParagraph.firstChild as Text;
-    const selectedText = "immobility";
+    const selectedText = "reflection";
     const start = textNode.textContent?.indexOf(selectedText) ?? 0;
     const range = document.createRange();
     range.setStart(textNode, start);
@@ -131,10 +131,10 @@ describe("Reading Room annotations popovers", () => {
     expect(noteToggle).toHaveAttribute("aria-expanded", "true");
 
     // Inline note composer shows quote preview, page/chapter label, textarea, Cancel, Save Note
-    expect(within(popover).getByText(/“immobility”/)).toBeInTheDocument();
-    expect(within(popover).getAllByText(/IV\. Corners · p\. 142/i).length).toBeGreaterThanOrEqual(
-      1,
-    );
+    expect(within(popover).getByText(/“reflection”/)).toBeInTheDocument();
+    expect(
+      within(popover).getAllByText(/II\. Quiet Corners · p\. 12/i).length,
+    ).toBeGreaterThanOrEqual(1);
     const textarea = within(popover).getByRole("textbox", { name: /Note/i });
     const saveButton = within(popover).getByRole("button", { name: /Save Note/i });
     expect(saveButton).toBeDisabled();
@@ -146,27 +146,27 @@ describe("Reading Room annotations popovers", () => {
     await screen.findByText(/Note saved/i);
     expect(createHighlightSpy).toHaveBeenCalledTimes(1);
     expect(createNoteSpy).toHaveBeenCalledWith({
-      bookId: "book-poetics-of-space",
+      bookId: "book-sample-1",
       highlightId: expect.any(String),
       body: "Solitude invites stillness.",
     });
 
     // Clicking an existing highlight with a note pre-fills and updates via updateNote
     fireEvent.keyDown(document, { key: "Escape" });
-    const existingHighlighted = within(region).getByText(/Every corner in a house/i);
+    const existingHighlighted = within(region).getByText(/A quiet desk by a north window/i);
     fireEvent.click(existingHighlighted);
 
     const existingPopover = await screen.findByRole("dialog", { name: /Text selection/i });
     fireEvent.click(within(existingPopover).getByRole("button", { name: /^Note$/i }));
     const existingTextarea = within(existingPopover).getByRole("textbox", { name: /Note/i });
     expect(existingTextarea).toHaveValue(
-      "Bachelard links architectural enclosure directly with mental quietude.",
+      "Natural daylight reduces visual strain during morning study.",
     );
 
     fireEvent.change(existingTextarea, { target: { value: "Updated margin note." } });
     fireEvent.click(within(existingPopover).getByRole("button", { name: /Save Note/i }));
     await screen.findByText(/Note saved/i);
-    expect(updateNoteSpy).toHaveBeenCalledWith("note-poetics-1", {
+    expect(updateNoteSpy).toHaveBeenCalledWith("note-sample-1", {
       body: "Updated margin note.",
     });
 
@@ -181,7 +181,7 @@ describe("Reading Room annotations popovers", () => {
   });
 
   it("handles Copy passage (including missing clipboard fallback), Look up definition, and Remove highlight", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const lookupSpy = vi.spyOn(repository, "lookupDefinition");
     const deleteHighlightSpy = vi.spyOn(repository, "deleteHighlight");
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -190,10 +190,10 @@ describe("Reading Room annotations popovers", () => {
       value: { writeText },
     });
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    const highlighted = await within(region).findByText(/Every corner in a house/i);
+    const highlighted = await within(region).findByText(/A quiet desk by a north window/i);
     fireEvent.click(highlighted);
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
@@ -201,7 +201,7 @@ describe("Reading Room annotations popovers", () => {
     // Copy passage
     fireEvent.click(within(popover).getByRole("button", { name: /Copy passage/i }));
     expect(writeText).toHaveBeenCalledWith(
-      "Every corner in a house, every angle in a room, every inch of secluded space in which we like to hide, or withdraw into ourselves, is a symbol of solitude for the imagination.",
+      "A quiet desk by a north window keeps morning thoughts steady and unhurried throughout the day.",
     );
     expect(await within(popover).findByText(/Passage copied/i)).toBeInTheDocument();
 
@@ -218,7 +218,7 @@ describe("Reading Room annotations popovers", () => {
     // Look up definition
     fireEvent.click(within(popover).getByRole("button", { name: /Look up definition/i }));
     expect(lookupSpy).toHaveBeenCalledWith(
-      "Every corner in a house, every angle in a room, every inch of secluded space in which we like to hide, or withdraw into ourselves, is a symbol of solitude for the imagination.",
+      "A quiet desk by a north window keeps morning thoughts steady and unhurried throughout the day.",
     );
     expect(
       await within(popover).findByText(/Dictionary lookup is stubbed in Sprint 1/i),
@@ -226,23 +226,23 @@ describe("Reading Room annotations popovers", () => {
 
     // Remove highlight
     fireEvent.click(within(popover).getByRole("button", { name: /Remove highlight/i }));
-    expect(deleteHighlightSpy).toHaveBeenCalledWith("hl-poetics-1");
+    expect(deleteHighlightSpy).toHaveBeenCalledWith("hl-sample-1");
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
     });
-    expect(await within(region).findByText(/Every corner in a house/i)).not.toHaveAttribute(
+    expect(await within(region).findByText(/A quiet desk by a north window/i)).not.toHaveAttribute(
       "data-highlight-id",
     );
   });
 
   it("opens AnnotationOverviewPopover with summary counts, chapter-grouped cards, and jumps to page on click", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateProgressSpy = vi.spyOn(repository, "updateReadingProgress");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Annotations/i }));
 
@@ -259,77 +259,71 @@ describe("Reading Room annotations popovers", () => {
     expect(within(tablist).getByRole("tab", { name: /^Bookmarks$/i })).toBeInTheDocument();
 
     // Chapter grouping + attached Note + Bookmark
-    expect(within(dialog).getByText("I. The House. From Cellar to Garret")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("IV. Corners").length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByText("I. Morning Light")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("II. Quiet Corners").length).toBeGreaterThanOrEqual(1);
     expect(
-      within(dialog).getByText(
-        /Bachelard links architectural enclosure directly with mental quietude\./i,
-      ),
+      within(dialog).getByText(/Natural daylight reduces visual strain during morning study\./i),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText(/IV\. Corners · p\. 142/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
 
-    // Clicking an annotation in Chapter I (p. 3) jumps Reading Room and closes popover
+    // Clicking an annotation in Chapter I (p. 1) jumps Reading Room and closes popover
     const chapter1HighlightButton = within(dialog).getByRole("button", {
-      name: /the house shelters daydreaming/i,
+      name: /Early light enters the room/i,
     });
     fireEvent.click(chapter1HighlightButton);
 
     expect(screen.queryByRole("dialog", { name: /Annotations/i })).not.toBeInTheDocument();
     expect(
-      await within(region).findByText(/If I were asked to name the chief benefit of the house/i),
+      await within(region).findByText(/Early light enters the room before the street wakes/i),
     ).toBeInTheDocument();
-    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-poetics-of-space", {
-      currentPage: 3,
-      currentChapterId: "poetics-ch-01",
+    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-sample-1", {
+      currentPage: 1,
+      currentChapterId: "sample-1-ch-01",
       currentCfi: "epubcfi(/6/2!/4/2/1:0)",
     });
   });
 
   it("filters AnnotationOverviewPopover by tab, search query, and color chips, shows empty state, and runs Copy All", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
     });
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Annotations/i }));
     const dialog = await screen.findByRole("dialog", { name: /Annotations/i });
 
     // Filter by Bookmarks tab
     fireEvent.click(within(dialog).getByRole("tab", { name: /^Bookmarks$/i }));
-    expect(within(dialog).getByText(/IV\. Corners · p\. 142/i)).toBeInTheDocument();
-    expect(
-      within(dialog).queryByText(/First of all, a corner is a negation/i),
-    ).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Two steady pages side by side/i)).not.toBeInTheDocument();
 
     // Switch to Highlights tab and filter by Cerulean color chip
     fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights$/i }));
     const ceruleanChip = within(dialog).getByRole("button", { name: /Cerulean/i });
     fireEvent.click(ceruleanChip);
     expect(ceruleanChip).toHaveAttribute("aria-pressed", "true");
-    expect(within(dialog).getByText(/First of all, a corner is a negation/i)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/the house shelters daydreaming/i)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/Two steady pages side by side/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Early light enters the room/i)).not.toBeInTheDocument();
 
     // Clear color chip and search by note text & page number
     fireEvent.click(ceruleanChip);
     expect(ceruleanChip).toHaveAttribute("aria-pressed", "false");
 
     const searchInput = within(dialog).getByPlaceholderText("Filter notes or pages…");
-    fireEvent.change(searchInput, { target: { value: "quietude" } });
-    expect(within(dialog).getByText(/Every corner in a house/i)).toBeInTheDocument();
-    expect(
-      within(dialog).queryByText(/First of all, a corner is a negation/i),
-    ).not.toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: "daylight" } });
+    expect(within(dialog).getByText(/A quiet desk by a north window/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Two steady pages side by side/i)).not.toBeInTheDocument();
 
-    fireEvent.change(searchInput, { target: { value: "143" } });
-    expect(within(dialog).getByText(/First of all, a corner is a negation/i)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/Every corner in a house/i)).not.toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: "13" } });
+    expect(within(dialog).getByText(/Two steady pages side by side/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/A quiet desk by a north window/i)).not.toBeInTheDocument();
 
     // Combined filter producing empty state
     fireEvent.change(searchInput, { target: { value: "nonexistent query" } });
@@ -342,12 +336,10 @@ describe("Reading Room annotations popovers", () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const copiedText = writeText.mock.calls[0]?.[0] as string;
-    expect(copiedText).toContain("The Poetics of Space");
-    expect(copiedText).toContain("Every corner in a house");
-    expect(copiedText).toContain(
-      "Bachelard links architectural enclosure directly with mental quietude.",
-    );
-    expect(copiedText).toContain("IV. Corners · p. 142");
+    expect(copiedText).toContain("Lanterns at Dusk");
+    expect(copiedText).toContain("A quiet desk by a north window");
+    expect(copiedText).toContain("Natural daylight reduces visual strain during morning study.");
+    expect(copiedText).toContain("II. Quiet Corners · p. 12");
     expect(await within(dialog).findByText(/All annotations copied/i)).toBeInTheDocument();
   });
 });

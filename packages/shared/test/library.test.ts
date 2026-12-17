@@ -20,6 +20,7 @@ import {
   ReaderFormattingSchema,
   nextCoverTone,
 } from "../src/index.js";
+import { TEST_LIBRARY_SEED } from "./fixtures.js";
 
 describe("Library domain schemas", () => {
   it("validates EPUB CFI strings, AnnotationAnchor, and Annotation union variants", () => {
@@ -144,8 +145,8 @@ describe("Library domain schemas", () => {
     expect(await repo.getReaderFormatting()).toEqual(DEFAULT_READER_FORMATTING);
   });
 
-  it("lists, sorts, and filters seeded Library books and Collections", async () => {
-    const repo: LibraryRepository = new InMemoryLibraryRepository();
+  it("lists, sorts, and filters Library books and Collections", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
     const collections = await repo.listCollections();
     expect(collections.length).toBeGreaterThanOrEqual(2);
     for (const collection of collections) {
@@ -157,11 +158,11 @@ describe("Library domain schemas", () => {
     for (const book of recentBooks) {
       expect(() => BookSchema.parse(book)).not.toThrow();
     }
-    // Most recently read book is The Poetics of Space, matching Continue Reading hero
-    expect(recentBooks[0]?.title).toBe("The Poetics of Space");
-    expect(recentBooks[0]?.author).toBe("Gaston Bachelard");
-    expect(recentBooks[0]?.currentPage).toBe(142);
-    expect(recentBooks[0]?.totalPages).toBe(210);
+    // Most recently read book is Lanterns at Dusk
+    expect(recentBooks[0]?.title).toBe("Lanterns at Dusk");
+    expect(recentBooks[0]?.author).toBe("Clara Vance");
+    expect(recentBooks[0]?.currentPage).toBe(12);
+    expect(recentBooks[0]?.totalPages).toBe(60);
     expect(recentBooks[0]?.chapters.some((c) => c.pages.length >= 2)).toBe(true);
     expect(recentBooks[0]?.chapters.some((c) => c.parentChapterId !== null)).toBe(true);
 
@@ -184,18 +185,18 @@ describe("Library domain schemas", () => {
     expect(byProgress[byProgress.length - 1]?.progressPercent).toBe(0);
 
     const firstCollection = collections[0];
-    if (!firstCollection) throw new Error("Expected seeded collection");
+    if (!firstCollection) throw new Error("Expected fixture collection");
     const filtered = await repo.listBooks({ collectionId: firstCollection.id });
     expect(filtered.length).toBeGreaterThanOrEqual(2);
     expect(filtered.every((b) => b.collectionIds.includes(firstCollection.id))).toBe(true);
 
-    const poetics = await repo.getBook(recentBooks[0].id);
-    expect(poetics?.title).toBe("The Poetics of Space");
+    const sample = await repo.getBook(recentBooks[0].id);
+    expect(sample?.title).toBe("Lanterns at Dusk");
     expect(await repo.getBook("missing-book-id")).toBeNull();
   });
 
   it("creates Collections and assigns books idempotently", async () => {
-    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
     const created = await repo.createCollection({ name: "  Winter Reading  " });
     expect(created.name).toBe("Winter Reading");
     expect(created.id).toBeTruthy();
@@ -205,7 +206,7 @@ describe("Library domain schemas", () => {
 
     const books = await repo.listBooks();
     const targetBook = books[0];
-    if (!targetBook) throw new Error("Expected seeded book");
+    if (!targetBook) throw new Error("Expected fixture book");
 
     const assigned = await repo.assignBookToCollection(targetBook.id, created.id);
     expect(assigned.collectionIds).toContain(created.id);
@@ -222,7 +223,7 @@ describe("Library domain schemas", () => {
   });
 
   it("updates reading progress, recalculates percentage, and promotes book in recent sort", async () => {
-    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
     const initialRecent = await repo.listBooks({ sortBy: "recent" });
     const unreadBook = initialRecent.find((b) => b.progressPercent === 0);
     if (!unreadBook) throw new Error("Expected an unread book");
@@ -247,12 +248,12 @@ describe("Library domain schemas", () => {
     await expect(repo.updateReadingProgress("missing-book", { currentPage: 1 })).rejects.toThrow();
   });
 
-  it("supports seeded Annotations and full CRUD for Highlights, Notes, and Bookmarks", async () => {
-    const repo: LibraryRepository = new InMemoryLibraryRepository();
-    const poetics = await repo.getBook("book-poetics-of-space");
-    if (!poetics) throw new Error("Expected seeded Poetics of Space book");
+  it("supports Annotations and full CRUD for Highlights, Notes, and Bookmarks", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const sample = await repo.getBook("book-sample-1");
+    if (!sample) throw new Error("Expected fixture book-sample-1");
 
-    const seededAnnotations = await repo.listAnnotations(poetics.id);
+    const seededAnnotations = await repo.listAnnotations(sample.id);
     const seededHighlights = seededAnnotations.filter((a) => a.type === "highlight");
     const seededNotes = seededAnnotations.filter((a) => a.type === "note");
     const seededBookmarks = seededAnnotations.filter((a) => a.type === "bookmark");
@@ -260,9 +261,9 @@ describe("Library domain schemas", () => {
     expect(seededHighlights.length).toBeGreaterThanOrEqual(2);
     expect(seededNotes.length).toBeGreaterThanOrEqual(1);
     expect(seededBookmarks.length).toBeGreaterThanOrEqual(1);
-    expect(poetics.annotationCount).toBe(seededAnnotations.length);
+    expect(sample.annotationCount).toBe(seededAnnotations.length);
 
-    // Seeded highlights use range CFIs (with comma) and quotes; bookmarks use point CFIs without quotes
+    // Highlights use range CFIs (with comma) and quotes; bookmarks use point CFIs without quotes
     for (const hl of seededHighlights) {
       expect(hl.anchor.cfi).toContain(",");
       expect(hl.anchor.quote).toBeTruthy();
@@ -274,14 +275,14 @@ describe("Library domain schemas", () => {
 
     // Create + recolor Highlight
     const createdHl = await repo.createHighlight({
-      bookId: poetics.id,
+      bookId: sample.id,
       color: "seafoam-teal",
       anchor: {
-        cfi: "epubcfi(/6/8!/4/2,/1:185,/1:242)",
-        chapterId: "poetics-ch-04",
-        pageNumber: 142,
-        textOffset: 185,
-        quote: "A corner is a haven that ensures us one of the things we prize",
+        cfi: "epubcfi(/6/4!/4/2,/1:96,/1:145)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
+        textOffset: 96,
+        quote: "Warm lamplight across cedar shelves invites slow",
       },
     });
     expect(createdHl.type).toBe("highlight");
@@ -291,56 +292,56 @@ describe("Library domain schemas", () => {
       color: "coral-rose",
       anchor: {
         ...createdHl.anchor,
-        quote: "A corner is a haven that ensures us",
+        quote: "Warm lamplight across cedar shelves",
       },
     });
     expect(recoloredHl.color).toBe("coral-rose");
-    expect(recoloredHl.anchor.quote).toBe("A corner is a haven that ensures us");
+    expect(recoloredHl.anchor.quote).toBe("Warm lamplight across cedar shelves");
 
     // Create + update + delete Note attached to Highlight
     const createdNote = await repo.createNote({
-      bookId: poetics.id,
+      bookId: sample.id,
       highlightId: createdHl.id,
-      body: "  Immobility as a spatial anchor.  ",
+      body: "  Warm lighting keeps evenings calm.  ",
     });
-    expect(createdNote.body).toBe("Immobility as a spatial anchor.");
+    expect(createdNote.body).toBe("Warm lighting keeps evenings calm.");
 
     const updatedNote = await repo.updateNote(createdNote.id, {
-      body: "Immobility as a spatial anchor for daydreaming.",
+      body: "Warm lighting keeps evening study calm.",
     });
-    expect(updatedNote.body).toBe("Immobility as a spatial anchor for daydreaming.");
+    expect(updatedNote.body).toBe("Warm lighting keeps evening study calm.");
 
     // Create + update + delete Bookmark
     const createdBm = await repo.createBookmark({
-      bookId: poetics.id,
+      bookId: sample.id,
       anchor: {
-        cfi: "epubcfi(/6/8!/4/4/1:0)",
-        chapterId: "poetics-ch-04",
-        pageNumber: 143,
+        cfi: "epubcfi(/6/4!/4/4/1:0)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 13,
       },
-      label: "IV. Corners · p. 143",
+      label: "II. Quiet Corners · p. 13",
     });
     expect(createdBm.type).toBe("bookmark");
     const updatedBm = await repo.updateBookmark(createdBm.id, { label: "Corners spread" });
     expect(updatedBm.label).toBe("Corners spread");
 
     const bmWithoutLabel = await repo.createBookmark({
-      bookId: poetics.id,
+      bookId: sample.id,
       anchor: {
-        cfi: "epubcfi(/6/12!/4/2/1:0)",
-        chapterId: "poetics-ch-08",
-        pageNumber: 183,
+        cfi: "epubcfi(/6/6!/4/2/1:0)",
+        chapterId: "sample-1-ch-03",
+        pageNumber: 24,
       },
     });
     expect(bmWithoutLabel.label).toBeUndefined();
     await repo.deleteBookmark(bmWithoutLabel.id);
 
-    const afterCreates = await repo.getBook(poetics.id);
+    const afterCreates = await repo.getBook(sample.id);
     expect(afterCreates?.annotationCount).toBe(seededAnnotations.length + 3);
 
     // Deleting a Highlight cascades attached Notes
     const secondNote = await repo.createNote({
-      bookId: poetics.id,
+      bookId: sample.id,
       highlightId: createdHl.id,
       body: "Note to cascade-delete.",
     });
@@ -348,11 +349,11 @@ describe("Library domain schemas", () => {
     await repo.deleteHighlight(createdHl.id);
     await repo.deleteBookmark(createdBm.id);
 
-    const finalAnnotations = await repo.listAnnotations(poetics.id);
+    const finalAnnotations = await repo.listAnnotations(sample.id);
     expect(finalAnnotations.some((a) => a.id === createdHl.id)).toBe(false);
     expect(finalAnnotations.some((a) => a.id === secondNote.id)).toBe(false);
     expect(finalAnnotations.some((a) => a.id === createdBm.id)).toBe(false);
-    expect((await repo.getBook(poetics.id))?.annotationCount).toBe(seededAnnotations.length);
+    expect((await repo.getBook(sample.id))?.annotationCount).toBe(seededAnnotations.length);
 
     // Error guards
     await expect(repo.listAnnotations("missing-book")).rejects.toThrow();
@@ -370,12 +371,12 @@ describe("Library domain schemas", () => {
     await expect(repo.updateHighlight("missing-hl", { color: "cerulean" })).rejects.toThrow();
     await expect(repo.deleteHighlight("missing-hl")).rejects.toThrow();
     await expect(
-      repo.createNote({ bookId: poetics.id, highlightId: "missing-hl", body: "orphan" }),
+      repo.createNote({ bookId: sample.id, highlightId: "missing-hl", body: "orphan" }),
     ).rejects.toThrow();
     await expect(
       repo.createNote({
-        bookId: "book-invisible-cities",
-        highlightId: seededHighlights[0]?.id ?? "hl-poetics-1",
+        bookId: "book-sample-2",
+        highlightId: seededHighlights[0]?.id ?? "hl-sample-1",
         body: "wrong book",
       }),
     ).rejects.toThrow();
@@ -481,14 +482,39 @@ describe("Library domain schemas", () => {
     expect(() => LibraryChangeEventSchema.parse({ kind: "library", bookId: "" })).toThrow();
   });
 
-  it("includes the seeded Roman Emperor EPUB book conforming to BookSchema", async () => {
+  it("seeds only the Welcome to Tranquility guide with empty collections and annotations by default", async () => {
     const repo = new InMemoryLibraryRepository();
-    const book = await repo.getBook("book-roman-emperor");
-    expect(book).not.toBeNull();
-    expect(BookSchema.parse(book)).toMatchObject({
-      id: "book-roman-emperor",
-      author: "Donald J. Robertson",
+    const books = await repo.listBooks();
+    expect(books).toHaveLength(1);
+    expect(await repo.listCollections()).toEqual([]);
+
+    const welcome = books[0];
+    if (!welcome) throw new Error("Expected Welcome to Tranquility seed book");
+    expect(BookSchema.parse(welcome)).toMatchObject({
+      id: "book-welcome-to-tranquility",
+      title: "Welcome to Tranquility",
+      author: "Tranquility",
+      category: "Guide",
+      coverTone: "sage",
+      epubSha256: null,
+      coverSha256: null,
+      coverExt: null,
+      collectionIds: [],
+      currentPage: 1,
+      progressPercent: 0,
+      currentChapterId: "welcome-ch-01",
+      currentCfi: "epubcfi(/6/2!/4/2/1:0)",
+      lastOpenedAt: null,
+      annotationCount: 0,
     });
+    expect(welcome.chapters.map((c) => c.title)).toEqual([
+      "Getting Started",
+      "Reading & Annotations",
+      "Read-Aloud & Settings",
+    ]);
+    const totalChapterPages = welcome.chapters.reduce((sum, ch) => sum + ch.pages.length, 0);
+    expect(welcome.totalPages).toBe(totalChapterPages);
+    expect(await repo.listAnnotations("book-welcome-to-tranquility")).toEqual([]);
   });
 
   it("defaults epubSha256, coverSha256, and coverExt to null on BookSchema and accepts asset hashes", () => {
@@ -536,11 +562,11 @@ describe("Library domain schemas", () => {
   });
 
   it("removes a book and its annotations via removeBook and validates removeBook RPC", async () => {
-    const repo: LibraryRepository = new InMemoryLibraryRepository();
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
     const initialBooks = await repo.listBooks();
     const target = initialBooks[0];
     if (!target) {
-      throw new Error("Expected at least one seeded book");
+      throw new Error("Expected at least one fixture book");
     }
 
     await repo.removeBook(target.id);
@@ -609,5 +635,53 @@ describe("Library domain schemas", () => {
       filePath: "/tmp/corrupt.epub",
       message: "Invalid EPUB archive.",
     });
+  });
+
+  it("supports optional constructor seed overrides without mutating inputs or colliding IDs", async () => {
+    const repo = new InMemoryLibraryRepository({
+      ...TEST_LIBRARY_SEED,
+      highlights: [
+        {
+          id: "hl-1",
+          type: "highlight",
+          bookId: "book-sample-1",
+          color: "botanical-sage",
+          anchor: {
+            cfi: "epubcfi(/6/4!/4/2,/1:0,/1:5)",
+            chapterId: "sample-1-ch-02",
+            pageNumber: 12,
+            quote: "quiet",
+          },
+          createdAt: "2026-12-10T09:00:00.000Z",
+          updatedAt: "2026-12-10T09:00:00.000Z",
+        },
+      ],
+    });
+
+    const books = await repo.listBooks();
+    expect(books.map((b) => b.id)).toContain("book-sample-1");
+    expect((await repo.listCollections()).map((c) => c.id)).toEqual(["col-alpha", "col-beta"]);
+
+    const createdHl = await repo.createHighlight({
+      bookId: "book-sample-1",
+      color: "cerulean",
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/2,/1:6,/1:10)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
+        quote: "desk",
+      },
+    });
+    expect(createdHl.id).not.toBe("hl-1");
+
+    const emptyRepo = new InMemoryLibraryRepository({
+      books: [],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    expect(await emptyRepo.listBooks()).toEqual([]);
+    expect(await emptyRepo.listCollections()).toEqual([]);
   });
 });

@@ -1,4 +1,9 @@
-import type { TTSAudioStreamFrame, TTSControlRequest, TTSStreamAck } from "@tranquility/shared";
+import type {
+  TTSAudioStreamFrame,
+  TTSControlRequest,
+  TTSPlaybackProgress,
+  TTSStreamAck,
+} from "@tranquility/shared";
 
 export interface AudioBufferLike {
   readonly length: number;
@@ -51,6 +56,7 @@ export interface WebAudioHostOptions {
   createAudioContext?: () => AudioContextLike;
   onAck: (ack: TTSStreamAck) => void;
   onControl: (request: TTSControlRequest) => void;
+  onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   mediaSession?: MediaSessionLike | null;
   createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 }
@@ -195,6 +201,7 @@ export class WebAudioPlaybackHost {
   private readonly createAudioContext: () => AudioContextLike;
   private readonly onAck: (ack: TTSStreamAck) => void;
   private readonly onControl: (request: TTSControlRequest) => void;
+  private readonly onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   private readonly mediaSession: MediaSessionLike | null;
   private readonly createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 
@@ -221,6 +228,7 @@ export class WebAudioPlaybackHost {
     this.createAudioContext = options.createAudioContext ?? defaultCreateAudioContext;
     this.onAck = options.onAck;
     this.onControl = options.onControl;
+    this.onSentenceStart = options.onSentenceStart;
     this.mediaSession =
       options.mediaSession !== undefined ? options.mediaSession : defaultMediaSession();
     this.createMediaMetadata =
@@ -448,6 +456,12 @@ export class WebAudioPlaybackHost {
     this.segmentStartContextTime = ctx.currentTime;
     this.setPlaybackState("playing");
     this.syncMediaSessionMetadata();
+    this.onSentenceStart?.({
+      session_id: sentence.sessionId,
+      sentence_index: sentence.sentenceIndex,
+      text: sentence.text,
+      total_sentences: sentence.totalSentences,
+    });
 
     source.onended = () => {
       if (this.activeSource !== source) {

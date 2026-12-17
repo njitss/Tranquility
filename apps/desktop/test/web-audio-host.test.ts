@@ -533,4 +533,170 @@ describe("WebAudioPlaybackHost", () => {
 
     host.dispose();
   });
+
+  it("emits onSentenceStart only when each sentence actually begins playing audio, not when buffered", () => {
+    const ctx = new FakeAudioContext();
+    const started: Array<{
+      session_id: string;
+      sentence_index: number;
+      text: string;
+      total_sentences: number;
+    }> = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+      onSentenceStart: (progress) => started.push(progress),
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-sync", total_sentences: 3, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-sync",
+        index: 0,
+        total: 3,
+        text: "First spoken.",
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-sync",
+        index: 1,
+        total: 3,
+        text: "Second buffered.",
+        samples: [0.5, 0.6, 0.7, 0.8],
+      }),
+    );
+
+    expect(started).toEqual([
+      {
+        session_id: "sess-sync",
+        sentence_index: 0,
+        text: "First spoken.",
+        total_sentences: 3,
+      },
+    ]);
+
+    ctx.sources[0]?.finish();
+    expect(started).toEqual([
+      {
+        session_id: "sess-sync",
+        sentence_index: 0,
+        text: "First spoken.",
+        total_sentences: 3,
+      },
+      {
+        session_id: "sess-sync",
+        sentence_index: 1,
+        text: "Second buffered.",
+        total_sentences: 3,
+      },
+    ]);
+
+    host.dispose();
+  });
+
+  it("handles previoustrack cleanly at sentenceIndex 0 (mid-section start) and flushes buffered audio on backward seek", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    const controls: TTSControlRequest[] = [];
+    const started: number[] = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: (req) => controls.push(req),
+      onSentenceStart: (progress) => started.push(progress.sentence_index),
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-back", total_sentences: 3, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 0,
+        total: 3,
+        text: "Mid-section start.",
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 1,
+        total: 3,
+        text: "Next buffered.",
+        samples: [0.5, 0.6, 0.7, 0.8],
+      }),
+    );
+
+    // At sentenceIndex 0, previoustrack clamps to sentence_index 0 and restarts cleanly when worker re-emits 0
+    mediaSession.trigger("previoustrack");
+    expect(controls.at(-1)).toEqual({
+      action: "seek_sentence",
+      session_id: "sess-back",
+      sentence_index: 0,
+    });
+
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 0,
+        total: 3,
+        text: "Mid-section start.",
+        samples: [0.2, 0.3, 0.4, 0.5],
+      }),
+    );
+    expect(ctx.sources[0]?.stopped).toBe(true);
+    expect(started).toEqual([0, 0]);
+
+    // Advance to sentence 1 (with 2 buffered) -> previoustrack seeks back to 0 and flushes buffered 2
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 1,
+        total: 3,
+        text: "Next buffered.",
+        samples: [0.5, 0.6, 0.7, 0.8],
+      }),
+    );
+    ctx.sources[1]?.finish();
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 2,
+        total: 3,
+        text: "Third buffered.",
+        samples: [0.9, 0.8, 0.7, 0.6],
+      }),
+    );
+    expect(started).toEqual([0, 0, 1]);
+
+    mediaSession.trigger("previoustrack");
+    expect(controls.at(-1)).toEqual({
+      action: "seek_sentence",
+      session_id: "sess-back",
+      sentence_index: 0,
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-back",
+        index: 0,
+        total: 3,
+        text: "Mid-section start.",
+        samples: [0.3, 0.4, 0.5, 0.6],
+      }),
+    );
+    expect(started).toEqual([0, 0, 1, 0]);
+
+    host.dispose();
+  });
 });

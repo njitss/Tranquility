@@ -41,6 +41,62 @@ const BLOCK_TAGS = new Set([
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "MATH"]);
 
+const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
+
+const SKIP_SEMANTIC_TOKENS = new Set([
+  "noteref",
+  "footnote",
+  "endnote",
+  "rearnote",
+  "pagebreak",
+  "page-list",
+  "doc-noteref",
+  "doc-footnote",
+  "doc-endnote",
+  "doc-rearnote",
+  "doc-pagebreak",
+  "doc-pagelist",
+]);
+
+const SUP_MARKER_REGEX = /^[\[\(\s]*(?:\d{1,4}|[*†‡§¶a-z])[\]\)\s]*$/i;
+
+function hasSkippedSemanticAttr(raw: string | null): boolean {
+  if (!raw) {
+    return false;
+  }
+  for (const token of raw.trim().toLowerCase().split(/\s+/)) {
+    if (SKIP_SEMANTIC_TOKENS.has(token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function shouldSkipElement(el: Element): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (SKIP_TAGS.has(tag)) {
+    return true;
+  }
+  if (
+    hasSkippedSemanticAttr(el.getAttribute("epub:type")) ||
+    hasSkippedSemanticAttr(el.getAttributeNS(EPUB_OPS_NS, "type")) ||
+    hasSkippedSemanticAttr(el.getAttribute("role"))
+  ) {
+    return true;
+  }
+  if (tag === "SUP" && SUP_MARKER_REGEX.test((el.textContent ?? "").trim())) {
+    return true;
+  }
+  return false;
+}
+
+function filterReadAloudNode(node: Node): number {
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    return shouldSkipElement(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+  }
+  return NodeFilter.FILTER_ACCEPT;
+}
+
 /**
  * Normalizes a BCP-47 / OPF `<dc:language>` value into an ISO 639-1 two-letter lowercase code.
  */
@@ -70,10 +126,10 @@ function resolveSegmenterLocale(doc: Document, language?: string | null): string
 
 function hasBlockDescendant(el: Element): boolean {
   for (const child of Array.from(el.children)) {
-    const tag = child.tagName.toUpperCase();
-    if (SKIP_TAGS.has(tag)) {
+    if (shouldSkipElement(child)) {
       continue;
     }
+    const tag = child.tagName.toUpperCase();
     if (BLOCK_TAGS.has(tag) || hasBlockDescendant(child)) {
       return true;
     }
@@ -85,7 +141,7 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
   const targets: Array<Element | Range> = [];
 
   const visit = (el: Element): void => {
-    if (SKIP_TAGS.has(el.tagName.toUpperCase())) {
+    if (shouldSkipElement(el)) {
       return;
     }
     if (!hasBlockDescendant(el)) {
@@ -113,7 +169,10 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
       if (child.nodeType === Node.ELEMENT_NODE) {
         const childEl = child as Element;
         const tag = childEl.tagName.toUpperCase();
-        if (SKIP_TAGS.has(tag)) {
+        if (shouldSkipElement(childEl)) {
+          if (BLOCK_TAGS.has(tag) || hasBlockDescendant(childEl)) {
+            flushRun();
+          }
           continue;
         }
         if (BLOCK_TAGS.has(tag) || hasBlockDescendant(childEl)) {
@@ -131,7 +190,7 @@ function collectWalkTargets(root: Element, doc: Document): Array<Element | Range
   };
 
   visit(root);
-  return targets.length > 0 ? targets : [root];
+  return targets;
 }
 
 function locateOffset(
@@ -217,8 +276,10 @@ export function extractSectionSentences({
   const sentences: ReadAloudSentence[] = [];
 
   for (const target of targets) {
-    const walked = textWalker(target, (strs, makeRange) =>
-      segmentBlockText(strs, makeRange, segmenter),
+    const walked = textWalker(
+      target,
+      (strs, makeRange) => segmentBlockText(strs, makeRange, segmenter),
+      filterReadAloudNode,
     );
 
     for (const item of walked) {

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReaderFormattingPopover", () => {
   afterEach(() => {
@@ -11,12 +11,12 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("opens Themes and Settings dialog from Aa button and dismisses via toggle, Escape, outside click, and other header popovers", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const aaButton = within(region).getByRole("button", { name: /Aa/i });
     expect(aaButton).toHaveAttribute("aria-expanded", "false");
@@ -55,13 +55,13 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("updates page brightness slider and font size A-/A+ stepper live on Reading Room canvas and repository", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -89,7 +89,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontSizePx: 19 });
 
     const paragraph = within(screen.getByTestId("reader-canvas")).getByText(
-      /Every corner in a house/i,
+      /A quiet desk by a north window/i,
     );
     expect((paragraph.parentElement as HTMLElement).style.fontSize).toBe("1.188rem");
 
@@ -99,13 +99,13 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("switches surface theme swatches (Paper, Warm, Obsidian) independently unless Match macOS is enabled", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -153,13 +153,13 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("changes font family selector, font weight toggle, and Publisher Font override live", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -170,7 +170,7 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.change(fontSelect, { target: { value: "commissioner" } });
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontFamily: "commissioner" });
     const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
+      within(screen.getByTestId("reader-canvas")).getByText(/A quiet desk by a north window/i)
         .parentElement as HTMLElement;
     expect(getProseContainer().style.fontFamily).toContain("Commissioner");
 
@@ -202,13 +202,13 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("updates line spacing, paragraph spacing, margins segmented control, and column gap live", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -223,7 +223,7 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.change(lineSpacingSlider, { target: { value: "1.9" } });
     expect(within(dialog).getByText("1.90")).toBeInTheDocument();
     const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
+      within(screen.getByTestId("reader-canvas")).getByText(/A quiet desk by a north window/i)
         .parentElement as HTMLElement;
     expect(getProseContainer().style.lineHeight).toBe("1.9");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ lineHeight: 1.9 });
@@ -272,20 +272,20 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("toggles Justify Text, Auto-Hyphenation, Page Numbers, and Reset to Defaults without Zen Mode", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
     const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
     const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
+      within(screen.getByTestId("reader-canvas")).getByText(/A quiet desk by a north window/i)
         .parentElement as HTMLElement;
 
     // Justify Text
@@ -312,12 +312,12 @@ describe("ReaderFormattingPopover", () => {
     const footer = region.querySelector("#reader-footer") as HTMLElement;
     const pageNumbersSwitch = within(dialog).getByRole("switch", { name: /Page Numbers/i });
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "true");
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
-    expect(within(screen.getByTestId("reader-canvas")).queryByText("142")).not.toBeInTheDocument();
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("reader-canvas")).queryByText("12")).not.toBeInTheDocument();
 
     fireEvent.click(pageNumbersSwitch);
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(footer).queryByText(/142\s*\/\s*143/)).not.toBeInTheDocument();
+    expect(within(footer).queryByText(/12\s*\/\s*13/)).not.toBeInTheDocument();
     expect(updateFormattingSpy).toHaveBeenCalledWith({ showPageNumbers: false });
 
     // Change surface & brightness too, then Reset to Defaults
@@ -336,7 +336,7 @@ describe("ReaderFormattingPopover", () => {
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(1)");
     expect(getProseContainer().style.textAlign).toBe("justify");
     expect(getProseContainer().style.hyphens).toBe("auto");
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
     expect(justifySwitch).toHaveAttribute("aria-checked", "true");
     expect(hyphenSwitch).toHaveAttribute("aria-checked", "true");
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "true");

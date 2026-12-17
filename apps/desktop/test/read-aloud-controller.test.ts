@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render } from "@testing-library/react";
 import type {
   EpubCfi,
   OverlayViewState,
@@ -7,7 +9,15 @@ import type {
   TTSSpeakRequest,
   TTSSpeakResponse,
 } from "@tranquility/shared";
+import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
+import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/renderer/src/vendor/foliate-js/view.js", () => ({}));
+import {
+  FoliateReaderCanvas,
+  type FoliateReaderHandle,
+} from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
 import {
   type ReadAloudReaderPort,
   type ReadAloudSnapshot,
@@ -26,7 +36,7 @@ function createFakeReaderPort(sections: Array<{ html: string; lang?: string }>, 
   const docs = sections.map((s) => makeDoc(s.html, s.lang ?? bookLang));
   let currentIndex = 0;
   const highlighted: Array<{ sectionIndex: number; text: string | null }> = [];
-  const scrolled: Array<{ sectionIndex: number; text: string }> = [];
+  const scrolled: Array<{ sectionIndex: number; text: string; cfi?: EpubCfi }> = [];
   const persistedCfis: EpubCfi[] = [];
 
   const port: ReadAloudReaderPort = {
@@ -53,9 +63,9 @@ function createFakeReaderPort(sections: Array<{ html: string; lang?: string }>, 
     clearTransientHighlight: () => {
       highlighted.push({ sectionIndex: -1, text: null });
     },
-    scrollToRange: async (sectionIndex, range) => {
+    scrollToRange: async (sectionIndex, range, cfi) => {
       currentIndex = sectionIndex;
-      scrolled.push({ sectionIndex, text: range.toString().trim() });
+      scrolled.push({ sectionIndex, text: range.toString().trim(), cfi });
     },
     goToSection: async (sectionIndex) => {
       const doc = docs[sectionIndex];
@@ -147,7 +157,10 @@ function overlayState(overrides: Partial<OverlayViewState>): OverlayViewState {
 
 describe("ReadingRoomReadAloudController", () => {
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("feeds /v1/tts/speak with a 2-sentence lookahead (interrupt then append) and highlights 1:1", async () => {
@@ -586,5 +599,366 @@ describe("ReadingRoomReadAloudController", () => {
     expect(tts.speakCalls).toHaveLength(2);
 
     controller.dispose();
+  });
+
+  it("updates highlight optimistically on prevSentence and preserves backward seek within a session", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Sentence one. Sentence two. Sentence three. Sentence four.</p>" },
+    ]);
+    const speakCalls: TTSSpeakRequest[] = [];
+    let pendingSpeakResolve: ((res: TTSSpeakResponse) => void) | undefined;
+    let pendingAppendResolve: ((res: TTSSpeakResponse) => void) | undefined;
+    let holdNextInterrupt = false;
+    let holdFourthAppend = false;
+    let sessionCounter = 0;
+
+    const tts = {
+      speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
+        speakCalls.push(req);
+        if (holdNextInterrupt && req.policy === "interrupt") {
+          holdNextInterrupt = false;
+          return new Promise((resolve) => {
+            pendingSpeakResolve = resolve;
+          });
+        }
+        if (holdFourthAppend && req.policy === "append" && req.text === "Sentence four.") {
+          holdFourthAppend = false;
+          return new Promise((resolve) => {
+            pendingAppendResolve = resolve;
+          });
+        }
+        return {
+          session_id:
+            req.policy === "append" && req.session_id ? req.session_id : `sess-${++sessionCounter}`,
+          sentence_count: req.policy === "append" ? speakCalls.length : 1,
+          status: "started",
+        };
+      },
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => ({
+        session_id: req.session_id ?? "sess-1",
+        status: "cancelled",
+        sentence_index: 0,
+      }),
+    };
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    // Advance via overlay state to sentence 2 ("Sentence three."), holding Sentence four's append
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    await vi.waitFor(() => expect(speakCalls).toHaveLength(3));
+    holdFourthAppend = true;
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 2,
+      }),
+    );
+    await vi.waitFor(() => expect(pendingAppendResolve).toBeDefined());
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence three.");
+
+    // Backward seek inside the same session (e.g. media key previoustrack) while append is in flight
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
+    pendingAppendResolve?.({ session_id: "sess-1", sentence_count: 4, status: "started" });
+    await vi.waitFor(() => expect(speakCalls).toHaveLength(4));
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
+
+    // Advance back to sentence 2, then test rapid Back clicks while speak() is pending:
+    // first Back -> Sentence two (pending), second Back -> Sentence one (not repeating Sentence two).
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 2,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence three.");
+
+    holdNextInterrupt = true;
+    const firstBack = controller.prevSentence();
+    await vi.waitFor(() => expect(pendingSpeakResolve).toBeDefined());
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
+
+    const secondBack = controller.prevSentence();
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence one.");
+    pendingSpeakResolve?.({ session_id: "sess-2", sentence_count: 1, status: "started" });
+    await Promise.all([firstBack, secondBack]);
+    expect(speakCalls.filter((c) => c.policy === "interrupt").at(-1)?.text).toBe("Sentence one.");
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence one.");
+
+    controller.dispose();
+  });
+
+  it("passes sentence.cfi into reader.scrollToRange when auto-following sentences", async () => {
+    const reader = createFakeReaderPort([{ html: "<p>Page one sentence. Page two sentence.</p>" }]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    expect(reader.scrolled.at(-1)?.cfi).toMatch(/^epubcfi\(/);
+
+    controller.dispose();
+  });
+
+  it("advances Paginator across multi-column page boundaries with subpixel rects and falls back to CFI when Range is stale", async () => {
+    class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    if (typeof DOMRect === "undefined") {
+      vi.stubGlobal(
+        "DOMRect",
+        class {
+          constructor(
+            public left = 0,
+            public top = 0,
+            public width = 0,
+            public height = 0,
+          ) {}
+          get right() {
+            return this.left + this.width;
+          }
+          get bottom() {
+            return this.top + this.height;
+          }
+        },
+      );
+    }
+
+    await import("../src/renderer/src/vendor/foliate-js/paginator.js");
+
+    const paginator = document.createElement("foliate-paginator") as HTMLElement & {
+      open: (book: unknown) => void;
+      goTo: (target: unknown) => Promise<void>;
+      scrollToAnchor: (anchor: Range, select?: boolean) => Promise<void>;
+      getContents: () => Array<{ index: number; doc?: Document }>;
+      pages: number;
+      page: number;
+    };
+    const doc = makeDoc("<p>Page 1 sentence.</p><p>Page 2 sentence.</p>");
+
+    // Wire minimal container metrics & section loader so Paginator computes 2-column spreads at size = 1000.4px.
+    const scrollToAnchorSpy = vi.fn(async () => {});
+    const goToCalls: unknown[] = [];
+
+    // Find the internal container element inside paginator shadow and test scrollToAnchor with mocked container + Range geometry
+    const hostDiv = document.createElement("div");
+    document.body.appendChild(hostDiv);
+    hostDiv.appendChild(paginator);
+
+    const origRangeGetBCR = (
+      Range.prototype as unknown as { getBoundingClientRect?: () => DOMRect }
+    ).getBoundingClientRect;
+    const origRangeGetClientRects = (
+      Range.prototype as unknown as { getClientRects?: () => DOMRectList }
+    ).getClientRects;
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(0, 0, 2000.8, 700),
+    });
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [new DOMRect(0, 0, 200, 18)] as unknown as DOMRectList,
+    });
+
+    const origGetBCR = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.id === "container") {
+        return new DOMRect(0, 0, 1000.4, 700);
+      }
+      if (this.parentElement?.id === "container") {
+        // view.#element width = 4 pages * 1000.4px
+        return new DOMRect(0, 0, 4001.6, 700);
+      }
+      return origGetBCR.call(this);
+    });
+
+    try {
+      const iframeDoc = makeDoc("<p>Spread 1 text.</p><p>Spread 2 text.</p>");
+      Object.defineProperty(iframeDoc, "defaultView", {
+        configurable: true,
+        value: window,
+      });
+      Object.defineProperty(iframeDoc, "fonts", {
+        configurable: true,
+        value: { ready: Promise.resolve() },
+      });
+      const origAppend = Element.prototype.append;
+      let capturedContainer: HTMLElement | null = null;
+      vi.spyOn(Element.prototype, "append").mockImplementation(function (
+        this: Element,
+        ...nodes: Array<Node | string>
+      ) {
+        origAppend.apply(this, nodes);
+        if (this.id === "container") {
+          capturedContainer = this as HTMLElement;
+          const viewEl = nodes[0] as HTMLElement | undefined;
+          const iframe = viewEl?.querySelector("iframe") as HTMLIFrameElement | null;
+          if (iframe) {
+            Object.defineProperty(iframe, "contentDocument", {
+              configurable: true,
+              value: iframeDoc,
+            });
+            queueMicrotask(() => {
+              iframe.dispatchEvent(new Event("load"));
+            });
+          }
+        }
+      });
+
+      paginator.open({
+        dir: "ltr",
+        sections: [
+          {
+            linear: "yes",
+            load: () => "about:blank",
+            unload: () => {},
+          },
+        ],
+      });
+      await paginator.goTo({ index: 0, anchor: 0 });
+      expect(capturedContainer).not.toBeNull();
+      expect(capturedContainer?.scrollLeft).toBe(1000.4);
+
+      // Sentence starting at the Page 2 boundary (with a leading sub-1px rect at end of Page 1
+      // and main text rect starting at 999.9px, just 0.5px shy of size 1000.4px).
+      const page2Text = iframeDoc.querySelectorAll("p")[1]?.firstChild;
+      if (!page2Text) {
+        throw new Error("Expected page 2 text node");
+      }
+      const page2Range = iframeDoc.createRange();
+      page2Range.selectNodeContents(page2Text);
+      vi.spyOn(page2Range, "getClientRects").mockReturnValue([
+        new DOMRect(968, 650, 0.3, 18),
+        new DOMRect(999.9, 40, 240, 18),
+      ] as unknown as DOMRectList);
+
+      const relocateEvents: unknown[] = [];
+      paginator.addEventListener("relocate", (ev) =>
+        relocateEvents.push((ev as CustomEvent).detail),
+      );
+      await paginator.scrollToAnchor(page2Range, false);
+
+      // Must turn to Page 2 (scrollLeft = 2 * 1000.4 = 2000.8), NOT stay on Page 1 (1000.4)!
+      expect(capturedContainer?.scrollLeft).toBeCloseTo(2000.8, 1);
+      expect(relocateEvents.length).toBeGreaterThan(0);
+    } finally {
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+        configurable: true,
+        value: origRangeGetBCR,
+      });
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        value: origRangeGetClientRects,
+      });
+      paginator.remove();
+      hostDiv.remove();
+    }
+
+    // Verify FoliateReaderCanvas sets --overlayer-highlight-opacity: 0.38 and falls back to view.goTo(cfi) for stale ranges without calling onManualNavigation.
+    vi.restoreAllMocks();
+    class FakeFoliateView extends HTMLElement {
+      public book = {
+        toc: [],
+        sections: [{ createDocument: async () => doc }],
+        metadata: { language: "en" },
+      };
+      public renderer = {
+        getContents: () => [{ index: 0, doc }],
+        setStyles: () => {},
+        scrollToAnchor: scrollToAnchorSpy,
+      };
+      async open() {}
+      async init() {}
+      async goTo(target: unknown) {
+        goToCalls.push(target);
+      }
+      close() {}
+      getCFI() {
+        return "epubcfi(/6/2!/4/2/1:0)";
+      }
+    }
+    if (!customElements.get("foliate-view")) {
+      customElements.define("foliate-view", FakeFoliateView);
+    }
+
+    const ref = createRef<FoliateReaderHandle>();
+    const onManualNavigation = vi.fn();
+    render(
+      createElement(FoliateReaderCanvas, {
+        ref,
+        epubSha256: "a".repeat(64),
+        bookTitle: "Test Book",
+        initialCfi: null,
+        formatting: DEFAULT_READER_FORMATTING,
+        resolvedTheme: "light",
+        viewportWidth: 1100,
+        highlights: [],
+        onTocLoaded: () => {},
+        onRelocate: () => {},
+        onTextSelected: () => {},
+        onSelectHighlight: () => {},
+        onManualNavigation,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      const view = document.querySelector("foliate-view") as HTMLElement | null;
+      expect(view?.style.getPropertyValue("--overlayer-highlight-opacity")).toBe("0.38");
+    });
+
+    // Detached/stale Range from another document must fall back to view.goTo(cfi)
+    const staleDoc = makeDoc("<p>Stale doc.</p>");
+    const staleNode = staleDoc.body.firstChild;
+    if (!staleNode) {
+      throw new Error("Expected stale doc node");
+    }
+    const staleRange = staleDoc.createRange();
+    staleRange.selectNodeContents(staleNode);
+    const targetCfi = "epubcfi(/6/2!/4/4/1:0)" as EpubCfi;
+
+    await ref.current?.scrollToRange(0, staleRange, targetCfi);
+    expect(goToCalls).toEqual([targetCfi]);
+    expect(scrollToAnchorSpy).not.toHaveBeenCalled();
+    expect(onManualNavigation).not.toHaveBeenCalled();
   });
 });

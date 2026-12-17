@@ -49,7 +49,7 @@ import {
 } from "./reading-room/FoliateReaderCanvas.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
-import { FONT_FAMILY_MAP } from "./reading-room/foliate-helpers.js";
+import { FONT_FAMILY_MAP, formatViewportPageLabel } from "./reading-room/foliate-helpers.js";
 import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
@@ -340,7 +340,6 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [headerHovered, setHeaderHovered] = useState(false);
   const [headerFocused, setHeaderFocused] = useState(false);
   const [footerHovered, setFooterHovered] = useState(false);
-  const [footerFocused, setFooterFocused] = useState(false);
   const [hoveredEdge, setHoveredEdge] = useState<"prev" | "next" | null>(null);
   const [focusedEdge, setFocusedEdge] = useState<"prev" | "next" | null>(null);
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
@@ -547,8 +546,8 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         clearTransientHighlight: () => {
           foliateRef.current?.clearTransientHighlight();
         },
-        scrollToRange: async (sectionIndex, range) => {
-          await foliateRef.current?.scrollToRange(sectionIndex, range);
+        scrollToRange: async (sectionIndex, range, cfi) => {
+          await foliateRef.current?.scrollToRange(sectionIndex, range, cfi);
         },
         goToSection: async (sectionIndex) =>
           (await foliateRef.current?.goToSection(sectionIndex)) ?? null,
@@ -703,7 +702,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
 
   const spreadPageLabel = isFoliateBook
     ? foliateLocation
-      ? `${foliateLocation.currentPage} / ${foliateLocation.totalPages}`
+      ? formatViewportPageLabel(foliateLocation)
       : ""
     : leftPage
       ? rightPage
@@ -1204,7 +1203,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   };
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
-  const footerVisible = footerHovered || footerFocused;
+  const footerVisible = footerHovered;
   const floatingNavButtons = [
     {
       edge: "prev" as const,
@@ -1524,32 +1523,16 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         data-testid="reader-footer-zone"
         onMouseEnter={() => setFooterHovered(true)}
         onMouseLeave={() => setFooterHovered(false)}
-        onFocus={() => setFooterFocused(true)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setFooterFocused(false);
-          }
-        }}
         className="absolute bottom-0 inset-x-0 h-14 z-20"
       >
         <footer
           id="reader-footer"
           data-visible={footerVisible ? "true" : "false"}
           className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-between bg-transparent transition-opacity duration-state-change",
+            "w-full h-full px-gutter-lg flex items-center justify-center bg-transparent transition-opacity duration-state-change",
             footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
           )}
         >
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Previous spread"
-            disabled={!canGoPrev}
-            onClick={() => navigateStep(-1)}
-          >
-            <Icon icon={ChevronLeft} size="sm" />
-            <span>Previous</span>
-          </Button>
           <div className="flex items-center gap-gutter-md">
             {formatting.showPageNumbers && spreadPageLabel ? (
               <Text as="span" variant="mono-md" tabularNums>
@@ -1562,16 +1545,6 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
               </Text>
             ) : null}
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Next spread"
-            disabled={!canGoNext}
-            onClick={() => navigateStep(1)}
-          >
-            <span>Next</span>
-            <Icon icon={ChevronRight} size="sm" />
-          </Button>
         </footer>
       </div>
     </section>

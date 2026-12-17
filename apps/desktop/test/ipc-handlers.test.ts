@@ -1,5 +1,6 @@
-import { IPC_CHANNELS, InMemoryLibraryRepository } from "@tranquility/shared";
+import { IPC_CHANNELS } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 const electronMocks = vi.hoisted(() => {
   const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
@@ -69,6 +70,8 @@ function createFakeController() {
       };
     }),
     sendTtsAck: vi.fn(),
+    setAudioHostConnected: vi.fn(),
+    reportTtsPlaybackProgress: vi.fn(),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
       return () => unsubSettings(listener);
@@ -289,7 +292,7 @@ describe("registerIpcHandlers", () => {
 
   it("validates LIBRARY_CALL requests, delegates to LibraryRepository, and broadcasts LIBRARY_CHANGED on mutations", async () => {
     const { controller } = createFakeController();
-    const libraryRepository = new InMemoryLibraryRepository();
+    const libraryRepository = createTestLibraryRepository();
     const aliveWin = {
       isDestroyed: () => false,
       webContents: { send: vi.fn() },
@@ -333,7 +336,7 @@ describe("registerIpcHandlers", () => {
     });
     expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
 
-    const bookId = books[0]?.id ?? "book-poetics-of-space";
+    const bookId = books[0]?.id ?? "book-sample-1";
     const updatedBook = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "updateReadingProgress",
       bookId,
@@ -352,9 +355,9 @@ describe("registerIpcHandlers", () => {
         color: "botanical-sage",
         anchor: {
           cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
-          chapterId: "poetics-ch-01",
+          chapterId: "sample-1-ch-01",
           pageNumber: 12,
-          quote: "house",
+          quote: "quiet",
         },
       },
     })) as { id: string; bookId: string };
@@ -400,7 +403,7 @@ describe("registerIpcHandlers", () => {
     registerIpcHandlers(
       controller as unknown as AppController,
       vi.fn(async () => true),
-      new InMemoryLibraryRepository(),
+      createTestLibraryRepository(),
       onOpenBookWindow,
     );
 
@@ -410,9 +413,9 @@ describe("registerIpcHandlers", () => {
     expect(onOpenBookWindow).not.toHaveBeenCalled();
 
     await expect(
-      invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "  book-poetics-of-space  "),
+      invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, "  book-sample-1  "),
     ).resolves.toBeUndefined();
-    expect(onOpenBookWindow).toHaveBeenCalledWith("book-poetics-of-space");
+    expect(onOpenBookWindow).toHaveBeenCalledWith("book-sample-1");
   });
 
   it("routes TTS audio stream frames only to the subscribed audio host sender and validates acks", async () => {
@@ -526,5 +529,65 @@ describe("registerIpcHandlers", () => {
 
     await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles audioHostConnected on subscribe/detach and validates TTS_PLAYBACK_PROGRESS payloads", async () => {
+    const { controller } = createFakeController();
+    const listeners = new Map<string, Set<() => void>>();
+    let destroyed = false;
+    const audioHostSender = {
+      isDestroyed: () => destroyed,
+      send: vi.fn(),
+      once: vi.fn((event: string, fn: () => void) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(fn);
+        listeners.set(event, set);
+      }),
+      removeListener: vi.fn((event: string, fn: () => void) => {
+        listeners.get(event)?.delete(fn);
+      }),
+    };
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    const subscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    const unsubscribeHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE);
+
+    await subscribeHandler?.({ sender: audioHostSender });
+    expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(true);
+
+    expect(() =>
+      invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, {
+        session_id: "",
+        sentence_index: 0,
+        text: "Bad",
+        total_sentences: 1,
+      }),
+    ).toThrow();
+    expect(controller.reportTtsPlaybackProgress).not.toHaveBeenCalled();
+
+    const validProgress = {
+      session_id: "sess-1",
+      sentence_index: 1,
+      text: "Second sentence.",
+      total_sentences: 3,
+    };
+    await invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, validProgress);
+    expect(controller.reportTtsPlaybackProgress).toHaveBeenCalledWith(validProgress);
+
+    await unsubscribeHandler?.({ sender: audioHostSender });
+    expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(false);
+
+    await subscribeHandler?.({ sender: audioHostSender });
+    expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(true);
+
+    destroyed = true;
+    for (const fn of listeners.get("destroyed") ?? []) {
+      fn();
+    }
+    expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(false);
   });
 });

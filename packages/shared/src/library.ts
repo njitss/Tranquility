@@ -382,19 +382,39 @@ const deleteById = <T extends { id: string }>(items: T[], id: string, label: str
   items.splice(index, 1);
 };
 
+export interface LibrarySeedData {
+  books?: readonly Book[];
+  collections?: readonly Collection[];
+  highlights?: readonly Highlight[];
+  notes?: readonly Note[];
+  bookmarks?: readonly Bookmark[];
+}
+
 export class InMemoryLibraryRepository implements LibraryRepository {
-  private books: Book[] = SEED_BOOKS.map((book) => structuredClone(book));
-  private collections: Collection[] = SEED_COLLECTIONS.map((col) => structuredClone(col));
-  private highlights: Highlight[] = SEED_HIGHLIGHTS.map((hl) => structuredClone(hl));
-  private notes: Note[] = SEED_NOTES.map((note) => structuredClone(note));
-  private bookmarks: Bookmark[] = SEED_BOOKMARKS.map((bm) => structuredClone(bm));
+  private books: Book[];
+  private collections: Collection[];
+  private highlights: Highlight[];
+  private notes: Note[];
+  private bookmarks: Bookmark[];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
-  private createId(prefix: string): string {
-    const id = `${prefix}-${this.nextId}`;
+  constructor(seed: LibrarySeedData = {}) {
+    this.books = (seed.books ?? SEED_BOOKS).map((book) => structuredClone(book));
+    this.collections = (seed.collections ?? SEED_COLLECTIONS).map((col) => structuredClone(col));
+    this.highlights = (seed.highlights ?? SEED_HIGHLIGHTS).map((hl) => structuredClone(hl));
+    this.notes = (seed.notes ?? SEED_NOTES).map((note) => structuredClone(note));
+    this.bookmarks = (seed.bookmarks ?? SEED_BOOKMARKS).map((bm) => structuredClone(bm));
+  }
+
+  private createId(prefix: string, existing: ReadonlyArray<{ id: string }>): string {
+    let id = `${prefix}-${this.nextId}`;
     this.nextId += 1;
+    while (existing.some((item) => item.id === id)) {
+      id = `${prefix}-${this.nextId}`;
+      this.nextId += 1;
+    }
     return id;
   }
 
@@ -447,7 +467,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   async createCollection(input: CreateCollectionInput): Promise<Collection> {
     const parsed = CreateCollectionInputSchema.parse(input);
     const collection: Collection = CollectionSchema.parse({
-      id: this.createId("col"),
+      id: this.createId("col", this.collections),
       name: parsed.name,
       createdAt: this.nowIso(),
     });
@@ -522,7 +542,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     requireById(this.books, parsed.bookId, "Book");
     const timestamp = this.nowIso();
     const highlight: Highlight = HighlightSchema.parse({
-      id: this.createId("hl"),
+      id: this.createId("hl", this.highlights),
       type: "highlight",
       bookId: parsed.bookId,
       color: parsed.color,
@@ -563,7 +583,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     }
     const timestamp = this.nowIso();
     const note: Note = NoteSchema.parse({
-      id: this.createId("note"),
+      id: this.createId("note", this.notes),
       type: "note",
       bookId: parsed.bookId,
       highlightId: parsed.highlightId,
@@ -591,7 +611,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const parsed = CreateBookmarkInputSchema.parse(input);
     requireById(this.books, parsed.bookId, "Book");
     const bookmark: Bookmark = BookmarkSchema.parse({
-      id: this.createId("bm"),
+      id: this.createId("bm", this.bookmarks),
       type: "bookmark",
       bookId: parsed.bookId,
       anchor: parsed.anchor,

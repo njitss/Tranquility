@@ -2,6 +2,7 @@ import type {
   OverlayViewState,
   TTSControlRequest,
   TTSControlResponse,
+  TTSPlaybackProgress,
   TTSSpeakRequest,
   TTSSpeakResponse,
   TTSStreamEvent,
@@ -29,10 +30,20 @@ export class TTSQueueCoordinator {
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
+  private audioHostConnected = false;
+  private isPaused = false;
   private readonly handledSessions = new Map<string, "active" | "terminal">();
+  private readonly sentenceCache = new Map<
+    string,
+    { totalSentences: number; texts: Map<number, string> }
+  >();
 
   constructor(deps: TTSQueueCoordinatorDeps) {
     this.deps = deps;
+  }
+
+  setAudioHostConnected(connected: boolean): void {
+    this.audioHostConnected = connected;
   }
 
   getActiveOwnerBookId(): string | null {
@@ -40,11 +51,36 @@ export class TTSQueueCoordinator {
   }
 
   private clearSessionCache(): void {
+    if (this.activeSessionId) {
+      this.sentenceCache.delete(this.activeSessionId);
+    }
     this.activeSessionId = null;
     this.activeOwnerBookId = null;
     this.lastSubtitle = null;
     this.lastSentenceIndex = null;
     this.lastTotalSentences = null;
+    this.isPaused = false;
+  }
+
+  private cacheSentence(
+    sessionId: string,
+    sentenceIndex: number,
+    text: string,
+    totalSentences: number,
+  ): void {
+    let entry = this.sentenceCache.get(sessionId);
+    if (!entry) {
+      entry = { totalSentences, texts: new Map() };
+      this.sentenceCache.set(sessionId, entry);
+      if (this.sentenceCache.size > 32) {
+        const oldest = this.sentenceCache.keys().next().value;
+        if (oldest !== undefined) {
+          this.sentenceCache.delete(oldest);
+        }
+      }
+    }
+    entry.totalSentences = Math.max(entry.totalSentences, totalSentences);
+    entry.texts.set(sentenceIndex, text);
   }
 
   private recordSessionState(sessionId: string, state: "active" | "terminal"): void {
@@ -95,34 +131,46 @@ export class TTSQueueCoordinator {
     }
 
     switch (event.type) {
-      case "started":
-        if (this.activeSessionId !== event.session_id) {
+      case "started": {
+        const alreadyActive = this.activeSessionId === event.session_id;
+        if (!alreadyActive) {
           this.activeOwnerBookId = this.pendingOwnerBookId;
         }
         this.activeSessionId = event.session_id;
+        this.isPaused = false;
         this.recordSessionState(event.session_id, "active");
-        this.lastTotalSentences = event.total_sentences;
-        this.lastSentenceIndex = 0;
+        this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
+        this.lastSentenceIndex = alreadyActive ? (this.lastSentenceIndex ?? 0) : 0;
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: this.lastSubtitle ?? "Preparing speech...",
           sessionId: event.session_id,
           ownerBookId: this.activeOwnerBookId,
-          sentenceIndex: 0,
-          totalSentences: event.total_sentences,
+          sentenceIndex: this.lastSentenceIndex,
+          totalSentences: this.lastTotalSentences,
           activeWord: null,
           errorMessage: null,
         });
         break;
+      }
       case "sentence":
         if (this.activeSessionId !== event.session_id) {
           this.activeOwnerBookId = this.pendingOwnerBookId;
         }
         this.activeSessionId = event.session_id;
         this.recordSessionState(event.session_id, "active");
+        this.cacheSentence(
+          event.session_id,
+          event.sentence_index,
+          event.text,
+          event.total_sentences,
+        );
+        this.lastTotalSentences = event.total_sentences;
+        if (this.audioHostConnected) {
+          break;
+        }
         this.lastSubtitle = event.text;
         this.lastSentenceIndex = event.sentence_index;
-        this.lastTotalSentences = event.total_sentences;
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: event.text,
@@ -135,26 +183,32 @@ export class TTSQueueCoordinator {
         });
         break;
       case "paused":
+        this.isPaused = true;
         this.recordSessionState(event.session_id, "active");
         this.deps.onOverlayUpdate({
           phase: "paused",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
           ownerBookId: this.activeOwnerBookId,
-          sentenceIndex: event.sentence_index,
+          sentenceIndex: this.audioHostConnected
+            ? (this.lastSentenceIndex ?? 0)
+            : event.sentence_index,
           totalSentences: this.lastTotalSentences,
           activeWord: null,
           errorMessage: null,
         });
         break;
       case "resumed":
+        this.isPaused = false;
         this.recordSessionState(event.session_id, "active");
         this.deps.onOverlayUpdate({
           phase: "speaking",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
           ownerBookId: this.activeOwnerBookId,
-          sentenceIndex: event.sentence_index,
+          sentenceIndex: this.audioHostConnected
+            ? (this.lastSentenceIndex ?? 0)
+            : event.sentence_index,
           totalSentences: this.lastTotalSentences,
           activeWord: null,
           errorMessage: null,
@@ -361,23 +415,25 @@ export class TTSQueueCoordinator {
       throw err;
     }
     if (res.status === "paused") {
+      this.isPaused = true;
       this.deps.onOverlayUpdate({
         phase: "paused",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
         ownerBookId: this.activeOwnerBookId,
-        sentenceIndex: res.sentence_index,
+        sentenceIndex: this.audioHostConnected ? (this.lastSentenceIndex ?? 0) : res.sentence_index,
         totalSentences: this.lastTotalSentences,
         activeWord: null,
         errorMessage: null,
       });
     } else if (res.status === "speaking") {
+      this.isPaused = false;
       this.deps.onOverlayUpdate({
         phase: "speaking",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
         ownerBookId: this.activeOwnerBookId,
-        sentenceIndex: res.sentence_index,
+        sentenceIndex: this.audioHostConnected ? (this.lastSentenceIndex ?? 0) : res.sentence_index,
         totalSentences: this.lastTotalSentences,
         activeWord: null,
         errorMessage: null,
@@ -406,11 +462,57 @@ export class TTSQueueCoordinator {
     return res;
   }
 
+  handleAudioSentenceStarted(progress: TTSPlaybackProgress): void {
+    if (this.handledSessions.get(progress.session_id) === "terminal") {
+      return;
+    }
+    if (this.activeSessionId && progress.session_id !== this.activeSessionId) {
+      return;
+    }
+    if (!this.activeSessionId && this.handledSessions.has(progress.session_id)) {
+      return;
+    }
+    if (this.activeSessionId !== progress.session_id) {
+      this.activeOwnerBookId = this.pendingOwnerBookId;
+      this.activeSessionId = progress.session_id;
+      this.isPaused = false;
+      this.recordSessionState(progress.session_id, "active");
+    }
+
+    const cached = this.sentenceCache.get(progress.session_id);
+    const subtitle =
+      progress.text ||
+      cached?.texts.get(progress.sentence_index) ||
+      this.lastSubtitle ||
+      "Preparing speech...";
+    const totalSentences = Math.max(
+      progress.total_sentences,
+      cached?.totalSentences ?? 0,
+      this.lastTotalSentences ?? 0,
+    );
+
+    this.lastSubtitle = subtitle;
+    this.lastSentenceIndex = progress.sentence_index;
+    this.lastTotalSentences = totalSentences;
+
+    this.deps.onOverlayUpdate({
+      phase: this.isPaused ? "paused" : "speaking",
+      subtitle,
+      sessionId: progress.session_id,
+      ownerBookId: this.activeOwnerBookId,
+      sentenceIndex: progress.sentence_index,
+      totalSentences,
+      activeWord: null,
+      errorMessage: null,
+    });
+  }
+
   dispose(): void {
     this.unsubHotkey?.();
     this.unsubHotkey = null;
     this.unsubStream?.();
     this.unsubStream = null;
     this.handledSessions.clear();
+    this.sentenceCache.clear();
   }
 }

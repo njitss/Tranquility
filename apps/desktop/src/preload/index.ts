@@ -10,6 +10,7 @@ import type {
   PartialAppSettings,
   TTSAudioStreamFrame,
   TTSControlRequest,
+  TTSPlaybackProgress,
   TTSSpeakRequest,
   TTSStreamAck,
   TranquilityBridge,
@@ -65,6 +66,8 @@ const bridge: TranquilityBridge = {
     };
   },
   ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
+  reportTtsPlaybackProgress: (progress: TTSPlaybackProgress) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, progress),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

@@ -15,6 +15,7 @@ export const IPC_CHANNELS = {
   TTS_AUDIO_UNSUBSCRIBE: "tranquility:tts:audio-unsubscribe",
   TTS_AUDIO_FRAME: "tranquility:tts:audio-frame",
   TTS_AUDIO_ACK: "tranquility:tts:audio-ack",
+  TTS_PLAYBACK_PROGRESS: "tranquility:tts:playback-progress",
   WORKER_REFRESH: "tranquility:worker:refresh",
   OVERLAY_TOGGLE: "tranquility:overlay:toggle",
   NAVIGATE: "tranquility:window:navigate",

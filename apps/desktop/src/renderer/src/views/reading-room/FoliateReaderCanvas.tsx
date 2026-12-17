@@ -4,6 +4,7 @@ import {
   type FoliateTocItem,
   buildFoliatePaginatorAttributes,
   buildFoliateStyles,
+  computeViewportPageMetrics,
   getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "./foliate-helpers.js";
@@ -12,14 +13,17 @@ import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 
-function getTransientReadAloudColor(theme: "light" | "dark"): string {
-  return theme === "dark" ? "rgba(169, 209, 166, 0.24)" : "rgba(89, 125, 88, 0.22)";
+export function getTransientReadAloudColor(theme: "light" | "dark"): string {
+  return theme === "dark" ? "#A9D1A6" : "#597D58";
 }
 
 export interface FoliateLocationUpdate {
   cfi: EpubCfi;
   currentPage: number;
   totalPages: number;
+  chapterCurrentPage: number;
+  chapterTotalPages: number;
+  pagesLeftInChapter: number;
   progressPercent: number;
   canGoPrev: boolean;
   canGoNext: boolean;
@@ -46,7 +50,7 @@ export interface FoliateReaderHandle {
   getCfiForRange: (sectionIndex: number, range: Range) => EpubCfi | null;
   setTransientHighlight: (sectionIndex: number, range: Range | null) => void;
   clearTransientHighlight: () => void;
-  scrollToRange: (sectionIndex: number, range: Range) => Promise<void>;
+  scrollToRange: (sectionIndex: number, range: Range, cfi?: EpubCfi) => Promise<void>;
   goToSection: (
     sectionIndex: number,
   ) => Promise<{ index: number; doc: Document; language?: string | null } | null>;
@@ -90,6 +94,8 @@ interface FoliateContentEntry {
 interface FoliateRendererElement extends HTMLElement {
   atStart?: boolean;
   atEnd?: boolean;
+  page?: number;
+  pages?: number;
   setStyles: (css: string) => void;
   getContents?: () => FoliateContentEntry[];
   scrollToAnchor?: (anchor: Range | Element | number, select?: boolean) => Promise<void>;
@@ -113,6 +119,7 @@ function applyFoliateRendererSettings(
 }
 
 interface FoliateSectionLike {
+  size?: number;
   createDocument?: () => Promise<Document>;
 }
 
@@ -289,14 +296,37 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         clearTransientHighlight: () => {
           applyTransientHighlightToOverlayer(-1, null);
         },
-        scrollToRange: async (sectionIndex: number, range: Range) => {
+        scrollToRange: async (sectionIndex: number, range: Range, cfi?: EpubCfi) => {
           const view = viewRef.current;
           if (!view?.renderer) {
             return;
           }
           const current = view.renderer.getContents?.()[0];
           if (!current || current.index !== sectionIndex) {
+            if (cfi) {
+              await view.goTo(cfi);
+              return;
+            }
             await view.goTo(sectionIndex);
+          }
+          const activeEntry = view.renderer.getContents?.()[0];
+          const isLiveRange =
+            Boolean(activeEntry?.doc) &&
+            range.startContainer?.ownerDocument === activeEntry?.doc &&
+            Boolean(range.startContainer?.isConnected);
+          const rects = isLiveRange ? range.getClientRects?.() : undefined;
+          const hasRenderableRect = Boolean(
+            rects &&
+              rects.length > 0 &&
+              Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0),
+          );
+          if (hasRenderableRect && view.renderer.scrollToAnchor) {
+            await view.renderer.scrollToAnchor(range, false);
+            return;
+          }
+          if (cfi) {
+            await view.goTo(cfi);
+            return;
           }
           await view.renderer.scrollToAnchor?.(range, false);
         },
@@ -364,6 +394,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           view.style.display = "block";
           view.style.width = "100%";
           view.style.height = "100%";
+          view.style.setProperty("--overlayer-highlight-opacity", "0.38");
           host.replaceChildren(view);
           mountedView = view;
           viewRef.current = view;
@@ -380,8 +411,20 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             if (!detail?.cfi || !/^epubcfi\(.+\)$/.test(detail.cfi)) {
               return;
             }
-            const currentPage = Math.max(1, (detail.location?.current ?? 0) + 1);
-            const totalPages = Math.max(1, detail.location?.total ?? 1);
+            const sections = view.book?.sections ?? [];
+            const activeSectionIndex = view.renderer?.getContents?.()[0]?.index;
+            const sectionSize =
+              activeSectionIndex !== undefined ? sections[activeSectionIndex]?.size : undefined;
+            const totalBookBytes = sections.reduce((sum, section) => sum + (section.size ?? 0), 0);
+            const pageMetrics = computeViewportPageMetrics({
+              rendererPage: view.renderer?.page,
+              rendererPages: view.renderer?.pages,
+              sectionSize,
+              totalBookBytes,
+              fraction: detail.fraction,
+              locationCurrent: detail.location?.current,
+              locationTotal: detail.location?.total,
+            });
             const progressPercent = Math.min(
               100,
               Math.max(0, Math.round((detail.fraction ?? 0) * 100)),
@@ -393,12 +436,15 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             latestLocRef.current = {
               chapterId: chapterId ?? "ch-1",
               chapterTitle,
-              pageNumber: currentPage,
+              pageNumber: pageMetrics.currentPage,
             };
             callbacksRef.current.onRelocate({
               cfi: detail.cfi as EpubCfi,
-              currentPage,
-              totalPages,
+              currentPage: pageMetrics.currentPage,
+              totalPages: pageMetrics.totalPages,
+              chapterCurrentPage: pageMetrics.chapterCurrentPage,
+              chapterTotalPages: pageMetrics.chapterTotalPages,
+              pagesLeftInChapter: pageMetrics.pagesLeftInChapter,
               progressPercent,
               canGoPrev,
               canGoNext,

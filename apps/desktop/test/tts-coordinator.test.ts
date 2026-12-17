@@ -1,0 +1,294 @@
+import {
+  DEFAULT_APP_SETTINGS,
+  type OverlayViewState,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type TTSStreamEvent,
+} from "@tranquility/shared";
+import { describe, expect, it, vi } from "vitest";
+import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import type { SettingsStore } from "../src/main/core/settings-store.js";
+import { TTSQueueCoordinator } from "../src/main/core/tts-coordinator.js";
+import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+
+function createCoordinatorHarness() {
+  const overlays: OverlayViewState[] = [];
+  const streamListeners = new Set<(event: TTSStreamEvent) => void>();
+  const adapters = createMockAdapters();
+  let nextControlResult: TTSControlResponse | null = null;
+
+  const workerClient: InferenceWorkerClientPort = {
+    health: vi.fn(async () => ({
+      status: "ok",
+      version: "0.1.0",
+      pid: 1,
+      mock_mode: true,
+      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+      active_tts: {
+        provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+        model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+        state: "ready",
+        error_message: null,
+      },
+      playback_state: "idle",
+    })),
+    listProviders: vi.fn(async () => ({ stt: [], tts: [] })),
+    loadModel: vi.fn(),
+    unloadModel: vi.fn(),
+    transcribe: vi.fn(),
+    speak: vi.fn(
+      async (_req: TTSSpeakRequest): Promise<TTSSpeakResponse> => ({
+        session_id: "sess-1",
+        sentence_count: 1,
+        status: "started",
+      }),
+    ),
+    controlSpeech: vi.fn(async (req: TTSControlRequest): Promise<TTSControlResponse> => {
+      if (nextControlResult) {
+        const res = nextControlResult;
+        nextControlResult = null;
+        return res;
+      }
+      return {
+        session_id: req.session_id ?? "sess-1",
+        status:
+          req.action === "pause" ? "paused" : req.action === "cancel" ? "cancelled" : "speaking",
+        sentence_index: req.sentence_index ?? 0,
+      };
+    }),
+    subscribeToTtsStream: (listener) => {
+      streamListeners.add(listener);
+      return () => streamListeners.delete(listener);
+    },
+    close: vi.fn(),
+  };
+
+  const coordinator = new TTSQueueCoordinator({
+    settingsStore: { get: () => structuredClone(DEFAULT_APP_SETTINGS) } as unknown as SettingsStore,
+    workerClient,
+    hotkeys: adapters.hotkeys,
+    selectionCapture: adapters.selectionCapture,
+    onOverlayUpdate: (overlay) => overlays.push(overlay),
+  });
+  coordinator.start();
+
+  return {
+    coordinator,
+    overlays,
+    workerClient,
+    emitStreamEvent: (event: TTSStreamEvent) => {
+      for (const listener of streamListeners) {
+        listener(event);
+      }
+    },
+    setNextControlResult: (res: TTSControlResponse) => {
+      nextControlResult = res;
+    },
+  };
+}
+
+describe("TTSQueueCoordinator", () => {
+  it("holds highlight/subtitle sync behind audio start when audioHostConnected is true and ignores buffered pause/resume jumps", async () => {
+    const { coordinator, overlays, emitStreamEvent, setNextControlResult } =
+      createCoordinatorHarness();
+
+    coordinator.setAudioHostConnected(true);
+    await coordinator.speakText({ text: "First.", policy: "interrupt" }, "book-1");
+    emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 100,
+    });
+
+    // Worker buffers sentences 0, 1, 2 ahead while audio hasn't started sentence 1 or 2 yet.
+    for (const [idx, text, total] of [
+      [0, "First.", 1],
+      [1, "Second.", 2],
+      [2, "Third.", 3],
+    ] as const) {
+      emitStreamEvent({
+        type: "sentence",
+        session_id: "sess-1",
+        sentence_index: idx,
+        total_sentences: total,
+        text,
+        sample_rate: 24000,
+        channels: 1,
+        sample_format: "f32le",
+        byte_length: 8,
+        timestamp_ms: 101 + idx,
+      });
+    }
+
+    expect(overlays.at(-1)?.sentenceIndex).toBe(0);
+    expect(overlays.at(-1)?.subtitle).toBe("First.");
+
+    // Audio host reports sentence 0 actually started playing -> totalSentences reflects cached 3.
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-1",
+      sentence_index: 0,
+      text: "First.",
+      total_sentences: 1,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-1",
+      sentenceIndex: 0,
+      subtitle: "First.",
+      totalSentences: 3,
+    });
+
+    // Pausing while worker cursor is buffered ahead at sentence 2 must NOT snap overlay ahead.
+    emitStreamEvent({
+      type: "paused",
+      session_id: "sess-1",
+      sentence_index: 2,
+      timestamp_ms: 200,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "paused",
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    setNextControlResult({ session_id: "sess-1", status: "paused", sentence_index: 3 });
+    await coordinator.control({ action: "pause", session_id: "sess-1" });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "paused",
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    // Resuming must keep sentenceIndex at 0 until audio actually starts sentence 1.
+    emitStreamEvent({
+      type: "resumed",
+      session_id: "sess-1",
+      sentence_index: 2,
+      timestamp_ms: 210,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    setNextControlResult({ session_id: "sess-1", status: "speaking", sentence_index: 3 });
+    await coordinator.control({ action: "resume", session_id: "sess-1" });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    // Now audio host actually starts playing sentence 1 -> overlay advances to 1.
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-1",
+      sentence_index: 1,
+      text: "Second.",
+      total_sentences: 3,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sentenceIndex: 1,
+      subtitle: "Second.",
+      totalSentences: 3,
+    });
+
+    coordinator.dispose();
+  });
+
+  it("ignores stale/terminal/superseded sessions, adopts active non-terminal sessions, and handles backward seek", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    coordinator.setAudioHostConnected(true);
+
+    // 1. Adopt an active non-terminal session whose audio starts before metadata "started" event arrives
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early",
+      sentence_index: 0,
+      text: "Early sentence.",
+      total_sentences: 2,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-early",
+      sentenceIndex: 0,
+      subtitle: "Early sentence.",
+    });
+
+    // Advance then seek backward within the same session
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early",
+      sentence_index: 1,
+      text: "Second early.",
+      total_sentences: 2,
+    });
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early",
+      sentence_index: 0,
+      text: "Early sentence.",
+      total_sentences: 2,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-early",
+      sentenceIndex: 0,
+      subtitle: "Early sentence.",
+    });
+
+    // 2. While a new speakText() is awaiting worker, late progress from the superseded session is ignored
+    let resolveNextSpeak!: (res: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNextSpeak = resolve;
+        }),
+    );
+    const speakPromise = coordinator.speakText(
+      { text: "New book.", policy: "interrupt" },
+      "book-2",
+    );
+    await vi.waitFor(() => expect(resolveNextSpeak).toBeDefined());
+
+    const countBeforeStale = overlays.length;
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early",
+      sentence_index: 1,
+      text: "Stale from superseded session.",
+      total_sentences: 2,
+    });
+    expect(overlays).toHaveLength(countBeforeStale);
+
+    resolveNextSpeak({ session_id: "sess-2", sentence_count: 1, status: "started" });
+    await speakPromise;
+
+    // 3. Stale progress from sess-early while sess-2 is active is ignored
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early",
+      sentence_index: 0,
+      text: "Stale.",
+      total_sentences: 2,
+    });
+    expect(overlays.at(-1)?.sessionId).toBe("sess-2");
+
+    // 4. Terminal session progress is ignored even after activeSessionId clears
+    emitStreamEvent({
+      type: "completed",
+      session_id: "sess-2",
+      total_sentences: 1,
+      timestamp_ms: 500,
+    });
+    const countAfterComplete = overlays.length;
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-2",
+      sentence_index: 0,
+      text: "Late after complete.",
+      total_sentences: 1,
+    });
+    expect(overlays).toHaveLength(countAfterComplete);
+
+    coordinator.dispose();
+  });
+});

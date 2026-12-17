@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from tranquility_inference.core.text_filter import sanitize_for_speech
 from tranquility_inference.providers.base import TTSProvider
 from tranquility_inference.schemas import (
     PlaybackStatus,
@@ -444,10 +445,13 @@ class StreamingPlaybackQueue:
     async def _synthesize_sentence(
         self, session: _PlaybackSession, index: int
     ) -> _SynthesizedSentence:
+        spoken_text = sanitize_for_speech(session.sentences[index], session.params.get("language"))
+        if not spoken_text:
+            return _SynthesizedSentence(pcm_bytes=b"", sample_rate=24000)
         pcm_buffer = bytearray()
         sample_rate = 24000
         async for chunk in session.provider.synthesize_stream(
-            session.sentences[index],
+            spoken_text,
             voice_id=session.voice_id,
             params=session.params,
         ):

@@ -16,6 +16,7 @@ import type {
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSControlResponse,
+  TTSPlaybackProgress,
   TTSSpeakRequest,
   TTSSpeakResponse,
   TTSStreamAck,
@@ -289,6 +290,14 @@ export class AppController {
 
   sendTtsAck(ack: TTSStreamAck): void {
     this.workerClient.sendTtsAck?.(ack);
+  }
+
+  setAudioHostConnected(connected: boolean): void {
+    this.tts.setAudioHostConnected(connected);
+  }
+
+  reportTtsPlaybackProgress(progress: TTSPlaybackProgress): void {
+    this.tts.handleAudioSentenceStarted(progress);
   }
 
   onStateChanged(listener: (state: DesktopAppState) => void): () => void {

@@ -97,6 +97,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       onControl: (req) => {
         void bridge.controlSpeech?.(req)?.catch(() => {});
       },
+      onSentenceStart: (progress) => {
+        void bridge.reportTtsPlaybackProgress?.(progress)?.catch(() => {});
+      },
     });
     audioHostRef.current = host;
 
