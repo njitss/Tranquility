@@ -9,6 +9,7 @@ import {
   Icon,
   Input,
   Library,
+  Mic,
   Moon,
   Palette,
   Plus,
@@ -42,6 +43,7 @@ export interface LibrarySidebarProps {
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string) => Promise<void> | void;
+  onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
 }
@@ -59,6 +61,7 @@ export function LibrarySidebar({
   onToggleCollapsed,
   onSelectCollection,
   onCreateCollection,
+  onOpenVoiceDesign,
   onCycleTheme,
   onOpenSettings,
 }: LibrarySidebarProps) {
@@ -292,19 +295,44 @@ export function LibrarySidebar({
                 </div>
               </div>
             ) : null}
+            <button
+              type="button"
+              onClick={onOpenVoiceDesign}
+              aria-current={activeRoute === "voice-design" ? "page" : undefined}
+              className={cn(
+                "w-full px-gutter-sm py-2 rounded-default flex items-center gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                activeRoute === "voice-design"
+                  ? "bg-primary text-on-primary"
+                  : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
+              )}
+            >
+              <Icon icon={Mic} size="md" />
+              <span className="truncate">Voice Design</span>
+            </button>
           </div>
         ) : (
-          <Button
-            variant="icon"
-            size="icon"
-            onClick={() => onSelectCollection(null)}
-            aria-label="All Books"
-            aria-current={
-              activeRoute === "library" && activeCollectionId === null ? "page" : undefined
-            }
-          >
-            <Icon icon={Library} size="sm" />
-          </Button>
+          <div className="flex flex-col items-center gap-gutter-xs">
+            <Button
+              variant="icon"
+              size="icon"
+              onClick={() => onSelectCollection(null)}
+              aria-label="All Books"
+              aria-current={
+                activeRoute === "library" && activeCollectionId === null ? "page" : undefined
+              }
+            >
+              <Icon icon={Library} size="sm" />
+            </Button>
+            <Button
+              variant="icon"
+              size="icon"
+              onClick={onOpenVoiceDesign}
+              aria-label="Voice Design"
+              aria-current={activeRoute === "voice-design" ? "page" : undefined}
+            >
+              <Icon icon={Mic} size="sm" />
+            </Button>
+          </div>
         )}
       </nav>
 

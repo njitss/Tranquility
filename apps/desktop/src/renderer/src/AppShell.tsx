@@ -16,6 +16,7 @@ import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { WebAudioPlaybackHost } from "./lib/web-audio-host.js";
 import { LibraryView } from "./views/LibraryView.js";
 import { SettingsView } from "./views/SettingsView.js";
+import { VoiceDesignView } from "./views/VoiceDesignView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
 
@@ -256,6 +257,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
           setRoute("library");
         }}
         onCreateCollection={handleCreateCollection}
+        onOpenVoiceDesign={() => setRoute("voice-design")}
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => setRoute("settings")}
       />
@@ -274,6 +276,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
               </Text>
             </Card>
           )
+        ) : route === "voice-design" ? (
+          <VoiceDesignView
+            bridge={window.tranquility}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+          />
         ) : (
           <LibraryView
             repository={activeRepository}
