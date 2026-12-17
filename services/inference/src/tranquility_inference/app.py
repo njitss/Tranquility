@@ -18,13 +18,16 @@ from tranquility_inference import __version__
 from tranquility_inference.auth import require_bearer_token, verify_websocket_token
 from tranquility_inference.config import WorkerConfig
 from tranquility_inference.core.lifecycle import ModelCacheInUseError, ModelLifecycleManager
+from tranquility_inference.core.model_cache import DownloadCancelledError
 from tranquility_inference.core.playback_queue import StreamingPlaybackQueue, UnknownSessionError
 from tranquility_inference.core.registry import ProviderNotFoundError, ProviderRegistry
 from tranquility_inference.providers.apple_tts import AppleTTSProvider
 from tranquility_inference.providers.kokoro_tts import KokoroTTSProvider
 from tranquility_inference.providers.mock_stt import MockSTTProvider
 from tranquility_inference.providers.mock_tts import MockTTSProvider
-from tranquility_inference.providers.qwen3_tts import Qwen3TTSProvider
+from tranquility_inference.providers.qwen3_tts import QWEN3_SUPPORTED_LANGUAGES, Qwen3TTSProvider
+from tranquility_inference.providers.qwen3_tts_base import Qwen3TTSBaseProvider
+from tranquility_inference.providers.qwen3_voice_design import Qwen3VoiceDesignPreviewer
 from tranquility_inference.schemas import (
     CancelModelDownloadRequest,
     CancelModelDownloadResponse,
@@ -42,6 +45,8 @@ from tranquility_inference.schemas import (
     TTSSpeakResponse,
     TTSStreamAck,
     UnloadModelRequest,
+    VoiceDesignPreviewRequest,
+    VoiceDesignPreviewResponse,
 )
 
 
@@ -73,6 +78,7 @@ def create_default_registry(config: WorkerConfig) -> ProviderRegistry:
         return registry
     registry.register_tts(KokoroTTSProvider())
     registry.register_tts(Qwen3TTSProvider())
+    registry.register_tts(Qwen3TTSBaseProvider())
     registry.register_tts(AppleTTSProvider())
     registry.register_tts(MockTTSProvider())
     return registry
@@ -84,10 +90,12 @@ def create_app(
     registry: ProviderRegistry | None = None,
     lifecycle: ModelLifecycleManager | None = None,
     playback_queue: StreamingPlaybackQueue | None = None,
+    voice_design: Qwen3VoiceDesignPreviewer | None = None,
 ) -> FastAPI:
     resolved_registry = registry or create_default_registry(config)
     resolved_lifecycle = lifecycle or ModelLifecycleManager(resolved_registry)
     resolved_queue = playback_queue or StreamingPlaybackQueue()
+    resolved_voice_design = voice_design or Qwen3VoiceDesignPreviewer()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -101,6 +109,7 @@ def create_app(
         finally:
             await resolved_queue.shutdown()
             await resolved_lifecycle.unload_all()
+            await resolved_voice_design.unload()
 
     app = FastAPI(
         title="Tranquility Inference Worker",
@@ -175,6 +184,7 @@ def create_app(
     async def load_model(payload: LoadModelRequest) -> ModelStateResponse:
         if payload.kind == "tts":
             await resolved_queue.cancel_all()
+            await resolved_voice_design.unload()
         try:
             result = await resolved_lifecycle.load_model(
                 kind=payload.kind,
@@ -202,7 +212,10 @@ def create_app(
     async def unload_model(payload: UnloadModelRequest) -> ModelStateResponse:
         if payload.kind == "tts":
             await resolved_queue.cancel_all()
-        return await resolved_lifecycle.unload_model(payload.kind)
+        result = await resolved_lifecycle.unload_model(payload.kind)
+        if payload.kind == "tts":
+            await resolved_voice_design.unload()
+        return result
 
     @app.post(
         "/v1/models/download/cancel",
@@ -320,6 +333,66 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 content={"code": "unknown_session", "message": str(exc)},
             )
+
+    @app.post(
+        "/v1/tts/voice-design/preview",
+        response_model=VoiceDesignPreviewResponse,
+        dependencies=[Depends(require_bearer_token)],
+    )
+    async def tts_voice_design_preview(
+        payload: VoiceDesignPreviewRequest,
+    ) -> VoiceDesignPreviewResponse | JSONResponse:
+        text = payload.text.strip()
+        instruct = payload.instruct.strip()
+        if not text:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Preview text cannot be empty.",
+            )
+        if not instruct:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Voice description cannot be empty.",
+            )
+        if payload.language is not None and payload.language not in QWEN3_SUPPORTED_LANGUAGES:
+            return JSONResponse(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                content={
+                    "code": "unsupported_language",
+                    "requested_language": payload.language,
+                    "supported_languages": list(QWEN3_SUPPORTED_LANGUAGES),
+                },
+            )
+        try:
+            wav_bytes, duration_sec = await resolved_voice_design.generate_preview(
+                text=text,
+                instruct=instruct,
+                language=payload.language,
+                expressiveness=payload.expressiveness,
+                mock_mode=config.mock_mode,
+                lifecycle=resolved_lifecycle,
+            )
+        except DownloadCancelledError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        return VoiceDesignPreviewResponse(
+            audio_base64=base64.b64encode(wav_bytes).decode("ascii"),
+            sample_rate=24000,
+            channels=1,
+            duration_sec=duration_sec,
+        )
 
     @app.post(
         "/v1/tts/control",

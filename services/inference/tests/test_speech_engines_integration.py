@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,10 @@ from tranquility_inference.providers.qwen3_tts import (
     QWEN3_MODEL_1_7B,
     QWEN3_SAMPLE_RATE,
     Qwen3TTSProvider,
+)
+from tranquility_inference.providers.qwen3_tts_base import (
+    QWEN3_BASE_MODEL_1_7B,
+    Qwen3TTSBaseProvider,
 )
 
 FAKE_AVSPEECH_SCRIPT = """\
@@ -84,6 +89,30 @@ class _FakeMLXModel:
         yield _FakeResult(audio=[0.2, -0.2, 0.3, -0.3], sample_rate=self._sample_rate)
 
 
+def _seed_custom_voice(tmp_path: Path, voice_id: str = "custom-narrator") -> Path:
+    voices_dir = tmp_path / "voices"
+    voice_dir = voices_dir / voice_id
+    voice_dir.mkdir(parents=True, exist_ok=True)
+    (voice_dir / "voice.json").write_text(
+        json.dumps(
+            {
+                "id": voice_id,
+                "name": "Custom Narrator",
+                "language": "en",
+                "source": "designed",
+                "refText": "Preview sentence.",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with wave.open(str(voice_dir / "reference.wav"), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(24000)
+        wav.writeframes(b"\x00\x00" * 2400)
+    return voices_dir
+
+
 def _build_test_registry(tmp_path: Path) -> ProviderRegistry:
     helper = tmp_path / "fake_avspeech.py"
     helper.write_text(FAKE_AVSPEECH_SCRIPT, encoding="utf-8")
@@ -105,6 +134,13 @@ def _build_test_registry(tmp_path: Path) -> ProviderRegistry:
         )
     )
     registry.register_tts(
+        Qwen3TTSBaseProvider(
+            model_loader=lambda _mid: _FakeMLXModel(QWEN3_SAMPLE_RATE),
+            runtime_probe=lambda: (True, None),
+            cache_probe=lambda _mid: True,
+        )
+    )
+    registry.register_tts(
         AppleTTSProvider(
             helper_command=[sys.executable, str(helper)],
             platform="darwin",
@@ -119,7 +155,7 @@ def test_default_registry_registers_kokoro_first_in_live_mode_and_mock_in_mock_m
 ) -> None:
     live_cfg = WorkerConfig(host="127.0.0.1", port=8765, auth_token="live-token", mock_mode=False)
     live_ids = [p.id for p in create_default_registry(live_cfg).list_tts()]
-    assert live_ids == ["kokoro-tts", "qwen3-tts", "apple-tts", "mock-tts"]
+    assert live_ids == ["kokoro-tts", "qwen3-tts", "qwen3-tts-base", "apple-tts", "mock-tts"]
 
     mock_cfg = WorkerConfig(host="127.0.0.1", port=8765, auth_token="mock-token", mock_mode=True)
     mock_ids = [p.id for p in create_default_registry(mock_cfg).list_tts()]
@@ -147,7 +183,13 @@ async def test_fastapi_provider_discovery_and_language_validation_across_all_thr
             providers_res = await client.get("/v1/providers", headers=headers)
             assert providers_res.status_code == 200
             tts_providers = {p["id"]: p for p in providers_res.json()["tts"]}
-            assert list(tts_providers.keys())[:3] == ["kokoro-tts", "qwen3-tts", "apple-tts"]
+            assert list(tts_providers.keys())[:4] == [
+                "kokoro-tts",
+                "qwen3-tts",
+                "qwen3-tts-base",
+                "apple-tts",
+            ]
+            assert tts_providers["qwen3-tts-base"]["capabilities"]["voice_cloning"] is True
             assert len(tts_providers["kokoro-tts"]["voices"]) == 54
             assert tts_providers["kokoro-tts"]["capabilities"]["native_speed"] is True
             assert len(tts_providers["qwen3-tts"]["voices"]) == 9
@@ -236,6 +278,16 @@ async def test_fastapi_provider_discovery_and_language_validation_across_all_thr
             QWEN3_SAMPLE_RATE,
         ),
         (
+            "qwen3-tts-base",
+            QWEN3_BASE_MODEL_1_7B,
+            {
+                "text": "Welcome home.",
+                "voice_id": "custom-narrator",
+                "language": "en",
+            },
+            QWEN3_SAMPLE_RATE,
+        ),
+        (
             "apple-tts",
             APPLE_DEFAULT_MODEL_ID,
             {
@@ -249,11 +301,14 @@ async def test_fastapi_provider_discovery_and_language_validation_across_all_thr
 )
 def test_fastapi_websocket_streams_native_f32le_pcm_for_each_engine(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     provider_id: str,
     model_id: str,
     speak_payload: dict[str, Any],
     expected_rate: int,
 ) -> None:
+    voices_dir = _seed_custom_voice(tmp_path)
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
     token = f"ws-{provider_id}"
     cfg = WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=False)
     app = create_app(cfg, registry=_build_test_registry(tmp_path))
@@ -301,3 +356,71 @@ def test_fastapi_websocket_streams_native_f32le_pcm_for_each_engine(
                     assert payload["type"] == "completed"
                     break
             assert sentence_count == 1
+
+
+@pytest.mark.asyncio
+async def test_mock_mode_exposes_and_synthesizes_custom_voices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voices_dir = _seed_custom_voice(tmp_path, voice_id="mock-custom-voice")
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
+    token = "mock-custom-token"
+    app = create_app(WorkerConfig(host="127.0.0.1", port=8765, auth_token=token, mock_mode=True))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            providers = (await client.get("/v1/providers", headers=headers)).json()["tts"]
+            mock_provider = providers[0]
+            assert any(v["id"] == "mock-custom-voice" for v in mock_provider["voices"])
+            assert any(v["id"] == "mock-custom-voice" for v in mock_provider["models"][0]["voices"])
+            light_model = next(m for m in mock_provider["models"] if m["id"] == "mock-tts-light")
+            assert [v["id"] for v in light_model["voices"]] == [
+                "alba-en",
+                "stijn-nl",
+                "mock-custom-voice",
+            ]
+
+            load_res = await client.post(
+                "/v1/models/load",
+                headers=headers,
+                json={
+                    "kind": "tts",
+                    "provider_id": "mock-tts",
+                    "model_id": "mock-tts-qwen-warm",
+                    "config": {},
+                },
+            )
+            assert load_res.status_code == 200
+
+            speak_res = await client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={
+                    "text": "Mock custom voice check.",
+                    "voice_id": "mock-custom-voice",
+                    "language": "en",
+                },
+            )
+            assert speak_res.status_code == 200
+            status = await app.state.playback_queue.wait_for_session(speak_res.json()["session_id"])
+            assert status == "completed"
+
+
+def test_mock_tts_scans_voice_store_once_per_descriptor_or_list_models() -> None:
+    calls = 0
+    store = MockTTSProvider()._voice_store
+    orig_list_voices = store.list_voices
+
+    def counting_list_voices() -> list[Any]:
+        nonlocal calls
+        calls += 1
+        return orig_list_voices()
+
+    store.list_voices = counting_list_voices  # type: ignore[method-assign]
+    provider = MockTTSProvider(voice_store=store)
+    provider.descriptor()
+    assert calls == 1
+    provider.list_models()
+    assert calls == 2
