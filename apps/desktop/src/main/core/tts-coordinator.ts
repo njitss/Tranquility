@@ -125,8 +125,18 @@ export class TTSQueueCoordinator {
     }
   }
 
+  private shouldIgnoreSessionEvent(sessionId: string): boolean {
+    if (this.handledSessions.get(sessionId) === "terminal") {
+      return true;
+    }
+    if (this.activeSessionId && sessionId !== this.activeSessionId) {
+      return true;
+    }
+    return !this.activeSessionId && this.handledSessions.has(sessionId);
+  }
+
   private handleStreamEvent(event: TTSStreamEvent): void {
-    if (this.activeSessionId && event.session_id !== this.activeSessionId) {
+    if (this.shouldIgnoreSessionEvent(event.session_id)) {
       return;
     }
 
@@ -316,6 +326,7 @@ export class TTSQueueCoordinator {
     }
 
     if (!isAppend && seq !== this.speakSeq) {
+      this.recordSessionState(response.session_id, "terminal");
       // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
       if (this.activeSessionId === null) {
         void this.deps.workerClient
@@ -463,13 +474,7 @@ export class TTSQueueCoordinator {
   }
 
   handleAudioSentenceStarted(progress: TTSPlaybackProgress): void {
-    if (this.handledSessions.get(progress.session_id) === "terminal") {
-      return;
-    }
-    if (this.activeSessionId && progress.session_id !== this.activeSessionId) {
-      return;
-    }
-    if (!this.activeSessionId && this.handledSessions.has(progress.session_id)) {
+    if (this.shouldIgnoreSessionEvent(progress.session_id)) {
       return;
     }
     if (this.activeSessionId !== progress.session_id) {

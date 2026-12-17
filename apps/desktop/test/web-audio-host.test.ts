@@ -361,7 +361,7 @@ describe("WebAudioPlaybackHost", () => {
     expect(controls).toEqual([
       { action: "pause", session_id: "sess-m" },
       { action: "resume", session_id: "sess-m" },
-      { action: "skip_next", session_id: "sess-m" },
+      { action: "seek_sentence", session_id: "sess-m", sentence_index: 3 },
       { action: "seek_sentence", session_id: "sess-m", sentence_index: 1 },
       { action: "cancel", session_id: "sess-m" },
     ]);
@@ -696,6 +696,100 @@ describe("WebAudioPlaybackHost", () => {
       }),
     );
     expect(started).toEqual([0, 0, 1, 0]);
+
+    host.dispose();
+  });
+
+  it("dispatches seek_sentence(currentIdx + 1) on nexttrack, flushes active/queued audio even when next equals lastIndex + 1, and dispatches skip_next on final sentence", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    const controls: TTSControlRequest[] = [];
+    const started: number[] = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: (req) => controls.push(req),
+      onSentenceStart: (progress) => started.push(progress.sentence_index),
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-next", total_sentences: 1, timestamp_ms: 10 },
+    });
+    // Sentence 0 arrives with total_sentences=1, then sentence 1 arrives (appended) with total_sentences=3
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-next",
+        index: 0,
+        total: 1,
+        text: "Zero.",
+        samples: [0.1, 0.2, 0.3, 0.4],
+      }),
+    );
+    // Case A: no queued sentence 1 yet -> lastIndex === 0; nexttrack seeks to 1 and flushes 0 immediately
+    // First test unbuffered nexttrack while total_sentences already grew via started or single-sentence frame:
+    // Simulate total_sentences updated on sentence 1 buffered, then seek from 0 -> 1, then unbuffered 1 -> 2.
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-next",
+        index: 1,
+        total: 3,
+        text: "One (buffered).",
+        samples: [0.5, 0.6, 0.7, 0.8],
+      }),
+    );
+
+    mediaSession.trigger("nexttrack");
+    expect(controls.at(-1)).toEqual({
+      action: "seek_sentence",
+      session_id: "sess-next",
+      sentence_index: 1,
+    });
+    expect(ctx.sources[0]?.stopped).toBe(true);
+
+    // Worker sends sought sentence 1 -> starts playing immediately (old buffered 1 was flushed)
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-next",
+        index: 1,
+        total: 3,
+        text: "One (sought).",
+        samples: [0.2, 0.3, 0.4, 0.5],
+      }),
+    );
+    expect(started).toEqual([0, 1]);
+
+    // Case B: sentence 2 is NOT buffered yet (lastIndex === 1) -> nexttrack seeks to 2 (== lastIndex + 1)
+    // and must flush sentence 1 immediately so sought sentence 2 starts playing right away!
+    mediaSession.trigger("nexttrack");
+    expect(controls.at(-1)).toEqual({
+      action: "seek_sentence",
+      session_id: "sess-next",
+      sentence_index: 2,
+    });
+    expect(ctx.sources[1]?.stopped).toBe(true);
+
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-next",
+        index: 2,
+        total: 3,
+        text: "Two.",
+        samples: [0.6, 0.7, 0.8, 0.9],
+      }),
+    );
+    expect(started).toEqual([0, 1, 2]);
+    expect(ctx.sources).toHaveLength(3);
+
+    // Case C: at final sentence (index 2 of 3), nexttrack dispatches skip_next so worker cancels cleanly
+    mediaSession.trigger("nexttrack");
+    expect(controls.at(-1)).toEqual({
+      action: "skip_next",
+      session_id: "sess-next",
+    });
+    expect(ctx.sources[2]?.stopped).toBe(true);
 
     host.dispose();
   });

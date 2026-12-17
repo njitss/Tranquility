@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ElectronApplication, type Page, expect, test } from "@playwright/test";
+import { type ElectronApplication, type Locator, type Page, expect, test } from "@playwright/test";
 import { createZipBuffer } from "../helpers/zip-test-helper.js";
 import {
   closeAndVerifyWorkerShutdown,
@@ -48,6 +48,13 @@ async function focusWindow(
       readerWin.emit("focus");
     }
   }, kind);
+}
+
+async function clickFabButton(fab: Locator, name: string): Promise<void> {
+  const btn = fab.getByRole("button", { name });
+  await fab.hover();
+  await btn.focus();
+  await btn.click();
 }
 
 interface TransientHighlightSnapshot {
@@ -467,8 +474,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     // Ensure Reading Room window is focused, then start Read-Aloud from the floating FAB.
     await focusWindow(activeApp, "reader");
-    await fab.hover();
-    await fab.getByRole("button", { name: "Play Read-Aloud" }).click();
+    await clickFabButton(fab, "Play Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
 
     // Overlay Pill stays hidden while the owning Reading Room window is focused.
@@ -512,19 +518,18 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     await expect(readerFooter.getByText(/Page 1 of/)).not.toBeVisible({ timeout: 15_000 });
 
     // Verify FAB Pause, Speed adjustment, and Play resume.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Pause Read-Aloud" }).click();
+    await clickFabButton(fab, "Pause Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
 
     const speedBtn = fab.getByRole("button", { name: "Read-Aloud playback speed" });
     await expect(speedBtn).toHaveText("1.0×");
-    await speedBtn.click();
+    await clickFabButton(fab, "Read-Aloud playback speed");
     await expect(speedBtn).toHaveText("1.25×");
     await expect
       .poll(async () => (await mainPage.evaluate(() => window.tranquility.getSettings())).tts.speed)
       .toBe(1.25);
 
-    await fab.getByRole("button", { name: "Play Read-Aloud" }).click();
+    await clickFabButton(fab, "Play Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 
     // Focusing the main window puts Reading Room Read-Aloud in the background -> Overlay Pill appears.
@@ -543,8 +548,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .toEqual({ visible: false, focusable: false, alwaysOnTop: true });
 
     // Verify FAB Stop returns to idle and clears the transient highlight.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Stop Read-Aloud" }).click();
+    await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
     await expect
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
@@ -602,8 +606,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
       .toBeGreaterThan(0);
 
-    await fab.hover();
-    await fab.getByRole("button", { name: "Stop Read-Aloud" }).click();
+    await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
 
     // Confirm Read-Aloud created zero persisted Annotations.
@@ -722,8 +725,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     // 2. Playing Read-Aloud across the page boundary inside ch1.xhtml turns foliate-paginator from page 1 to >= 2.
     const fab = readerPage.getByTestId("read-aloud-fab");
     await focusWindow(activeApp, "reader");
-    await fab.hover();
-    await fab.getByRole("button", { name: "Play Read-Aloud" }).click();
+    await clickFabButton(fab, "Play Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
 
     await expect
@@ -734,8 +736,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     await expect(readerFooter.getByText(/^Page [2-9]\d* of \d+/)).toBeVisible({ timeout: 10_000 });
 
     // 3. Transient highlight matches the playing sentence and Previous sentence steps directly back to K - 1.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Pause Read-Aloud" }).click();
+    await clickFabButton(fab, "Pause Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
 
     // Give each sentence a generous pause so Next -> verify -> Previous has zero timer race.
@@ -750,8 +751,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
       }),
     );
 
-    await fab.hover();
-    await fab.getByRole("button", { name: "Next sentence" }).click();
+    await clickFabButton(fab, "Next sentence");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 
     let playingSubtitle = "";
@@ -790,8 +790,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     ).toBeLessThanOrEqual(2);
 
     // Click FAB Previous sentence -> must step directly back to Passage (K - 1), not repeat Passage K.
-    await fab.hover();
-    await fab.getByRole("button", { name: "Previous sentence" }).click();
+    await clickFabButton(fab, "Previous sentence");
 
     const expectedPrevPrefix = `Passage ${playingNum - 1} `;
     await expect
@@ -815,8 +814,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
       2,
     );
 
-    await fab.hover();
-    await fab.getByRole("button", { name: "Stop Read-Aloud" }).click();
+    await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
     await readerPage.close();
   } finally {

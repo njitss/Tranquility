@@ -290,6 +290,9 @@ export class ReadingRoomReadAloudController {
         ...(language ? { language } : {}),
       });
       if (this.disposed || this.runToken !== token) {
+        void this.tts
+          .controlSpeech({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
         return;
       }
       const slotCount = Math.max(1, response.sentence_count);
@@ -392,22 +395,40 @@ export class ReadingRoomReadAloudController {
   }
 
   async play(): Promise<void> {
-    if (this.status === "paused" && this.activeSessionId) {
-      this.status = "playing";
-      this.emit();
-      try {
-        await this.tts.controlSpeech({ action: "resume", session_id: this.activeSessionId });
-      } catch {
-        // Fallback if session expired on worker.
-      }
-      return;
-    }
-
     if (this.status === "loading" || this.status === "playing") {
       return;
     }
 
     const token = this.runToken;
+    if (this.status === "paused" && this.activeSessionId) {
+      this.status = "playing";
+      this.emit();
+      try {
+        const res = await this.tts.controlSpeech({
+          action: "resume",
+          session_id: this.activeSessionId,
+        });
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+        if (
+          res.status !== "idle" &&
+          res.status !== "cancelled" &&
+          res.status !== "completed" &&
+          res.status !== "error"
+        ) {
+          return;
+        }
+      } catch {
+        if (this.disposed || this.runToken !== token) {
+          return;
+        }
+      }
+      this.activeSessionId = null;
+      this.status = "idle";
+      this.emit();
+    }
+
     this.autoFollow = true;
 
     // Resume from last spoken sentence if we have a saved resume position.

@@ -961,4 +961,126 @@ describe("ReadingRoomReadAloudController", () => {
     expect(scrollToAnchorSpy).not.toHaveBeenCalled();
     expect(onManualNavigation).not.toHaveBeenCalled();
   });
+
+  it("cancels orphan worker session if stop() is called while speak() is still loading", async () => {
+    const reader = createFakeReaderPort([{ html: "<p>Opening sentence. Second sentence.</p>" }]);
+    const controlCalls: TTSControlRequest[] = [];
+    let resolveSpeak!: (res: TTSSpeakResponse) => void;
+    const tts = {
+      speak: async (_req: TTSSpeakRequest): Promise<TTSSpeakResponse> =>
+        new Promise((resolve) => {
+          resolveSpeak = resolve;
+        }),
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => {
+        controlCalls.push(req);
+        return {
+          session_id: req.session_id ?? "sess-orphan",
+          status: "cancelled",
+          sentence_index: 0,
+        };
+      },
+    };
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    const playPromise = controller.play();
+    await vi.waitFor(() => expect(resolveSpeak).toBeDefined());
+    expect(controller.getSnapshot().status).toBe("loading");
+
+    await controller.stop();
+    expect(controller.getSnapshot().status).toBe("idle");
+    expect(controlCalls).toEqual([]);
+
+    resolveSpeak({ session_id: "sess-orphan", sentence_count: 1, status: "started" });
+    await playPromise;
+
+    expect(controlCalls).toEqual([{ action: "cancel", session_id: "sess-orphan" }]);
+    expect(controller.getSnapshot().status).toBe("idle");
+
+    controller.dispose();
+  });
+
+  it("restarts from resumePosition instead of getting stuck in playing when resume returns terminal/idle or throws", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Sentence one. Sentence two. Sentence three.</p>" },
+    ]);
+    const speakCalls: TTSSpeakRequest[] = [];
+    let sessionCounter = 0;
+    let resumeBehavior: { status: TTSControlResponse["status"] } | "throw" = {
+      status: "completed",
+    };
+
+    const tts = {
+      speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
+        speakCalls.push(req);
+        return {
+          session_id:
+            req.policy === "append" && req.session_id ? req.session_id : `sess-${++sessionCounter}`,
+          sentence_count: 1,
+          status: "started",
+        };
+      },
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => {
+        if (req.action === "resume") {
+          if (resumeBehavior === "throw") {
+            throw new Error("Worker connection lost");
+          }
+          return {
+            session_id: req.session_id ?? "sess-1",
+            status: resumeBehavior.status,
+            sentence_index: 0,
+          };
+        }
+        return {
+          session_id: req.session_id ?? "sess-1",
+          status: req.action === "pause" ? "paused" : "cancelled",
+          sentence_index: 0,
+        };
+      },
+    };
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    await controller.pause();
+    expect(controller.getSnapshot().status).toBe("paused");
+
+    // 1. Worker returned terminal status ("completed") -> must restart from "Sentence two."
+    speakCalls.length = 0;
+    resumeBehavior = { status: "completed" };
+    await controller.play();
+    expect(speakCalls[0]).toMatchObject({ text: "Sentence two.", policy: "interrupt" });
+    expect(controller.getSnapshot().status).toBe("playing");
+
+    // 2. Pause again, then resume throws while reader section is gone -> must revert to "idle", not stuck in "playing"
+    await controller.pause();
+    expect(controller.getSnapshot().status).toBe("paused");
+    resumeBehavior = "throw";
+    reader.setCurrentIndex(99);
+    reader.port.goToSection = async () => null;
+    await controller.play();
+    expect(controller.getSnapshot().status).toBe("idle");
+
+    controller.dispose();
+  });
 });

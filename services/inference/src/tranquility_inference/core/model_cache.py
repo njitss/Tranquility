@@ -126,8 +126,8 @@ def default_snapshot_download(
         def set_lock(cls, lock: threading.RLock) -> None:
             cls._lock = lock
 
-        def update(self, n: int | float = 1) -> None:
-            self.n += int(n)
+        def update(self, n: int | float | None = 1) -> None:
+            self.n += int(n or 0)
 
         def set_description(self, *_args: Any, **_kwargs: Any) -> None:
             return None
@@ -171,10 +171,10 @@ def default_snapshot_download(
                         totals[self._bar_id] = int(total)
                     downloaded[self._bar_id] = initial
 
-        def update(self, n: int | float = 1) -> Any:
+        def update(self, n: int | float | None = 1) -> Any:
             if cancel_event.is_set():
                 raise DownloadCancelledError(f"Download cancelled for '{repo_id}'.")
-            self._bytes_downloaded += int(n)
+            self._bytes_downloaded += int(n or 0)
             if self._is_byte_bar:
                 with state_lock:
                     downloaded[self._bar_id] = self._bytes_downloaded

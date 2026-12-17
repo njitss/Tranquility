@@ -96,7 +96,7 @@ describe("foliate-helpers", () => {
       totalPages: 60,
     });
 
-    // Clamps sentinel pages (0 and pages - 1) and enforces 200-byte minimum per page
+    // Clamps sentinel pages (0 and pages - 1) and applies 1500-byte density floor for tiny sections
     expect(
       computeViewportPageMetrics({
         rendererPage: 0,
@@ -110,7 +110,7 @@ describe("foliate-helpers", () => {
       chapterTotalPages: 2,
       pagesLeftInChapter: 1,
       currentPage: 1,
-      totalPages: 10,
+      totalPages: 2,
     });
 
     expect(
@@ -125,8 +125,42 @@ describe("foliate-helpers", () => {
       chapterCurrentPage: 2,
       chapterTotalPages: 2,
       pagesLeftInChapter: 0,
-      currentPage: 10,
-      totalPages: 10,
+      currentPage: 2,
+      totalPages: 2,
+    });
+
+    // Prevents a 400-byte frontmatter/title page from inflating totalPages 5x; uses locationTotal if provided or 1500B/page fallback
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 1,
+        rendererPages: 3,
+        sectionSize: 400,
+        totalBookBytes: 150_000,
+        fraction: 0,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 1,
+      pagesLeftInChapter: 0,
+      currentPage: 1,
+      totalPages: 100,
+    });
+
+    expect(
+      computeViewportPageMetrics({
+        rendererPage: 1,
+        rendererPages: 3,
+        sectionSize: 400,
+        totalBookBytes: 150_000,
+        fraction: 0.5,
+        locationTotal: 120,
+      }),
+    ).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 1,
+      pagesLeftInChapter: 0,
+      currentPage: 61,
+      totalPages: 120,
     });
 
     // Falls back to chapter pages when byte sizes are unavailable
@@ -160,7 +194,7 @@ describe("foliate-helpers", () => {
     });
   });
 
-  it("formats Apple Books-style viewport page labels for single-page, mid-chapter, penultimate, and final chapter pages", () => {
+  it("formats Apple Books-style viewport page labels for single-page, fixed-layout, mid-chapter, penultimate, and final chapter pages", () => {
     expect(
       formatViewportPageLabel({
         chapterCurrentPage: 1,
@@ -168,6 +202,16 @@ describe("foliate-helpers", () => {
         pagesLeftInChapter: 0,
       }),
     ).toBe("Page 1 of 1");
+
+    expect(
+      formatViewportPageLabel({
+        chapterCurrentPage: 1,
+        chapterTotalPages: 1,
+        pagesLeftInChapter: 0,
+        currentPage: 5,
+        totalPages: 12,
+      }),
+    ).toBe("Page 5 of 12");
 
     expect(
       formatViewportPageLabel({

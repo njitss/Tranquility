@@ -187,6 +187,9 @@ export function computeViewportPageMetrics({
   const chapterCurrentPage = Math.min(chapterTotalPages, Math.max(1, safeRendererPage));
   const pagesLeftInChapter = Math.max(0, chapterTotalPages - chapterCurrentPage);
 
+  const hasLocationTotal =
+    typeof locationTotal === "number" && Number.isFinite(locationTotal) && locationTotal > 0;
+
   if (
     hasRendererPages &&
     typeof sectionSize === "number" &&
@@ -194,11 +197,15 @@ export function computeViewportPageMetrics({
     typeof totalBookBytes === "number" &&
     totalBookBytes > 0
   ) {
-    const bytesPerRenderedPage = Math.max(200, sectionSize / chapterTotalPages);
-    const totalPages = Math.max(
-      chapterTotalPages,
-      Math.round(totalBookBytes / bytesPerRenderedPage),
-    );
+    let totalPages: number;
+    if (sectionSize >= 1500) {
+      const bytesPerRenderedPage = Math.max(200, sectionSize / chapterTotalPages);
+      totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / bytesPerRenderedPage));
+    } else if (hasLocationTotal) {
+      totalPages = Math.max(chapterTotalPages, Math.round(locationTotal));
+    } else {
+      totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / 1500));
+    }
     const safeFraction =
       typeof fraction === "number" && Number.isFinite(fraction)
         ? Math.min(1, Math.max(0, fraction))
@@ -216,12 +223,7 @@ export function computeViewportPageMetrics({
     };
   }
 
-  if (
-    !hasRendererPages &&
-    typeof locationTotal === "number" &&
-    Number.isFinite(locationTotal) &&
-    locationTotal > 0
-  ) {
+  if (!hasRendererPages && hasLocationTotal) {
     const totalPages = Math.max(1, Math.round(locationTotal));
     const safeLocCurrent =
       typeof locationCurrent === "number" && Number.isFinite(locationCurrent) ? locationCurrent : 0;
@@ -251,11 +253,14 @@ export function formatViewportPageLabel({
   chapterCurrentPage,
   chapterTotalPages,
   pagesLeftInChapter,
-}: Pick<
-  ViewportPageMetrics,
-  "chapterCurrentPage" | "chapterTotalPages" | "pagesLeftInChapter"
->): string {
+  currentPage,
+  totalPages,
+}: Pick<ViewportPageMetrics, "chapterCurrentPage" | "chapterTotalPages" | "pagesLeftInChapter"> &
+  Partial<Pick<ViewportPageMetrics, "currentPage" | "totalPages">>): string {
   if (chapterTotalPages <= 1) {
+    if (typeof totalPages === "number" && totalPages > 1) {
+      return `Page ${currentPage ?? 1} of ${totalPages}`;
+    }
     return "Page 1 of 1";
   }
   if (pagesLeftInChapter === 0) {

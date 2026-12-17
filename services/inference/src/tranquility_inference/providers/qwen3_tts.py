@@ -66,7 +66,7 @@ def _instruct_schema() -> ConfigJsonSchema:
             "instruct": JsonSchemaProperty(
                 type="string",
                 title="Style Instruction",
-                description="Optional tone or pacing guidance (best on 1.7B CustomVoice).",
+                description="Optional tone or pacing guidance.",
                 default="",
             )
         },

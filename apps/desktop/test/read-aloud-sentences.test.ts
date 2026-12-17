@@ -217,4 +217,50 @@ describe("read-aloud-sentences", () => {
 
     expect(sentences.map((s) => s.text)).toEqual(["Spoken lead continues here.", "Next block."]);
   });
+
+  it("keeps abbreviated citations in parentheses or brackets inside one sentence with accurate DOM Range", () => {
+    const doc = createSectionDoc(
+      "<p>Love is patient (1 <em>Cor.</em> 13:4–7). See note (p. 42). Hold fast [cf. Gen. 1:1; Rom. 8:28].</p>",
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual([
+      "Love is patient (1 Cor. 13:4–7).",
+      "See note (p. 42).",
+      "Hold fast [cf. Gen. 1:1; Rom. 8:28].",
+    ]);
+    expect(sentences[0]?.range.toString().trim()).toBe("Love is patient (1 Cor. 13:4–7).");
+    expect(sentences[1]?.range.toString().trim()).toBe("See note (p. 42).");
+    expect(sentences[2]?.range.toString().trim()).toBe("Hold fast [cf. Gen. 1:1; Rom. 8:28].");
+  });
+
+  it("skips plural EPUB 3 note containers (footnotes, endnotes, rearnotes, doc-footnotes, doc-endnotes)", () => {
+    const doc = createSectionDoc(
+      `<p>Main narrative sentence.</p>
+       <section epub:type="footnotes"><p>Plural footnotes.</p></section>
+       <section epub:type="endnotes"><p>Plural endnotes.</p></section>
+       <section epub:type="rearnotes"><p>Plural rearnotes.</p></section>
+       <section role="doc-footnotes"><p>ARIA footnotes.</p></section>
+       <section role="doc-endnotes"><p>ARIA endnotes.</p></section>`,
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual(["Main narrative sentence."]);
+  });
 });

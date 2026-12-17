@@ -92,6 +92,10 @@ def test_qwen3_descriptor_exposes_9_voices_10_languages_models_and_instruct() ->
     model_1_7b = next(m for m in desc.models if m.id == QWEN3_MODEL_1_7B)
     assert "instruct" not in model_0_6b.settings_schema.properties
     assert "instruct" in model_1_7b.settings_schema.properties
+    assert (
+        model_1_7b.settings_schema.properties["instruct"].description
+        == "Optional tone or pacing guidance."
+    )
     assert [m.id for m in desc.models] == [QWEN3_MODEL_0_6B, QWEN3_MODEL_1_7B]
 
 

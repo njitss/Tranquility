@@ -415,6 +415,34 @@ def test_default_snapshot_download_filters_byte_units_and_cancels(
         )
 
 
+def test_default_snapshot_download_tolerates_none_tqdm_updates_with_real_hf_tqdm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import huggingface_hub
+
+    progress_calls: list[tuple[int, int | None]] = []
+
+    def fake_snapshot_download(*, repo_id: str, cache_dir: str, tqdm_class: type[Any]) -> str:
+        with tqdm_class(total=1, unit="it") as file_bar:
+            file_bar.update(None)
+            with tqdm_class(total=1000, unit="B") as byte_bar:
+                byte_bar.update(None)
+                byte_bar.update(250)
+        return str(Path(cache_dir) / repo_id)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+
+    cancel_event = threading.Event()
+    result = default_snapshot_download(
+        "mlx-community/Kokoro-82M-bf16",
+        tmp_path,
+        lambda downloaded, total: progress_calls.append((downloaded, total)),
+        cancel_event,
+    )
+    assert result.endswith("mlx-community/Kokoro-82M-bf16")
+    assert progress_calls == [(0, 1000), (250, 1000)]
+
+
 @pytest.mark.asyncio
 async def test_delete_cache_returns_409_for_loaded_model_while_another_model_downloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

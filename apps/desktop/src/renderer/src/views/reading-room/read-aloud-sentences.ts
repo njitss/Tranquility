@@ -46,13 +46,18 @@ const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const SKIP_SEMANTIC_TOKENS = new Set([
   "noteref",
   "footnote",
+  "footnotes",
   "endnote",
+  "endnotes",
   "rearnote",
+  "rearnotes",
   "pagebreak",
   "page-list",
   "doc-noteref",
   "doc-footnote",
+  "doc-footnotes",
   "doc-endnote",
+  "doc-endnotes",
   "doc-rearnote",
   "doc-pagebreak",
   "doc-pagelist",
@@ -211,6 +216,27 @@ function locateOffset(
   return { nodeIndex: lastIdx, offset: lengths[lastIdx] ?? 0 };
 }
 
+function advanceBracketDepth(
+  text: string,
+  parenDepth: number,
+  bracketDepth: number,
+): { parenDepth: number; bracketDepth: number } {
+  let parens = parenDepth;
+  let brackets = bracketDepth;
+  for (const ch of text) {
+    if (ch === "(") {
+      parens += 1;
+    } else if (ch === ")") {
+      parens = Math.max(0, parens - 1);
+    } else if (ch === "[") {
+      brackets += 1;
+    } else if (ch === "]") {
+      brackets = Math.max(0, brackets - 1);
+    }
+  }
+  return { parenDepth: parens, bracketDepth: brackets };
+}
+
 function segmentBlockText(
   strs: string[],
   makeRange: (
@@ -231,6 +257,26 @@ function segmentBlockText(
   const lengths = strs.map((s) => s.length);
   const results: Array<{ text: string; range: Range }> = [];
 
+  let pendingStartFlat: number | null = null;
+  let pendingEndFlat = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+
+  const flushPending = (): void => {
+    if (pendingStartFlat === null || pendingEndFlat <= pendingStartFlat) {
+      pendingStartFlat = null;
+      return;
+    }
+    const startPos = locateOffset(lengths, pendingStartFlat, false);
+    const endPos = locateOffset(lengths, pendingEndFlat, true);
+    const range = makeRange(startPos.nodeIndex, startPos.offset, endPos.nodeIndex, endPos.offset);
+    results.push({
+      text: fullText.slice(pendingStartFlat, pendingEndFlat).trim().replace(/\s+/g, " "),
+      range,
+    });
+    pendingStartFlat = null;
+  };
+
   for (const part of segmenter.segment(fullText)) {
     const raw = part.segment;
     const leadingWs = raw.length - raw.trimStart().length;
@@ -244,14 +290,16 @@ function segmentBlockText(
     if (endFlat <= startFlat) {
       continue;
     }
-    const startPos = locateOffset(lengths, startFlat, false);
-    const endPos = locateOffset(lengths, endFlat, true);
-    const range = makeRange(startPos.nodeIndex, startPos.offset, endPos.nodeIndex, endPos.offset);
-    results.push({
-      text: trimmed.replace(/\s+/g, " "),
-      range,
-    });
+    if (pendingStartFlat === null) {
+      pendingStartFlat = startFlat;
+    }
+    pendingEndFlat = endFlat;
+    ({ parenDepth, bracketDepth } = advanceBracketDepth(trimmed, parenDepth, bracketDepth));
+    if (parenDepth === 0 && bracketDepth === 0) {
+      flushPending();
+    }
   }
+  flushPending();
 
   return results;
 }

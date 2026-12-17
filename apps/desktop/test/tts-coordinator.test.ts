@@ -291,4 +291,92 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+
+  it("does not re-adopt a prior session from a late WebSocket sentence frame or superseded speak response while starting a new one", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    coordinator.setAudioHostConnected(true);
+
+    // 1. Start and handle sess-1
+    await coordinator.speakText({ text: "Old book.", policy: "interrupt" }, "book-1");
+    emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 100,
+    });
+    expect(coordinator.getActiveOwnerBookId()).toBe("book-1");
+
+    // 2. Start speakText for book-2; hold workerClient.speak while activeSessionId is null & pendingOwnerBookId = "book-2"
+    let resolveSpeak2!: (res: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSpeak2 = resolve;
+        }),
+    );
+    const speak2Promise = coordinator.speakText(
+      { text: "New book.", policy: "interrupt" },
+      "book-2",
+    );
+    await vi.waitFor(() => expect(resolveSpeak2).toBeDefined());
+
+    const overlaysBeforeLateFrame = overlays.length;
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 0,
+      total_sentences: 1,
+      text: "Late from old session.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 150,
+    });
+    expect(overlays).toHaveLength(overlaysBeforeLateFrame);
+    expect(coordinator.getActiveOwnerBookId()).toBeNull();
+
+    // 3. Supersede speak2 with speak3 before speak2 resolves; stale speak2 response must be marked terminal before cancel
+    let resolveSpeak3!: (res: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSpeak3 = resolve;
+        }),
+    );
+    const speak3Promise = coordinator.speakText(
+      { text: "Third book.", policy: "interrupt" },
+      "book-3",
+    );
+    await vi.waitFor(() => expect(resolveSpeak3).toBeDefined());
+
+    resolveSpeak2({ session_id: "sess-stale", sentence_count: 1, status: "started" });
+    await speak2Promise;
+    expect(workerClient.controlSpeech).toHaveBeenCalledWith({
+      action: "cancel",
+      session_id: "sess-stale",
+    });
+
+    const overlaysBeforeStaleStream = overlays.length;
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-stale",
+      sentence_index: 0,
+      total_sentences: 1,
+      text: "Ghost from stale speak2.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 200,
+    });
+    expect(overlays).toHaveLength(overlaysBeforeStaleStream);
+    expect(coordinator.getActiveOwnerBookId()).toBeNull();
+
+    resolveSpeak3({ session_id: "sess-3", sentence_count: 1, status: "started" });
+    await speak3Promise;
+    expect(coordinator.getActiveOwnerBookId()).toBe("book-3");
+
+    coordinator.dispose();
+  });
 });
