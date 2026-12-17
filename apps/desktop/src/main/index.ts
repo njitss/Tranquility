@@ -5,6 +5,7 @@ import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
+import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
@@ -62,14 +63,19 @@ function runCleanupSteps(): Promise<void> {
 
 async function bootstrapApplication(): Promise<void> {
   const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
+  const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
+  const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
-  const adapters = createAdaptersForRuntime(runtime.mockMode);
+  const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+  });
 
   const workerManager = new WorkerManager({
     inferenceDir: runtime.inferenceDir,
     userDataDir: runtime.userDataDir,
+    voicesDir,
     mockMode: runtime.mockMode,
     attachUrl: runtime.attachWorkerUrl,
     attachToken: runtime.attachWorkerToken,
@@ -126,6 +132,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const appController = new AppController({
     settingsStore,
+    customVoiceStore,
     workerClient,
     adapters,
     onOverlayVisibilityChange: (visible) => {

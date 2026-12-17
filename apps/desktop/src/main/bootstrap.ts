@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
-import type { PlatformAdapterSet } from "./adapters/interfaces.js";
+import type { PermissionStatus } from "@tranquility/shared";
+import { session, systemPreferences } from "electron";
+import type { PermissionAdapter, PlatformAdapterSet } from "./adapters/interfaces.js";
 import { createMockAdapters } from "./adapters/mocks.js";
 
 export interface RuntimeConfig {
@@ -10,6 +12,81 @@ export interface RuntimeConfig {
   attachWorkerUrl?: string;
   attachWorkerToken?: string;
   pythonBin?: string;
+}
+
+export interface CreateAdaptersOptions {
+  headlessE2e?: boolean;
+  micPermissionOverride?: PermissionStatus;
+}
+
+function parsePermissionOverride(raw: string | undefined): PermissionStatus | undefined {
+  if (raw === "granted" || raw === "denied" || raw === "prompt") {
+    return raw;
+  }
+  return undefined;
+}
+
+function mapMediaAccessStatus(status: string): PermissionStatus {
+  if (status === "granted") {
+    return "granted";
+  }
+  if (status === "denied" || status === "restricted") {
+    return "denied";
+  }
+  return "prompt";
+}
+
+function createMacPermissionAdapter(): PermissionAdapter {
+  const readMicrophone = (): PermissionStatus =>
+    mapMediaAccessStatus(systemPreferences.getMediaAccessStatus("microphone"));
+
+  const readAccessibility = (): PermissionStatus =>
+    typeof systemPreferences.isTrustedAccessibilityClient === "function" &&
+    systemPreferences.isTrustedAccessibilityClient(false)
+      ? "granted"
+      : "prompt";
+
+  return {
+    async checkPermissions() {
+      return {
+        microphone: readMicrophone(),
+        accessibility: readAccessibility(),
+      };
+    },
+    async requestMicrophonePermission() {
+      const current = readMicrophone();
+      if (current === "granted" || current === "denied") {
+        return current;
+      }
+      const allowed = await systemPreferences.askForMediaAccess("microphone");
+      return allowed ? "granted" : "denied";
+    },
+  };
+}
+
+function registerMicrophonePermissionHandler(permissions: PermissionAdapter): void {
+  const defaultSession = session?.defaultSession;
+  if (typeof defaultSession?.setPermissionRequestHandler !== "function") {
+    return;
+  }
+  defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    const mediaTypes = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes;
+    const isMicRequest =
+      permission === "media" &&
+      (!Array.isArray(mediaTypes) ||
+        mediaTypes.length === 0 ||
+        (mediaTypes.includes("audio") && !mediaTypes.includes("video")));
+
+    if (!isMicRequest) {
+      callback(false);
+      return;
+    }
+
+    void permissions
+      .requestMicrophonePermission()
+      .then((status) => callback(status === "granted"))
+      .catch(() => callback(false));
+  });
 }
 
 export function resolveRuntimeConfig(
@@ -35,8 +112,34 @@ export function resolveRuntimeConfig(
 }
 
 export function createAdaptersForRuntime(
-  _mockMode: boolean,
-  _platform = process.platform,
+  mockMode: boolean,
+  platform = process.platform,
+  options: CreateAdaptersOptions = {},
 ): PlatformAdapterSet {
-  return createMockAdapters();
+  const mockAdapters = createMockAdapters();
+  const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
+  const override =
+    options.micPermissionOverride ??
+    parsePermissionOverride(process.env.TRANQUILITY_MIC_PERMISSION);
+  const isTestMode = mockMode || headlessE2e || override !== undefined;
+
+  let permissions: PermissionAdapter = mockAdapters.permissions;
+  if (isTestMode) {
+    if (override !== undefined) {
+      mockAdapters.permissions.microphone = override;
+    }
+  } else if (
+    platform === "darwin" &&
+    typeof systemPreferences?.getMediaAccessStatus === "function" &&
+    typeof systemPreferences?.askForMediaAccess === "function"
+  ) {
+    permissions = createMacPermissionAdapter();
+  }
+
+  const adapters: PlatformAdapterSet = {
+    ...mockAdapters,
+    permissions,
+  };
+  registerMicrophonePermissionHandler(adapters.permissions);
+  return adapters;
 }

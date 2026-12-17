@@ -42,6 +42,7 @@ export interface PermissionCheckResult {
 
 export interface PermissionAdapter {
   checkPermissions(): Promise<PermissionCheckResult>;
+  requestMicrophonePermission(): Promise<PermissionStatus>;
 }
 
 export interface AutostartAdapter {

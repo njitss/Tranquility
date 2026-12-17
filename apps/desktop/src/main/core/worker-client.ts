@@ -28,6 +28,9 @@ import {
   type TTSStreamEvent,
   TTSStreamEventSchema,
   type UnloadModelRequest,
+  type VoiceDesignPreviewRequest,
+  type VoiceDesignPreviewResponse,
+  VoiceDesignPreviewResponseSchema,
 } from "@tranquility/shared";
 import WebSocket, { type RawData } from "ws";
 
@@ -41,6 +44,7 @@ export interface InferenceWorkerClientPort {
   transcribe(request: STTTranscribeRequest): Promise<STTTranscribeResponse>;
   speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
   controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
+  previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   subscribeToTtsStream(listener: (event: TTSStreamEvent) => void): () => void;
   subscribeToTtsAudioStream?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   subscribeToModelEvents?(listener: (event: ModelEvent) => void): () => void;
@@ -246,6 +250,17 @@ export class InferenceWorkerClient implements InferenceWorkerClientPort {
   async controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse> {
     return TTSControlResponseSchema.parse(
       await this.requestJson("/v1/tts/control", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    );
+  }
+
+  async previewVoiceDesign(
+    request: VoiceDesignPreviewRequest,
+  ): Promise<VoiceDesignPreviewResponse> {
+    return VoiceDesignPreviewResponseSchema.parse(
+      await this.requestJson("/v1/tts/voice-design/preview", {
         method: "POST",
         body: JSON.stringify(request),
       }),

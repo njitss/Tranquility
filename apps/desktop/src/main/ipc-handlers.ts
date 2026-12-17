@@ -1,5 +1,7 @@
 import {
   CancelModelDownloadRequestSchema,
+  CreateCustomVoiceRequestSchema,
+  CustomVoiceIdSchema,
   DeleteModelCacheRequestSchema,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
@@ -11,6 +13,8 @@ import {
   TTSSpeakRequestSchema,
   TTSStreamAckSchema,
   UnloadModelRequestSchema,
+  UpdateCustomVoiceRequestSchema,
+  VoiceDesignPreviewRequestSchema,
 } from "@tranquility/shared";
 import { BrowserWindow, type WebContents, ipcMain } from "electron";
 import { z } from "zod";
@@ -152,6 +156,31 @@ export function registerIpcHandlers(
     }
     return options.onOpenSettings();
   });
+
+  ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());
+  ipcMain.handle(IPC_CHANNELS.VOICES_CREATE, (_event, rawRequest: unknown) => {
+    const req = CreateCustomVoiceRequestSchema.parse(rawRequest);
+    return controller.createCustomVoice(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_UPDATE, (_event, rawRequest: unknown) => {
+    const req = UpdateCustomVoiceRequestSchema.parse(rawRequest);
+    return controller.updateCustomVoice(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_DELETE, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    return controller.deleteCustomVoice(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_GET_AUDIO, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    return controller.getCustomVoiceAudio(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, (_event, rawRequest: unknown) => {
+    const req = VoiceDesignPreviewRequestSchema.parse(rawRequest);
+    return controller.previewVoiceDesign(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC, () =>
+    controller.requestMicrophonePermission(),
+  );
 
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);

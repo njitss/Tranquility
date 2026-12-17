@@ -96,12 +96,21 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
 export class MockPermissionAdapter implements PermissionAdapter {
   public microphone: PermissionStatus = "granted";
   public accessibility: PermissionStatus = "granted";
+  public nextRequestedMicrophone?: PermissionStatus;
 
   async checkPermissions(): Promise<PermissionCheckResult> {
     return {
       microphone: this.microphone,
       accessibility: this.accessibility,
     };
+  }
+
+  async requestMicrophonePermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedMicrophone !== undefined) {
+      this.microphone = this.nextRequestedMicrophone;
+      this.nextRequestedMicrophone = undefined;
+    }
+    return this.microphone;
   }
 }
 

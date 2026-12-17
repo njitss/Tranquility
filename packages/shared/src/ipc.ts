@@ -20,6 +20,13 @@ import {
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
+import type {
+  CreateCustomVoiceRequest,
+  CustomVoice,
+  UpdateCustomVoiceRequest,
+  VoiceDesignPreviewRequest,
+  VoiceDesignPreviewResponse,
+} from "./voices.js";
 
 export { IPC_CHANNELS } from "./ipc-channels.js";
 
@@ -92,4 +99,11 @@ export interface TranquilityBridge {
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
+  listCustomVoices?(): Promise<CustomVoice[]>;
+  createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
+  updateCustomVoice?(request: UpdateCustomVoiceRequest): Promise<CustomVoice>;
+  deleteCustomVoice?(voiceId: string): Promise<boolean>;
+  previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
+  getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
+  requestMicrophonePermission?(): Promise<PermissionStatus>;
 }
