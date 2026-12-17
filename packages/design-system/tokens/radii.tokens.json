@@ -4,9 +4,13 @@
     "$type": "dimension",
     "sm": { "$value": "8px" },
     "default": { "$value": "12px" },
+    "control": { "$value": "{radii.default}" },
     "md": { "$value": "16px" },
+    "card": { "$value": "{radii.md}" },
     "lg": { "$value": "22px" },
+    "shell": { "$value": "{radii.lg}" },
     "xl": { "$value": "28px" },
-    "full": { "$value": "9999px" }
+    "full": { "$value": "9999px" },
+    "pill": { "$value": "{radii.full}" }
   }
 }

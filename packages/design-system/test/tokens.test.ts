@@ -62,6 +62,44 @@ describe("@tranquility/design-system tokens", () => {
     expect(Object.keys(tokens.light)).toEqual(Object.keys(tokens.dark));
     expect(tokens.light.primary).toBe("#597D58");
     expect(tokens.dark.primary).toBe("#A9D1A6");
+    expect(tokens.light["surface-low"]).toBe("#FAF9F6");
+    expect(tokens.dark["surface-low"]).toBe("#212221");
+    expect(tokens.light["surface-card"]).toBe("#FFFFFF");
+    expect(tokens.dark["surface-card"]).toBe("#212221");
+    expect(tokens.light["on-surface-muted"]).toBe("#494949");
+    expect(tokens.dark["on-surface-muted"]).toBe("#C8C6BE");
+    expect(tokens.light.track).toBe("#E4E6DE");
+    expect(tokens.dark.track).toBe("#363835");
+    expect(tokens.light["switch-off"]).toBe("#DFDDD6");
+    expect(tokens.dark["switch-off"]).toBe("#35353A");
+    expect(tokens.light["glass-bg"]).toBe("rgba(254, 254, 252, 0.86)");
+    expect(tokens.dark["glass-bg"]).toBe("rgba(33, 34, 33, 0.86)");
+    expect(tokens.light["glass-shadow"]).toContain("rgba(29, 29, 31, 0.10)");
+    expect(tokens.dark["glass-shadow"]).toContain("rgba(0, 0, 0, 0.54)");
+    expect(tokens.light["card-shadow"]).toContain("rgba(29, 29, 31, 0.05)");
+    expect(tokens.dark["card-shadow"]).toContain("rgba(0, 0, 0, 0.35)");
+  });
+
+  it("emits .light and .dark selector parity and Zen radii, glass, and FAB geometry CSS tokens", () => {
+    const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    expect(themesCss).toContain(':root,\n[data-theme="light"],\n.light {');
+    expect(themesCss).toContain('[data-theme="dark"],\n.dark {');
+    expect(themesCss).toContain("--tq-surface-card: #FFFFFF;");
+    expect(themesCss).toContain("--tq-surface-card: #212221;");
+    expect(themesCss).toContain("--tq-switch-off: #DFDDD6;");
+    expect(themesCss).toContain("--tq-switch-off: #35353A;");
+
+    const primitivesCss = readFileSync(
+      resolve(pkgRoot, "src/styles/generated/primitives.css"),
+      "utf-8",
+    );
+    expect(primitivesCss).toContain("--tq-radius-control: 12px;");
+    expect(primitivesCss).toContain("--tq-radius-card: 16px;");
+    expect(primitivesCss).toContain("--tq-radius-shell: 22px;");
+    expect(primitivesCss).toContain("--tq-radius-pill: 9999px;");
+    expect(primitivesCss).toContain("--tq-fab-rest-size: 46px;");
+    expect(primitivesCss).toContain("--tq-fab-open-width: 256px;");
+    expect(primitivesCss).toContain("--tq-fab-open-height: 50px;");
   });
 
   it("exposes Warm reader surface tokens aligned with the canonical palette", () => {
@@ -81,13 +119,29 @@ describe("@tranquility/design-system tokens", () => {
     expect(utilitiesCss).toContain('[data-reader-surface="warm"]');
   });
 
-  it("defines typography, spacing, radii, and motion token scales", () => {
+  it("defines typography, spacing, radii, fab, voiceOrb, and motion token scales", () => {
     expect(Object.keys(tokens.typography)).toHaveLength(14);
     expect(Object.keys(tokens.spacing)).toHaveLength(7);
-    expect(Object.keys(tokens.radii)).toHaveLength(6);
+    expect(Object.keys(tokens.radii)).toHaveLength(10);
     expect(Object.keys(tokens.motion)).toHaveLength(4);
     expect(tokens.typography["body-lg"].fontSize).toBe("18px");
     expect(tokens.radii.full).toBe("9999px");
+    expect(tokens.radii.control).toBe("12px");
+    expect(tokens.radii.card).toBe("16px");
+    expect(tokens.radii.shell).toBe("22px");
+    expect(tokens.radii.pill).toBe("9999px");
+    expect(tokens.fab).toEqual({
+      "rest-size": "46px",
+      "open-width": "256px",
+      "open-height": "50px",
+    });
+    expect(Object.keys(tokens.voiceOrb)).toEqual(["sage", "slate", "terra", "plum", "eucalyptus"]);
+    for (const palette of Object.values(tokens.voiceOrb)) {
+      expect(Object.keys(palette)).toEqual(["deep", "mid", "bright", "accent", "core"]);
+      for (const stop of Object.values(palette)) {
+        expect(stop).toHaveLength(3);
+      }
+    }
   });
 
   it("has zero drift between W3C DTCG JSON tokens and generated files", () => {

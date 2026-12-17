@@ -26,6 +26,7 @@ export {
   CollapsibleSection,
   type CollapsibleSectionProps,
 } from "./components/CollapsibleSection.js";
+export { FabPill, type FabPillProps } from "./components/FabPill.js";
 export {
   Checkbox,
   type CheckboxProps,
@@ -34,6 +35,7 @@ export {
   type FieldLabelProps,
   Input,
   Select,
+  Textarea,
 } from "./components/FormControls.js";
 export {
   ArrowLeft,
@@ -89,6 +91,7 @@ export {
   VolumeX,
   X,
 } from "./components/Icon.js";
+export { Modal, type ModalProps } from "./components/Modal.js";
 export { Popover, type PopoverProps } from "./components/Popover.js";
 export { ProgressBar, type ProgressBarProps } from "./components/ProgressBar.js";
 export {
@@ -121,6 +124,13 @@ export {
   type TextVariantProps,
   textVariants,
 } from "./components/Typography.js";
+export {
+  VOICE_ORB_PALETTES,
+  VoiceOrb,
+  type VoiceOrbPaletteName,
+  type VoiceOrbProps,
+  type VoiceOrbResolution,
+} from "./components/VoiceOrb.js";
 export { tokens, type TranquilityTokens } from "./generated/tokens.js";
 export { applyDocumentTheme, type ThemePreference, useSyncTheme } from "./theme/apply-theme.js";
 export { cn } from "./utils/cn.js";

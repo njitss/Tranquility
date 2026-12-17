@@ -68,12 +68,17 @@ export const tokens = {
     "surface-bright": "#FFFFFF",
     "surface-container-lowest": "#FFFFFF",
     "surface-container-low": "#FAF9F6",
+    "surface-low": "#FAF9F6",
     "surface-container": "#F4F2EE",
+    "surface-card": "#FFFFFF",
     "surface-container-high": "#EEECE6",
     "surface-container-highest": "#E7E5DF",
     "on-surface": "#1D1D1F",
     "surface-variant": "#E4E6DE",
     "on-surface-variant": "#494949",
+    "on-surface-muted": "#494949",
+    "track": "#E4E6DE",
+    "switch-off": "#DFDDD6",
     "outline": "#6E6E6D",
     "outline-variant": "#E7E5DF",
     "inverse-surface": "#494949",
@@ -85,8 +90,11 @@ export const tokens = {
     "status-warn": "#9A6F18",
     "status-err": "#8F4343",
     "glass-surface": "rgba(250, 249, 246, 0.88)",
+    "glass-bg": "rgba(254, 254, 252, 0.86)",
     "glass-pill-surface": "rgba(255, 255, 255, 0.90)",
     "glass-specular": "inset 0 1px 0 rgba(255, 255, 255, 0.65)",
+    "glass-shadow": "0 14px 36px -10px rgba(29, 29, 31, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72)",
+    "card-shadow": "0 4px 16px -4px rgba(29, 29, 31, 0.05), 0 1px 3px rgba(29, 29, 31, 0.03)",
     "shadow-ambient": "0 14px 36px -10px rgba(29, 29, 31, 0.08)",
     "reader-warm-surface": "#EFEAD6",
     "reader-warm-surface-elevated": "#F4F0E6",
@@ -118,12 +126,17 @@ export const tokens = {
     "surface-bright": "#3B3C3B",
     "surface-container-lowest": "#101110",
     "surface-container-low": "#212221",
+    "surface-low": "#212221",
     "surface-container": "#282928",
+    "surface-card": "#212221",
     "surface-container-high": "#323332",
     "surface-container-highest": "#3D3E3D",
     "on-surface": "#F4F0E6",
     "surface-variant": "#363835",
     "on-surface-variant": "#C8C6BE",
+    "on-surface-muted": "#C8C6BE",
+    "track": "#363835",
+    "switch-off": "#35353A",
     "outline": "#A0A09F",
     "outline-variant": "#3D3E3D",
     "inverse-surface": "#EFEAD6",
@@ -135,8 +148,11 @@ export const tokens = {
     "status-warn": "#E6D285",
     "status-err": "#D98B8B",
     "glass-surface": "rgba(40, 41, 40, 0.86)",
+    "glass-bg": "rgba(33, 34, 33, 0.86)",
     "glass-pill-surface": "rgba(50, 51, 50, 0.90)",
     "glass-specular": "inset 0 1px 0 rgba(255, 255, 255, 0.07)",
+    "glass-shadow": "0 18px 44px -10px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.07)",
+    "card-shadow": "0 6px 20px -4px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.2)",
     "shadow-ambient": "0 18px 44px -10px rgba(0, 0, 0, 0.50)",
     "reader-warm-surface": "#EFEAD6",
     "reader-warm-surface-elevated": "#F4F0E6",
@@ -262,10 +278,14 @@ export const tokens = {
   "radii": {
     "sm": "8px",
     "default": "12px",
+    "control": "12px",
     "md": "16px",
+    "card": "16px",
     "lg": "22px",
+    "shell": "22px",
     "xl": "28px",
-    "full": "9999px"
+    "full": "9999px",
+    "pill": "9999px"
   },
   "motion": {
     "state-change": {
@@ -287,6 +307,148 @@ export const tokens = {
       "duration": "280ms",
       "delay": "0ms",
       "timingFunction": "ease-in-out"
+    }
+  },
+  "fab": {
+    "rest-size": "46px",
+    "open-width": "256px",
+    "open-height": "50px"
+  },
+  "voiceOrb": {
+    "sage": {
+      "deep": [
+        20,
+        38,
+        24
+      ],
+      "mid": [
+        68,
+        102,
+        70
+      ],
+      "bright": [
+        134,
+        178,
+        132
+      ],
+      "accent": [
+        164,
+        186,
+        108
+      ],
+      "core": [
+        240,
+        252,
+        234
+      ]
+    },
+    "slate": {
+      "deep": [
+        18,
+        29,
+        44
+      ],
+      "mid": [
+        66,
+        86,
+        118
+      ],
+      "bright": [
+        86,
+        158,
+        176
+      ],
+      "accent": [
+        126,
+        182,
+        212
+      ],
+      "core": [
+        232,
+        238,
+        252
+      ]
+    },
+    "terra": {
+      "deep": [
+        40,
+        22,
+        31
+      ],
+      "mid": [
+        164,
+        92,
+        68
+      ],
+      "bright": [
+        198,
+        154,
+        122
+      ],
+      "accent": [
+        224,
+        174,
+        78
+      ],
+      "core": [
+        252,
+        240,
+        222
+      ]
+    },
+    "plum": {
+      "deep": [
+        36,
+        22,
+        34
+      ],
+      "mid": [
+        110,
+        80,
+        102
+      ],
+      "bright": [
+        181,
+        166,
+        201
+      ],
+      "accent": [
+        221,
+        166,
+        172
+      ],
+      "core": [
+        250,
+        240,
+        246
+      ]
+    },
+    "eucalyptus": {
+      "deep": [
+        20,
+        38,
+        36
+      ],
+      "mid": [
+        68,
+        110,
+        104
+      ],
+      "bright": [
+        122,
+        161,
+        153
+      ],
+      "accent": [
+        167,
+        197,
+        214
+      ],
+      "core": [
+        236,
+        250,
+        248
+      ]
     }
   }
 } as const;

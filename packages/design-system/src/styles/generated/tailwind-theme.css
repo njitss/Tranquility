@@ -25,12 +25,17 @@
   --color-surface-bright: var(--tq-surface-bright);
   --color-surface-container-lowest: var(--tq-surface-container-lowest);
   --color-surface-container-low: var(--tq-surface-container-low);
+  --color-surface-low: var(--tq-surface-low);
   --color-surface-container: var(--tq-surface-container);
+  --color-surface-card: var(--tq-surface-card);
   --color-surface-container-high: var(--tq-surface-container-high);
   --color-surface-container-highest: var(--tq-surface-container-highest);
   --color-on-surface: var(--tq-on-surface);
   --color-surface-variant: var(--tq-surface-variant);
   --color-on-surface-variant: var(--tq-on-surface-variant);
+  --color-on-surface-muted: var(--tq-on-surface-muted);
+  --color-track: var(--tq-track);
+  --color-switch-off: var(--tq-switch-off);
   --color-outline: var(--tq-outline);
   --color-outline-variant: var(--tq-outline-variant);
   --color-inverse-surface: var(--tq-inverse-surface);
@@ -42,6 +47,7 @@
   --color-status-warn: var(--tq-status-warn);
   --color-status-err: var(--tq-status-err);
   --color-glass-surface: var(--tq-glass-surface);
+  --color-glass-bg: var(--tq-glass-bg);
   --color-glass-pill-surface: var(--tq-glass-pill-surface);
   --color-reader-warm-surface: var(--tq-reader-warm-surface);
   --color-reader-warm-surface-elevated: var(--tq-reader-warm-surface-elevated);
@@ -80,6 +86,8 @@
 
   /* Elevation Shadows */
   --shadow-ambient: var(--tq-shadow-ambient);
+  --shadow-glass: var(--tq-glass-shadow);
+  --shadow-card: var(--tq-card-shadow);
 
   /* Font Families */
   --font-display: var(--tq-font-serif);
@@ -161,10 +169,14 @@
   /* Squircle & Pill Radii */
   --radius-sm: var(--tq-radius-sm);
   --radius-default: var(--tq-radius-default);
+  --radius-control: var(--tq-radius-control);
   --radius-md: var(--tq-radius-md);
+  --radius-card: var(--tq-radius-card);
   --radius-lg: var(--tq-radius-lg);
+  --radius-shell: var(--tq-radius-shell);
   --radius-xl: var(--tq-radius-xl);
   --radius-full: var(--tq-radius-full);
+  --radius-pill: var(--tq-radius-pill);
 
   /* Damped Motion Curves */
   --ease-state-change: var(--tq-ease-state-change);

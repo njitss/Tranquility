@@ -17,6 +17,7 @@ import {
   Select,
   Slider,
   Text,
+  Textarea,
   applyDocumentTheme,
   chipVariants,
   cn,
@@ -35,6 +36,7 @@ describe("@tranquility/design-system components", () => {
         <Button variant="icon" aria-label="Settings">
           ⚙
         </Button>
+        <Button variant="utility">Load</Button>
       </div>,
     );
 
@@ -44,6 +46,31 @@ describe("@tranquility/design-system components", () => {
 
     const icon = screen.getByRole("button", { name: "Settings" });
     expect(icon).toHaveClass("rounded-full", "h-9", "w-9");
+
+    const utility = screen.getByRole("button", { name: "Load" });
+    expect(utility).toHaveClass("bg-transparent", "border-0", "text-on-surface-variant");
+  });
+
+  it("renders Card shell and nested hairline variants", () => {
+    render(
+      <Card variant="shell" data-testid="shell-card">
+        <Card variant="nested" data-testid="nested-card">
+          Inner hairline
+        </Card>
+      </Card>,
+    );
+
+    const shell = screen.getByTestId("shell-card");
+    expect(shell).toHaveClass(
+      "rounded-shell",
+      "bg-surface-card",
+      "border-outline-variant",
+      "shadow-card",
+    );
+
+    const nested = screen.getByTestId("nested-card");
+    expect(nested).toHaveClass("rounded-control", "bg-transparent", "border-outline-variant");
+    expect(nested).not.toHaveClass("rounded-lg", "rounded-shell", "bg-surface-card");
   });
 
   it("renders Card variants and interactive Chip states", () => {
@@ -155,14 +182,71 @@ describe("@tranquility/design-system components", () => {
             <option value="light">Light</option>
           </Select>
           <Checkbox id="sample-check" label="Enable focus" defaultChecked />
+          <Textarea id="sample-textarea" rows={3} placeholder="Voice description..." />
         </Field>
       </div>,
     );
 
     expect(screen.getByRole("heading", { name: "Quiet Attention" })).toHaveClass("font-display");
+    const textarea = screen.getByPlaceholderText("Voice description...");
+    expect(textarea.tagName).toBe("TEXTAREA");
+    expect(textarea).toHaveAttribute("rows", "3");
+    expect(textarea).toHaveClass(
+      "rounded-default",
+      "border-outline-variant",
+      "bg-surface-container-low",
+    );
     expect(screen.getByText("0.70")).toHaveClass("tabular-nums");
-    fireEvent.change(screen.getByLabelText("Context Window minimum"), { target: { value: "200" } });
+    const tempSlider = screen.getByRole("slider", { name: /Temperature/i }) as HTMLInputElement;
+    expect(tempSlider).toHaveClass("tq-slider");
+    expect(tempSlider).not.toHaveClass("h-1.5", "bg-surface-container-highest");
+    expect(tempSlider.style.getPropertyValue("--pct")).toBe("70%");
+    const lowRange = screen.getByLabelText("Context Window minimum");
+    const highRange = screen.getByLabelText("Context Window maximum");
+    expect(lowRange).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+    expect(highRange).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+    fireEvent.change(lowRange, { target: { value: "200" } });
     expect(onLow).toHaveBeenCalledWith(128);
+  });
+
+  it("updates Slider --pct CSS variable on controlled value and uncontrolled input changes", () => {
+    const { rerender } = render(
+      <Slider label="Speed" min={50} max={200} value={100} onChange={() => {}} />,
+    );
+    const controlled = screen.getByLabelText("Speed") as HTMLInputElement;
+    expect(controlled.style.getPropertyValue("--pct")).toBe("33.33%");
+
+    rerender(<Slider label="Speed" min={50} max={200} value={155} onChange={() => {}} />);
+    expect(controlled.style.getPropertyValue("--pct")).toBe("70%");
+
+    fireEvent.input(controlled, { target: { value: "200" } });
+    expect(controlled.style.getPropertyValue("--pct")).toBe("70%");
+
+    expect(controlled).toHaveClass(
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+
+    render(<Slider label="Uncontrolled" min={0} max={100} defaultValue={25} />);
+    const uncontrolled = screen.getByLabelText("Uncontrolled") as HTMLInputElement;
+    expect(uncontrolled.style.getPropertyValue("--pct")).toBe("25%");
+
+    fireEvent.input(uncontrolled, { target: { value: "80" } });
+    expect(uncontrolled.style.getPropertyValue("--pct")).toBe("80%");
+
+    render(<Slider label="Zero span" min={10} max={10} value={10} onChange={() => {}} />);
+    expect(
+      (screen.getByLabelText("Zero span") as HTMLInputElement).style.getPropertyValue("--pct"),
+    ).toBe("0%");
   });
 
   it("places legend as the first direct child of RangeSlider fieldset for accessible grouping", () => {

@@ -1,0 +1,40 @@
+{
+  "$description": "5-stop RGB palettes for procedural 2D Canvas VoiceOrb.",
+  "voiceOrb": {
+    "sage": {
+      "deep": { "$type": "color", "$value": [20, 38, 24] },
+      "mid": { "$type": "color", "$value": [68, 102, 70] },
+      "bright": { "$type": "color", "$value": [134, 178, 132] },
+      "accent": { "$type": "color", "$value": [164, 186, 108] },
+      "core": { "$type": "color", "$value": [240, 252, 234] }
+    },
+    "slate": {
+      "deep": { "$type": "color", "$value": [18, 29, 44] },
+      "mid": { "$type": "color", "$value": [66, 86, 118] },
+      "bright": { "$type": "color", "$value": [86, 158, 176] },
+      "accent": { "$type": "color", "$value": [126, 182, 212] },
+      "core": { "$type": "color", "$value": [232, 238, 252] }
+    },
+    "terra": {
+      "deep": { "$type": "color", "$value": [40, 22, 31] },
+      "mid": { "$type": "color", "$value": [164, 92, 68] },
+      "bright": { "$type": "color", "$value": [198, 154, 122] },
+      "accent": { "$type": "color", "$value": [224, 174, 78] },
+      "core": { "$type": "color", "$value": [252, 240, 222] }
+    },
+    "plum": {
+      "deep": { "$type": "color", "$value": [36, 22, 34] },
+      "mid": { "$type": "color", "$value": [110, 80, 102] },
+      "bright": { "$type": "color", "$value": [181, 166, 201] },
+      "accent": { "$type": "color", "$value": [221, 166, 172] },
+      "core": { "$type": "color", "$value": [250, 240, 246] }
+    },
+    "eucalyptus": {
+      "deep": { "$type": "color", "$value": [20, 38, 36] },
+      "mid": { "$type": "color", "$value": [68, 110, 104] },
+      "bright": { "$type": "color", "$value": [122, 161, 153] },
+      "accent": { "$type": "color", "$value": [167, 197, 214] },
+      "core": { "$type": "color", "$value": [236, 250, 248] }
+    }
+  }
+}

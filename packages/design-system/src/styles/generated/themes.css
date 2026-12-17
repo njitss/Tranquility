@@ -1,7 +1,8 @@
 /* AUTO-GENERATED from packages/design-system/tokens/*.tokens.json — do not edit directly */
 
 :root,
-[data-theme="light"] {
+[data-theme="light"],
+.light {
   color-scheme: light;
   --tq-primary: #597D58;
   --tq-on-primary: #FFFFFF;
@@ -26,12 +27,17 @@
   --tq-surface-bright: #FFFFFF;
   --tq-surface-container-lowest: #FFFFFF;
   --tq-surface-container-low: #FAF9F6;
+  --tq-surface-low: #FAF9F6;
   --tq-surface-container: #F4F2EE;
+  --tq-surface-card: #FFFFFF;
   --tq-surface-container-high: #EEECE6;
   --tq-surface-container-highest: #E7E5DF;
   --tq-on-surface: #1D1D1F;
   --tq-surface-variant: #E4E6DE;
   --tq-on-surface-variant: #494949;
+  --tq-on-surface-muted: #494949;
+  --tq-track: #E4E6DE;
+  --tq-switch-off: #DFDDD6;
   --tq-outline: #6E6E6D;
   --tq-outline-variant: #E7E5DF;
   --tq-inverse-surface: #494949;
@@ -43,8 +49,11 @@
   --tq-status-warn: #9A6F18;
   --tq-status-err: #8F4343;
   --tq-glass-surface: rgba(250, 249, 246, 0.88);
+  --tq-glass-bg: rgba(254, 254, 252, 0.86);
   --tq-glass-pill-surface: rgba(255, 255, 255, 0.90);
   --tq-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --tq-glass-shadow: 0 14px 36px -10px rgba(29, 29, 31, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --tq-card-shadow: 0 4px 16px -4px rgba(29, 29, 31, 0.05), 0 1px 3px rgba(29, 29, 31, 0.03);
   --tq-shadow-ambient: 0 14px 36px -10px rgba(29, 29, 31, 0.08);
   --tq-reader-warm-surface: #EFEAD6;
   --tq-reader-warm-surface-elevated: #F4F0E6;
@@ -53,7 +62,8 @@
   --tq-reader-warm-border: #D8D0B8;
 }
 
-[data-theme="dark"] {
+[data-theme="dark"],
+.dark {
   color-scheme: dark;
   --tq-primary: #A9D1A6;
   --tq-on-primary: #163719;
@@ -78,12 +88,17 @@
   --tq-surface-bright: #3B3C3B;
   --tq-surface-container-lowest: #101110;
   --tq-surface-container-low: #212221;
+  --tq-surface-low: #212221;
   --tq-surface-container: #282928;
+  --tq-surface-card: #212221;
   --tq-surface-container-high: #323332;
   --tq-surface-container-highest: #3D3E3D;
   --tq-on-surface: #F4F0E6;
   --tq-surface-variant: #363835;
   --tq-on-surface-variant: #C8C6BE;
+  --tq-on-surface-muted: #C8C6BE;
+  --tq-track: #363835;
+  --tq-switch-off: #35353A;
   --tq-outline: #A0A09F;
   --tq-outline-variant: #3D3E3D;
   --tq-inverse-surface: #EFEAD6;
@@ -95,8 +110,11 @@
   --tq-status-warn: #E6D285;
   --tq-status-err: #D98B8B;
   --tq-glass-surface: rgba(40, 41, 40, 0.86);
+  --tq-glass-bg: rgba(33, 34, 33, 0.86);
   --tq-glass-pill-surface: rgba(50, 51, 50, 0.90);
   --tq-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --tq-glass-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --tq-card-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.2);
   --tq-shadow-ambient: 0 18px 44px -10px rgba(0, 0, 0, 0.50);
   --tq-reader-warm-surface: #EFEAD6;
   --tq-reader-warm-surface-elevated: #F4F0E6;
@@ -106,7 +124,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme="light"]):not(.light) {
     color-scheme: dark;
     --tq-primary: #A9D1A6;
     --tq-on-primary: #163719;
@@ -131,12 +149,17 @@
     --tq-surface-bright: #3B3C3B;
     --tq-surface-container-lowest: #101110;
     --tq-surface-container-low: #212221;
+    --tq-surface-low: #212221;
     --tq-surface-container: #282928;
+    --tq-surface-card: #212221;
     --tq-surface-container-high: #323332;
     --tq-surface-container-highest: #3D3E3D;
     --tq-on-surface: #F4F0E6;
     --tq-surface-variant: #363835;
     --tq-on-surface-variant: #C8C6BE;
+    --tq-on-surface-muted: #C8C6BE;
+    --tq-track: #363835;
+    --tq-switch-off: #35353A;
     --tq-outline: #A0A09F;
     --tq-outline-variant: #3D3E3D;
     --tq-inverse-surface: #EFEAD6;
@@ -148,8 +171,11 @@
     --tq-status-warn: #E6D285;
     --tq-status-err: #D98B8B;
     --tq-glass-surface: rgba(40, 41, 40, 0.86);
+    --tq-glass-bg: rgba(33, 34, 33, 0.86);
     --tq-glass-pill-surface: rgba(50, 51, 50, 0.90);
     --tq-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --tq-glass-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --tq-card-shadow: 0 6px 20px -4px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.2);
     --tq-shadow-ambient: 0 18px 44px -10px rgba(0, 0, 0, 0.50);
     --tq-reader-warm-surface: #EFEAD6;
     --tq-reader-warm-surface-elevated: #F4F0E6;

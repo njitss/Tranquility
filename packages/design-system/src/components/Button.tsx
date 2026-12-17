@@ -16,6 +16,8 @@ export const buttonVariants = cva(
         secondary:
           "bg-surface-container-high text-on-surface border border-outline-variant hover:bg-surface-container-highest",
         tertiary: "text-primary hover:bg-surface-container-high",
+        utility:
+          "bg-transparent border-0 text-on-surface-variant hover:text-on-surface hover:bg-surface-container",
         icon: "bg-surface-container-high text-on-surface border border-outline-variant hover:bg-surface-container-highest",
         danger: "bg-error text-on-error hover:opacity-90",
       },
