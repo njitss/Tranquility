@@ -138,4 +138,90 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       });
     }
   });
+
+  it("syncs document root theme to live OS preference when Match macOS is enabled", async () => {
+    const backendRepo = createTestLibraryRepository();
+    await backendRepo.updateReaderFormatting({ matchSystemTheme: true });
+    const originalTranquility = window.tranquility;
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = true;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    const lightSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    lightSettings.general.theme = "light";
+    const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
+      switch (req.method) {
+        case "getBook":
+          return backendRepo.getBook(req.bookId);
+        case "listAnnotations":
+          return backendRepo.listAnnotations(req.bookId);
+        case "getReaderFormatting":
+          return backendRepo.getReaderFormatting();
+        default:
+          return null;
+      }
+    });
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(lightSettings),
+        onSettingsChanged: vi.fn(() => () => {}),
+        libraryCall,
+        onLibraryChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    try {
+      const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(region).toHaveAttribute("data-theme", "dark");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(region).toHaveAttribute("data-theme", "light");
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: originalTranquility,
+      });
+    }
+  });
 });

@@ -4,6 +4,11 @@ import re
 
 _INLINE_FOOTNOTE_RE = re.compile(r"\[\s*(?:\d{1,4}|[a-z]|[†‡§*]+)\s*\]")
 _SUPERSCRIPT_RE = re.compile(r"[\u00B2\u00B3\u00B9\u2070-\u2079]+")
+_CHAPTER_NAV_PAREN_RE = re.compile(
+    r"\(\s*(?:(?:ch(?:apter)?\.?)\s*\d+(?:\s+\d+)*(?:\s*(?:\.{2,}|…)\s*\d+)?|home)\s*\)",
+    re.IGNORECASE,
+)
+_GLUED_VERSE_RE = re.compile(r"(?<![A-Za-z0-9_.])[1-9]\d?(?=[A-Z][a-z]+)")
 _FOOTNOTE_SYMBOL_RE = re.compile(r"[†‡§¶]")
 _DIVIDER_LINE_RE = re.compile(r"(?m)^\s*(?:[-*_=~•·—]\s*){3,}\s*$")
 _ASTERISK_DIVIDER_RE = re.compile(r"(?:^|\s)(?:\*{3,}|\*(?:\s+\*){2,})(?=\s|$)")
@@ -260,6 +265,8 @@ def sanitize_for_speech(text: str, language: str | None = None) -> str:
     cleaned = _INLINE_FOOTNOTE_RE.sub("", cleaned)
     cleaned = _SUPERSCRIPT_RE.sub("", cleaned)
     cleaned = _FOOTNOTE_SYMBOL_RE.sub("", cleaned)
+    cleaned = _CHAPTER_NAV_PAREN_RE.sub("", cleaned)
+    cleaned = _GLUED_VERSE_RE.sub("", cleaned)
     cleaned = _strip_citations(cleaned)
     cleaned = _EMPTY_BRACKETS_RE.sub("", cleaned)
     if _is_english_language(language):

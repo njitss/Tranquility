@@ -60,7 +60,7 @@ async function clickFabButton(fab: Locator, name: string): Promise<void> {
 interface TransientHighlightSnapshot {
   rectCount: number;
   fill: string | null;
-  opacityVar: string;
+  groupOpacity: string;
   signature: string | null;
   firstRect: { x: number; y: number; width: number; height: number } | null;
 }
@@ -77,7 +77,6 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
           };
         })
       | null;
-    const opacityVar = view?.style.getPropertyValue("--overlayer-highlight-opacity").trim() ?? "";
     const contents = view?.renderer?.getContents?.() ?? [];
     for (const entry of contents) {
       const svg = entry.overlayer?.element;
@@ -99,7 +98,7 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
         return {
           rectCount: rects.length,
           fill: group.getAttribute("fill"),
-          opacityVar,
+          groupOpacity: window.getComputedStyle(group).opacity,
           signature: sig,
           firstRect:
             Number.isFinite(x) &&
@@ -111,7 +110,7 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
         };
       }
     }
-    return { rectCount: 0, fill: null, opacityVar, signature: null, firstRect: null };
+    return { rectCount: 0, fill: null, groupOpacity: "", signature: null, firstRect: null };
   });
 }
 
@@ -479,7 +478,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     let initialHighlight: TransientHighlightSnapshot = {
       rectCount: 0,
       fill: null,
-      opacityVar: "",
+      groupOpacity: "",
       signature: null,
       firstRect: null,
     };
@@ -492,8 +491,10 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
         { timeout: 10_000 },
       )
       .toBeGreaterThan(0);
-    expect(["#597D58", "#A9D1A6"]).toContain(initialHighlight.fill);
-    expect(initialHighlight.opacityVar).toBe("0.38");
+    expect(["rgba(89, 125, 88, 0.32)", "rgba(169, 209, 166, 0.3)"]).toContain(
+      initialHighlight.fill,
+    );
+    expect(initialHighlight.groupOpacity).toBe("1");
     expect(initialHighlight.signature).not.toBeNull();
 
     // Verify transient highlight advances across sentences and turns past page 1 automatically.
@@ -764,8 +765,8 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     expect(playingNum).toBeGreaterThanOrEqual(2);
 
     const activeHighlight = await readTransientHighlight(readerPage);
-    expect(["#597D58", "#A9D1A6"]).toContain(activeHighlight.fill);
-    expect(activeHighlight.opacityVar).toBe("0.38");
+    expect(["rgba(89, 125, 88, 0.32)", "rgba(169, 209, 166, 0.3)"]).toContain(activeHighlight.fill);
+    expect(activeHighlight.groupOpacity).toBe("1");
     const playingDomRect = await readParagraphFirstRect(readerPage, `Passage ${playingNum} `);
     expect(activeHighlight.firstRect).not.toBeNull();
     expect(playingDomRect).not.toBeNull();

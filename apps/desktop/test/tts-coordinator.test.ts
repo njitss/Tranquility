@@ -200,6 +200,64 @@ describe("TTSQueueCoordinator", () => {
     coordinator.dispose();
   });
 
+  it("adopts an audio-started session while speakText is still pending and keeps the owner and total stable", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    coordinator.setAudioHostConnected(true);
+
+    let resolveSpeak!: (res: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSpeak = resolve;
+        }),
+    );
+    const pending = coordinator.speakText({ text: "First.", policy: "interrupt" }, "book-1");
+    await vi.waitFor(() => expect(resolveSpeak).toBeDefined());
+
+    coordinator.handleAudioSentenceStarted({
+      session_id: "sess-early-audio",
+      sentence_index: 0,
+      text: "First.",
+      total_sentences: 1,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-early-audio",
+      ownerBookId: "book-1",
+      sentenceIndex: 0,
+      subtitle: "First.",
+      totalSentences: 1,
+    });
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-early-audio",
+      sentence_index: 1,
+      total_sentences: 2,
+      text: "Second buffered.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 150,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    resolveSpeak({ session_id: "sess-early-audio", sentence_count: 1, status: "started" });
+    await pending;
+    expect(coordinator.getActiveOwnerBookId()).toBe("book-1");
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-early-audio",
+      sentenceIndex: 0,
+      subtitle: "First.",
+    });
+
+    coordinator.dispose();
+  });
+
   it("ignores stale/terminal/superseded sessions, adopts active non-terminal sessions, and handles backward seek", async () => {
     const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
     coordinator.setAudioHostConnected(true);
@@ -351,7 +409,11 @@ describe("TTSQueueCoordinator", () => {
     await vi.waitFor(() => expect(resolveSpeak3).toBeDefined());
 
     resolveSpeak2({ session_id: "sess-stale", sentence_count: 1, status: "started" });
-    await speak2Promise;
+    await expect(speak2Promise).resolves.toEqual({
+      session_id: "cancelled",
+      sentence_count: 0,
+      status: "queued",
+    });
     expect(workerClient.controlSpeech).toHaveBeenCalledWith({
       action: "cancel",
       session_id: "sess-stale",

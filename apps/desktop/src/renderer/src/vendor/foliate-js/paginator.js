@@ -790,6 +790,12 @@ export class Paginator extends HTMLElement {
     get pages() {
         return Math.round(this.viewSize / this.size)
     }
+    get visibleScreenCount() {
+        return Math.max(1, this.pages - 2)
+    }
+    get visibleScreen() {
+        return Math.min(this.visibleScreenCount, Math.max(1, this.page))
+    }
     scrollBy(dx, dy) {
         const delta = this.#vertical ? dy : dx
         const element = this.#container
@@ -888,7 +894,11 @@ export class Paginator extends HTMLElement {
         const mapped = this.#getRectMapper()(rect)
         const span = Math.min(Math.max(0, mapped.right - mapped.left), this.size)
         const offset = mapped.left + span / 2
-        return this.#scrollToPage(Math.floor(offset / this.size) + (this.#rtl ? -1 : 1), reason)
+        const rawPage = Math.floor(offset / this.size) + (this.#rtl ? -1 : 1)
+        const page = this.#rtl
+            ? rawPage
+            : Math.min(this.visibleScreenCount, Math.max(1, rawPage))
+        return this.#scrollToPage(page, reason)
     }
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container
@@ -940,9 +950,8 @@ export class Paginator extends HTMLElement {
             await this.#scrollTo(anchor * this.viewSize, reason)
             return
         }
-        const { pages } = this
-        if (!pages) return
-        const textPages = pages - 2
+        if (this.pages <= 0) return
+        const textPages = this.visibleScreenCount
         const newPage = Math.round(anchor * (textPages - 1))
         await this.#scrollToPage(newPage + 1, reason)
     }
@@ -965,10 +974,14 @@ export class Paginator extends HTMLElement {
         const detail = { reason, range, index }
         if (this.scrolled) detail.fraction = this.start / this.viewSize
         else if (this.pages > 0) {
-            const { page, pages } = this
+            const { page } = this
+            const visibleScreen = this.visibleScreen
+            const visibleScreenCount = this.visibleScreenCount
             this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
-            detail.fraction = (page - 1) / (pages - 2)
-            detail.size = 1 / (pages - 2)
+            detail.fraction = (visibleScreen - 1) / visibleScreenCount
+            detail.size = 1 / visibleScreenCount
+            detail.visibleScreen = visibleScreen
+            detail.visibleScreenCount = visibleScreenCount
         }
         this.dispatchEvent(new CustomEvent('relocate', { detail }))
     }
@@ -1036,7 +1049,7 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atStart) return
-        const page = this.page - 1
+        const page = this.visibleScreen - 1
         return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
     }
     #scrollNext(distance) {
@@ -1047,15 +1060,15 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atEnd) return
-        const page = this.page + 1
-        const pages = this.pages
-        return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
+        const page = this.visibleScreen + 1
+        const visibleScreenCount = this.visibleScreenCount
+        return this.#scrollToPage(page, 'page', true).then(() => page > visibleScreenCount)
     }
     get atStart() {
-        return this.#adjacentIndex(-1) == null && this.page <= 1
+        return this.#adjacentIndex(-1) == null && this.visibleScreen <= 1
     }
     get atEnd() {
-        return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
+        return this.#adjacentIndex(1) == null && this.visibleScreen >= this.visibleScreenCount
     }
     #adjacentIndex(dir) {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)

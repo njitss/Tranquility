@@ -8,6 +8,8 @@ import {
   Icon,
   List,
   Text,
+  type ThemePreference,
+  applyDocumentTheme,
   cn,
   tokens,
 } from "@tranquility/design-system";
@@ -78,9 +80,42 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
   obsidian: "dark",
 };
 
+const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
+
+function readSystemPrefersDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(SYSTEM_DARK_QUERY).matches;
+}
+
+function useSystemPrefersDark(): boolean {
+  const [prefersDark, setPrefersDark] = useState(readSystemPrefersDark);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia(SYSTEM_DARK_QUERY);
+    setPrefersDark(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersDark(event.matches);
+    };
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", handleChange);
+      return () => mediaQuery.removeEventListener("change", handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  return prefersDark;
+}
+
 export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
+  themePreference?: ThemePreference;
 }
 
 interface ViewportSize {
@@ -333,7 +368,7 @@ function findParagraphHighlights(
 /**
  * Reading Room workspace rendering a full-bleed two-page spread with floating header and footer controls.
  */
-export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
+export function ReadingRoomView({ repository, bookId, themePreference }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -950,8 +985,9 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
+  const systemPrefersDark = useSystemPrefersDark();
   const resolvedFoliateTheme: "light" | "dark" = formatting.matchSystemTheme
-    ? typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? systemPrefersDark
       ? "dark"
       : "light"
     : formatting.surfaceTheme === "obsidian"
@@ -960,8 +996,29 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
 
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
   const readerThemeOverride = formatting.matchSystemTheme
-    ? undefined
+    ? resolvedFoliateTheme
     : SURFACE_THEME_MAP[formatting.surfaceTheme];
+
+  // Keep the window document root (and anything outside the Reading Room section) in sync with
+  // the resolved OS theme when Match macOS is active, and with the app preference otherwise.
+  const shouldSyncDocumentTheme = Boolean(themePreference) || formatting.matchSystemTheme;
+  useEffect(() => {
+    if (!shouldSyncDocumentTheme) {
+      return;
+    }
+    const root = document.documentElement;
+    const previousTheme = root.dataset.theme;
+    applyDocumentTheme(
+      formatting.matchSystemTheme ? resolvedFoliateTheme : (themePreference ?? "system"),
+    );
+    return () => {
+      if (previousTheme === undefined) {
+        delete root.dataset.theme;
+      } else {
+        root.dataset.theme = previousTheme;
+      }
+    };
+  }, [shouldSyncDocumentTheme, themePreference, formatting.matchSystemTheme, resolvedFoliateTheme]);
 
   const proseStyle: CSSProperties = {
     fontFamily: formatting.publisherFont

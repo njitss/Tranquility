@@ -121,14 +121,21 @@ describe("read-aloud-sentences", () => {
     });
     overlayer.add(TRANSIENT_READ_ALOUD_KEY, fakeRange(100), Overlayer.highlight, {
       color: getTransientReadAloudColor("light"),
+      opacity: "1",
     });
 
-    expect(getTransientReadAloudColor("light")).toBe("#597D58");
-    expect(getTransientReadAloudColor("dark")).toBe("#A9D1A6");
+    expect(getTransientReadAloudColor("light")).toBe("rgba(89, 125, 88, 0.32)");
+    expect(getTransientReadAloudColor("dark")).toBe("rgba(169, 209, 166, 0.3)");
     expect(overlayer.element.children).toHaveLength(2);
-    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("#597D58");
+    expect(overlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
+    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("rgba(89, 125, 88, 0.32)");
+    expect((overlayer.element.children[1] as SVGElement).style.getPropertyValue("opacity")).toBe(
+      "1",
+    );
     overlayer.redraw();
     expect(overlayer.element.children).toHaveLength(2);
+    expect(overlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
+    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("rgba(89, 125, 88, 0.32)");
 
     // Removing the transient Read-Aloud highlight leaves persisted Highlight intact
     overlayer.remove(TRANSIENT_READ_ALOUD_KEY);
@@ -240,6 +247,46 @@ describe("read-aloud-sentences", () => {
     expect(sentences[0]?.range.toString().trim()).toBe("Love is patient (1 Cor. 13:4–7).");
     expect(sentences[1]?.range.toString().trim()).toBe("See note (p. 42).");
     expect(sentences[2]?.range.toString().trim()).toBe("Hold fast [cf. Gen. 1:1; Rom. 8:28].");
+  });
+
+  it("skips Bible chapter-navigation blocks and inline verse numbers while keeping headings, prose numbers, ordinals, and citations", () => {
+    const doc = createSectionDoc(
+      `<h1>Proverbs 1</h1>
+       <p>(Ch. 2 3 4 5 ... 31)</p>
+       <p>(Home)</p>
+       <nav class="chapter-nav"><a href="#ch2">2</a> <a href="#ch3">3</a></nav>
+       <p><span class="verse">1</span>The fear of the Lord is the beginning of knowledge. <span class="verse">2</span>For understanding<sup>3</sup> and wisdom.</p>
+       <p><a id="v4" href="#v4">4</a>Hear the instruction of your father. <b class="verse-num">5</b>A wise son hears.</p>
+       <p><small style="vertical-align: super">6</small>My son, if sinners entice you, do not consent. Proverbs 1 has 19<sup>th</sup> century notes (1 Cor. 13:4–7).</p>
+       <p><em class="verse">8</em>Better is a little with righteousness. <i style="font-size: smaller">9</i>Better is a poor man.</p>
+       <p><span style="font-size: 80%">A</span> small label stays in prose.</p>
+       <h2>Psalm <span class="verse">23</span></h2>
+       <p>He makes me lie down in green pastures<sup>7</sup>.</p>`,
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (_index, range) =>
+        `epubcfi(/6/2!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual([
+      "Proverbs 1",
+      "The fear of the Lord is the beginning of knowledge.",
+      "For understanding and wisdom.",
+      "Hear the instruction of your father.",
+      "A wise son hears.",
+      "My son, if sinners entice you, do not consent.",
+      "Proverbs 1 has 19th century notes (1 Cor. 13:4–7).",
+      "Better is a little with righteousness.",
+      "Better is a poor man.",
+      "A small label stays in prose.",
+      "Psalm 23",
+      "He makes me lie down in green pastures.",
+    ]);
   });
 
   it("skips plural EPUB 3 note containers (footnotes, endnotes, rearnotes, doc-footnotes, doc-endnotes)", () => {

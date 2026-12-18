@@ -5,6 +5,7 @@ import {
   buildFoliatePaginatorAttributes,
   buildFoliateStyles,
   computeViewportPageMetrics,
+  computeViewportProgressFraction,
   formatViewportPageLabel,
   getHighlightColorCss,
   mapFoliateTocToChapters,
@@ -198,6 +199,81 @@ describe("foliate-helpers", () => {
       currentPage: 5,
       totalPages: 12,
     });
+  });
+
+  it("treats each visible 2-column spread as one screen and steps progress linearly from start-of-screen fraction", () => {
+    const common = {
+      sectionIndex: 0,
+      sectionSizes: [4000],
+      sectionSize: 4000,
+      totalBookBytes: 4000,
+      rendererPages: 5,
+      rendererPage: 1,
+    };
+
+    const page1 = computeViewportPageMetrics({
+      ...common,
+      screenPage: 1,
+      screenTotal: 3,
+      fraction: 1 / 3,
+    });
+    expect(page1).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 3,
+      pagesLeftInChapter: 2,
+      currentPage: 1,
+      totalPages: 3,
+    });
+    expect(formatViewportPageLabel(page1)).toBe("Page 1 of 3 · 2 pages left");
+
+    const page2 = computeViewportPageMetrics({
+      ...common,
+      rendererPage: 2,
+      screenPage: 2,
+      screenTotal: 3,
+      fraction: 2 / 3,
+    });
+    expect(page2).toEqual({
+      chapterCurrentPage: 2,
+      chapterTotalPages: 3,
+      pagesLeftInChapter: 1,
+      currentPage: 2,
+      totalPages: 3,
+    });
+    expect(formatViewportPageLabel(page2)).toBe("Page 2 of 3 · 1 page left");
+
+    const page3 = computeViewportPageMetrics({
+      ...common,
+      rendererPage: 3,
+      screenPage: 3,
+      screenTotal: 3,
+      fraction: 1,
+    });
+    expect(page3).toEqual({
+      chapterCurrentPage: 3,
+      chapterTotalPages: 3,
+      pagesLeftInChapter: 0,
+      currentPage: 3,
+      totalPages: 3,
+    });
+    expect(formatViewportPageLabel(page3)).toBe("Page 3 of 3 · Last page in chapter");
+
+    // Canonical screen metrics avoid the end-of-page fraction even when byte sizes are unavailable.
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        fraction: 0.75,
+        startFraction: 0.25,
+      }),
+    ).toBe(0.25);
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        fraction: 0.75,
+      }),
+    ).toBe(0.25);
   });
 
   it("formats Apple Books-style viewport page labels for single-page, fixed-layout, mid-chapter, penultimate, and final chapter pages", () => {

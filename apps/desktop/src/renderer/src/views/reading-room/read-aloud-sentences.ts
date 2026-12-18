@@ -32,6 +32,7 @@ const BLOCK_TAGS = new Set([
   "H5",
   "H6",
   "LI",
+  "NAV",
   "P",
   "PRE",
   "SECTION",
@@ -64,6 +65,156 @@ const SKIP_SEMANTIC_TOKENS = new Set([
 ]);
 
 const SUP_MARKER_REGEX = /^[\[\(\s]*(?:\d{1,4}|[*†‡§¶a-z])[\]\)\s]*$/i;
+const NUMERIC_MARKER_REGEX = /^[\[\(\s]*\d{1,4}[\]\)\s]*$/;
+const MARKER_TAGS = new Set([
+  "SUP",
+  "SPAN",
+  "A",
+  "B",
+  "SMALL",
+  "I",
+  "EM",
+  "STRONG",
+  "U",
+  "S",
+  "SUB",
+  "MARK",
+]);
+const NAV_CONTAINER_TAGS = new Set(["NAV", "DIV", "P", "SPAN", "UL", "OL", "LI"]);
+const CHAPTER_NAV_TEXT_RE =
+  /^\(\s*(?:(?:ch(?:apter)?\.?)\s*\d+(?:\s+\d+)*(?:\s*(?:\.{2,}|…)\s*\d+)?|home)\s*\)$/i;
+const NAV_LINK_LABEL_RE =
+  /^(?:ch(?:apter)?\.?\s*\d+|\d{1,3}|home|ch(?:apter)?\.?|\.{2,3}|…|prev(?:ious)?|next|back|contents|toc)$/i;
+
+function normalizeWhitespace(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
+function isInsideHeading(el: Element): boolean {
+  let current: Element | null = el;
+  while (current) {
+    if (/^H[1-6]$/i.test(current.tagName)) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function hasVerseMarkerAttr(el: Element): boolean {
+  for (const attrName of ["class", "id", "role"]) {
+    const raw = el.getAttribute(attrName);
+    if (!raw) {
+      continue;
+    }
+    for (const token of raw.toLowerCase().split(/[\s_-]+/)) {
+      if (
+        token === "verse" ||
+        token === "verses" ||
+        token === "versenum" ||
+        token === "vnum" ||
+        token === "vn" ||
+        token === "v" ||
+        /^verse(?:num(?:ber)?|no|id|marker|\d+)?$/.test(token) ||
+        /^v\d+$/.test(token)
+      ) {
+        return true;
+      }
+    }
+  }
+  for (const attr of Array.from(el.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (name.startsWith("data-") && /verse|vnum/.test(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasVerticalSuperscriptStyle(el: Element): boolean {
+  const inlineStyle = el.getAttribute("style") ?? "";
+  if (/vertical-align\s*:\s*(?:super|text-top)/i.test(inlineStyle)) {
+    return true;
+  }
+  const view = el.ownerDocument.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") {
+    return false;
+  }
+  const computed = view.getComputedStyle(el);
+  return computed.verticalAlign === "super" || computed.verticalAlign === "text-top";
+}
+
+function hasSmallerFontSizeStyle(el: Element): boolean {
+  const inlineStyle = el.getAttribute("style") ?? "";
+  const fontSizeMatch = /font-size\s*:\s*([^;]+)/i.exec(inlineStyle);
+  const inlineFontSize = fontSizeMatch?.[1]?.trim().toLowerCase();
+  if (inlineFontSize) {
+    if (/^(?:xx-small|x-small|small|smaller)$/.test(inlineFontSize)) {
+      return true;
+    }
+    const relative = /^(\d*\.?\d+)(em|rem|%)$/.exec(inlineFontSize);
+    if (relative) {
+      const value = Number.parseFloat(relative[1] ?? "");
+      const unit = relative[2];
+      if (Number.isFinite(value) && value < (unit === "%" ? 100 : 1)) {
+        return true;
+      }
+    }
+  }
+  const view = el.ownerDocument.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") {
+    return false;
+  }
+  const computed = view.getComputedStyle(el);
+  const fontSize = Number.parseFloat(computed.fontSize);
+  const parent = el.parentElement;
+  const parentFontSize = parent
+    ? Number.parseFloat(view.getComputedStyle(parent).fontSize)
+    : Number.NaN;
+  return (
+    Number.isFinite(fontSize) &&
+    Number.isFinite(parentFontSize) &&
+    parentFontSize > 0 &&
+    fontSize <= parentFontSize * 0.85
+  );
+}
+
+function textOutsideAnchors(node: Node): string {
+  let text = "";
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      text += child.nodeValue ?? "";
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      const element = child as Element;
+      if (element.tagName.toUpperCase() !== "A") {
+        text += textOutsideAnchors(element);
+      }
+    }
+  }
+  return text;
+}
+
+function isNavigationLinkContainer(el: Element): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (tag === "A" || !NAV_CONTAINER_TAGS.has(tag)) {
+    return false;
+  }
+  const rawText = el.textContent ?? "";
+  if (!rawText.trim() || rawText.length > 120) {
+    return false;
+  }
+  const anchors = Array.from(el.getElementsByTagName("a"));
+  if (anchors.length === 0) {
+    return false;
+  }
+  const residual = textOutsideAnchors(el).replace(/[()[\]\s·•.,;:|/\-–—…]+/g, "");
+  if (residual.length > 0) {
+    return false;
+  }
+  const labels = anchors.map((anchor) => normalizeWhitespace(anchor.textContent ?? ""));
+  const allNavLabels = labels.every((label) => NAV_LINK_LABEL_RE.test(label));
+  return allNavLabels && (anchors.length > 1 || /^home$/i.test(labels[0] ?? ""));
+}
 
 function hasSkippedSemanticAttr(raw: string | null): boolean {
   if (!raw) {
@@ -89,10 +240,30 @@ function shouldSkipElement(el: Element): boolean {
   ) {
     return true;
   }
-  if (tag === "SUP" && SUP_MARKER_REGEX.test((el.textContent ?? "").trim())) {
+  const headingContext = isInsideHeading(el);
+  const rawText = el.textContent ?? "";
+  if (!headingContext) {
+    if (rawText.length <= 200 && CHAPTER_NAV_TEXT_RE.test(normalizeWhitespace(rawText))) {
+      return true;
+    }
+    if (isNavigationLinkContainer(el)) {
+      return true;
+    }
+  }
+  if (headingContext || !MARKER_TAGS.has(tag) || rawText.length > 24) {
+    return false;
+  }
+  const normalizedText = normalizeWhitespace(rawText);
+  if (!SUP_MARKER_REGEX.test(normalizedText)) {
+    return false;
+  }
+  if (tag === "SUP") {
     return true;
   }
-  return false;
+  if (hasVerseMarkerAttr(el) || hasVerticalSuperscriptStyle(el)) {
+    return true;
+  }
+  return NUMERIC_MARKER_REGEX.test(normalizedText) && hasSmallerFontSizeStyle(el);
 }
 
 function filterReadAloudNode(node: Node): number {

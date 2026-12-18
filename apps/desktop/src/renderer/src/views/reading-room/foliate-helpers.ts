@@ -15,11 +15,16 @@ export interface FoliatePaginatorAttributes {
 }
 
 export interface ViewportPageMetricsInput {
+  screenPage?: number;
+  screenTotal?: number;
   rendererPage?: number;
   rendererPages?: number;
+  sectionIndex?: number;
+  sectionSizes?: readonly number[];
   sectionSize?: number;
   totalBookBytes?: number;
   fraction?: number;
+  startFraction?: number;
   locationCurrent?: number;
   locationTotal?: number;
 }
@@ -179,33 +184,101 @@ export function mapFoliateTocToChapters(toc: readonly FoliateTocItem[] | undefin
   return { chapters, hrefByChapterId };
 }
 
+function resolveVisibleScreenMetrics(input: ViewportPageMetricsInput): {
+  chapterCurrentPage: number;
+  chapterTotalPages: number;
+  canonicalScreen: boolean;
+} {
+  const hasCanonicalTotal =
+    typeof input.screenTotal === "number" &&
+    Number.isFinite(input.screenTotal) &&
+    input.screenTotal > 0;
+  const hasRendererPages =
+    typeof input.rendererPages === "number" &&
+    Number.isFinite(input.rendererPages) &&
+    input.rendererPages > 0;
+
+  // Canonical paginator screen counts already exclude the 2 blank sentinel pages and treat a
+  // 2-column spread as one visible screen. Legacy renderer values still subtract those sentinels.
+  const chapterTotalPages = hasCanonicalTotal
+    ? Math.max(1, Math.round(input.screenTotal ?? 1))
+    : Math.max(1, (hasRendererPages ? Math.round(input.rendererPages ?? 0) : 3) - 2);
+  const rawCurrent = hasCanonicalTotal
+    ? input.screenPage
+    : hasRendererPages
+      ? input.rendererPage
+      : undefined;
+  const safeCurrent =
+    typeof rawCurrent === "number" && Number.isFinite(rawCurrent) ? rawCurrent : 1;
+  return {
+    chapterCurrentPage: Math.min(chapterTotalPages, Math.max(1, safeCurrent)),
+    chapterTotalPages,
+    canonicalScreen: hasCanonicalTotal,
+  };
+}
+
+/**
+ * Computes book-wide progress for the current visible screen from its start boundary, avoiding
+ * the end-of-page fraction carried by SectionProgress (which shifts the displayed page ahead).
+ */
+export function computeViewportProgressFraction(input: ViewportPageMetricsInput): number {
+  const { sectionIndex, sectionSizes, sectionSize, totalBookBytes, fraction, startFraction } =
+    input;
+  const { chapterCurrentPage, chapterTotalPages, canonicalScreen } =
+    resolveVisibleScreenMetrics(input);
+  if (canonicalScreen) {
+    if (
+      typeof sectionSize === "number" &&
+      sectionSize > 0 &&
+      typeof totalBookBytes === "number" &&
+      totalBookBytes > 0
+    ) {
+      let bytesBeforeSection = 0;
+      if (typeof sectionIndex === "number" && Array.isArray(sectionSizes)) {
+        for (let i = 0; i < sectionIndex && i < sectionSizes.length; i += 1) {
+          bytesBeforeSection += sectionSizes[i] ?? 0;
+        }
+      }
+      const withinSectionStartFraction =
+        chapterTotalPages > 0 ? (chapterCurrentPage - 1) / chapterTotalPages : 0;
+      const progress =
+        (bytesBeforeSection + withinSectionStartFraction * sectionSize) / totalBookBytes;
+      return Math.min(1, Math.max(0, progress));
+    }
+    if (typeof startFraction === "number" && Number.isFinite(startFraction)) {
+      return Math.min(1, Math.max(0, startFraction));
+    }
+    return chapterTotalPages > 0
+      ? Math.min(1, Math.max(0, (chapterCurrentPage - 1) / chapterTotalPages))
+      : 0;
+  }
+  return typeof fraction === "number" && Number.isFinite(fraction)
+    ? Math.min(1, Math.max(0, fraction))
+    : 0;
+}
+
 /**
  * Computes viewport-adaptive chapter page metrics and estimated book-wide page counts
- * from foliate-paginator state (excluding its 2 blank sentinel pages).
+ * from foliate-paginator visible-screen state (one screen per spread, excluding sentinels).
  */
-export function computeViewportPageMetrics({
-  rendererPage,
-  rendererPages,
-  sectionSize,
-  totalBookBytes,
-  fraction,
-  locationCurrent,
-  locationTotal,
-}: ViewportPageMetricsInput): ViewportPageMetrics {
-  const hasRendererPages =
-    typeof rendererPages === "number" && Number.isFinite(rendererPages) && rendererPages > 0;
-  const safeRendererPage =
-    typeof rendererPage === "number" && Number.isFinite(rendererPage) ? rendererPage : 1;
-
-  const chapterTotalPages = Math.max(1, (hasRendererPages ? rendererPages : 3) - 2);
-  const chapterCurrentPage = Math.min(chapterTotalPages, Math.max(1, safeRendererPage));
+export function computeViewportPageMetrics(input: ViewportPageMetricsInput): ViewportPageMetrics {
+  const { sectionSize, totalBookBytes, locationCurrent, locationTotal } = input;
+  const { chapterCurrentPage, chapterTotalPages } = resolveVisibleScreenMetrics(input);
   const pagesLeftInChapter = Math.max(0, chapterTotalPages - chapterCurrentPage);
 
+  const hasRendererPages =
+    typeof input.rendererPages === "number" &&
+    Number.isFinite(input.rendererPages) &&
+    input.rendererPages > 0;
+  const hasScreenMetrics =
+    typeof input.screenTotal === "number" &&
+    Number.isFinite(input.screenTotal) &&
+    input.screenTotal > 0;
   const hasLocationTotal =
     typeof locationTotal === "number" && Number.isFinite(locationTotal) && locationTotal > 0;
 
   if (
-    hasRendererPages &&
+    (hasRendererPages || hasScreenMetrics) &&
     typeof sectionSize === "number" &&
     sectionSize > 0 &&
     typeof totalBookBytes === "number" &&
@@ -216,17 +289,14 @@ export function computeViewportPageMetrics({
       const bytesPerRenderedPage = Math.max(200, sectionSize / chapterTotalPages);
       totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / bytesPerRenderedPage));
     } else if (hasLocationTotal) {
-      totalPages = Math.max(chapterTotalPages, Math.round(locationTotal));
+      totalPages = Math.max(chapterTotalPages, Math.round(locationTotal ?? 0));
     } else {
       totalPages = Math.max(chapterTotalPages, Math.round(totalBookBytes / 1500));
     }
-    const safeFraction =
-      typeof fraction === "number" && Number.isFinite(fraction)
-        ? Math.min(1, Math.max(0, fraction))
-        : 0;
+    const currentFraction = computeViewportProgressFraction(input);
     const currentPage = Math.min(
       totalPages,
-      Math.max(1, Math.round(safeFraction * (totalPages - 1)) + 1),
+      Math.max(1, Math.floor(currentFraction * totalPages) + 1),
     );
     return {
       chapterCurrentPage,
@@ -237,8 +307,8 @@ export function computeViewportPageMetrics({
     };
   }
 
-  if (!hasRendererPages && hasLocationTotal) {
-    const totalPages = Math.max(1, Math.round(locationTotal));
+  if (!hasRendererPages && !hasScreenMetrics && hasLocationTotal) {
+    const totalPages = Math.max(1, Math.round(locationTotal ?? 0));
     const safeLocCurrent =
       typeof locationCurrent === "number" && Number.isFinite(locationCurrent) ? locationCurrent : 0;
     const currentPage = Math.min(totalPages, Math.max(1, Math.floor(safeLocCurrent) + 1));
