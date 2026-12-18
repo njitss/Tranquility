@@ -53,6 +53,14 @@ function createTestState(overrides?: Partial<DesktopAppState>): DesktopAppState 
     permissions: {
       microphone: "granted",
       accessibility: "prompt",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
     },
     ...overrides,
   };
@@ -98,6 +106,9 @@ function createBridgeMock(
       sentence_index: 0,
     }),
     toggleOverlay: vi.fn().mockResolvedValue(true),
+    requestAccessibilityPermission: vi.fn().mockResolvedValue("granted"),
+    requestInputMonitoringPermission: vi.fn().mockResolvedValue("granted"),
+    refreshPermissions: vi.fn().mockResolvedValue(structuredClone(initialState)),
     onSettingsChanged: vi.fn().mockReturnValue(() => {}),
     onStateChanged: vi.fn().mockImplementation((listener) => {
       stateListener = listener;
@@ -124,7 +135,12 @@ describe("SettingsView", () => {
   it("renders 660px single-column General, Read-Aloud, and Dictation cards without WorkerStatusSection or category sidebar, showing inline banner only when unreachable", async () => {
     const { bridge, emitState } = createBridgeMock(
       createTestState({
-        permissions: { microphone: "granted", accessibility: "granted" },
+        permissions: {
+          microphone: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+          postEvent: "granted",
+        },
       }),
     );
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
@@ -176,7 +192,12 @@ describe("SettingsView", () => {
   it("renders General Window & Startup switches, icon-based System Permissions without Granted badges, and search filtering", async () => {
     const { bridge } = createBridgeMock(
       createTestState({
-        permissions: { microphone: "granted", accessibility: "denied" },
+        permissions: {
+          microphone: "granted",
+          accessibility: "denied",
+          inputMonitoring: "prompt",
+          postEvent: "granted",
+        },
       }),
     );
     const onUpdateSettings = vi.fn();
@@ -229,6 +250,176 @@ describe("SettingsView", () => {
 
     fireEvent.change(searchInput, { target: { value: "" } });
     expect(screen.getByTestId("dictation-section")).toBeVisible();
+  });
+
+  it("renders the searchable Read-Aloud Shortcut card with active Option+Fn status, exact guidance, and folded PostEvent guidance", async () => {
+    const { bridge } = createBridgeMock(
+      createTestState({
+        permissions: {
+          microphone: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+          postEvent: "granted",
+        },
+        readAloudShortcut: {
+          active: "Option+Fn",
+          optionFnAvailable: true,
+          fallbackAvailable: true,
+          optionFnReason: null,
+        },
+      }),
+    );
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId("read-aloud-shortcut-card");
+    expect(within(card).getByText("Read-Aloud Shortcut")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Active Read-Aloud shortcut: Option+Fn")).toHaveTextContent(
+      "Option+Fn is active.",
+    );
+    expect(
+      within(card).queryByTestId("read-aloud-shortcut-fallback-warning"),
+    ).not.toBeInTheDocument();
+    expect(within(card).getByTestId("read-aloud-shortcut-guidance")).toHaveTextContent(
+      "Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.",
+    );
+    expect(within(card).getByLabelText("Accessibility: granted")).toHaveAttribute(
+      "data-permission-status",
+      "granted",
+    );
+    expect(within(card).getByLabelText("Input Monitoring: granted")).toHaveAttribute(
+      "data-permission-status",
+      "granted",
+    );
+    expect(within(card).getByTestId("post-event-capture-guidance")).toHaveTextContent(
+      /PostEvent.*Accessibility/,
+    );
+    expect(
+      within(card).queryByRole("button", { name: "Allow Accessibility" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Allow Input Monitoring" }),
+    ).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("post-event-missing-guidance")).not.toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const query of ["shortcut", "Option+Fn", "Globe", "Input Monitoring", "PostEvent"]) {
+      fireEvent.change(searchInput, { target: { value: query } });
+      expect(screen.getByTestId("read-aloud-shortcut-card")).toBeVisible();
+    }
+    fireEvent.change(searchInput, { target: { value: "Dock" } });
+    expect(screen.queryByTestId("read-aloud-shortcut-card")).not.toBeInTheDocument();
+  });
+
+  it("shows the exact Option+S fallback warning and invokes permission actions only when clicked", async () => {
+    const requestAccessibilityPermission = vi.fn().mockResolvedValue("granted");
+    const requestInputMonitoringPermission = vi.fn().mockResolvedValue("granted");
+    const { bridge } = createBridgeMock(
+      createTestState({
+        permissions: {
+          microphone: "granted",
+          accessibility: "prompt",
+          inputMonitoring: "prompt",
+          postEvent: "prompt",
+        },
+        readAloudShortcut: {
+          active: "Option+S",
+          optionFnAvailable: false,
+          fallbackAvailable: true,
+          optionFnReason: "input-monitoring",
+        },
+      }),
+      { requestAccessibilityPermission, requestInputMonitoringPermission },
+    );
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId("read-aloud-shortcut-card");
+    expect(within(card).getByTestId("read-aloud-shortcut-fallback-warning")).toHaveTextContent(
+      "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.",
+    );
+    expect(within(card).getByTestId("read-aloud-shortcut-guidance")).toHaveTextContent(
+      "Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.",
+    );
+    expect(within(card).getByLabelText("Accessibility: prompt")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Input Monitoring: prompt")).toBeInTheDocument();
+    expect(within(card).getByTestId("post-event-missing-guidance")).toHaveTextContent(/PostEvent/i);
+
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Allow Accessibility" }));
+    });
+    expect(requestAccessibilityPermission).toHaveBeenCalledTimes(1);
+    expect(within(card).getByLabelText("Accessibility: granted")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Allow Input Monitoring" }));
+    });
+    expect(requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
+    expect(within(card).getByLabelText("Input Monitoring: granted")).toBeInTheDocument();
+  });
+
+  it("refreshes permission and shortcut outcomes silently when the Settings window regains focus", async () => {
+    const refreshedState = createTestState({
+      permissions: {
+        microphone: "granted",
+        accessibility: "prompt",
+        inputMonitoring: "prompt",
+        postEvent: "granted",
+      },
+      readAloudShortcut: {
+        active: "Option+S",
+        optionFnAvailable: false,
+        fallbackAvailable: true,
+        optionFnReason: "helper-unavailable",
+      },
+    });
+    const refreshPermissions = vi.fn().mockResolvedValue(structuredClone(refreshedState));
+    const requestAccessibilityPermission = vi.fn().mockResolvedValue("prompt");
+    const requestInputMonitoringPermission = vi.fn().mockResolvedValue("prompt");
+    const { bridge } = createBridgeMock(createTestState(), {
+      refreshPermissions,
+      requestAccessibilityPermission,
+      requestInputMonitoringPermission,
+    });
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await screen.findByTestId("read-aloud-shortcut-card");
+    expect(refreshPermissions).not.toHaveBeenCalled();
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await vi.waitFor(() => expect(refreshPermissions).toHaveBeenCalledTimes(1));
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("read-aloud-shortcut-fallback-warning")).toHaveTextContent(
+      "Option+Fn is unavailable. Using Option+S.",
+    );
+    expect(screen.getByLabelText("Input Monitoring: prompt")).toBeInTheDocument();
   });
 
   it("renders the nested Built-in MCP server card with switch, help copy, search terms, status states, and Retry", async () => {

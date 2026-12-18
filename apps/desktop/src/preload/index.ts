@@ -86,6 +86,11 @@ const bridge: TranquilityBridge = {
   getCustomVoiceAudio: (voiceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.VOICES_GET_AUDIO, voiceId),
   requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
+  requestAccessibilityPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY),
+  requestInputMonitoringPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING),
+  refreshPermissions: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REFRESH),
   getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
   retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),
   regenerateMcpServerToken: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN),

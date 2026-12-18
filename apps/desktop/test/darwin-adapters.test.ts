@@ -2,9 +2,12 @@ import type { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACCESSIBILITY_SETTINGS_URL,
   DarwinHotkeyAdapter,
+  DarwinPermissionAdapter,
   DarwinSelectionCaptureAdapter,
   type GlobalShortcutPort,
+  INPUT_MONITORING_SETTINGS_URL,
   SelectionCaptureError,
 } from "../src/main/adapters/platform/darwin.js";
 
@@ -761,5 +764,141 @@ describe("DarwinSelectionCaptureAdapter", () => {
 
     await expect(outcome).resolves.toMatchObject({ code: "timeout" });
     expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+});
+describe("DarwinPermissionAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function createPermissionHarness(testFlow?: (child: FakeChildProcess) => void) {
+    const children: FakeChildProcess[] = [];
+    const spawnFn = vi.fn(() => {
+      const child = new FakeChildProcess();
+      children.push(child);
+      testFlow?.(child);
+      return child as unknown as ChildProcess;
+    });
+    const getMediaAccessStatus = vi.fn((_mediaType: string) => "granted");
+    const askForMediaAccess = vi.fn(async (_mediaType: string) => true);
+    const isTrustedAccessibilityClient = vi.fn((_prompt: boolean) => true);
+    const openExternal = vi.fn(async (_url: string) => undefined);
+    const adapter = new DarwinPermissionAdapter({
+      helperPath: "/app/helper",
+      systemPreferences: {
+        getMediaAccessStatus,
+        askForMediaAccess,
+        isTrustedAccessibilityClient,
+      },
+      shell: { openExternal },
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 100,
+    });
+    return {
+      adapter,
+      children,
+      spawnFn,
+      getMediaAccessStatus,
+      askForMediaAccess,
+      isTrustedAccessibilityClient,
+      openExternal,
+    };
+  }
+
+  it("silently checks Accessibility, Input Monitoring, and PostEvent through the helper without prompting", async () => {
+    const harness = createPermissionHarness();
+    const pending = harness.adapter.checkPermissions();
+    const [command, args, options] = harness.spawnFn.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { shell: boolean; stdio: unknown },
+    ];
+    expect(command).toBe("/app/helper");
+    expect(args).toEqual(["check"]);
+    expect(options.shell).toBe(false);
+    expect(options.stdio).toEqual(["ignore", "pipe", "pipe"]);
+
+    harness.children[0]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":false,"postEvent":true}\n',
+    );
+    await expect(pending).resolves.toEqual({
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+      postEvent: "granted",
+    });
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(harness.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(harness.askForMediaAccess).not.toHaveBeenCalled();
+    expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("invokes native Accessibility prompts and System Settings deep links only from explicit request calls", async () => {
+    const harness = createPermissionHarness();
+    harness.isTrustedAccessibilityClient.mockReturnValue(false);
+    harness.isTrustedAccessibilityClient
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false);
+    await expect(harness.adapter.requestAccessibilityPermission()).resolves.toBe("prompt");
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(1, false);
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(2, true);
+    expect(harness.openExternal).not.toHaveBeenCalled();
+
+    harness.isTrustedAccessibilityClient.mockReset();
+    harness.isTrustedAccessibilityClient.mockReturnValue(true);
+    await expect(harness.adapter.requestAccessibilityPermission()).resolves.toBe("granted");
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(harness.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(harness.openExternal).toHaveBeenCalledWith(ACCESSIBILITY_SETTINGS_URL);
+
+    harness.openExternal.mockClear();
+    const pending = harness.adapter.requestInputMonitoringPermission();
+    harness.children[harness.children.length - 1]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":false,"postEvent":true}\n',
+    );
+    await expect(pending).resolves.toBe("prompt");
+    expect(harness.openExternal).toHaveBeenCalledWith(INPUT_MONITORING_SETTINGS_URL);
+
+    harness.openExternal.mockClear();
+    const trustedPending = harness.adapter.requestInputMonitoringPermission();
+    harness.children[harness.children.length - 1]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":true,"postEvent":true}\n',
+    );
+    await expect(trustedPending).resolves.toBe("granted");
+    expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("falls back to prompt statuses when the helper check fails or times out without prompting", async () => {
+    const children: FakeChildProcess[] = [];
+    const spawnFn = vi.fn(() => {
+      const child = new FakeChildProcess();
+      children.push(child);
+      queueMicrotask(() => {
+        child.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+      });
+      return child as unknown as ChildProcess;
+    });
+    const isTrustedAccessibilityClient = vi.fn(() => false);
+    const adapter = new DarwinPermissionAdapter({
+      helperPath: "/missing/helper",
+      systemPreferences: {
+        getMediaAccessStatus: () => "not-determined",
+        askForMediaAccess: async () => false,
+        isTrustedAccessibilityClient,
+      },
+      shell: { openExternal: vi.fn() },
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 100,
+    });
+
+    await expect(adapter.checkPermissions()).resolves.toEqual({
+      microphone: "prompt",
+      accessibility: "prompt",
+      inputMonitoring: "prompt",
+      postEvent: "prompt",
+    });
+    expect(isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
   });
 });

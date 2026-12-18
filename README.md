@@ -39,6 +39,21 @@ TRANQUILITY_WORKER_TOKEN=your-dev-token \
 pnpm dev
 ```
 
+## macOS Read-Aloud Shortcut (Option+Fn / Option+S)
+
+Selected-text Read-Aloud on macOS uses a directly spawned Swift helper (`apps/desktop/native/macos/tranquility-macos-helper.swift`) for the primary `Option+Fn` shortcut and keeps `Option+S` (`Alt+S`) registered through Electron `globalShortcut` as the fallback. The helper is compiled with `pnpm --filter @tranquility/desktop build:macos-helper`; see `apps/desktop/native/macos/README.md` for helper modes and manual verification.
+
+Settings → General → **Read-Aloud Shortcut** shows the active shortcut, silent permission status, and explicit onboarding actions. Silent permission checks run at startup and when the Settings window regains focus; native prompts and System Settings deep links are only invoked when you click a permission button.
+
+1. Grant Tranquility **Accessibility** in System Settings → Privacy & Security. Selection capture requires Accessibility, and macOS also exposes the PostEvent privilege used by the pasteboard copy fallback under Accessibility. Option+S capture still requires Accessibility even without Input Monitoring.
+2. For `Option+Fn`, also grant **Input Monitoring** so the listen-only helper event tap can detect the chord.
+3. Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.
+4. Restart Tranquility after changing permissions so the helper inherits the updated grants.
+
+If Input Monitoring is not granted, Globe/Fn is remapped under Keyboard Shortcuts → Modifier Keys, the keyboard does not emit Fn, or the helper cannot start, Tranquility keeps working with the Option+S fallback and shows: “Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.”
+
+Packaged builds must compile and sign the nested helper with the same Developer ID Application identity, hardened runtime options, and notarization pass as Tranquility; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
+
 ## MCP Integration
 
 Tranquility exposes the same four Read-Aloud tools (`speak`, `speak_streaming`, `control`, `list_voices`) over two local transports. Use one or the other in a given MCP client—do not configure both—so the client does not show duplicate tools or create competing callers against the shared Read-Aloud queue.

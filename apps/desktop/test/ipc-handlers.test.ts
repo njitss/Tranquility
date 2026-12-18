@@ -85,6 +85,9 @@ function createFakeController() {
       req,
     })),
     requestMicrophonePermission: vi.fn(async () => "granted"),
+    requestAccessibilityPermission: vi.fn(async () => "granted"),
+    requestInputMonitoringPermission: vi.fn(async () => "prompt"),
+    refreshPermissions: vi.fn(async () => ({ workerConnected: true, refreshed: true })),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
       return () => unsubSettings(listener);
@@ -740,5 +743,17 @@ describe("registerIpcHandlers", () => {
 
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC)).resolves.toBe("granted");
     expect(controller.requestMicrophonePermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY)).resolves.toBe("granted");
+    expect(controller.requestAccessibilityPermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING)).resolves.toBe("prompt");
+    expect(controller.requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REFRESH)).resolves.toEqual({
+      workerConnected: true,
+      refreshed: true,
+    });
+    expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
   });
 });

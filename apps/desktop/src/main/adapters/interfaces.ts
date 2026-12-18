@@ -56,11 +56,15 @@ export interface AudioCaptureAdapter {
 export interface PermissionCheckResult {
   microphone: PermissionStatus;
   accessibility: PermissionStatus;
+  inputMonitoring: PermissionStatus;
+  postEvent: PermissionStatus;
 }
 
 export interface PermissionAdapter {
   checkPermissions(): Promise<PermissionCheckResult>;
   requestMicrophonePermission(): Promise<PermissionStatus>;
+  requestAccessibilityPermission(): Promise<PermissionStatus>;
+  requestInputMonitoringPermission(): Promise<PermissionStatus>;
 }
 
 export interface AutostartAdapter {

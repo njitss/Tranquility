@@ -101,6 +101,19 @@ describe("preload bridge", () => {
       IPC_CHANNELS.PERMISSIONS_REQUEST_MIC,
     );
 
+    await bridge?.requestAccessibilityPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY,
+    );
+
+    await bridge?.requestInputMonitoringPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING,
+    );
+
+    await bridge?.refreshPermissions?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
+
     await bridge?.getMcpServerStatus?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.MCP_SERVER_STATUS_GET,

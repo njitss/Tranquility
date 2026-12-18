@@ -191,6 +191,13 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC, () =>
     controller.requestMicrophonePermission(),
   );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY, () =>
+    controller.requestAccessibilityPermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING, () =>
+    controller.requestInputMonitoringPermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
 
   ipcMain.handle(
     IPC_CHANNELS.MCP_SERVER_STATUS_GET,

@@ -1,6 +1,7 @@
 import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
 import {
   type AppSettings,
+  DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
   type McpServerStatus,
   type ModelStateResponse,
@@ -41,7 +42,10 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   permissions: {
     microphone: "prompt",
     accessibility: "prompt",
+    inputMonitoring: "prompt",
+    postEvent: "prompt",
   },
+  readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
 };
 
 function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
@@ -102,8 +106,24 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
           })
         : undefined;
 
+    const handleWindowFocus = () => {
+      if (typeof bridge.refreshPermissions !== "function") {
+        return;
+      }
+      void bridge
+        .refreshPermissions()
+        .then((nextState) => {
+          if (active && nextState) {
+            setDesktopState(nextState);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", handleWindowFocus);
+
     return () => {
       active = false;
+      window.removeEventListener("focus", handleWindowFocus);
       unsubscribe?.();
     };
   }, [bridge]);
@@ -165,6 +185,18 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       "Permissions",
       "Microphone",
       "Accessibility",
+      "Read-Aloud Shortcut",
+      "Read Aloud Shortcut",
+      "Option+Fn",
+      "Option+S",
+      "Option S",
+      "Globe/Fn",
+      "Globe",
+      "Fn",
+      "Input Monitoring",
+      "PostEvent",
+      "Shortcut",
+      "Capture",
       "Built-in MCP server",
       "MCP",
       "server",
@@ -391,6 +423,40 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
   };
 
+  const handleRequestAccessibilityPermission = async () => {
+    if (!bridge || typeof bridge.requestAccessibilityPermission !== "function") {
+      return;
+    }
+    try {
+      const accessibility = await bridge.requestAccessibilityPermission();
+      if (accessibility) {
+        setDesktopState((prev) => ({
+          ...prev,
+          permissions: { ...prev.permissions, accessibility },
+        }));
+      }
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
+  const handleRequestInputMonitoringPermission = async () => {
+    if (!bridge || typeof bridge.requestInputMonitoringPermission !== "function") {
+      return;
+    }
+    try {
+      const inputMonitoring = await bridge.requestInputMonitoringPermission();
+      if (inputMonitoring) {
+        setDesktopState((prev) => ({
+          ...prev,
+          permissions: { ...prev.permissions, inputMonitoring },
+        }));
+      }
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
   const handleRetryMcpServer = async () => {
     if (!bridge || typeof bridge.retryMcpServer !== "function" || mcpServerRetrying) {
       return;
@@ -486,11 +552,22 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
         <GeneralSection
           settings={settings}
           permissions={desktopState.permissions}
+          readAloudShortcut={desktopState.readAloudShortcut}
           open={isSearching ? true : openSections.general}
           onOpenChange={(open) => setSectionOpen("general", open)}
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
           onUpdateSettings={onUpdateSettings}
+          onRequestAccessibilityPermission={
+            typeof bridge?.requestAccessibilityPermission === "function"
+              ? () => void handleRequestAccessibilityPermission()
+              : undefined
+          }
+          onRequestInputMonitoringPermission={
+            typeof bridge?.requestInputMonitoringPermission === "function"
+              ? () => void handleRequestInputMonitoringPermission()
+              : undefined
+          }
           mcpServerStatus={mcpServerStatus}
           mcpServerRetrying={mcpServerRetrying}
           mcpServerRegenerating={mcpServerRegenerating}

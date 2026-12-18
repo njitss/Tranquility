@@ -23,7 +23,7 @@ import type {
   VoiceDesignPreviewResponse,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
@@ -201,14 +201,21 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
 describe("AppController & Coordinators", () => {
   const dirs: string[] = [];
 
-  const createHarness = async (options?: {
-    onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
-  }) => {
+  const createHarness = async (
+    configureAdaptersOrOptions?:
+      | ((adapters: ReturnType<typeof createMockAdapters>) => void)
+      | { onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void },
+  ) => {
+    const configureAdapters =
+      typeof configureAdaptersOrOptions === "function" ? configureAdaptersOrOptions : undefined;
+    const options =
+      typeof configureAdaptersOrOptions === "function" ? undefined : configureAdaptersOrOptions;
     const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
     const workerClient = new FakeWorkerClient();
     const adapters = createMockAdapters();
+    configureAdapters?.(adapters);
     const overlayVisibilitySpy = vi.fn();
     const themeChangeSpy = vi.fn();
 
@@ -250,6 +257,115 @@ describe("AppController & Coordinators", () => {
     ]);
     await controller.dispose();
     expect(adapters.hotkeys.registeredBindings).toEqual([]);
+  });
+
+  it("uses the Option+S fallback without Input Monitoring while selection capture still follows Accessibility", async () => {
+    const { controller, adapters, workerClient } = await createHarness((mockAdapters) => {
+      mockAdapters.hotkeys.unavailableReasons["speak-selection"] = "input-monitoring";
+      mockAdapters.permissions.inputMonitoring = "prompt";
+      mockAdapters.permissions.accessibility = "granted";
+    });
+    workerClient.ttsState = "ready";
+
+    expect(adapters.hotkeys.registeredBindings).toContainEqual({
+      id: "speak-selection-fallback",
+      accelerator: "Alt+S",
+      action: "speak_selection",
+    });
+    expect(controller.getState().readAloudShortcut).toEqual({
+      active: "Option+S",
+      optionFnAvailable: false,
+      fallbackAvailable: true,
+      optionFnReason: "input-monitoring",
+    });
+    expect(controller.getState().permissions).toMatchObject({
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+    });
+
+    adapters.selectionCapture.nextSelection = "Fallback selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(workerClient.speakCalls[0]?.text).toBe("Fallback selection.");
+    await controller.dispose();
+  });
+
+  it("performs silent permission checks on initialize and focus refresh without calling request actions", async () => {
+    const requestMic = vi.spyOn(MockPermissionAdapter.prototype, "requestMicrophonePermission");
+    const requestAccessibility = vi.spyOn(
+      MockPermissionAdapter.prototype,
+      "requestAccessibilityPermission",
+    );
+    const requestInput = vi.spyOn(
+      MockPermissionAdapter.prototype,
+      "requestInputMonitoringPermission",
+    );
+    try {
+      const { controller, adapters } = await createHarness((mockAdapters) => {
+        mockAdapters.permissions.inputMonitoring = "prompt";
+        mockAdapters.permissions.postEvent = "prompt";
+      });
+
+      expect(requestMic).not.toHaveBeenCalled();
+      expect(requestAccessibility).not.toHaveBeenCalled();
+      expect(requestInput).not.toHaveBeenCalled();
+      expect(controller.getState().permissions).toEqual({
+        microphone: "granted",
+        accessibility: "granted",
+        inputMonitoring: "prompt",
+        postEvent: "prompt",
+      });
+
+      adapters.permissions.inputMonitoring = "granted";
+      adapters.hotkeys.setRegistrationResults([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+        {
+          id: "speak-selection",
+          accelerator: "Option+Fn",
+          action: "speak_selection",
+          status: "unavailable",
+          reason: "input-monitoring",
+        },
+        {
+          id: "speak-selection-fallback",
+          accelerator: "Alt+S",
+          action: "speak_selection",
+          status: "registered",
+        },
+      ]);
+
+      const refreshed = await controller.refreshPermissions();
+      expect(refreshed.permissions.inputMonitoring).toBe("granted");
+      expect(refreshed.readAloudShortcut).toEqual({
+        active: "Option+S",
+        optionFnAvailable: false,
+        fallbackAvailable: true,
+        optionFnReason: "input-monitoring",
+      });
+      expect(requestMic).not.toHaveBeenCalled();
+      expect(requestAccessibility).not.toHaveBeenCalled();
+      expect(requestInput).not.toHaveBeenCalled();
+      await controller.dispose();
+    } finally {
+      requestMic.mockRestore();
+      requestAccessibility.mockRestore();
+      requestInput.mockRestore();
+    }
+  });
+
+  it("updates permission state through explicit Accessibility and Input Monitoring requests", async () => {
+    const { controller } = await createHarness((mockAdapters) => {
+      mockAdapters.permissions.accessibility = "prompt";
+      mockAdapters.permissions.inputMonitoring = "prompt";
+      mockAdapters.permissions.nextRequestedAccessibility = "granted";
+      mockAdapters.permissions.nextRequestedInputMonitoring = "denied";
+    });
+
+    await expect(controller.requestAccessibilityPermission()).resolves.toBe("granted");
+    expect(controller.getState().permissions.accessibility).toBe("granted");
+    await expect(controller.requestInputMonitoringPermission()).resolves.toBe("denied");
+    expect(controller.getState().permissions.inputMonitoring).toBe("denied");
+    await controller.dispose();
   });
 
   it("speaks selected text via hotkey, interrupts paused Read-Aloud, and resets overlay to speaking", async () => {
