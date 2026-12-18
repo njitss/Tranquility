@@ -1,17 +1,26 @@
 declare module "*/vendor/foliate-js/view.js" {}
 declare module "*/vendor/foliate-js/overlayer.js" {
+  export interface OverlayerHighlightOptions {
+    color?: string;
+    opacity?: string;
+    blendMode?: string;
+    radius?: number;
+    paddingX?: number;
+    paddingY?: number;
+    fillLineGaps?: boolean;
+  }
   export class Overlayer {
     readonly element: SVGElement;
     add(
       key: string,
       range: Range | ((root: Node) => Range),
-      draw: (rects: DOMRect[], options?: { color?: string }) => SVGElement,
-      options?: { color?: string },
+      draw: (rects: DOMRect[], options?: OverlayerHighlightOptions) => SVGElement,
+      options?: OverlayerHighlightOptions,
     ): void;
     remove(key: string): void;
     redraw(): void;
     hitTest(point: { x: number; y: number }): [string, Range] | [];
-    static highlight(rects: DOMRect[], options?: { color?: string }): SVGElement;
+    static highlight(rects: DOMRect[], options?: OverlayerHighlightOptions): SVGElement;
   }
 }
 declare module "*/vendor/foliate-js/text-walker.js" {

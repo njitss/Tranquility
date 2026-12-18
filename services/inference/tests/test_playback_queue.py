@@ -454,12 +454,21 @@ async def test_filtered_subscriber_for_another_session_does_not_block_playback()
 
 
 @pytest.mark.asyncio
-async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() -> None:
+async def test_synthesis_prefetches_four_sentences_ahead_of_acks() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
     sub = playback.subscribe()
     events: list[TTSStreamEvent] = []
+
+    async def wait_for_synthesized_count(expected: int) -> None:
+        for _ in range(100):
+            if len(tts.synthesized_texts) >= expected:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(
+            f"Expected {expected} synthesized sentences, got {len(tts.synthesized_texts)}"
+        )
 
     try:
         speak = await playback.enqueue(
@@ -471,7 +480,11 @@ async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() ->
             lambda e: e.type == "sentence" and e.sentence_index == 1,
             events,
         )
-        assert len(tts.synthesized_texts) == 2
+        await wait_for_synthesized_count(4)
+        assert len(tts.synthesized_texts) == 4
+        # Publication remains capped by ACK_WINDOW even while synthesis runs ahead.
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.05)
 
         await playback.acknowledge(speak.session_id, 0)
         await _collect_until(
@@ -479,7 +492,8 @@ async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() ->
             lambda e: e.type == "sentence" and e.sentence_index == 2,
             events,
         )
-        assert len(tts.synthesized_texts) == 3
+        await wait_for_synthesized_count(5)
+        assert len(tts.synthesized_texts) == 5
     finally:
         await playback.shutdown()
 

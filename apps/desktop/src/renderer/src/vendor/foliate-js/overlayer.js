@@ -124,18 +124,153 @@ export class Overlayer {
         return g
     }
     static highlight(rects, options = {}) {
-        const { color = 'red', opacity, blendMode } = options
+        const {
+            color = 'red', opacity, blendMode,
+            radius = 0, paddingX = 0, paddingY = 0, fillLineGaps = false,
+        } = options
         const g = createSVGElement('g')
         g.setAttribute('fill', color)
         g.style.opacity = opacity ?? 'var(--overlayer-highlight-opacity, .3)'
         g.style.mixBlendMode = blendMode ?? 'var(--overlayer-highlight-blend-mode, normal)'
-        for (const { left, top, height, width } of rects) {
+
+        const padX = Math.max(0, paddingX)
+        const padY = Math.max(0, paddingY)
+        const cornerRadius = Math.max(0, radius)
+        const appendRect = (left, top, width, height) => {
+            if (width <= 0 || height <= 0) return
             const el = createSVGElement('rect')
             el.setAttribute('x', left)
             el.setAttribute('y', top)
             el.setAttribute('height', height)
             el.setAttribute('width', width)
+            if (cornerRadius > 0) {
+                const rx = Math.min(cornerRadius, width / 2, height / 2)
+                el.setAttribute('rx', rx)
+                el.setAttribute('ry', rx)
+            }
             g.append(el)
+        }
+
+        const boxes = Array.from(rects)
+            .filter(({ width, height }) => width > 0 && height > 0)
+            .map(({ left, top, width, height }) => ({
+                left, right: left + width, top, bottom: top + height,
+                centerY: top + height / 2, height,
+            }))
+        if (boxes.length === 0) return g
+
+        if (!fillLineGaps) {
+            for (const box of boxes) {
+                appendRect(
+                    box.left - padX, box.top - padY,
+                    box.right - box.left + padX * 2,
+                    box.bottom - box.top + padY * 2,
+                )
+            }
+            return g
+        }
+
+        boxes.sort((a, b) => a.centerY - b.centerY || a.left - b.left)
+        const rows = []
+        for (const box of boxes) {
+            const row = rows.at(-1)
+            if (row && Math.abs(box.centerY - row.centerY) <= Math.min(box.height, row.height) * 0.5) {
+                row.boxes.push(box)
+                row.rawTop = Math.min(row.rawTop, box.top)
+                row.rawBottom = Math.max(row.rawBottom, box.bottom)
+                row.centerY = (row.rawTop + row.rawBottom) / 2
+                row.height = Math.max(row.height, box.height)
+            } else {
+                rows.push({
+                    boxes: [box], rawTop: box.top, rawBottom: box.bottom,
+                    centerY: box.centerY, height: box.height,
+                })
+            }
+        }
+        const mergeGap = Math.max(1, padX * 2)
+        const clusters = []
+        for (const row of rows) {
+            const sorted = [...row.boxes].sort((a, b) => a.left - b.left)
+            const rowClusters = []
+            for (const box of sorted) {
+                const cluster = rowClusters.at(-1)
+                if (cluster && box.left <= cluster.right + mergeGap) {
+                    cluster.left = Math.min(cluster.left, box.left)
+                    cluster.right = Math.max(cluster.right, box.right)
+                } else {
+                    rowClusters.push({ left: box.left, right: box.right })
+                }
+            }
+            for (const cluster of rowClusters) {
+                clusters.push({
+                    left: cluster.left,
+                    right: cluster.right,
+                    top: row.rawTop - padY,
+                    bottom: row.rawBottom + padY,
+                })
+            }
+        }
+
+        // Connect stacked line boxes only inside the same column lane so ranges that cross
+        // page/column boundaries never bridge unrelated rows on different pages.
+        const parent = clusters.map((_, index) => index)
+        const find = (index) => {
+            let root = index
+            while (parent[root] !== root) root = parent[root]
+            let current = index
+            while (parent[current] !== root) {
+                const next = parent[current]
+                parent[current] = root
+                current = next
+            }
+            return root
+        }
+        const union = (a, b) => {
+            const rootA = find(a)
+            const rootB = find(b)
+            if (rootA !== rootB) parent[rootB] = rootA
+        }
+        for (let i = 0; i < clusters.length; i += 1) {
+            for (let j = i + 1; j < clusters.length; j += 1) {
+                const a = clusters[i]
+                const b = clusters[j]
+                if (Math.min(a.right, b.right) > Math.max(a.left, b.left)) union(i, j)
+            }
+        }
+        const lanes = new Map()
+        for (let i = 0; i < clusters.length; i += 1) {
+            const root = find(i)
+            const lane = lanes.get(root) ?? []
+            lane.push(clusters[i])
+            lanes.set(root, lane)
+        }
+        const seamOverlap = Math.min(2, cornerRadius)
+        for (const lane of lanes.values()) {
+            lane.sort((a, b) => a.top - b.top || a.left - b.left)
+            for (let i = 0; i < lane.length - 1; i += 1) {
+                const current = lane[i]
+                const next = lane[i + 1]
+                if (current.bottom < next.top) {
+                    const gap = next.top - current.bottom
+                    const maxFillGap = Math.max(
+                        32,
+                        Math.max(current.bottom - current.top, next.bottom - next.top) * 3,
+                    )
+                    if (gap <= maxFillGap) {
+                        const midpoint = (current.bottom + next.top) / 2
+                        current.bottom = midpoint + seamOverlap
+                        next.top = midpoint - seamOverlap
+                    }
+                }
+            }
+        }
+
+        for (const cluster of clusters) {
+            appendRect(
+                cluster.left - padX, cluster.top,
+                cluster.right - cluster.left + padX * 2,
+                cluster.bottom - cluster.top,
+            )
         }
         return g
     }

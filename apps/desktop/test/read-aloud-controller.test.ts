@@ -167,7 +167,54 @@ describe("ReadingRoomReadAloudController", () => {
     vi.restoreAllMocks();
   });
 
-  it("feeds /v1/tts/speak with a 2-sentence lookahead (interrupt then append) and highlights 1:1", async () => {
+  it("keeps a four-sentence lookahead window fed ahead of playback to absorb slow Speech Engines", async () => {
+    const reader = createFakeReaderPort([
+      {
+        html: "<p>One sentence. Two sentence. Three sentence. Four sentence. Five sentence.</p>",
+      },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    expect(tts.speakCalls.map((call) => call.text)).toEqual([
+      "One sentence.",
+      "Two sentence.",
+      "Three sentence.",
+      "Four sentence.",
+    ]);
+    expect(tts.speakCalls.map((call) => call.policy)).toEqual([
+      "interrupt",
+      "append",
+      "append",
+      "append",
+    ]);
+
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    await vi.waitFor(() => expect(tts.speakCalls).toHaveLength(5));
+    expect(tts.speakCalls[4]).toMatchObject({
+      text: "Five sentence.",
+      policy: "append",
+      session_id: "sess-1",
+    });
+
+    controller.dispose();
+  });
+
+  it("feeds /v1/tts/speak with a 4-sentence lookahead (interrupt then append) and highlights 1:1", async () => {
     const reader = createFakeReaderPort([
       { html: "<p>First sentence. Second sentence. Third sentence.</p>", lang: "en-US" },
     ]);
@@ -184,8 +231,8 @@ describe("ReadingRoomReadAloudController", () => {
 
     await controller.play();
 
-    // Sentence 0 sent with interrupt + language "en", Sentence 1 sent with append + session_id
-    expect(tts.speakCalls).toHaveLength(2);
+    // Sentence 0 sent with interrupt + language "en"; Sentences 1 and 2 append into the 4-slot window
+    expect(tts.speakCalls).toHaveLength(3);
     expect(tts.speakCalls[0]).toMatchObject({
       text: "First sentence.",
       policy: "interrupt",
@@ -193,6 +240,12 @@ describe("ReadingRoomReadAloudController", () => {
     });
     expect(tts.speakCalls[1]).toMatchObject({
       text: "Second sentence.",
+      policy: "append",
+      session_id: "sess-1",
+      language: "en",
+    });
+    expect(tts.speakCalls[2]).toMatchObject({
+      text: "Third sentence.",
       policy: "append",
       session_id: "sess-1",
       language: "en",
@@ -210,7 +263,7 @@ describe("ReadingRoomReadAloudController", () => {
     expect(reader.highlighted.at(-1)?.text).toBe("First sentence.");
     expect(reader.scrolled.at(-1)?.text).toBe("First sentence.");
 
-    // Worker advances to sentence 1 -> highlights "Second sentence." and appends "Third sentence."
+    // Worker advances to sentence 1 -> highlights "Second sentence." without extra lookahead appends
     controller.handleOverlayState(
       overlayState({
         phase: "speaking",
@@ -219,14 +272,7 @@ describe("ReadingRoomReadAloudController", () => {
         sentenceIndex: 1,
       }),
     );
-    await vi.waitFor(() => {
-      expect(tts.speakCalls).toHaveLength(3);
-    });
-    expect(tts.speakCalls[2]).toMatchObject({
-      text: "Third sentence.",
-      policy: "append",
-      session_id: "sess-1",
-    });
+    expect(tts.speakCalls).toHaveLength(3);
     expect(reader.highlighted.at(-1)?.text).toBe("Second sentence.");
 
     controller.dispose();
@@ -453,9 +499,10 @@ describe("ReadingRoomReadAloudController", () => {
     });
 
     await controller.play();
-    expect(speakCalls).toHaveLength(2);
+    expect(speakCalls).toHaveLength(3);
     expect(speakCalls[0]?.text).toBe("She whispered... softly.");
     expect(speakCalls[1]?.text).toBe("He opened the window.");
+    expect(speakCalls[2]?.text).toBe("The room felt cool.");
 
     // Backend index 0 and 1 both map to "She whispered... softly."
     controller.handleOverlayState(
@@ -468,7 +515,7 @@ describe("ReadingRoomReadAloudController", () => {
     );
     expect(reader.highlighted.at(-1)?.text).toBe("She whispered... softly.");
 
-    // Backend index 2 maps cleanly to "He opened the window." (zero drift) and prefetches 3rd sentence
+    // Backend index 2 maps cleanly to "He opened the window." (zero drift)
     controller.handleOverlayState(
       overlayState({
         phase: "speaking",
@@ -478,8 +525,7 @@ describe("ReadingRoomReadAloudController", () => {
       }),
     );
     expect(reader.highlighted.at(-1)?.text).toBe("He opened the window.");
-    await vi.waitFor(() => expect(speakCalls).toHaveLength(3));
-    expect(speakCalls[2]?.text).toBe("The room felt cool.");
+    expect(speakCalls).toHaveLength(3);
 
     controller.dispose();
   });
@@ -607,13 +653,15 @@ describe("ReadingRoomReadAloudController", () => {
 
   it("updates highlight optimistically on prevSentence and preserves backward seek within a session", async () => {
     const reader = createFakeReaderPort([
-      { html: "<p>Sentence one. Sentence two. Sentence three. Sentence four.</p>" },
+      {
+        html: "<p>Sentence one. Sentence two. Sentence three. Sentence four. Sentence five.</p>",
+      },
     ]);
     const speakCalls: TTSSpeakRequest[] = [];
     let pendingSpeakResolve: ((res: TTSSpeakResponse) => void) | undefined;
     let pendingAppendResolve: ((res: TTSSpeakResponse) => void) | undefined;
     let holdNextInterrupt = false;
-    let holdFourthAppend = false;
+    let holdFifthAppend = false;
     let sessionCounter = 0;
 
     const tts = {
@@ -625,8 +673,8 @@ describe("ReadingRoomReadAloudController", () => {
             pendingSpeakResolve = resolve;
           });
         }
-        if (holdFourthAppend && req.policy === "append" && req.text === "Sentence four.") {
-          holdFourthAppend = false;
+        if (holdFifthAppend && req.policy === "append" && req.text === "Sentence five.") {
+          holdFifthAppend = false;
           return new Promise((resolve) => {
             pendingAppendResolve = resolve;
           });
@@ -654,7 +702,9 @@ describe("ReadingRoomReadAloudController", () => {
     });
 
     await controller.play();
-    // Advance via overlay state to sentence 2 ("Sentence three."), holding Sentence four's append
+    expect(speakCalls).toHaveLength(4);
+    // Advance to sentence 1, holding Sentence five's append to keep it in flight
+    holdFifthAppend = true;
     controller.handleOverlayState(
       overlayState({
         phase: "speaking",
@@ -663,8 +713,9 @@ describe("ReadingRoomReadAloudController", () => {
         sentenceIndex: 1,
       }),
     );
-    await vi.waitFor(() => expect(speakCalls).toHaveLength(3));
-    holdFourthAppend = true;
+    await vi.waitFor(() => expect(pendingAppendResolve).toBeDefined());
+    expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
+
     controller.handleOverlayState(
       overlayState({
         phase: "speaking",
@@ -673,7 +724,6 @@ describe("ReadingRoomReadAloudController", () => {
         sentenceIndex: 2,
       }),
     );
-    await vi.waitFor(() => expect(pendingAppendResolve).toBeDefined());
     expect(reader.highlighted.at(-1)?.text).toBe("Sentence three.");
 
     // Backward seek inside the same session (e.g. media key previoustrack) while append is in flight
@@ -686,8 +736,8 @@ describe("ReadingRoomReadAloudController", () => {
       }),
     );
     expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
-    pendingAppendResolve?.({ session_id: "sess-1", sentence_count: 4, status: "started" });
-    await vi.waitFor(() => expect(speakCalls).toHaveLength(4));
+    pendingAppendResolve?.({ session_id: "sess-1", sentence_count: 5, status: "started" });
+    await vi.waitFor(() => expect(speakCalls).toHaveLength(5));
     expect(reader.highlighted.at(-1)?.text).toBe("Sentence two.");
 
     // Advance back to sentence 2, then test rapid Back clicks while speak() is pending:
@@ -1124,7 +1174,7 @@ describe("ReadingRoomReadAloudController", () => {
         sentenceIndex: 1,
       }),
     );
-    await vi.waitFor(() => expect(tts.speakCalls).toHaveLength(3));
+    expect(tts.speakCalls).toHaveLength(4);
     expect(scrollStarts).toEqual(["One sentence."]);
 
     controller.handleOverlayState(
@@ -1631,23 +1681,27 @@ describe("ReadingRoomReadAloudController", () => {
       { html: "<p>First sentence. Second sentence. Third sentence.</p>" },
     ]);
     const speakCalls: TTSSpeakRequest[] = [];
+    const sessionCounts = new Map<string, number>();
     let sessionCounter = 0;
+    let threwUnknownSession = false;
     const tts = {
       speak: async (req: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
         speakCalls.push(req);
-        if (req.policy === "append" && req.text === "Third sentence.") {
+        if (req.policy === "append" && req.text === "Third sentence." && !threwUnknownSession) {
+          threwUnknownSession = true;
           throw new Error(
             'Worker HTTP 404 on /v1/tts/speak: {"code":"unknown_session","message":"Unknown session"}',
           );
         }
         if (req.policy === "append") {
-          return {
-            session_id: req.session_id ?? "sess-1",
-            sentence_count: 2,
-            status: "started",
-          };
+          const sessionId = req.session_id ?? "sess-1";
+          const nextCount = (sessionCounts.get(sessionId) ?? 1) + 1;
+          sessionCounts.set(sessionId, nextCount);
+          return { session_id: sessionId, sentence_count: nextCount, status: "started" };
         }
-        return { session_id: `sess-${++sessionCounter}`, sentence_count: 1, status: "started" };
+        const sessionId = `sess-${++sessionCounter}`;
+        sessionCounts.set(sessionId, 1);
+        return { session_id: sessionId, sentence_count: 1, status: "started" };
       },
       controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => ({
         session_id: req.session_id ?? "sess-1",
@@ -1664,17 +1718,16 @@ describe("ReadingRoomReadAloudController", () => {
     });
 
     await controller.play();
-    controller.handleOverlayState(
-      overlayState({
-        phase: "speaking",
-        sessionId: "sess-1",
-        ownerBookId: "book-1",
-        sentenceIndex: 1,
-      }),
-    );
-    await vi.waitFor(() => expect(speakCalls).toHaveLength(4));
-    expect(speakCalls[3]).toMatchObject({ text: "Third sentence.", policy: "interrupt" });
-    expect(reader.highlighted.at(-1)?.text).toBe("Third sentence.");
+    await vi.waitFor(() => expect(speakCalls).toHaveLength(5));
+    expect(speakCalls.map((call) => `${call.policy}:${call.text}`)).toEqual([
+      "interrupt:First sentence.",
+      "append:Second sentence.",
+      "append:Third sentence.",
+      "interrupt:Second sentence.",
+      "append:Third sentence.",
+    ]);
+    expect(controller.getSnapshot().status).toBe("playing");
+    expect(reader.highlighted.at(-1)?.text).toBe("Second sentence.");
 
     controller.dispose();
   });

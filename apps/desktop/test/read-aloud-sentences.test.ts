@@ -5,6 +5,7 @@ import { Overlayer } from "../src/renderer/src/vendor/foliate-js/overlayer.js";
 import {
   TRANSIENT_READ_ALOUD_KEY,
   getTransientReadAloudColor,
+  getTransientReadAloudOpacity,
 } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
 import {
   extractSectionSentences,
@@ -105,6 +106,75 @@ describe("read-aloud-sentences", () => {
     expect(normalizeLanguageCode("und")).toBeUndefined();
   });
 
+  it("renders transient Read-Aloud highlights with rounded padded corners and filled multi-line gaps", () => {
+    const overlayer = new Overlayer();
+    const multiLineRange = {
+      getClientRects: () =>
+        [
+          { left: 10, top: 10, width: 80, height: 18, right: 90, bottom: 28 },
+          { left: 10, top: 42, width: 60, height: 18, right: 70, bottom: 60 },
+        ] as unknown as DOMRectList,
+    } as unknown as Range;
+
+    overlayer.add(TRANSIENT_READ_ALOUD_KEY, multiLineRange, Overlayer.highlight, {
+      color: getTransientReadAloudColor("light"),
+      opacity: getTransientReadAloudOpacity("light"),
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+
+    const rects = Array.from(overlayer.element.querySelectorAll("rect")).map((rect) => ({
+      x: Number(rect.getAttribute("x")),
+      y: Number(rect.getAttribute("y")),
+      width: Number(rect.getAttribute("width")),
+      height: Number(rect.getAttribute("height")),
+      rx: Number(rect.getAttribute("rx")),
+    }));
+    expect(rects).toEqual([
+      { x: 6, y: 7, width: 88, height: 30, rx: 4 },
+      { x: 6, y: 33, width: 68, height: 30, rx: 4 },
+    ]);
+  });
+
+  it("does not bridge highlight rows across page or column boundaries", () => {
+    const overlayer = new Overlayer();
+    const crossColumnRange = {
+      getClientRects: () =>
+        [
+          // Trailing lines at the bottom of the previous column
+          { left: 10, top: 90, width: 80, height: 18, right: 90, bottom: 108 },
+          { left: 10, top: 122, width: 70, height: 18, right: 80, bottom: 140 },
+          // Leading lines at the top of the next column/page
+          { left: 200, top: 10, width: 80, height: 18, right: 280, bottom: 28 },
+          { left: 200, top: 42, width: 60, height: 18, right: 260, bottom: 60 },
+        ] as unknown as DOMRectList,
+    } as unknown as Range;
+
+    overlayer.add(TRANSIENT_READ_ALOUD_KEY, crossColumnRange, Overlayer.highlight, {
+      color: getTransientReadAloudColor("dark"),
+      opacity: getTransientReadAloudOpacity("dark"),
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+
+    const rects = Array.from(overlayer.element.querySelectorAll("rect")).map((rect) => ({
+      x: Number(rect.getAttribute("x")),
+      y: Number(rect.getAttribute("y")),
+      width: Number(rect.getAttribute("width")),
+      height: Number(rect.getAttribute("height")),
+    }));
+    expect(rects).toEqual([
+      { x: 196, y: 7, width: 88, height: 30 },
+      { x: 196, y: 33, width: 68, height: 30 },
+      { x: 6, y: 87, width: 88, height: 30 },
+      { x: 6, y: 113, width: 78, height: 30 },
+    ]);
+  });
+
   it("keeps transient Read-Aloud overlayer highlights strictly separate from persisted Highlight annotations across redraws", () => {
     const overlayer = new Overlayer();
     const fakeRange = (left: number): Range =>
@@ -121,21 +191,23 @@ describe("read-aloud-sentences", () => {
     });
     overlayer.add(TRANSIENT_READ_ALOUD_KEY, fakeRange(100), Overlayer.highlight, {
       color: getTransientReadAloudColor("light"),
-      opacity: "1",
+      opacity: getTransientReadAloudOpacity("light"),
     });
 
-    expect(getTransientReadAloudColor("light")).toBe("rgba(89, 125, 88, 0.32)");
-    expect(getTransientReadAloudColor("dark")).toBe("rgba(169, 209, 166, 0.3)");
+    expect(getTransientReadAloudColor("light")).toBe("#597D58");
+    expect(getTransientReadAloudColor("dark")).toBe("#A9D1A6");
+    expect(getTransientReadAloudOpacity("light")).toBe("0.32");
+    expect(getTransientReadAloudOpacity("dark")).toBe("0.3");
     expect(overlayer.element.children).toHaveLength(2);
     expect(overlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
-    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("rgba(89, 125, 88, 0.32)");
+    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("#597D58");
     expect((overlayer.element.children[1] as SVGElement).style.getPropertyValue("opacity")).toBe(
-      "1",
+      "0.32",
     );
     overlayer.redraw();
     expect(overlayer.element.children).toHaveLength(2);
     expect(overlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
-    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("rgba(89, 125, 88, 0.32)");
+    expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("#597D58");
 
     // Removing the transient Read-Aloud highlight leaves persisted Highlight intact
     overlayer.remove(TRANSIENT_READ_ALOUD_KEY);

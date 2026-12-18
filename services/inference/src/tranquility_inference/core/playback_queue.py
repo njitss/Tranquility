@@ -29,7 +29,7 @@ from tranquility_inference.schemas import (
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 MAX_TERMINAL_SESSIONS = 16
 SUBSCRIBER_QUEUE_SIZE = 64
-PREFETCH_SENTENCES = 2
+PREFETCH_SENTENCES = 4
 ACK_WINDOW = 2
 
 
