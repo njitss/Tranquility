@@ -125,6 +125,32 @@ describe("page-measurer", () => {
     expect(events.indexOf("render")).toBeGreaterThan(events.indexOf("attr:max-column-count"));
   });
 
+  it("keeps fragment-less hrefs as section starts and treats missing anchor fragments as unresolved", async () => {
+    const { renderer } = makeRenderer();
+    const book: FoliatePageBookLike = {
+      sections: [{ linear: "yes" }],
+      resolveHref(href: string) {
+        if (href === "ch1.xhtml") return { index: 0, anchor: () => 0 };
+        if (href === "ch2.xhtml#missing") return { index: 0, anchor: () => null };
+        return null;
+      },
+    };
+
+    const result = await measureBookWithPaginator(
+      renderer,
+      layout,
+      book,
+      [
+        { key: "toc-start", kind: "toc", href: "ch1.xhtml" },
+        { key: "toc-missing-fragment", kind: "toc", href: "ch2.xhtml#missing" },
+      ],
+      { generation: 3 },
+    );
+
+    expect(result.targetPages["toc-start"]).toBe(1);
+    expect(result.targetPages["toc-missing-fragment"]).toBeUndefined();
+  });
+
   it("stops iterating once the generation token is stale and rejects instead of publishing partial pages", async () => {
     const { renderer } = makeRenderer();
     let stale = false;

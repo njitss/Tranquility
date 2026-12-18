@@ -118,6 +118,7 @@ export function TocPopover({
                 ? rawPage
                 : null;
             const hasPage = pageNumber !== null;
+            const showUnavailable = !hasPage && !isMeasuring;
             const pageText =
               pageNumber === null ? "…" : String(hasLiveMap ? Math.floor(pageNumber) : pageNumber);
             return (
@@ -152,8 +153,8 @@ export function TocPopover({
                   </span>
                   <span
                     data-toc-page={hasPage ? "available" : "unavailable"}
-                    aria-label={hasPage ? undefined : "Page unavailable"}
-                    title={hasPage ? undefined : "Page unavailable"}
+                    aria-label={showUnavailable ? "Page unavailable" : undefined}
+                    title={showUnavailable ? "Page unavailable" : undefined}
                     className={cn(
                       "font-mono text-mono-sm tabular-nums text-on-surface-variant shrink-0 transition-opacity duration-state-change",
                       isMeasuring ? "opacity-60" : "opacity-100",

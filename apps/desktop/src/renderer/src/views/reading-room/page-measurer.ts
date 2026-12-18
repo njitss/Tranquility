@@ -207,13 +207,10 @@ export async function measureBookWithPaginator(
       let screen = 1;
       try {
         const anchor = target.anchor(entry.doc);
-        if (
-          typeof renderer.scrollToAnchor === "function" &&
-          anchor !== 0 &&
-          anchor !== null &&
-          anchor !== undefined &&
-          anchor !== false
-        ) {
+        if (anchor === null || anchor === undefined || anchor === false) {
+          continue;
+        }
+        if (typeof renderer.scrollToAnchor === "function" && anchor !== 0) {
           const scrollToAnchor = renderer.scrollToAnchor.bind(renderer);
           // Reset to the section start first so a no-op target scroll cannot inherit the
           // previous target's visibleScreen.
