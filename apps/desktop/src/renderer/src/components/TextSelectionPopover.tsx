@@ -111,7 +111,7 @@ export interface TextSelectionPopoverProps {
   anchorRef?: RefObject<HTMLElement | null>;
   passageQuote: string;
   chapterTitle: string;
-  pageNumber: number;
+  pageNumber: number | null;
   highlight: Highlight | null;
   note: Note | null;
   onSelectColor: (color: HighlightColor) => Promise<void> | void;
@@ -204,7 +204,15 @@ export function TextSelectionPopover({
     >
       <div className="flex items-center justify-between gap-gutter-sm">
         <Text as="span" variant="label-sm" tone="muted" className="truncate">
-          {chapterTitle} · p. {pageNumber}
+          {pageNumber === null ? (
+            <>
+              <span aria-hidden="true">{chapterTitle} · p. …</span>
+              <span className="sr-only">{chapterTitle} · </span>
+              <span className="sr-only">Page unavailable</span>
+            </>
+          ) : (
+            `${chapterTitle} · p. ${pageNumber}`
+          )}
         </Text>
       </div>
 
