@@ -1,13 +1,16 @@
 import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
-import type {
-  AppSettings,
-  DesktopAppState,
-  ModelStateResponse,
-  OverlayPhase,
-  PartialAppSettings,
-  PlaybackStatus,
-  TTSControlAction,
-  TranquilityBridge,
+import {
+  type AppSettings,
+  DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  type DesktopAppState,
+  type McpServerStatus,
+  type ModelStateResponse,
+  type OverlayPhase,
+  type PartialAppSettings,
+  type PlaybackStatus,
+  STOPPED_MCP_SERVER_STATUS,
+  type TTSControlAction,
+  type TranquilityBridge,
 } from "@tranquility/shared";
 import { useEffect, useState } from "react";
 import { DictationSection } from "./settings/DictationSection.js";
@@ -39,7 +42,10 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   permissions: {
     microphone: "prompt",
     accessibility: "prompt",
+    inputMonitoring: "prompt",
+    postEvent: "prompt",
   },
+  readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
 };
 
 function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
@@ -58,6 +64,10 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
   const [ttsModelBusy, setTtsModelBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
   const [playbackBusy, setPlaybackBusy] = useState(false);
+  const [mcpServerStatus, setMcpServerStatus] =
+    useState<McpServerStatus>(STOPPED_MCP_SERVER_STATUS);
+  const [mcpServerRetrying, setMcpServerRetrying] = useState(false);
+  const [mcpServerRegenerating, setMcpServerRegenerating] = useState(false);
   const [localPlayback, setLocalPlayback] = useState<{
     phase: OverlayPhase;
     sessionId: string | null;
@@ -96,6 +106,53 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
           })
         : undefined;
 
+    const handleWindowFocus = () => {
+      if (typeof bridge.refreshPermissions !== "function") {
+        return;
+      }
+      void bridge
+        .refreshPermissions()
+        .then((nextState) => {
+          if (active && nextState) {
+            setDesktopState(nextState);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", handleWindowFocus);
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", handleWindowFocus);
+      unsubscribe?.();
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge) {
+      setMcpServerStatus(STOPPED_MCP_SERVER_STATUS);
+      return;
+    }
+
+    let active = true;
+    if (typeof bridge.getMcpServerStatus === "function") {
+      void bridge
+        .getMcpServerStatus()
+        .then((status) => {
+          if (active && status) {
+            setMcpServerStatus(status);
+          }
+        })
+        .catch(() => {});
+    }
+    const unsubscribe =
+      typeof bridge.onMcpServerStatusChanged === "function"
+        ? bridge.onMcpServerStatusChanged((status) => {
+            if (active && status) {
+              setMcpServerStatus(status);
+            }
+          })
+        : undefined;
     return () => {
       active = false;
       unsubscribe?.();
@@ -134,6 +191,32 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       "Permissions",
       "Microphone",
       "Accessibility",
+      "Read-Aloud Shortcut",
+      "Read Aloud Shortcut",
+      "Option+Fn",
+      "Option+S",
+      "Option S",
+      "Globe/Fn",
+      "Globe",
+      "Fn",
+      "Input Monitoring",
+      "PostEvent",
+      "Shortcut",
+      "Capture",
+      "Built-in MCP server",
+      "MCP",
+      "server",
+      "Claude Code",
+      "Cursor",
+      "VS Code",
+      "Copilot",
+      "Codex",
+      "Gemini",
+      "Connect an AI client",
+      "Streamable HTTP",
+      "stdio",
+      "tranquility-mcp",
+      "token",
     );
 
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
@@ -346,6 +429,74 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
   };
 
+  const handleRequestAccessibilityPermission = async () => {
+    if (!bridge || typeof bridge.requestAccessibilityPermission !== "function") {
+      return;
+    }
+    try {
+      const accessibility = await bridge.requestAccessibilityPermission();
+      if (accessibility) {
+        setDesktopState((prev) => ({
+          ...prev,
+          permissions: { ...prev.permissions, accessibility },
+        }));
+      }
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
+  const handleRequestInputMonitoringPermission = async () => {
+    if (!bridge || typeof bridge.requestInputMonitoringPermission !== "function") {
+      return;
+    }
+    try {
+      const inputMonitoring = await bridge.requestInputMonitoringPermission();
+      if (inputMonitoring) {
+        setDesktopState((prev) => ({
+          ...prev,
+          permissions: { ...prev.permissions, inputMonitoring },
+        }));
+      }
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
+  const handleRetryMcpServer = async () => {
+    if (!bridge || typeof bridge.retryMcpServer !== "function" || mcpServerRetrying) {
+      return;
+    }
+    setMcpServerRetrying(true);
+    try {
+      const nextStatus = await bridge.retryMcpServer();
+      if (nextStatus) {
+        setMcpServerStatus(nextStatus);
+      }
+    } catch {
+      // Main process remains authoritative via onMcpServerStatusChanged.
+    } finally {
+      setMcpServerRetrying(false);
+    }
+  };
+
+  const handleRegenerateMcpServerToken = async () => {
+    if (!bridge || typeof bridge.regenerateMcpServerToken !== "function" || mcpServerRegenerating) {
+      return;
+    }
+    setMcpServerRegenerating(true);
+    try {
+      const nextStatus = await bridge.regenerateMcpServerToken();
+      if (nextStatus) {
+        setMcpServerStatus(nextStatus);
+      }
+    } catch {
+      // Main process remains authoritative via onMcpServerStatusChanged.
+    } finally {
+      setMcpServerRegenerating(false);
+    }
+  };
+
   return (
     <section
       aria-label="Settings"
@@ -407,11 +558,27 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
         <GeneralSection
           settings={settings}
           permissions={desktopState.permissions}
+          readAloudShortcut={desktopState.readAloudShortcut}
           open={isSearching ? true : openSections.general}
           onOpenChange={(open) => setSectionOpen("general", open)}
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
           onUpdateSettings={onUpdateSettings}
+          onRequestAccessibilityPermission={
+            typeof bridge?.requestAccessibilityPermission === "function"
+              ? () => void handleRequestAccessibilityPermission()
+              : undefined
+          }
+          onRequestInputMonitoringPermission={
+            typeof bridge?.requestInputMonitoringPermission === "function"
+              ? () => void handleRequestInputMonitoringPermission()
+              : undefined
+          }
+          mcpServerStatus={mcpServerStatus}
+          mcpServerRetrying={mcpServerRetrying}
+          mcpServerRegenerating={mcpServerRegenerating}
+          onRetryMcpServer={() => void handleRetryMcpServer()}
+          onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
         />
       ) : null}
 

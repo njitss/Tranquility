@@ -46,17 +46,16 @@ import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSe
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import {
   type FoliateLocationUpdate,
+  type FoliatePageCounterUpdate,
   FoliateReaderCanvas,
   type FoliateReaderHandle,
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
-import {
-  FONT_FAMILY_MAP,
-  formatViewportPageLabel,
-  resolveReaderTextAlign,
-} from "./reading-room/foliate-helpers.js";
+import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
+import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
+import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
 import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
@@ -79,6 +78,8 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
   warm: undefined,
   obsidian: "dark",
 };
+
+const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
 
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -116,6 +117,7 @@ export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
   themePreference?: ThemePreference;
+  pageMeasurer?: FoliatePageMeasurer;
 }
 
 interface ViewportSize {
@@ -368,7 +370,12 @@ function findParagraphHighlights(
 /**
  * Reading Room workspace rendering a full-bleed two-page spread with floating header and footer controls.
  */
-export function ReadingRoomView({ repository, bookId, themePreference }: ReadingRoomViewProps) {
+export function ReadingRoomView({
+  repository,
+  bookId,
+  themePreference,
+  pageMeasurer,
+}: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -385,10 +392,16 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
+  const [pendingAnnotationPageNumbers, setPendingAnnotationPageNumbers] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const [initialFoliateCfi, setInitialFoliateCfi] = useState<EpubCfi | null>(null);
   const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
   const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
   const [foliateLocation, setFoliateLocation] = useState<FoliateLocationUpdate | null>(null);
+  const [foliatePageCounter, setFoliatePageCounter] = useState<FoliatePageCounterUpdate | null>(
+    null,
+  );
   const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
@@ -420,6 +433,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     setLoading(true);
     setActivePopover(null);
     setSelectionState(null);
+    setPendingAnnotationPageNumbers({});
     void Promise.all([
       repository.getBook(bookId),
       repository.listAnnotations(bookId).catch((): Annotation[] => []),
@@ -434,6 +448,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
         setFoliateChapters(null);
         setFoliateHrefMap(new Map());
         setFoliateLocation(null);
+        setFoliatePageCounter(null);
         setHighlights(annotations.filter((item): item is Highlight => item.type === "highlight"));
         setNotes(annotations.filter((item): item is Note => item.type === "note"));
         setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
@@ -539,6 +554,29 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
+  const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
+    if (!isFoliateBook) {
+      return undefined;
+    }
+    const targetPages = foliatePageCounter?.targetPages ?? EMPTY_LIVE_PAGE_NUMBERS;
+    if (Object.keys(pendingAnnotationPageNumbers).length === 0) {
+      return targetPages;
+    }
+    return { ...pendingAnnotationPageNumbers, ...targetPages };
+  }, [foliatePageCounter?.targetPages, isFoliateBook, pendingAnnotationPageNumbers]);
+
+  const rememberCreatedAnnotationPage = useCallback(
+    (cfi: string, pageNumber: number) => {
+      if (!isFoliateBook || !cfi || !Number.isFinite(pageNumber) || pageNumber < 1) {
+        return;
+      }
+      const livePage = Math.floor(pageNumber);
+      setPendingAnnotationPageNumbers((prev) =>
+        prev[cfi] === livePage ? prev : { ...prev, [cfi]: livePage },
+      );
+    },
+    [isFoliateBook],
+  );
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -641,9 +679,13 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
         controller.handleOverlayState(nextState.overlay);
       }
     });
+    const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
+      void controller.handleReadAloudCommand(message).catch(() => {});
+    });
 
     return () => {
       unsubState?.();
+      unsubCommand?.();
       controller.dispose();
       if (readAloudControllerRef.current === controller) {
         readAloudControllerRef.current = null;
@@ -740,15 +782,19 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     };
   }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
-  const spreadPageLabel = isFoliateBook
-    ? foliateLocation
-      ? formatViewportPageLabel(foliateLocation)
-      : ""
-    : leftPage
+  const spreadPageLabel =
+    !isFoliateBook && leftPage
       ? rightPage
         ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
         : `${leftPage.pageNumber}`
       : "";
+  const pageCounterIsMeasuring = isFoliateBook && (foliatePageCounter?.measuring ?? true);
+  const foliatePageLabel =
+    foliatePageCounter &&
+    typeof foliatePageCounter.currentPage === "number" &&
+    typeof foliatePageCounter.totalPages === "number"
+      ? formatWholeBookPageLabel(foliatePageCounter.currentPage, foliatePageCounter.totalPages)
+      : "… of …";
 
   const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
     setSelectionState(null);
@@ -796,6 +842,14 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     handleSelectChapter(chapterId);
   };
 
+  const currentFoliatePageNumber =
+    !foliatePageCounter?.measuring && typeof foliatePageCounter?.currentPage === "number"
+      ? foliatePageCounter.currentPage
+      : (foliateLocation?.currentPage ??
+        (typeof foliatePageCounter?.currentPage === "number"
+          ? foliatePageCounter.currentPage
+          : null));
+
   const activeBookmark = useMemo(() => {
     if (isFoliateBook) {
       if (!foliateLocation) {
@@ -828,13 +882,13 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
 
     let anchor: Bookmark["anchor"] | null = null;
     let label = "";
-    if (isFoliateBook && foliateLocation) {
+    if (isFoliateBook && foliateLocation && currentFoliatePageNumber !== null) {
       anchor = {
         cfi: foliateLocation.cfi,
         chapterId: foliateLocation.chapterId ?? "ch-1",
-        pageNumber: foliateLocation.currentPage,
+        pageNumber: currentFoliatePageNumber,
       };
-      label = `${foliateLocation.chapterTitle} · p. ${foliateLocation.currentPage}`;
+      label = `${foliateLocation.chapterTitle} · p. ${currentFoliatePageNumber}`;
     } else if (currentSpread && leftPage) {
       anchor = {
         cfi: leftPage.cfi,
@@ -846,6 +900,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     if (!anchor) {
       return;
     }
+    rememberCreatedAnnotationPage(anchor.cfi, anchor.pageNumber);
     const tempId = `pending-bm-${Date.now()}-${Math.random()}`;
     const optimistic: Bookmark = {
       id: tempId,
@@ -1046,6 +1101,32 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     return notes.find((item) => item.highlightId === activeSelectionHighlight.id) ?? null;
   }, [notes, activeSelectionHighlight]);
 
+  const selectionDisplayPageNumber = useMemo(() => {
+    if (!selectionState) {
+      return null;
+    }
+    if (!isFoliateBook) {
+      return selectionState.pageNumber;
+    }
+    if (selectionState.highlightId) {
+      const cfi = activeSelectionHighlight?.anchor.cfi ?? selectionState.cfi;
+      const livePages = liveAnnotationPageNumbers;
+      if (livePages && Object.hasOwn(livePages, cfi)) {
+        const livePage = livePages[cfi];
+        if (typeof livePage === "number" && Number.isFinite(livePage) && livePage >= 1) {
+          return Math.floor(livePage);
+        }
+      }
+      return null;
+    }
+    return selectionState.pageNumber;
+  }, [
+    activeSelectionHighlight?.anchor.cfi,
+    isFoliateBook,
+    liveAnnotationPageNumbers,
+    selectionState,
+  ]);
+
   const handleOpenExistingHighlight = (
     highlight: Highlight,
     chapter: Chapter,
@@ -1083,6 +1164,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
         quote: selectionState.quote,
       },
     });
+    rememberCreatedAnnotationPage(created.anchor.cfi, created.anchor.pageNumber);
     setHighlights((prev) => [...prev, created]);
     setSelectionState((prev) => (prev ? { ...prev, highlightId: created.id } : prev));
   };
@@ -1104,6 +1186,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
           quote: selectionState.quote,
         },
       });
+      rememberCreatedAnnotationPage(targetHighlight.anchor.cfi, targetHighlight.anchor.pageNumber);
       setHighlights((prev) => [...prev, targetHighlight as Highlight]);
       setSelectionState((prev) =>
         prev ? { ...prev, highlightId: targetHighlight?.id ?? null } : prev,
@@ -1385,6 +1468,8 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
                     }
                     progressPercent={book.progressPercent}
                     onSelectChapter={handleSelectChapter}
+                    livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
+                    pageNumbersMeasuring={pageCounterIsMeasuring}
                   />
                 ) : null}
               </div>
@@ -1441,6 +1526,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
                     highlights={highlights}
                     notes={notes}
                     bookmarks={bookmarks}
+                    livePageNumbersByCfi={liveAnnotationPageNumbers}
                     onSelectLocation={handleSelectAnnotationLocation}
                   />
                 ) : null}
@@ -1504,6 +1590,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
               resolvedTheme={resolvedFoliateTheme}
               viewportWidth={canvasSize.width}
               highlights={highlights}
+              bookmarks={bookmarks}
               onTocLoaded={(chapters, hrefMap) => {
                 setFoliateChapters(chapters);
                 setFoliateHrefMap(hrefMap);
@@ -1514,6 +1601,8 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
               onManualNavigation={() => {
                 readAloudControllerRef.current?.notifyManualNavigation();
               }}
+              pageMeasurer={pageMeasurer}
+              onPageCounterChange={setFoliatePageCounter}
             />
           ) : (
             <div
@@ -1582,7 +1671,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
           }}
           passageQuote={selectionState.quote}
           chapterTitle={selectionState.chapterTitle}
-          pageNumber={selectionState.pageNumber}
+          pageNumber={selectionDisplayPageNumber}
           highlight={activeSelectionHighlight}
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}
@@ -1616,6 +1705,8 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
           onStop={() => void readAloudControllerRef.current?.stop()}
           onPrev={() => void readAloudControllerRef.current?.prevSentence()}
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
+          onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
+          onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
           onSpeedChange={(nextSpeed) => {
             setReadAloudSpeed(nextSpeed);
             void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
@@ -1641,13 +1732,26 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
               footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
             )}
           >
-            <div className="flex items-center gap-gutter-md w-full max-w-3xl">
-              {formatting.showPageNumbers && spreadPageLabel ? (
-                isFoliateBook ? (
-                  <Text as="span" variant="mono-md" tabularNums>
-                    {spreadPageLabel}
-                  </Text>
-                ) : leftPage && rightPage ? (
+            <div className="flex items-center justify-center gap-gutter-md w-full max-w-3xl">
+              {formatting.showPageNumbers && isFoliateBook ? (
+                <Text
+                  as="output"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  aria-busy={pageCounterIsMeasuring}
+                  data-testid="reader-page-counter"
+                  data-measuring={pageCounterIsMeasuring ? "true" : "false"}
+                  variant="mono-md"
+                  tabularNums
+                  className={cn(
+                    "transition-opacity duration-state-change",
+                    pageCounterIsMeasuring ? "opacity-60" : "opacity-100",
+                  )}
+                >
+                  {foliatePageLabel}
+                </Text>
+              ) : formatting.showPageNumbers && spreadPageLabel ? (
+                leftPage && rightPage ? (
                   <>
                     <div
                       aria-hidden="true"
@@ -1675,11 +1779,6 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
                     </Text>
                   </div>
                 ) : null
-              ) : null}
-              {book ? (
-                <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                  {book.progressPercent}%
-                </Text>
               ) : null}
             </div>
           </footer>

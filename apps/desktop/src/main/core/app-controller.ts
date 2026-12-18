@@ -1,34 +1,37 @@
-import type {
-  AppSettings,
-  AppTheme,
-  CancelModelDownloadRequest,
-  CancelModelDownloadResponse,
-  CreateCustomVoiceRequest,
-  CustomVoice,
-  DeleteModelCacheRequest,
-  DeleteModelCacheResponse,
-  DesktopAppState,
-  DockMode,
-  LoadModelRequest,
-  ModelEvent,
-  ModelStateResponse,
-  OverlayViewState,
-  PartialAppSettings,
-  PermissionStatus,
-  ProvidersResponse,
-  TTSAudioStreamFrame,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSPlaybackProgress,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
-  TTSStreamAck,
-  UnloadModelRequest,
-  UpdateCustomVoiceRequest,
-  VoiceDesignPreviewRequest,
-  VoiceDesignPreviewResponse,
+import {
+  type AppSettings,
+  type AppTheme,
+  type CancelModelDownloadRequest,
+  type CancelModelDownloadResponse,
+  type CreateCustomVoiceRequest,
+  type CustomVoice,
+  DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  type DeleteModelCacheRequest,
+  type DeleteModelCacheResponse,
+  type DesktopAppState,
+  type DockMode,
+  type LoadModelRequest,
+  type ModelEvent,
+  type ModelStateResponse,
+  type OverlayViewState,
+  type PartialAppSettings,
+  type PermissionStatus,
+  type ProvidersResponse,
+  type ReadAloudCommand,
+  type ReadAloudShortcutState,
+  type TTSAudioStreamFrame,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSPlaybackProgress,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type TTSStreamAck,
+  type UnloadModelRequest,
+  type UpdateCustomVoiceRequest,
+  type VoiceDesignPreviewRequest,
+  type VoiceDesignPreviewResponse,
 } from "@tranquility/shared";
-import type { PlatformAdapterSet } from "../adapters/interfaces.js";
+import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
 import { DictationCoordinator } from "./dictation-coordinator.js";
 import type { SettingsStore } from "./settings-store.js";
@@ -55,6 +58,26 @@ export interface AppControllerDeps {
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: AppTheme) => void;
+  onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+}
+
+function deriveReadAloudShortcutState(
+  results: readonly HotkeyRegistrationResult[],
+): ReadAloudShortcutState {
+  const optionFn = results.find(
+    (result) => result.accelerator === "Option+Fn" && result.action === "speak_selection",
+  );
+  const fallback = results.find(
+    (result) => result.accelerator === "Alt+S" && result.action === "speak_selection",
+  );
+  const optionFnAvailable = optionFn?.status === "registered";
+  const fallbackAvailable = fallback?.status === "registered";
+  return {
+    active: optionFnAvailable ? "Option+Fn" : fallbackAvailable ? "Option+S" : "unavailable",
+    optionFnAvailable,
+    fallbackAvailable,
+    optionFnReason: optionFn?.reason ?? null,
+  };
 }
 
 const INITIAL_OVERLAY_STATE: OverlayViewState = {
@@ -76,6 +99,7 @@ export class AppController {
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
   private readonly onDockModeChange?: (mode: DockMode) => void;
   private readonly onThemeChange?: (theme: AppTheme) => void;
+  private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
 
@@ -84,7 +108,13 @@ export class AppController {
     workerHealth: null,
     providers: { stt: [], tts: [] },
     overlay: { ...INITIAL_OVERLAY_STATE },
-    permissions: { microphone: "prompt", accessibility: "prompt" },
+    permissions: {
+      microphone: "prompt",
+      accessibility: "prompt",
+      inputMonitoring: "prompt",
+      postEvent: "prompt",
+    },
+    readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
     modelDownloads: {},
   };
 
@@ -92,6 +122,7 @@ export class AppController {
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
+  private hotkeyResults: HotkeyRegistrationResult[] = [];
   private providersSeq = 0;
 
   constructor(deps: AppControllerDeps) {
@@ -102,8 +133,11 @@ export class AppController {
     this.onOverlayVisibilityChange = deps.onOverlayVisibilityChange;
     this.onDockModeChange = deps.onDockModeChange;
     this.onThemeChange = deps.onThemeChange;
+    this.onMcpServerEnabledChange = deps.onMcpServerEnabledChange;
 
+    let ttsCoordinator: TTSQueueCoordinator | null = null;
     const updateOverlay = (overlay: OverlayViewState): void => {
+      ttsCoordinator?.cancelTransientOverlayError();
       this.setState({ overlay });
     };
 
@@ -123,6 +157,7 @@ export class AppController {
       selectionCapture: this.adapters.selectionCapture,
       onOverlayUpdate: updateOverlay,
     });
+    ttsCoordinator = this.tts;
   }
 
   private setState(partial: Partial<DesktopAppState>): void {
@@ -143,11 +178,14 @@ export class AppController {
       }
     });
 
-    await this.adapters.hotkeys.register([
+    this.hotkeyResults = await this.adapters.hotkeys.register([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
       { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);
+    this.setState({
+      readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
+    });
 
     this.dictation.start();
     this.tts.start();
@@ -231,11 +269,27 @@ export class AppController {
     if (!previous.general.preloadReadAloudModel && updated.general.preloadReadAloudModel) {
       void this.tts.preloadSelectedModel();
     }
+    if (previous.general.mcpServerEnabled !== updated.general.mcpServerEnabled) {
+      await this.onMcpServerEnabledChange?.(updated.general.mcpServerEnabled);
+    }
     return updated;
   }
 
   getState(): DesktopAppState {
     return structuredClone(this.state);
+  }
+
+  async refreshPermissions(): Promise<DesktopAppState> {
+    const permissions = await this.adapters.permissions.checkPermissions();
+    const latestResults = this.adapters.hotkeys.getRegistrationResults?.();
+    if (latestResults) {
+      this.hotkeyResults = latestResults;
+    }
+    this.setState({
+      permissions,
+      readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
+    });
+    return this.getState();
   }
 
   async refreshWorker(): Promise<DesktopAppState> {
@@ -380,12 +434,56 @@ export class AppController {
     return microphone;
   }
 
+  async requestAccessibilityPermission(): Promise<PermissionStatus> {
+    const accessibility = await this.adapters.permissions.requestAccessibilityPermission();
+    const permissions = await this.adapters.permissions.checkPermissions();
+    this.setState({
+      permissions: {
+        ...permissions,
+        accessibility,
+      },
+    });
+    return accessibility;
+  }
+
+  async requestInputMonitoringPermission(): Promise<PermissionStatus> {
+    const inputMonitoring = await this.adapters.permissions.requestInputMonitoringPermission();
+    const permissions = await this.adapters.permissions.checkPermissions();
+    this.setState({
+      permissions: {
+        ...permissions,
+        inputMonitoring,
+      },
+    });
+    return inputMonitoring;
+  }
+
   async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {
     return this.tts.speakText(request, ownerBookId);
   }
 
+  async speakAndWait(
+    request: TTSSpeakRequest,
+    timeoutMs?: number,
+    onSessionCreated?: (sessionId: string) => void,
+  ): Promise<Awaited<ReturnType<TTSQueueCoordinator["speakTextAndWait"]>>> {
+    return this.tts.speakTextAndWait(request, undefined, timeoutMs, onSessionCreated);
+  }
+
   getActiveOwnerBookId(): string | null {
     return this.tts.getActiveOwnerBookId();
+  }
+
+  getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
+    return this.tts.getActivePlayback();
+  }
+
+  getActiveSpeechSessionId(): string | null {
+    return this.tts.getActiveSessionId();
+  }
+
+  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+    await this.tts.handleReadAloudCommand(command);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

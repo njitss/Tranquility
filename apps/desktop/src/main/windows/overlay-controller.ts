@@ -130,13 +130,13 @@ export class OverlayController {
   }
 
   private shouldAcceptMouseEvents(): boolean {
-    if (this.options.headlessE2e || !this.shouldShowWindow()) {
+    if (this.options.headlessE2e || !this.shouldShowWindow() || this.overlaySessionId === null) {
       return false;
     }
     return (
       this.overlayPhase === "speaking" ||
       this.overlayPhase === "paused" ||
-      (this.overlayPhase === "error" && this.overlaySessionId !== null)
+      this.overlayPhase === "error"
     );
   }
 

@@ -9,8 +9,17 @@ const electronPreloadMocks = vi.hoisted(() => {
   let exposedName: string | null = null;
   let exposedBridge: TranquilityBridge | null = null;
   const invoke = vi.fn(async () => undefined);
-  const on = vi.fn();
-  const removeListener = vi.fn();
+  const listeners = new Map<string, Set<(event: unknown, payload: unknown) => void>>();
+  const on = vi.fn((channel: string, handler: (event: unknown, payload: unknown) => void) => {
+    const set = listeners.get(channel) ?? new Set();
+    set.add(handler);
+    listeners.set(channel, set);
+  });
+  const removeListener = vi.fn(
+    (channel: string, handler: (event: unknown, payload: unknown) => void) => {
+      listeners.get(channel)?.delete(handler);
+    },
+  );
 
   return {
     exposeInMainWorld: vi.fn((name: string, bridge: TranquilityBridge) => {
@@ -20,6 +29,7 @@ const electronPreloadMocks = vi.hoisted(() => {
     invoke,
     on,
     removeListener,
+    listeners,
     getExposed: () => ({ name: exposedName, bridge: exposedBridge }),
   };
 });
@@ -90,5 +100,75 @@ describe("preload bridge", () => {
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.PERMISSIONS_REQUEST_MIC,
     );
+
+    await bridge?.requestAccessibilityPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY,
+    );
+
+    await bridge?.requestInputMonitoringPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING,
+    );
+
+    await bridge?.refreshPermissions?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
+
+    await bridge?.getMcpServerStatus?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_GET,
+    );
+
+    await bridge?.retryMcpServer?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.MCP_SERVER_RETRY);
+
+    await bridge?.regenerateMcpServerToken?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN,
+    );
+
+    const statusListener = vi.fn();
+    const unsubscribe = bridge?.onMcpServerStatusChanged?.(statusListener);
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
+  });
+
+  it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    const listener = vi.fn();
+    const unsubscribe = bridge?.onReadAloudCommand?.(listener);
+    expect(unsubscribe).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenCalledWith(
+      IPC_CHANNELS.READ_ALOUD_COMMAND,
+      expect.any(Function),
+    );
+
+    const message = { command: "next_paragraph" as const, expectedSessionId: "sess-1" };
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.READ_ALOUD_COMMAND) ??
+      []) {
+      handler({}, message);
+    }
+    expect(listener).toHaveBeenCalledWith(message);
+
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenCalledWith(
+      IPC_CHANNELS.READ_ALOUD_COMMAND,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.READ_ALOUD_COMMAND) ??
+      []) {
+      handler({}, message);
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

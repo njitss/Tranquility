@@ -4,6 +4,8 @@ import { textWalker } from "../../vendor/foliate-js/text-walker.js";
 export interface ReadAloudSentence {
   sectionIndex: number;
   indexInSection: number;
+  paragraphIndex: number;
+  isParagraphStart: boolean;
   text: string;
   range: Range;
   cfi: EpubCfi;
@@ -493,6 +495,7 @@ export function extractSectionSentences({
   const segmenter = new Intl.Segmenter(locale, { granularity: "sentence" });
   const targets = collectWalkTargets(root, doc);
   const sentences: ReadAloudSentence[] = [];
+  let paragraphIndex = 0;
 
   for (const target of targets) {
     const walked = textWalker(
@@ -500,6 +503,7 @@ export function extractSectionSentences({
       (strs, makeRange) => segmentBlockText(strs, makeRange, segmenter),
       filterReadAloudNode,
     );
+    let sentencesInParagraph = 0;
 
     for (const item of walked) {
       const cfi = getCfi(sectionIndex, item.range);
@@ -509,10 +513,17 @@ export function extractSectionSentences({
       sentences.push({
         sectionIndex,
         indexInSection: sentences.length,
+        paragraphIndex,
+        isParagraphStart: sentencesInParagraph === 0,
         text: item.text,
         range: item.range,
         cfi,
       });
+      sentencesInParagraph += 1;
+    }
+
+    if (sentencesInParagraph > 0) {
+      paragraphIndex += 1;
     }
   }
 

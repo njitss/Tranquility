@@ -85,6 +85,9 @@ function createFakeController() {
       req,
     })),
     requestMicrophonePermission: vi.fn(async () => "granted"),
+    requestAccessibilityPermission: vi.fn(async () => "granted"),
+    requestInputMonitoringPermission: vi.fn(async () => "prompt"),
+    refreshPermissions: vi.fn(async () => ({ workerConnected: true, refreshed: true })),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
       return () => unsubSettings(listener);
@@ -604,6 +607,75 @@ describe("registerIpcHandlers", () => {
     expect(controller.setAudioHostConnected).toHaveBeenLastCalledWith(false);
   });
 
+  it("exposes MCP server status, retry, and status broadcasts through IPC", async () => {
+    const { controller } = createFakeController();
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    const destroyedWin = {
+      isDestroyed: () => true,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin, destroyedWin);
+
+    const statusListeners = new Set<(status: unknown) => void>();
+    const initialStatus = { status: "stopped", url: null, token: null, error: null };
+    const runningStatus = {
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      token: "a".repeat(64),
+      error: null,
+    };
+    const rotatedStatus = {
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      token: "b".repeat(64),
+      error: null,
+    };
+    const onStatusChanged = vi.fn((listener: (status: unknown) => void) => {
+      statusListeners.add(listener);
+      return () => {
+        statusListeners.delete(listener);
+      };
+    });
+    const mcpServer = {
+      getStatus: vi.fn(() => initialStatus),
+      retry: vi.fn(async () => runningStatus),
+      regenerateToken: vi.fn(async () => rotatedStatus),
+      onStatusChanged,
+    };
+
+    const unregister = registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      undefined,
+      undefined,
+      { mcpServer },
+    );
+
+    expect(invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET)).toEqual(initialStatus);
+    expect(mcpServer.getStatus).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.MCP_SERVER_RETRY)).resolves.toEqual(runningStatus);
+    expect(mcpServer.retry).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN)).resolves.toEqual(rotatedStatus);
+    expect(mcpServer.regenerateToken).toHaveBeenCalledTimes(1);
+
+    for (const listener of statusListeners) {
+      listener(runningStatus);
+    }
+    expect(aliveWin.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      runningStatus,
+    );
+    expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
+
+    unregister();
+    expect(statusListeners.size).toBe(0);
+  });
+
   it("validates and delegates Custom Voice CRUD, VoiceDesign preview, audio fetch, and mic permission IPC", async () => {
     const { controller } = createFakeController();
     registerIpcHandlers(
@@ -671,5 +743,17 @@ describe("registerIpcHandlers", () => {
 
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC)).resolves.toBe("granted");
     expect(controller.requestMicrophonePermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY)).resolves.toBe("granted");
+    expect(controller.requestAccessibilityPermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING)).resolves.toBe("prompt");
+    expect(controller.requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REFRESH)).resolves.toEqual({
+      workerConnected: true,
+      refreshed: true,
+    });
+    expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
   });
 });

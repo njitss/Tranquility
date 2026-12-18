@@ -184,6 +184,22 @@ export const TTSControlResponseSchema = z.object({
 });
 export type TTSControlResponse = z.infer<typeof TTSControlResponseSchema>;
 
+export const ReadAloudCommandSchema = z.enum([
+  "toggle_play_pause",
+  "stop",
+  "previous_sentence",
+  "next_sentence",
+  "previous_paragraph",
+  "next_paragraph",
+]);
+export type ReadAloudCommand = z.infer<typeof ReadAloudCommandSchema>;
+
+export const ReadAloudCommandMessageSchema = z.object({
+  command: ReadAloudCommandSchema,
+  expectedSessionId: z.string().min(1),
+});
+export type ReadAloudCommandMessage = z.infer<typeof ReadAloudCommandMessageSchema>;
+
 export const TTSStreamAckSchema = z.object({
   type: z.literal("ack"),
   session_id: z.string().min(1),

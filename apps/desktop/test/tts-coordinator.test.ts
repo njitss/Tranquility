@@ -17,19 +17,23 @@ import { createMockAdapters } from "../src/main/adapters/mocks.js";
 import { SelectionCaptureError } from "../src/main/adapters/platform/darwin.js";
 import type { SettingsStore } from "../src/main/core/settings-store.js";
 import {
-  NO_TEXT_SELECTED_MESSAGE,
-  SELECTION_CAPTURE_FAILED_MESSAGE,
-  SELECTION_CAPTURE_PERMISSION_MESSAGE,
   TRANSIENT_OVERLAY_ERROR_MS,
   TTSQueueCoordinator,
   TTS_MODEL_DOWNLOADING_MESSAGE,
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 
+async function flushPromises(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 function makeHealth(
   ttsState: ModelLifecycleState,
   providerId: string | null = DEFAULT_APP_SETTINGS.tts.providerId,
   modelId: string | null = DEFAULT_APP_SETTINGS.tts.modelId,
+  errorMessage: string | null = null,
 ): HealthResponse {
   return {
     status: "ok",
@@ -41,13 +45,16 @@ function makeHealth(
       provider_id: providerId,
       model_id: modelId,
       state: ttsState,
-      error_message: null,
+      error_message: errorMessage,
     },
     playback_state: "idle",
   };
 }
 
-function createCoordinatorHarness(settings: AppSettings = DEFAULT_APP_SETTINGS) {
+function createCoordinatorHarness(
+  settings: AppSettings = DEFAULT_APP_SETTINGS,
+  options: { modelEvents?: boolean } = {},
+) {
   const overlays: OverlayViewState[] = [];
   const streamListeners = new Set<(event: TTSStreamEvent) => void>();
   const modelEventListeners = new Set<(event: ModelEvent) => void>();
@@ -92,10 +99,14 @@ function createCoordinatorHarness(settings: AppSettings = DEFAULT_APP_SETTINGS) 
       streamListeners.add(listener);
       return () => streamListeners.delete(listener);
     },
-    subscribeToModelEvents: (listener) => {
-      modelEventListeners.add(listener);
-      return () => modelEventListeners.delete(listener);
-    },
+    ...(options.modelEvents === false
+      ? {}
+      : {
+          subscribeToModelEvents: (listener: (event: ModelEvent) => void) => {
+            modelEventListeners.add(listener);
+            return () => modelEventListeners.delete(listener);
+          },
+        }),
     close: vi.fn(),
   };
 
@@ -180,7 +191,7 @@ describe("TTSQueueCoordinator", () => {
       expect(workerClient.speak).not.toHaveBeenCalled();
       expect(overlays.at(-1)).toMatchObject({
         phase: "error",
-        errorMessage: NO_TEXT_SELECTED_MESSAGE,
+        errorMessage: "No text selected.",
         sessionId: null,
       });
 
@@ -222,6 +233,44 @@ describe("TTSQueueCoordinator", () => {
     }
   });
 
+  it("cancels a pending transient error timer when a later error is reported and after dispose", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, adapters } = createCoordinatorHarness();
+    try {
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "No text selected.",
+      });
+
+      vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+        new Error("Selection capture failed"),
+      );
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "Couldn't read the selected text.",
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "Couldn't read the selected text.",
+      });
+
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      const overlayCount = overlays.length;
+      coordinator.dispose();
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(overlays).toHaveLength(overlayCount);
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("maps selection capture failures to exact Overlay Pill copy", async () => {
     const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
     const capture = vi.spyOn(adapters.selectionCapture, "captureSelectedText");
@@ -232,7 +281,7 @@ describe("TTSQueueCoordinator", () => {
     await expect(coordinator.speakSelection()).resolves.toBeNull();
     expect(overlays.at(-1)).toMatchObject({
       phase: "error",
-      errorMessage: SELECTION_CAPTURE_PERMISSION_MESSAGE,
+      errorMessage: "Couldn't read the selected text. Check Accessibility permissions in Settings.",
       sessionId: null,
     });
 
@@ -240,7 +289,7 @@ describe("TTSQueueCoordinator", () => {
     await expect(coordinator.speakSelection()).resolves.toBeNull();
     expect(overlays.at(-1)).toMatchObject({
       phase: "error",
-      errorMessage: SELECTION_CAPTURE_FAILED_MESSAGE,
+      errorMessage: "Couldn't read the selected text.",
       sessionId: null,
     });
     expect(workerClient.speak).not.toHaveBeenCalled();
@@ -258,7 +307,7 @@ describe("TTSQueueCoordinator", () => {
     await vi.waitFor(() =>
       expect(overlays.at(-1)).toMatchObject({
         phase: "speaking",
-        subtitle: "Preparing speech...",
+        subtitle: "Preparing speech…",
       }),
     );
     expect(workerClient.speak).not.toHaveBeenCalled();
@@ -308,7 +357,7 @@ describe("TTSQueueCoordinator", () => {
     await vi.waitFor(() =>
       expect(overlays.at(-1)).toMatchObject({
         phase: "speaking",
-        subtitle: "Preparing speech...",
+        subtitle: "Preparing speech…",
       }),
     );
     adapters.selectionCapture.nextSelection = "Latest selection.";
@@ -348,7 +397,7 @@ describe("TTSQueueCoordinator", () => {
     await expect(coordinator.speakSelection()).resolves.toBeNull();
     expect(overlays.at(-1)).toMatchObject({
       phase: "error",
-      errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+      errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
       sessionId: null,
     });
     expect(workerClient.speak).not.toHaveBeenCalled();
@@ -360,7 +409,7 @@ describe("TTSQueueCoordinator", () => {
     await expect(coordinator.speakSelection()).resolves.toBeNull();
     expect(overlays.at(-1)).toMatchObject({
       phase: "error",
-      errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+      errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
     });
     expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
     expect(workerClient.speak).not.toHaveBeenCalled();
@@ -411,7 +460,7 @@ describe("TTSQueueCoordinator", () => {
     await vi.waitFor(() =>
       expect(overlays.at(-1)).toMatchObject({
         phase: "speaking",
-        subtitle: "Preparing speech...",
+        subtitle: "Preparing speech…",
       }),
     );
     expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
@@ -490,6 +539,452 @@ describe("TTSQueueCoordinator", () => {
     await expect(coordinator.preloadSelectedModel()).resolves.toBeUndefined();
     expect(workerClient.health).toHaveBeenCalledTimes(1);
     expect(workerClient.loadModel).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+  });
+
+  it("reports active_tts error state and model_state error events with worker messages", async () => {
+    const { coordinator, overlays, workerClient, adapters, emitModelEvent } =
+      createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValueOnce(
+      makeHealth("error", undefined, undefined, "TTS weights failed to load."),
+    );
+
+    adapters.selectionCapture.nextSelection = "Selection with broken model.";
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "TTS weights failed to load.",
+      sessionId: null,
+    });
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+    adapters.selectionCapture.nextSelection = "Selection while model load fails.";
+    const pending = coordinator.speakSelection();
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      }),
+    );
+    emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "error",
+      error_message: "TTS model exploded.",
+    });
+    await expect(pending).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "TTS model exploded.",
+      sessionId: null,
+    });
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+  });
+
+  it("invalidates pending Model preparation on cancel so stale selection never speaks", async () => {
+    const { coordinator, overlays, workerClient, emitModelEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+
+    const pending = coordinator.speakText({ text: "Pending selection.", policy: "interrupt" });
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      }),
+    );
+
+    await coordinator.control({ action: "cancel" });
+    await expect(pending).resolves.toEqual({
+      session_id: "cancelled",
+      sentence_count: 0,
+      status: "queued",
+    });
+    const overlayCount = overlays.length;
+    const healthCalls = vi.mocked(workerClient.health).mock.calls.length;
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+    emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "ready",
+      error_message: null,
+    });
+    await flushPromises();
+
+    expect(workerClient.speak).not.toHaveBeenCalled();
+    expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(healthCalls);
+    expect(overlays).toHaveLength(overlayCount);
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      errorMessage: null,
+    });
+
+    coordinator.dispose();
+  });
+
+  it("cancels a Model-ready wait on dispose without further polls, timers, worker calls, or overlays", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness(undefined, {
+      modelEvents: false,
+    });
+    try {
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+      adapters.selectionCapture.nextSelection = "Pending selection.";
+      const pending = coordinator.speakSelection();
+      await flushPromises();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      const healthCallsBeforePoll = vi.mocked(workerClient.health).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(499);
+      expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(healthCallsBeforePoll);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(healthCallsBeforePoll + 1);
+
+      const healthCallsBeforeDispose = vi.mocked(workerClient.health).mock.calls.length;
+      const overlayCount = overlays.length;
+      coordinator.dispose();
+      await expect(pending).resolves.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(healthCallsBeforeDispose);
+      expect(workerClient.speak).not.toHaveBeenCalled();
+      expect(overlays).toHaveLength(overlayCount);
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps bounded fallback health polling while subscribed to Model events", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, workerClient, adapters, emitModelEvent } =
+      createCoordinatorHarness();
+    try {
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+      adapters.selectionCapture.nextSelection = "Waiting selection.";
+      const pending = coordinator.speakSelection();
+      await flushPromises();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+      const healthCalls = vi.mocked(workerClient.health).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(2000);
+      const polledCalls = vi.mocked(workerClient.health).mock.calls.length - healthCalls;
+      expect(polledCalls).toBeGreaterThan(0);
+      expect(polledCalls).toBeLessThanOrEqual(5);
+
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+      emitModelEvent({
+        type: "model_state",
+        kind: "tts",
+        provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+        model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+        state: "ready",
+        error_message: null,
+      });
+      await expect(pending).resolves.toMatchObject({ session_id: "sess-1" });
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers when a Model ready event is missed while subscribed to Model events", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    try {
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+      adapters.selectionCapture.nextSelection = "Missed event selection.";
+      const pending = coordinator.speakSelection();
+      await flushPromises();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+
+      expect(workerClient.speak).toHaveBeenCalledTimes(1);
+      await expect(pending).resolves.toMatchObject({ session_id: "sess-1" });
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not show Preparing for a waiting press before a shared in-flight Model check reaches preparing", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    let resolveHealth!: (health: HealthResponse) => void;
+    vi.mocked(workerClient.health).mockImplementationOnce(
+      () =>
+        new Promise<HealthResponse>((resolve) => {
+          resolveHealth = resolve;
+        }),
+    );
+    let resolveSecondCapture!: (text: string) => void;
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockResolvedValueOnce("First selection.")
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveSecondCapture = resolve;
+          }),
+      );
+
+    const first = coordinator.speakSelection();
+    await vi.waitFor(() => expect(workerClient.health).toHaveBeenCalledTimes(1));
+    const second = coordinator.speakSelection();
+    await vi.waitFor(() => expect(resolveSecondCapture).toBeDefined());
+    resolveSecondCapture("Second selection.");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(overlays).toEqual([]);
+
+    resolveHealth(makeHealth("downloading"));
+    await expect(first).resolves.toBeNull();
+    await expect(second).resolves.toBeNull();
+    expect(overlays.some((overlay) => overlay.subtitle === "Preparing speech…")).toBe(false);
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+      sessionId: null,
+    });
+    expect(workerClient.loadModel).not.toHaveBeenCalled();
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+  });
+
+  it("ignores a stale selection capture rejection after a newer selection request wins", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+
+    let rejectFirst!: (error: Error) => void;
+    let resolveSecond!: (text: string | null) => void;
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const first = coordinator.speakSelection();
+    const second = coordinator.speakSelection();
+
+    resolveSecond("Newer selection.");
+    await second;
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+
+    rejectFirst(new Error("Stale capture timed out"));
+    await expect(first).resolves.toBeNull();
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);
+
+    coordinator.dispose();
+  });
+
+  it("does not let a stale selection error cancel or overwrite a newer successful selection", async () => {
+    const { coordinator, overlays, workerClient, adapters, emitStreamEvent } =
+      createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockRejectedValueOnce(new Error("Selection capture failed"))
+      .mockResolvedValueOnce("Newer selection.");
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    let cancelRequest: TTSControlRequest | null = null;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      (request) =>
+        new Promise((resolve) => {
+          cancelRequest = request;
+          resolveCancel = resolve;
+        }),
+    );
+
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+    expect(cancelRequest).toMatchObject({ action: "cancel", session_id: "sess-1" });
+
+    await expect(coordinator.speakSelection()).resolves.toMatchObject({ session_id: "sess-2" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+    expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);
+
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-2",
+      sentence_index: 0,
+      total_sentences: 1,
+      text: "Newer sentence.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 300,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      subtitle: "Newer sentence.",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("ignores a stale cancellation response after a newer session becomes active", async () => {
+    const { coordinator, overlays, workerClient, setNextControlResult } =
+      createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const cancelPromise = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Newer speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await cancelPromise;
+
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    setNextControlResult({ session_id: "sess-2", status: "cancelled", sentence_index: 0 });
+    await coordinator.control({ action: "cancel" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+
+    coordinator.dispose();
+  });
+
+  it("clears the matching active session on an idle cancellation response with a null session id", async () => {
+    const { coordinator, overlays, setNextControlResult } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    setNextControlResult({ session_id: null, status: "idle", sentence_index: 0 });
+    await coordinator.control({ action: "cancel" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+
+    coordinator.dispose();
+  });
+
+  it("preserves a newer selection error when a stale cancellation response resolves", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const cancelPromise = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockResolvedValueOnce(
+      "Newer selection.",
+    );
+    vi.mocked(workerClient.speak).mockRejectedValueOnce(new Error("Newer selection failed"));
+
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "Newer selection failed",
+    });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await cancelPromise;
+
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "Newer selection failed",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not unpause a session paused between its started event and a delayed speak response", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+
+    let resolveSpeak!: (response: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSpeak = resolve;
+        }),
+    );
+
+    const pending = coordinator.speakText({ text: "Delayed speech.", policy: "interrupt" });
+    await vi.waitFor(() => expect(resolveSpeak).toBeDefined());
+
+    emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 1,
+    });
+    await coordinator.control({ action: "pause" });
+    expect(overlays.at(-1)?.phase).toBe("paused");
+    const overlayCountAfterPause = overlays.length;
+
+    resolveSpeak({ session_id: "sess-1", sentence_count: 1, status: "started" });
+    await pending;
+
+    expect(overlays).toHaveLength(overlayCountAfterPause);
+    expect(overlays.at(-1)?.phase).toBe("paused");
 
     coordinator.dispose();
   });
@@ -842,6 +1337,331 @@ describe("TTSQueueCoordinator", () => {
     resolveSpeak3({ session_id: "sess-3", sentence_count: 1, status: "started" });
     await speak3Promise;
     expect(coordinator.getActiveOwnerBookId()).toBe("book-3");
+
+    coordinator.dispose();
+  });
+  it("handles generic Play/Pause toggle and Stop cancellation to idle", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "One. Two.", policy: "interrupt" });
+
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "pause",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({ phase: "paused", sessionId: "sess-1" });
+
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "resume",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    await coordinator.handleReadAloudCommand("stop");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      ownerBookId: null,
+    });
+
+    // Commands on idle sessions are safe no-ops.
+    const controlsBeforeIdle = vi.mocked(workerClient.controlSpeech).mock.calls.length;
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    await coordinator.handleReadAloudCommand("next_sentence");
+    await coordinator.handleReadAloudCommand("stop");
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls).toHaveLength(controlsBeforeIdle);
+
+    coordinator.dispose();
+  });
+
+  it("handles generic Previous/Next Sentence boundaries, clamps previous at 0, and stops at last", async () => {
+    const { coordinator, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 3,
+      status: "started",
+    });
+
+    await coordinator.speakText({ text: "Zero. One. Two.", policy: "interrupt" });
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 2,
+      total_sentences: 3,
+      text: "Two.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 100,
+    });
+    vi.mocked(workerClient.controlSpeech).mockClear();
+
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 1,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 0,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 0,
+      session_id: "sess-1",
+    });
+
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 1,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 2,
+      session_id: "sess-1",
+    });
+
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(coordinator.getActivePlayback()).toEqual({ sessionId: null, ownerBookId: null });
+
+    coordinator.dispose();
+  });
+
+  it("serializes rapid generic commands in order and ignores stale responses after a newer session starts", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 3,
+      status: "started",
+    });
+
+    await coordinator.speakText({ text: "Zero. One. Two.", policy: "interrupt" });
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 2,
+      total_sentences: 3,
+      text: "Two.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 100,
+    });
+    vi.mocked(workerClient.controlSpeech).mockClear();
+
+    const firstPrevious = coordinator.handleReadAloudCommand("previous_sentence");
+    const secondPrevious = coordinator.handleReadAloudCommand("previous_sentence");
+    await Promise.all([firstPrevious, secondPrevious]);
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls.map(([req]) => req)).toEqual([
+      { action: "seek_sentence", sentence_index: 1, session_id: "sess-1" },
+      { action: "seek_sentence", sentence_index: 0, session_id: "sess-1" },
+    ]);
+
+    // Generic Paragraph commands are safe no-ops (arbitrary text has no Paragraph metadata).
+    const callsBeforeParagraph = vi.mocked(workerClient.controlSpeech).mock.calls.length;
+    await coordinator.handleReadAloudCommand("previous_paragraph");
+    await coordinator.handleReadAloudCommand("next_paragraph");
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls).toHaveLength(callsBeforeParagraph);
+
+    let resolvePause!: (res: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePause = resolve;
+        }),
+    );
+    const stalePause = coordinator.handleReadAloudCommand("toggle_play_pause");
+    await vi.waitFor(() => expect(resolvePause).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New session.", policy: "interrupt" });
+    resolvePause({ session_id: "sess-1", status: "paused", sentence_index: 0 });
+    await stalePause;
+
+    expect(coordinator.getActivePlayback()).toEqual({ sessionId: "sess-2", ownerBookId: null });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when a stale cancel request rejects", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Old.", policy: "interrupt" }, "book-1");
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const staleCancel = coordinator.control({ action: "cancel", session_id: "sess-1" });
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("unknown_session"));
+    await expect(staleCancel).rejects.toThrow("unknown_session");
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when a cancel without session_id succeeds after new speech starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    let resolveCancel!: (res: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const idleCancel = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    resolveCancel({ session_id: "sess-old", status: "cancelled", sentence_index: 0 });
+    await idleCancel;
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when a cancel without session_id rejects after new speech starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const idleCancel = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("no_active_session"));
+    await expect(idleCancel).rejects.toThrow("no_active_session");
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when stopIfOwnedByBook cancel rejects after another book starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Old.", policy: "interrupt" }, "book-1");
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const stopOldBook = coordinator.stopIfOwnedByBook("book-1");
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("unknown_session"));
+    await expect(stopOldBook).resolves.toBe(true);
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
 
     coordinator.dispose();
   });

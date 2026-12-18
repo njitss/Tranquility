@@ -21,6 +21,7 @@ export type OverlayPhase = z.infer<typeof OverlayPhaseSchema>;
 
 export const GeneralSettingsSchema = z.object({
   launchAtLogin: z.boolean().default(false),
+  mcpServerEnabled: z.boolean().default(false),
   showOverlay: z.boolean().default(true),
   startMinimizedToTray: z.boolean().default(false),
   preloadReadAloudModel: z.boolean().default(false),

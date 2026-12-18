@@ -1,0 +1,43 @@
+import type { ReadAloudCommand, ReadAloudCommandMessage } from "@tranquility/shared";
+
+export interface ActiveReadAloudPlayback {
+  sessionId: string | null;
+  ownerBookId: string | null;
+}
+
+export interface ReadAloudCommandDispatcherPorts {
+  getActivePlayback(): ActiveReadAloudPlayback;
+  sendToReadingRoomWindow(bookId: string, message: ReadAloudCommandMessage): boolean;
+  dispatchGeneric(command: ReadAloudCommand): Promise<void>;
+}
+
+/**
+ * Routes typed Read-Aloud commands to the authoritative active playback owner at dispatch time.
+ * Never infers ownership from the focused window and never broadcasts to multiple Reading Rooms.
+ */
+export class ReadAloudCommandDispatcher {
+  private readonly ports: ReadAloudCommandDispatcherPorts;
+
+  constructor(ports: ReadAloudCommandDispatcherPorts) {
+    this.ports = ports;
+  }
+
+  async dispatch(command: ReadAloudCommand): Promise<void> {
+    const { sessionId, ownerBookId } = this.ports.getActivePlayback();
+    if (sessionId && ownerBookId) {
+      let delivered = false;
+      try {
+        delivered = this.ports.sendToReadingRoomWindow(ownerBookId, {
+          command,
+          expectedSessionId: sessionId,
+        });
+      } catch {
+        delivered = false;
+      }
+      if (delivered) {
+        return;
+      }
+    }
+    await this.ports.dispatchGeneric(command);
+  }
+}

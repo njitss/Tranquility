@@ -127,6 +127,13 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(DirectIpcChannels.VOICES_GET_AUDIO).toBe("tranquility:voices:get-audio");
     expect(DirectIpcChannels.VOICE_DESIGN_PREVIEW).toBe("tranquility:voice-design:preview");
     expect(DirectIpcChannels.PERMISSIONS_REQUEST_MIC).toBe("tranquility:permissions:request-mic");
+    expect(DirectIpcChannels.PERMISSIONS_REQUEST_ACCESSIBILITY).toBe(
+      "tranquility:permissions:request-accessibility",
+    );
+    expect(DirectIpcChannels.PERMISSIONS_REQUEST_INPUT_MONITORING).toBe(
+      "tranquility:permissions:request-input-monitoring",
+    );
+    expect(DirectIpcChannels.PERMISSIONS_REFRESH).toBe("tranquility:permissions:refresh");
 
     const ipcChannelsSource = readFileSync(
       join(__dirname, "..", "src", "ipc-channels.ts"),

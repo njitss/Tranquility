@@ -8,7 +8,11 @@ import type {
   SelectionCaptureAdapter,
 } from "./adapters/interfaces.js";
 import { createMockAdapters } from "./adapters/mocks.js";
-import { DarwinHotkeyAdapter, DarwinSelectionCaptureAdapter } from "./adapters/platform/darwin.js";
+import {
+  DarwinHotkeyAdapter,
+  DarwinPermissionAdapter,
+  DarwinSelectionCaptureAdapter,
+} from "./adapters/platform/darwin.js";
 
 export interface RuntimeConfig {
   mockMode: boolean;
@@ -25,12 +29,24 @@ export interface CreateAdaptersOptions {
   helperPath?: string;
 }
 
-function resolveDefaultMacHelperPath(): string {
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resourcesPath) {
+export interface MacHelperPathOptions {
+  appRootDir: string;
+  isPackaged?: boolean;
+  resourcesPath?: string;
+}
+
+export function resolveMacHelperPath({
+  appRootDir,
+  isPackaged = false,
+  resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+}: MacHelperPathOptions): string {
+  if (isPackaged) {
+    if (!resourcesPath) {
+      throw new Error("resourcesPath is required to resolve the packaged macOS helper.");
+    }
     return resolve(resourcesPath, "native/macos/tranquility-macos-helper");
   }
-  return resolve("native/macos/build/tranquility-macos-helper");
+  return resolve(appRootDir, "native/macos/build/tranquility-macos-helper");
 }
 
 function parsePermissionOverride(raw: string | undefined): PermissionStatus | undefined {
@@ -38,44 +54,6 @@ function parsePermissionOverride(raw: string | undefined): PermissionStatus | un
     return raw;
   }
   return undefined;
-}
-
-function mapMediaAccessStatus(status: string): PermissionStatus {
-  if (status === "granted") {
-    return "granted";
-  }
-  if (status === "denied" || status === "restricted") {
-    return "denied";
-  }
-  return "prompt";
-}
-
-function createMacPermissionAdapter(): PermissionAdapter {
-  const readMicrophone = (): PermissionStatus =>
-    mapMediaAccessStatus(electron.systemPreferences.getMediaAccessStatus("microphone"));
-
-  const readAccessibility = (): PermissionStatus =>
-    typeof electron.systemPreferences.isTrustedAccessibilityClient === "function" &&
-    electron.systemPreferences.isTrustedAccessibilityClient(false)
-      ? "granted"
-      : "prompt";
-
-  return {
-    async checkPermissions() {
-      return {
-        microphone: readMicrophone(),
-        accessibility: readAccessibility(),
-      };
-    },
-    async requestMicrophonePermission() {
-      const current = readMicrophone();
-      if (current === "granted" || current === "denied") {
-        return current;
-      }
-      const allowed = await electron.systemPreferences.askForMediaAccess("microphone");
-      return allowed ? "granted" : "denied";
-    },
-  };
 }
 
 function isTrustedMicrophoneOrigin(requestingUrl: string): boolean {
@@ -160,25 +138,36 @@ export function createAdaptersForRuntime(
   const mockAdapters = createMockAdapters();
   const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
   const override = parsePermissionOverride(process.env.TRANQUILITY_MIC_PERMISSION);
-  const isTestMode = mockMode || headlessE2e || override !== undefined;
+  const mockOrHeadless = mockMode || headlessE2e;
+  const helperPath = options.helperPath;
 
   let permissions: PermissionAdapter = mockAdapters.permissions;
-  if (isTestMode) {
+  if (mockOrHeadless || override !== undefined) {
     if (override !== undefined) {
       mockAdapters.permissions.microphone = override;
     }
   } else if (
     platform === "darwin" &&
     typeof electron.systemPreferences?.getMediaAccessStatus === "function" &&
-    typeof electron.systemPreferences?.askForMediaAccess === "function"
+    typeof electron.systemPreferences?.askForMediaAccess === "function" &&
+    typeof electron.systemPreferences?.isTrustedAccessibilityClient === "function"
   ) {
-    permissions = createMacPermissionAdapter();
+    if (!helperPath) {
+      throw new Error("helperPath is required for live macOS adapters.");
+    }
+    permissions = new DarwinPermissionAdapter({
+      helperPath,
+      systemPreferences: electron.systemPreferences,
+      shell: electron.shell,
+    });
   }
 
   let hotkeys: HotkeyAdapter = mockAdapters.hotkeys;
   let selectionCapture: SelectionCaptureAdapter = mockAdapters.selectionCapture;
-  if (!isTestMode && platform === "darwin") {
-    const helperPath = options.helperPath ?? resolveDefaultMacHelperPath();
+  if (!mockOrHeadless && platform === "darwin") {
+    if (!helperPath) {
+      throw new Error("helperPath is required for live macOS adapters.");
+    }
     hotkeys = new DarwinHotkeyAdapter({
       helperPath,
       globalShortcut: electron.globalShortcut,

@@ -8,7 +8,7 @@ export interface FabPillProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 /**
- * Morphing glass FAB capsule (46px circle at rest -> 256px x 50px pill on hover or focus-within).
+ * Morphing glass FAB capsule (46px circle at rest -> 304px x 50px pill on hover or focus-within).
  */
 export function FabPill({
   rest,

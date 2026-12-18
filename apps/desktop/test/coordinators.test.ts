@@ -24,13 +24,12 @@ import {
   type VoiceDesignPreviewResponse,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import {
-  SELECTION_CAPTURE_FAILED_MESSAGE,
-  SELECTION_CAPTURE_PERMISSION_MESSAGE,
+  TRANSIENT_OVERLAY_ERROR_MS,
   TTS_MODEL_DOWNLOADING_MESSAGE,
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
@@ -214,20 +213,31 @@ describe("AppController & Coordinators", () => {
   const dirs: string[] = [];
 
   const createHarness = async (
-    configureAdapters?: (adapters: ReturnType<typeof createMockAdapters>) => void,
+    configureAdaptersOrOptions?:
+      | ((adapters: ReturnType<typeof createMockAdapters>) => void)
+      | {
+          onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+          preloadReadAloudModel?: boolean;
+          configureWorker?: (workerClient: FakeWorkerClient) => void;
+        },
     options?: {
       preloadReadAloudModel?: boolean;
       configureWorker?: (workerClient: FakeWorkerClient) => void;
     },
   ) => {
+    const configureAdapters =
+      typeof configureAdaptersOrOptions === "function" ? configureAdaptersOrOptions : undefined;
+    const baseOptions =
+      typeof configureAdaptersOrOptions === "function" ? undefined : configureAdaptersOrOptions;
+    const resolvedOptions = { ...(baseOptions ?? {}), ...options };
     const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
-    if (options?.preloadReadAloudModel) {
+    if (resolvedOptions.preloadReadAloudModel) {
       settingsStore.update({ general: { preloadReadAloudModel: true } });
     }
     const workerClient = new FakeWorkerClient();
-    options?.configureWorker?.(workerClient);
+    resolvedOptions.configureWorker?.(workerClient);
     const adapters = createMockAdapters();
     configureAdapters?.(adapters);
     const overlayVisibilitySpy = vi.fn();
@@ -242,6 +252,7 @@ describe("AppController & Coordinators", () => {
       adapters,
       onOverlayVisibilityChange: overlayVisibilitySpy,
       onThemeChange: themeChangeSpy,
+      onMcpServerEnabledChange: resolvedOptions.onMcpServerEnabledChange,
     });
     await controller.initialize();
     return {
@@ -270,6 +281,115 @@ describe("AppController & Coordinators", () => {
     ]);
     await controller.dispose();
     expect(adapters.hotkeys.registeredBindings).toEqual([]);
+  });
+
+  it("uses the Option+S fallback without Input Monitoring while selection capture still follows Accessibility", async () => {
+    const { controller, adapters, workerClient } = await createHarness((mockAdapters) => {
+      mockAdapters.hotkeys.unavailableReasons["speak-selection"] = "input-monitoring";
+      mockAdapters.permissions.inputMonitoring = "prompt";
+      mockAdapters.permissions.accessibility = "granted";
+    });
+    workerClient.ttsState = "ready";
+
+    expect(adapters.hotkeys.registeredBindings).toContainEqual({
+      id: "speak-selection-fallback",
+      accelerator: "Alt+S",
+      action: "speak_selection",
+    });
+    expect(controller.getState().readAloudShortcut).toEqual({
+      active: "Option+S",
+      optionFnAvailable: false,
+      fallbackAvailable: true,
+      optionFnReason: "input-monitoring",
+    });
+    expect(controller.getState().permissions).toMatchObject({
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+    });
+
+    adapters.selectionCapture.nextSelection = "Fallback selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(workerClient.speakCalls[0]?.text).toBe("Fallback selection.");
+    await controller.dispose();
+  });
+
+  it("performs silent permission checks on initialize and focus refresh without calling request actions", async () => {
+    const requestMic = vi.spyOn(MockPermissionAdapter.prototype, "requestMicrophonePermission");
+    const requestAccessibility = vi.spyOn(
+      MockPermissionAdapter.prototype,
+      "requestAccessibilityPermission",
+    );
+    const requestInput = vi.spyOn(
+      MockPermissionAdapter.prototype,
+      "requestInputMonitoringPermission",
+    );
+    try {
+      const { controller, adapters } = await createHarness((mockAdapters) => {
+        mockAdapters.permissions.inputMonitoring = "prompt";
+        mockAdapters.permissions.postEvent = "prompt";
+      });
+
+      expect(requestMic).not.toHaveBeenCalled();
+      expect(requestAccessibility).not.toHaveBeenCalled();
+      expect(requestInput).not.toHaveBeenCalled();
+      expect(controller.getState().permissions).toEqual({
+        microphone: "granted",
+        accessibility: "granted",
+        inputMonitoring: "prompt",
+        postEvent: "prompt",
+      });
+
+      adapters.permissions.inputMonitoring = "granted";
+      adapters.hotkeys.setRegistrationResults([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+        {
+          id: "speak-selection",
+          accelerator: "Option+Fn",
+          action: "speak_selection",
+          status: "unavailable",
+          reason: "input-monitoring",
+        },
+        {
+          id: "speak-selection-fallback",
+          accelerator: "Alt+S",
+          action: "speak_selection",
+          status: "registered",
+        },
+      ]);
+
+      const refreshed = await controller.refreshPermissions();
+      expect(refreshed.permissions.inputMonitoring).toBe("granted");
+      expect(refreshed.readAloudShortcut).toEqual({
+        active: "Option+S",
+        optionFnAvailable: false,
+        fallbackAvailable: true,
+        optionFnReason: "input-monitoring",
+      });
+      expect(requestMic).not.toHaveBeenCalled();
+      expect(requestAccessibility).not.toHaveBeenCalled();
+      expect(requestInput).not.toHaveBeenCalled();
+      await controller.dispose();
+    } finally {
+      requestMic.mockRestore();
+      requestAccessibility.mockRestore();
+      requestInput.mockRestore();
+    }
+  });
+
+  it("updates permission state through explicit Accessibility and Input Monitoring requests", async () => {
+    const { controller } = await createHarness((mockAdapters) => {
+      mockAdapters.permissions.accessibility = "prompt";
+      mockAdapters.permissions.inputMonitoring = "prompt";
+      mockAdapters.permissions.nextRequestedAccessibility = "granted";
+      mockAdapters.permissions.nextRequestedInputMonitoring = "denied";
+    });
+
+    await expect(controller.requestAccessibilityPermission()).resolves.toBe("granted");
+    expect(controller.getState().permissions.accessibility).toBe("granted");
+    await expect(controller.requestInputMonitoringPermission()).resolves.toBe("denied");
+    expect(controller.getState().permissions.inputMonitoring).toBe("denied");
+    await controller.dispose();
   });
 
   it("speaks selected text via hotkey, interrupts paused Read-Aloud, and resets overlay to speaking", async () => {
@@ -384,6 +504,26 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("notifies the MCP server lifecycle callback when general.mcpServerEnabled changes", async () => {
+    const mcpEnabledChanges = vi.fn(async (_enabled: boolean) => {});
+    const { controller } = await createHarness({
+      onMcpServerEnabledChange: mcpEnabledChanges,
+    });
+
+    await controller.updateSettings({ general: { mcpServerEnabled: true } });
+    expect(mcpEnabledChanges).toHaveBeenLastCalledWith(true);
+    expect(controller.getSettings().general.mcpServerEnabled).toBe(true);
+
+    await controller.updateSettings({ general: { mcpServerEnabled: true } });
+    expect(mcpEnabledChanges).toHaveBeenCalledTimes(1);
+
+    await controller.updateSettings({ general: { mcpServerEnabled: false } });
+    expect(mcpEnabledChanges).toHaveBeenLastCalledWith(false);
+    expect(mcpEnabledChanges).toHaveBeenCalledTimes(2);
+
+    await controller.dispose();
+  });
+
   it("does not overwrite early terminal TTS stream events back to speaking when speak() resolves", async () => {
     const { controller, workerClient } = await createHarness();
     workerClient.ttsState = "ready";
@@ -455,7 +595,7 @@ describe("AppController & Coordinators", () => {
       total_sentences: 1,
       timestamp_ms: 1010,
     });
-    expect(controller.getState().overlay.subtitle).toBe("Preparing speech...");
+    expect(controller.getState().overlay.subtitle).toBe("Preparing speech…");
 
     await controller.controlSpeech({ action: "cancel", session_id: "sess-2" });
     expect(controller.getState().overlay).toMatchObject({
@@ -496,6 +636,91 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("keeps Dictation overlay state when a transient No text selected timer was pending", async () => {
+    const { controller, adapters } = await createHarness();
+    vi.useFakeTimers();
+    try {
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(controller.tts.speakSelection()).resolves.toBeNull();
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "error",
+        errorMessage: "No text selected.",
+        sessionId: null,
+      });
+
+      await controller.dictation.beginRecording();
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "recording",
+        subtitle: "Listening...",
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "recording",
+        subtitle: "Listening...",
+      });
+    } finally {
+      vi.useRealTimers();
+      await controller.dispose();
+    }
+  });
+
+  it("cancels active Read-Aloud before surfacing a selection capture failure", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    adapters.selectionCapture.nextSelection = "Currently speaking.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(controller.getState().overlay.phase).toBe("speaking");
+
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+      Object.assign(new Error("Selection capture permission denied"), {
+        code: "permission-denied",
+      }),
+    );
+    adapters.hotkeys.triggerDown("speak_selection");
+
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay.phase).toBe("error");
+    });
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(controller.getState().overlay.errorMessage).toBe(
+      "Couldn't read the selected text. Check Accessibility permissions in Settings.",
+    );
+    expect(controller.getState().overlay.sessionId).toBeNull();
+
+    // Stale stream events from the cancelled session must not overwrite the error overlay.
+    workerClient.emitStreamEvent({
+      type: "paused",
+      session_id: "sess-1",
+      sentence_index: 0,
+      timestamp_ms: 2,
+    });
+    expect(controller.getState().overlay.phase).toBe("error");
+
+    await controller.dispose();
+  });
+
+  it("finalizes hold-to-talk dictation when the hotkey is released", async () => {
+    const { controller, adapters } = await createHarness();
+
+    adapters.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("recording"));
+    expect(adapters.audioCapture.isCapturing()).toBe(true);
+
+    adapters.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => {
+      expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
+    });
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    await controller.dispose();
+  });
+
   it("catches hotkey errors in Dictation and TTS without unhandled rejections", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     const unhandled: unknown[] = [];
@@ -520,7 +745,7 @@ describe("AppController & Coordinators", () => {
       await vi.waitFor(() => {
         expect(controller.getState().overlay).toMatchObject({
           phase: "error",
-          errorMessage: SELECTION_CAPTURE_FAILED_MESSAGE,
+          errorMessage: "Couldn't read the selected text.",
           sessionId: null,
         });
       });
@@ -534,10 +759,85 @@ describe("AppController & Coordinators", () => {
       await vi.waitFor(() => {
         expect(controller.getState().overlay).toMatchObject({
           phase: "error",
-          errorMessage: SELECTION_CAPTURE_PERMISSION_MESSAGE,
+          errorMessage:
+            "Couldn't read the selected text. Check Accessibility permissions in Settings.",
           sessionId: null,
         });
       });
+      expect(workerClient.speakCalls).toHaveLength(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await controller.dispose();
+    }
+  });
+
+  it("does not leak unhandled rejections from hotkey loading and downloading failure paths", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      workerClient.ttsState = "loading";
+      adapters.selectionCapture.nextSelection = "Loading selection.";
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "speaking",
+          subtitle: "Preparing speech…",
+          sessionId: null,
+        });
+      });
+      workerClient.emitModelEvent({
+        type: "model_state",
+        kind: "tts",
+        provider_id: "mock-tts",
+        model_id: "mock-tts-qwen-warm",
+        state: "error",
+        error_message: "TTS failed to load.",
+      });
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage: "TTS failed to load.",
+          sessionId: null,
+        });
+      });
+
+      workerClient.ttsState = "unloaded";
+      workerClient.loadModel = async (request) => {
+        workerClient.loadCalls.push(request);
+        if (request.kind === "tts") {
+          workerClient.ttsState = "downloading";
+          return {
+            kind: "tts",
+            provider_id: request.provider_id,
+            model_id: request.model_id,
+            state: "downloading",
+            error_message: null,
+          };
+        }
+        workerClient.sttState = "ready";
+        return {
+          kind: "stt",
+          provider_id: request.provider_id,
+          model_id: request.model_id,
+          state: "ready",
+          error_message: null,
+        };
+      };
+      adapters.selectionCapture.nextSelection = "Downloading selection.";
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+          sessionId: null,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
       expect(workerClient.speakCalls).toHaveLength(0);
       expect(unhandled).toEqual([]);
     } finally {
@@ -582,7 +882,7 @@ describe("AppController & Coordinators", () => {
     await vi.waitFor(() => {
       expect(controller.getState().overlay).toMatchObject({
         phase: "speaking",
-        subtitle: "Preparing speech...",
+        subtitle: "Preparing speech…",
       });
     });
     expect(workerClient.speakCalls).toHaveLength(0);
@@ -644,7 +944,7 @@ describe("AppController & Coordinators", () => {
     await vi.waitFor(() => {
       expect(controller.getState().overlay).toMatchObject({
         phase: "error",
-        errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+        errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
         sessionId: null,
       });
     });
@@ -656,7 +956,9 @@ describe("AppController & Coordinators", () => {
     adapters.selectionCapture.nextSelection = "Still downloading.";
     adapters.hotkeys.triggerDown("speak_selection");
     await vi.waitFor(() =>
-      expect(controller.getState().overlay.errorMessage).toBe(TTS_MODEL_DOWNLOADING_MESSAGE),
+      expect(controller.getState().overlay.errorMessage).toBe(
+        "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+      ),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(workerClient.speakCalls).toHaveLength(0);

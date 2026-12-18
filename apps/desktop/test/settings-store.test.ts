@@ -48,6 +48,18 @@ describe("SettingsStore", () => {
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(reloaded.get());
   });
 
+  it("defaults general.mcpServerEnabled to false and persists toggling", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.mcpServerEnabled).toBe(false);
+    expect(DEFAULT_APP_SETTINGS.general.mcpServerEnabled).toBe(false);
+
+    const updated = store.update({ general: { mcpServerEnabled: true } });
+    expect(updated.general.mcpServerEnabled).toBe(true);
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().general.mcpServerEnabled).toBe(true);
+  });
+
   it("defaults preloadReadAloudModel to false and persists toggling it on and off", () => {
     const dir = makeTempDir();
     const store = new SettingsStore({ storageDir: dir });

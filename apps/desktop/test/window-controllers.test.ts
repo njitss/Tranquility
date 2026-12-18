@@ -213,6 +213,21 @@ describe("Window Controllers", () => {
     expect(win?.showInactive).toHaveBeenCalledTimes(1);
     expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
 
+    // Preparing Read-Aloud without a session yet stays click-through
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Preparing speech…",
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: null,
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
     // Paused and error Read-Aloud states accept clicks
     overlayController.setOverlayState({
       phase: "paused",

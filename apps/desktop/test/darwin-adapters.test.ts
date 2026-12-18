@@ -2,9 +2,12 @@ import type { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACCESSIBILITY_SETTINGS_URL,
   DarwinHotkeyAdapter,
+  DarwinPermissionAdapter,
   DarwinSelectionCaptureAdapter,
   type GlobalShortcutPort,
+  INPUT_MONITORING_SETTINGS_URL,
   SelectionCaptureError,
 } from "../src/main/adapters/platform/darwin.js";
 
@@ -78,7 +81,15 @@ describe("DarwinHotkeyAdapter", () => {
       { shell: boolean; stdio: unknown },
     ];
     expect(command).toBe("/app/helper");
-    expect(args).toEqual(["hotkeys", "--binding", "speak_selection=Option+Fn"]);
+    expect(args).toEqual([
+      "hotkeys",
+      "--binding",
+      "speak_selection=Option+Fn",
+      "--release-binding",
+      "dictate=Alt+Space",
+      "--release-binding",
+      "speak_selection=Alt+S",
+    ]);
     expect(options.shell).toBe(false);
     expect(options.stdio).toEqual(["pipe", "pipe", "pipe"]);
 
@@ -122,7 +133,9 @@ describe("DarwinHotkeyAdapter", () => {
     expect(adapter.getRegistrationResults()).toHaveLength(6);
 
     const down = vi.fn();
+    const up = vi.fn();
     adapter.onHotkeyDown(down);
+    adapter.onHotkeyUp(up);
     globalShortcut.callbacks.get("Alt+S")?.();
     expect(down).toHaveBeenCalledWith("speak_selection");
     globalShortcut.callbacks.get("Alt+Space")?.();
@@ -133,6 +146,12 @@ describe("DarwinHotkeyAdapter", () => {
     fakeChild.emitStdout('ion":"speak_selection"}\n');
     expect(down).toHaveBeenCalledTimes(3);
     expect(down).toHaveBeenLastCalledWith("speak_selection");
+
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
+    expect(up).toHaveBeenCalledWith("dictate");
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"speak_selection"}\n');
+    expect(up).toHaveBeenCalledTimes(2);
+    expect(up).toHaveBeenLastCalledWith("speak_selection");
 
     await adapter.dispose();
     expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
@@ -147,44 +166,117 @@ describe("DarwinHotkeyAdapter", () => {
     expect(globalShortcut.unregister).toHaveBeenCalledTimes(2);
     expect(fakeChild.kill).toHaveBeenCalledTimes(1);
     fakeChild.emitStdout('{"type":"hotkey","action":"speak_selection"}\n');
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
     expect(down).toHaveBeenCalledTimes(3);
+    expect(up).toHaveBeenCalledTimes(2);
     expect(adapter.getRegistrationResults()).toEqual([]);
   });
 
-  it("does not spawn a helper when only ordinary bindings are registered", async () => {
-    const spawnFn = vi.fn();
+  it("registers ordinary bindings via globalShortcut and observes key-up releases via the helper", async () => {
+    const fakeChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
     const globalShortcut = createFakeGlobalShortcut();
     const adapter = new DarwinHotkeyAdapter({
       helperPath: "/app/helper",
       globalShortcut: globalShortcut.port,
       spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
     });
 
-    const results = await adapter.register([
+    const registerPromise = adapter.register([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
     ]);
-    expect(spawnFn).not.toHaveBeenCalled();
-    expect(results).toEqual([
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    const [, args] = spawnFn.mock.calls[0] as unknown as [string, string[], unknown];
+    expect(args).toEqual(["hotkeys", "--release-binding", "dictate=Alt+Space"]);
+    fakeChild.emitStdout('{"type":"ready"}\n');
+    await expect(registerPromise).resolves.toEqual([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
     ]);
+
+    const down = vi.fn();
+    const up = vi.fn();
+    adapter.onHotkeyDown(down);
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(down).toHaveBeenCalledWith("dictate");
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
+    expect(up).toHaveBeenCalledWith("dictate");
     await adapter.dispose();
   });
 
-  it("reports input-monitoring when the helper refuses to create the listen-only tap", async () => {
+  it("marks release-dependent dictate unavailable when the release helper cannot start while keeping the Option+S fallback", async () => {
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/missing/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => {
+        throw new Error("spawn failed");
+      }) as unknown as typeof spawn,
+    });
+
+    await expect(
+      adapter.register([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+        { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+        { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+      ]),
+    ).resolves.toEqual([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
+    expect(globalShortcut.register).toHaveBeenCalledWith("Alt+S", expect.any(Function));
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
+    expect(globalShortcut.unregister).not.toHaveBeenCalledWith("Alt+S");
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    await adapter.dispose();
+  });
+
+  it("reports input-monitoring for helper-dependent bindings when the helper refuses the listen-only tap", async () => {
     const fakeChild = new FakeChildProcess();
     const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
     const adapter = new DarwinHotkeyAdapter({
       helperPath: "/app/helper",
-      globalShortcut: createFakeGlobalShortcut().port,
+      globalShortcut: globalShortcut.port,
       spawnFn: spawnFn as unknown as typeof spawn,
       readyTimeoutMs: 100,
     });
 
     const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);
     fakeChild.emitStdout('{"type":"error","reason":"input-monitoring"}\n');
     await expect(promise).resolves.toEqual([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "input-monitoring",
+      },
       {
         id: "speak-selection",
         accelerator: "Option+Fn",
@@ -192,7 +284,274 @@ describe("DarwinHotkeyAdapter", () => {
         status: "unavailable",
         reason: "input-monitoring",
       },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
     ]);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    await adapter.dispose();
+  });
+
+  it("marks hold-to-talk dictate unavailable when the helper crashes while keeping the Option+S fallback", async () => {
+    const crashChild = new FakeChildProcess();
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    crashChild.emitStdout('{"type":"ready"}\n');
+    await expect(promise).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+
+    crashChild.emit("exit", 1, null);
+    expect(adapter.getRegistrationResults()).toEqual([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
+    expect(globalShortcut.unregister).not.toHaveBeenCalledWith("Alt+S");
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    await adapter.dispose();
+  });
+
+  it("emits a synthetic hotkey-up for a held dictate binding when the helper crashes", async () => {
+    const crashChild = new FakeChildProcess();
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    crashChild.emitStdout('{"type":"ready"}\n');
+    await promise;
+
+    const up = vi.fn();
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(up).not.toHaveBeenCalled();
+
+    crashChild.emit("exit", 1, null);
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith("dictate");
+
+    await adapter.dispose();
+    expect(up).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late helper error after dispose and re-registration", async () => {
+    const firstChild = new FakeChildProcess();
+    const secondChild = new FakeChildProcess();
+    const spawnFn = vi
+      .fn()
+      .mockImplementationOnce(() => firstChild as unknown as ChildProcess)
+      .mockImplementationOnce(() => secondChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const bindings = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" as const },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" as const },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection" as const,
+      },
+    ];
+
+    const firstPromise = adapter.register(bindings);
+    firstChild.emitStdout('{"type":"ready"}\n');
+    await firstPromise;
+    await adapter.dispose();
+
+    const secondPromise = adapter.register(bindings);
+    secondChild.emitStdout('{"type":"ready"}\n');
+    await expect(secondPromise).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+
+    firstChild.emit("error", new Error("late error from disposed helper"));
+
+    expect(adapter.getRegistrationResults()).toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(true);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+
+    await adapter.dispose();
+  });
+
+  it("keeps the new live registration intact when a superseded helper times out awaiting ready", async () => {
+    vi.useFakeTimers();
+    const firstChild = new FakeChildProcess();
+    const secondChild = new FakeChildProcess();
+    const spawnFn = vi
+      .fn()
+      .mockImplementationOnce(() => firstChild as unknown as ChildProcess)
+      .mockImplementationOnce(() => secondChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const bindings = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" as const },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" as const },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection" as const,
+      },
+    ];
+    const registeredResults = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ];
+
+    const firstPromise = adapter.register(bindings);
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    await adapter.dispose();
+
+    const secondPromise = adapter.register(bindings);
+    secondChild.emitStdout('{"type":"ready"}\n');
+    await expect(secondPromise).resolves.toEqual(registeredResults);
+    expect(adapter.getRegistrationResults()).toEqual(registeredResults);
+
+    const up = vi.fn();
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(up).not.toHaveBeenCalled();
+    const unregisterCallsBeforeStaleTimeout = globalShortcut.unregister.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(100);
+    await firstPromise;
+
+    expect(adapter.getRegistrationResults()).toEqual(registeredResults);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(true);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    expect(globalShortcut.unregister).toHaveBeenCalledTimes(unregisterCallsBeforeStaleTimeout);
+    expect(up).not.toHaveBeenCalled();
+
+    await adapter.dispose();
+  });
+
+  it("keeps results cleared when a pending helper handshake times out after dispose", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+
+    const registerPromise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+
+    await adapter.dispose();
+    expect(adapter.getRegistrationResults()).toEqual([]);
+    expect(globalShortcut.callbacks.size).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await registerPromise;
+
+    expect(adapter.getRegistrationResults()).toEqual([]);
+    expect(globalShortcut.callbacks.size).toBe(0);
   });
 
   it("reports helper-unavailable on spawn failure, timeout, and post-ready helper crash", async () => {
@@ -298,6 +657,10 @@ describe("DarwinHotkeyAdapter", () => {
 });
 
 describe("DarwinSelectionCaptureAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("invokes capture and maps ok and no-selection structured statuses", async () => {
     const fakeChild = new FakeChildProcess();
     const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
@@ -380,5 +743,162 @@ describe("DarwinSelectionCaptureAdapter", () => {
       code: "timeout",
     });
     expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("leaves timeout headroom for helper pasteboard restore before sending SIGTERM", async () => {
+    vi.useFakeTimers();
+    const timeoutChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => timeoutChild as unknown as ChildProcess);
+    const adapter = new DarwinSelectionCaptureAdapter({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+
+    const outcome = adapter.captureSelectedText().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(timeoutChild.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1100);
+
+    await expect(outcome).resolves.toMatchObject({ code: "timeout" });
+    expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+});
+describe("DarwinPermissionAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function createPermissionHarness(testFlow?: (child: FakeChildProcess) => void) {
+    const children: FakeChildProcess[] = [];
+    const spawnFn = vi.fn(() => {
+      const child = new FakeChildProcess();
+      children.push(child);
+      testFlow?.(child);
+      return child as unknown as ChildProcess;
+    });
+    const getMediaAccessStatus = vi.fn((_mediaType: string) => "granted");
+    const askForMediaAccess = vi.fn(async (_mediaType: string) => true);
+    const isTrustedAccessibilityClient = vi.fn((_prompt: boolean) => true);
+    const openExternal = vi.fn(async (_url: string) => undefined);
+    const adapter = new DarwinPermissionAdapter({
+      helperPath: "/app/helper",
+      systemPreferences: {
+        getMediaAccessStatus,
+        askForMediaAccess,
+        isTrustedAccessibilityClient,
+      },
+      shell: { openExternal },
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 100,
+    });
+    return {
+      adapter,
+      children,
+      spawnFn,
+      getMediaAccessStatus,
+      askForMediaAccess,
+      isTrustedAccessibilityClient,
+      openExternal,
+    };
+  }
+
+  it("silently checks Accessibility, Input Monitoring, and PostEvent through the helper without prompting", async () => {
+    const harness = createPermissionHarness();
+    const pending = harness.adapter.checkPermissions();
+    const [command, args, options] = harness.spawnFn.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { shell: boolean; stdio: unknown },
+    ];
+    expect(command).toBe("/app/helper");
+    expect(args).toEqual(["check"]);
+    expect(options.shell).toBe(false);
+    expect(options.stdio).toEqual(["ignore", "pipe", "pipe"]);
+
+    harness.children[0]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":false,"postEvent":true}\n',
+    );
+    await expect(pending).resolves.toEqual({
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+      postEvent: "granted",
+    });
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(harness.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(harness.askForMediaAccess).not.toHaveBeenCalled();
+    expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("invokes native Accessibility prompts and System Settings deep links only from explicit request calls", async () => {
+    const harness = createPermissionHarness();
+    harness.isTrustedAccessibilityClient.mockReturnValue(false);
+    harness.isTrustedAccessibilityClient
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false);
+    await expect(harness.adapter.requestAccessibilityPermission()).resolves.toBe("prompt");
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(1, false);
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(2, true);
+    expect(harness.openExternal).not.toHaveBeenCalled();
+
+    harness.isTrustedAccessibilityClient.mockReset();
+    harness.isTrustedAccessibilityClient.mockReturnValue(true);
+    await expect(harness.adapter.requestAccessibilityPermission()).resolves.toBe("granted");
+    expect(harness.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(harness.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(harness.openExternal).toHaveBeenCalledWith(ACCESSIBILITY_SETTINGS_URL);
+
+    harness.openExternal.mockClear();
+    const pending = harness.adapter.requestInputMonitoringPermission();
+    harness.children[harness.children.length - 1]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":false,"postEvent":true}\n',
+    );
+    await expect(pending).resolves.toBe("prompt");
+    expect(harness.openExternal).toHaveBeenCalledWith(INPUT_MONITORING_SETTINGS_URL);
+
+    harness.openExternal.mockClear();
+    const trustedPending = harness.adapter.requestInputMonitoringPermission();
+    harness.children[harness.children.length - 1]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":true,"postEvent":true}\n',
+    );
+    await expect(trustedPending).resolves.toBe("granted");
+    expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("falls back to prompt statuses when the helper check fails or times out without prompting", async () => {
+    const children: FakeChildProcess[] = [];
+    const spawnFn = vi.fn(() => {
+      const child = new FakeChildProcess();
+      children.push(child);
+      queueMicrotask(() => {
+        child.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+      });
+      return child as unknown as ChildProcess;
+    });
+    const isTrustedAccessibilityClient = vi.fn(() => false);
+    const adapter = new DarwinPermissionAdapter({
+      helperPath: "/missing/helper",
+      systemPreferences: {
+        getMediaAccessStatus: () => "not-determined",
+        askForMediaAccess: async () => false,
+        isTrustedAccessibilityClient,
+      },
+      shell: { openExternal: vi.fn() },
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 100,
+    });
+
+    await expect(adapter.checkPermissions()).resolves.toEqual({
+      microphone: "prompt",
+      accessibility: "prompt",
+      inputMonitoring: "prompt",
+      postEvent: "prompt",
+    });
+    expect(isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
   });
 });

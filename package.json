@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/desktop dev",
-    "dev:mock": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && TRANQUILITY_MOCK_MODE=1 pnpm --filter @tranquility/desktop dev",
+    "dev": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop dev",
+    "dev:mock": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && TRANQUILITY_MOCK_MODE=1 pnpm --filter @tranquility/desktop dev",
     "build": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop build",
-    "typecheck": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm -r typecheck",
+    "typecheck": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm -r typecheck",
     "lint": "biome check . && uv run --no-sync --directory services/inference ruff check . && uv run --no-sync --directory services/inference ruff format --check .",
     "test": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system check:tokens && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/design-system test && pnpm --filter @tranquility/shared test && pnpm --filter @tranquility/mcp-bridge test && pnpm --filter @tranquility/desktop test && uv run --no-sync --directory services/inference pytest --cov=tranquility_inference --cov-report=term-missing",
     "test:e2e": "pnpm build && playwright test"

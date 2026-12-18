@@ -321,7 +321,7 @@ export const tokens = {
   },
   "fab": {
     "rest-size": "46px",
-    "open-width": "256px",
+    "open-width": "304px",
     "open-height": "50px"
   },
   "voiceOrb": {

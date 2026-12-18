@@ -32,7 +32,18 @@ function makeAppState(overlay: OverlayViewState): DesktopAppState {
     workerHealth: null,
     providers: { stt: [], tts: [] },
     overlay,
-    permissions: { microphone: "granted", accessibility: "granted" },
+    permissions: {
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
+    },
   };
 }
 
@@ -180,6 +191,39 @@ describe("OverlayPill & OverlayApp", () => {
 
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("Dictation failed");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("hides Read-Aloud controls while Preparing speech before a session exists", () => {
+    const onPause = vi.fn();
+    const onStop = vi.fn();
+    const { rerender } = render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "speaking",
+          subtitle: "Preparing speech…",
+          sessionId: null,
+        })}
+        onPause={onPause}
+        onStop={onStop}
+      />,
+    );
+
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("Preparing speech…");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "speaking",
+          subtitle: "Sentence one.",
+          sessionId: "sess-1",
+        })}
+        onPause={onPause}
+        onStop={onStop}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Pause Read-Aloud/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Stop Read-Aloud/i })).toBeInTheDocument();
   });
 
   it("dispatches controlSpeech pause, resume, and cancel from OverlayApp buttons", async () => {
