@@ -16,6 +16,7 @@ import type {
   PartialAppSettings,
   PermissionStatus,
   ProvidersResponse,
+  ReadAloudCommand,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSControlResponse,
@@ -55,6 +56,7 @@ export interface AppControllerDeps {
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: AppTheme) => void;
+  onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
 }
 
 const INITIAL_OVERLAY_STATE: OverlayViewState = {
@@ -76,6 +78,7 @@ export class AppController {
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
   private readonly onDockModeChange?: (mode: DockMode) => void;
   private readonly onThemeChange?: (theme: AppTheme) => void;
+  private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
 
@@ -102,6 +105,7 @@ export class AppController {
     this.onOverlayVisibilityChange = deps.onOverlayVisibilityChange;
     this.onDockModeChange = deps.onDockModeChange;
     this.onThemeChange = deps.onThemeChange;
+    this.onMcpServerEnabledChange = deps.onMcpServerEnabledChange;
 
     const updateOverlay = (overlay: OverlayViewState): void => {
       this.setState({ overlay });
@@ -223,6 +227,9 @@ export class AppController {
     }
     if (previous.general.theme !== updated.general.theme) {
       this.onThemeChange?.(updated.general.theme);
+    }
+    if (previous.general.mcpServerEnabled !== updated.general.mcpServerEnabled) {
+      await this.onMcpServerEnabledChange?.(updated.general.mcpServerEnabled);
     }
     return updated;
   }
@@ -377,8 +384,28 @@ export class AppController {
     return this.tts.speakText(request, ownerBookId);
   }
 
+  async speakAndWait(
+    request: TTSSpeakRequest,
+    timeoutMs?: number,
+    onSessionCreated?: (sessionId: string) => void,
+  ): Promise<Awaited<ReturnType<TTSQueueCoordinator["speakTextAndWait"]>>> {
+    return this.tts.speakTextAndWait(request, undefined, timeoutMs, onSessionCreated);
+  }
+
   getActiveOwnerBookId(): string | null {
     return this.tts.getActiveOwnerBookId();
+  }
+
+  getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
+    return this.tts.getActivePlayback();
+  }
+
+  getActiveSpeechSessionId(): string | null {
+    return this.tts.getActiveSessionId();
+  }
+
+  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+    await this.tts.handleReadAloudCommand(command);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

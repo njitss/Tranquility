@@ -8,7 +8,9 @@ import type {
   LibraryChangeEvent,
   LibraryRpcRequest,
   LoadModelRequest,
+  McpServerStatus,
   PartialAppSettings,
+  ReadAloudCommandMessage,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSPlaybackProgress,
@@ -60,6 +62,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
     subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
+  onReadAloudCommand: (listener: (message: ReadAloudCommandMessage) => void) =>
+    subscribeChannel(IPC_CHANNELS.READ_ALOUD_COMMAND, listener),
   onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
     const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
     void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
@@ -82,6 +86,11 @@ const bridge: TranquilityBridge = {
   getCustomVoiceAudio: (voiceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.VOICES_GET_AUDIO, voiceId),
   requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
+  getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
+  retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),
+  regenerateMcpServerToken: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN),
+  onMcpServerStatusChanged: (listener: (status: McpServerStatus) => void) =>
+    subscribeChannel(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, listener),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

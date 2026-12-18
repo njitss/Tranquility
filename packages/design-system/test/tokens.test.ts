@@ -98,8 +98,11 @@ describe("@tranquility/design-system tokens", () => {
     expect(primitivesCss).toContain("--tq-radius-shell: 22px;");
     expect(primitivesCss).toContain("--tq-radius-pill: 9999px;");
     expect(primitivesCss).toContain("--tq-fab-rest-size: 46px;");
-    expect(primitivesCss).toContain("--tq-fab-open-width: 256px;");
+    expect(primitivesCss).toContain("--tq-fab-open-width: 304px;");
     expect(primitivesCss).toContain("--tq-fab-open-height: 50px;");
+    const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).toContain("width: min(var(--tq-fab-open-width), calc(100vw - 40px));");
+    expect(utilitiesCss).toContain("max-width: calc(100vw - 40px);");
   });
 
   it("exposes Warm reader surface tokens aligned with the canonical palette", () => {
@@ -133,7 +136,7 @@ describe("@tranquility/design-system tokens", () => {
     expect(tokens.radii.pill).toBe("9999px");
     expect(tokens.fab).toEqual({
       "rest-size": "46px",
-      "open-width": "256px",
+      "open-width": "304px",
       "open-height": "50px",
     });
     expect(Object.keys(tokens.voiceOrb)).toEqual(["sage", "slate", "terra", "plum", "eucalyptus"]);

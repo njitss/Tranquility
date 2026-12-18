@@ -1,3 +1,4 @@
+import { IPC_CHANNELS } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -195,6 +196,74 @@ describe("ReaderWindowManager", () => {
     expect(electronMocks.instances[1]?.destroy).toHaveBeenCalledTimes(1);
     expect(manager.getOpenBookIds()).toEqual([]);
     expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
+  });
+
+  it("sends commands only to the targeted Reading Room window without focusing or broadcasting", async () => {
+    const libraryRepository = createTestLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
+    const winA = electronMocks.instances[0];
+    const winB = electronMocks.instances[1];
+    winA?.show.mockClear();
+    winA?.focus.mockClear();
+    winA?.restore.mockClear();
+    winB?.show.mockClear();
+    winB?.focus.mockClear();
+    winB?.restore.mockClear();
+
+    const delivered = manager.sendReadAloudCommand("book-sample-1", {
+      command: "next_paragraph",
+      expectedSessionId: "sess-a",
+    });
+
+    expect(delivered).toBe(true);
+    expect(winA?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.READ_ALOUD_COMMAND, {
+      command: "next_paragraph",
+      expectedSessionId: "sess-a",
+    });
+    expect(winB?.webContents.send).not.toHaveBeenCalled();
+    expect(winA?.show).not.toHaveBeenCalled();
+    expect(winA?.focus).not.toHaveBeenCalled();
+    expect(winA?.restore).not.toHaveBeenCalled();
+    expect(winB?.show).not.toHaveBeenCalled();
+    expect(winB?.focus).not.toHaveBeenCalled();
+    expect(winB?.restore).not.toHaveBeenCalled();
+
+    // Minimized/unfocused windows still receive commands; closed/missing owners return false.
+    if (winA) {
+      winA.minimized = true;
+    }
+    expect(
+      manager.sendReadAloudCommand("book-sample-1", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(true);
+    expect(winA?.restore).not.toHaveBeenCalled();
+    expect(winA?.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.READ_ALOUD_COMMAND, {
+      command: "stop",
+      expectedSessionId: "sess-a",
+    });
+
+    expect(
+      manager.sendReadAloudCommand("missing-book", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(false);
+    winA?.handlers.closed?.();
+    expect(
+      manager.sendReadAloudCommand("book-sample-1", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(false);
   });
 
   it("skips showing window if destroyed while loadFile is awaiting", async () => {

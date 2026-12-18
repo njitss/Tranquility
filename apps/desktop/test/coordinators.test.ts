@@ -201,7 +201,9 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
 describe("AppController & Coordinators", () => {
   const dirs: string[] = [];
 
-  const createHarness = async () => {
+  const createHarness = async (options?: {
+    onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+  }) => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
@@ -219,6 +221,7 @@ describe("AppController & Coordinators", () => {
       adapters,
       onOverlayVisibilityChange: overlayVisibilitySpy,
       onThemeChange: themeChangeSpy,
+      onMcpServerEnabledChange: options?.onMcpServerEnabledChange,
     });
     await controller.initialize();
     return {
@@ -358,6 +361,26 @@ describe("AppController & Coordinators", () => {
     expect(await adapters.autostart.isEnabled()).toBe(true);
     expect(overlayVisibilitySpy).toHaveBeenCalledWith(false);
     expect(themeChangeSpy).toHaveBeenCalledWith("dark");
+    await controller.dispose();
+  });
+
+  it("notifies the MCP server lifecycle callback when general.mcpServerEnabled changes", async () => {
+    const mcpEnabledChanges = vi.fn(async (_enabled: boolean) => {});
+    const { controller } = await createHarness({
+      onMcpServerEnabledChange: mcpEnabledChanges,
+    });
+
+    await controller.updateSettings({ general: { mcpServerEnabled: true } });
+    expect(mcpEnabledChanges).toHaveBeenLastCalledWith(true);
+    expect(controller.getSettings().general.mcpServerEnabled).toBe(true);
+
+    await controller.updateSettings({ general: { mcpServerEnabled: true } });
+    expect(mcpEnabledChanges).toHaveBeenCalledTimes(1);
+
+    await controller.updateSettings({ general: { mcpServerEnabled: false } });
+    expect(mcpEnabledChanges).toHaveBeenLastCalledWith(false);
+    expect(mcpEnabledChanges).toHaveBeenCalledTimes(2);
+
     await controller.dispose();
   });
 

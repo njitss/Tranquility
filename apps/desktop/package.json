@@ -14,7 +14,9 @@
     "rebuild:native": "electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.6.1",
     "@tranquility/design-system": "workspace:*",
+    "@tranquility/mcp-bridge": "workspace:*",
     "@tranquility/shared": "workspace:*",
     "better-sqlite3": "^11.10.0",
     "fast-xml-parser": "^5.12.1",
