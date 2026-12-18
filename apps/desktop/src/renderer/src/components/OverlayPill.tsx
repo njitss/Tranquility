@@ -20,11 +20,12 @@ const PHASE_DOT_STYLES: Record<OverlayPhase, string> = {
 export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillProps) {
   const subtitleText =
     overlay.errorMessage ?? overlay.subtitle ?? (overlay.phase === "idle" ? "" : overlay.phase);
+  const hasSession = overlay.sessionId !== null;
   const isSpeaking = overlay.phase === "speaking";
   const isPaused = overlay.phase === "paused";
-  const isReadAloudError = overlay.phase === "error" && overlay.sessionId !== null;
-  const showPlayPause = isSpeaking || isPaused;
-  const showStop = isSpeaking || isPaused || isReadAloudError;
+  const isReadAloudError = overlay.phase === "error" && hasSession;
+  const showPlayPause = hasSession && (isSpeaking || isPaused);
+  const showStop = isReadAloudError || showPlayPause;
 
   return (
     <div className="w-screen h-screen flex items-center justify-center p-1.5">
