@@ -16,6 +16,7 @@ import type {
   PartialAppSettings,
   PermissionStatus,
   ProvidersResponse,
+  ReadAloudCommand,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSControlResponse,
@@ -394,8 +395,16 @@ export class AppController {
     return this.tts.getActiveOwnerBookId();
   }
 
+  getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
+    return this.tts.getActivePlayback();
+  }
+
   getActiveSpeechSessionId(): string | null {
     return this.tts.getActiveSessionId();
+  }
+
+  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+    await this.tts.handleReadAloudCommand(command);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

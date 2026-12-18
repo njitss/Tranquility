@@ -679,9 +679,13 @@ export function ReadingRoomView({
         controller.handleOverlayState(nextState.overlay);
       }
     });
+    const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
+      void controller.handleReadAloudCommand(message).catch(() => {});
+    });
 
     return () => {
       unsubState?.();
+      unsubCommand?.();
       controller.dispose();
       if (readAloudControllerRef.current === controller) {
         readAloudControllerRef.current = null;

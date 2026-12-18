@@ -1,6 +1,7 @@
 import type {
   EpubCfi,
   OverlayViewState,
+  ReadAloudCommandMessage,
   TTSControlRequest,
   TTSControlResponse,
   TTSSpeakRequest,
@@ -156,6 +157,7 @@ export class ReadingRoomReadAloudController {
   private feedingToken: number | null = null;
   private pendingOverlayDuringLoad: OverlayViewState | null = null;
   private activeSessionHasObservedPlayback = false;
+  private pausedJumpPending = false;
   private suppressLookaheadKick = false;
   private scrollChain: Promise<void> = Promise.resolve();
   private scrollGeneration = 0;
@@ -189,6 +191,51 @@ export class ReadingRoomReadAloudController {
     }
   }
 
+  private matchesActiveOwnedSession(expectedSessionId: string): boolean {
+    return (
+      (this.status === "playing" || this.status === "paused") &&
+      this.activeSessionId !== null &&
+      this.activeSessionId === expectedSessionId
+    );
+  }
+
+  async handleReadAloudCommand(message: ReadAloudCommandMessage): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    switch (message.command) {
+      case "toggle_play_pause":
+        await this.togglePlayPause(message.expectedSessionId);
+        return;
+      case "stop":
+        await this.stop(message.expectedSessionId);
+        return;
+      case "previous_sentence":
+        await this.prevSentence(message.expectedSessionId);
+        return;
+      case "next_sentence":
+        await this.nextSentence(message.expectedSessionId);
+        return;
+      case "previous_paragraph":
+        await this.prevParagraph(message.expectedSessionId);
+        return;
+      case "next_paragraph":
+        await this.nextParagraph(message.expectedSessionId);
+        return;
+    }
+  }
+
+  async togglePlayPause(expectedSessionId: string): Promise<void> {
+    if (!this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
+    if (this.status === "playing") {
+      await this.pause();
+    } else if (this.status === "paused") {
+      await this.play();
+    }
+  }
+
   private clearChapterTimer(): void {
     if (this.chapterPauseTimer !== null) {
       clearTimeout(this.chapterPauseTimer);
@@ -204,6 +251,7 @@ export class ReadingRoomReadAloudController {
     this.scrollGeneration += 1;
     this.activeSessionId = null;
     this.activeSessionHasObservedPlayback = false;
+    this.pausedJumpPending = false;
     this.pendingOverlayDuringLoad = null;
     this.feedingToken = null;
     this.status = "idle";
@@ -341,6 +389,7 @@ export class ReadingRoomReadAloudController {
     language: string | undefined,
   ): Promise<void> {
     this.clearChapterTimer();
+    this.pausedJumpPending = false;
     const token = ++this.runToken;
     const clampedStart = Math.max(0, Math.min(startIdx, sentences.length - 1));
     const first = sentences[clampedStart];
@@ -577,32 +626,50 @@ export class ReadingRoomReadAloudController {
 
     const token = this.runToken;
     if (this.status === "paused" && this.activeSessionId) {
-      this.status = "playing";
-      this.emit();
-      try {
-        const res = await this.tts.controlSpeech({
-          action: "resume",
-          session_id: this.activeSessionId,
-        });
+      const sessionId = this.activeSessionId;
+      if (this.pausedJumpPending) {
+        this.pausedJumpPending = false;
+        try {
+          await this.tts.controlSpeech({ action: "cancel", session_id: sessionId });
+        } catch {
+          // Best-effort cancel of the superseded paused session before restarting.
+        }
         if (this.disposed || this.runToken !== token) {
           return;
         }
-        if (
-          res.status !== "idle" &&
-          res.status !== "cancelled" &&
-          res.status !== "completed" &&
-          res.status !== "error"
-        ) {
-          return;
+        this.activeSessionId = null;
+        this.activeSessionHasObservedPlayback = false;
+        this.pendingOverlayDuringLoad = null;
+        this.status = "idle";
+        this.emit();
+      } else {
+        this.status = "playing";
+        this.emit();
+        try {
+          const res = await this.tts.controlSpeech({
+            action: "resume",
+            session_id: sessionId,
+          });
+          if (this.disposed || this.runToken !== token) {
+            return;
+          }
+          if (
+            res.status !== "idle" &&
+            res.status !== "cancelled" &&
+            res.status !== "completed" &&
+            res.status !== "error"
+          ) {
+            return;
+          }
+        } catch {
+          if (this.disposed || this.runToken !== token) {
+            return;
+          }
         }
-      } catch {
-        if (this.disposed || this.runToken !== token) {
-          return;
-        }
+        this.activeSessionId = null;
+        this.status = "idle";
+        this.emit();
       }
-      this.activeSessionId = null;
-      this.status = "idle";
-      this.emit();
     }
 
     this.autoFollow = true;
@@ -717,7 +784,10 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  async stop(): Promise<void> {
+  async stop(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     const sessionId = this.activeSessionId;
     this.resetToIdle(true);
     if (sessionId) {
@@ -759,14 +829,9 @@ export class ReadingRoomReadAloudController {
     if (!target) {
       return;
     }
-    const oldSessionId = this.activeSessionId;
-    const cancelPromise = oldSessionId
-      ? this.tts.controlSpeech({ action: "cancel", session_id: oldSessionId }).catch(() => {})
-      : Promise.resolve();
-
     this.clearChapterTimer();
-    this.activeSessionId = null;
     this.activeSessionHasObservedPlayback = false;
+    this.pausedJumpPending = true;
     this.pendingOverlayDuringLoad = null;
     this.runToken += 1;
     this.currentSectionIndex = sectionIndex;
@@ -789,7 +854,6 @@ export class ReadingRoomReadAloudController {
     if (this.autoFollow) {
       await this.scrollToSentence(target);
     }
-    await cancelPromise;
   }
 
   private async commitParagraphJump(
@@ -805,8 +869,11 @@ export class ReadingRoomReadAloudController {
     await this.startFromSentenceList(sectionIndex, sentences, targetIdx, language);
   }
 
-  async nextParagraph(): Promise<void> {
-    if (!this.canNavigateParagraph()) {
+  async nextParagraph(expectedSessionId?: string): Promise<void> {
+    if (
+      (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) ||
+      !this.canNavigateParagraph()
+    ) {
       return;
     }
     const token = this.runToken;
@@ -845,8 +912,11 @@ export class ReadingRoomReadAloudController {
     );
   }
 
-  async prevParagraph(): Promise<void> {
-    if (!this.canNavigateParagraph()) {
+  async prevParagraph(expectedSessionId?: string): Promise<void> {
+    if (
+      (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) ||
+      !this.canNavigateParagraph()
+    ) {
       return;
     }
     const token = this.runToken;
@@ -894,7 +964,10 @@ export class ReadingRoomReadAloudController {
     );
   }
 
-  async nextSentence(): Promise<void> {
+  async nextSentence(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     if (this.sectionSentences.length === 0) {
       await this.play();
       return;
@@ -938,7 +1011,10 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  async prevSentence(): Promise<void> {
+  async prevSentence(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     if (this.sectionSentences.length === 0) {
       await this.play();
       return;
@@ -1187,5 +1263,6 @@ export class ReadingRoomReadAloudController {
     this.runToken += 1;
     this.scrollGeneration += 1;
     this.activeSessionId = null;
+    this.pausedJumpPending = false;
   }
 }

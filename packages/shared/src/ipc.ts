@@ -8,6 +8,7 @@ import {
   type LoadModelRequest,
   ModelDownloadProgressEventSchema,
   type ModelStateResponse,
+  type ReadAloudCommandMessage,
   type TTSControlRequest,
   type TTSControlResponse,
   type TTSPlaybackProgress,
@@ -97,6 +98,7 @@ export interface TranquilityBridge {
   openSettings?(): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
+  onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
