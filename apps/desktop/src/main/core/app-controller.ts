@@ -149,7 +149,8 @@ export class AppController {
 
     await this.adapters.hotkeys.register([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
-      { id: "speak-selection", accelerator: "Alt+S", action: "speak_selection" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);
 
     this.dictation.start();

@@ -8,8 +8,26 @@ export interface HotkeyBinding {
   action: HotkeyAction;
 }
 
+export type HotkeyRegistrationStatus = "registered" | "unavailable";
+
+export type HotkeyRegistrationReason =
+  | "conflict"
+  | "invalid-accelerator"
+  | "input-monitoring"
+  | "helper-unavailable"
+  | "unsupported-fn";
+
+export interface HotkeyRegistrationResult {
+  id: string;
+  accelerator: string;
+  action: HotkeyAction;
+  status: HotkeyRegistrationStatus;
+  reason?: HotkeyRegistrationReason;
+}
+
 export interface HotkeyAdapter {
-  register(bindings: HotkeyBinding[]): Promise<void>;
+  register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]>;
+  getRegistrationResults?(): HotkeyRegistrationResult[];
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void;
   onHotkeyUp(listener: (action: HotkeyAction) => void): () => void;
   dispose(): Promise<void>;

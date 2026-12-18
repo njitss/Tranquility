@@ -241,6 +241,45 @@ describe("AppController & Coordinators", () => {
     }
   });
 
+  it("registers Option+Fn for speak-selection with Option+S fallback and clears bindings on dispose", async () => {
+    const { controller, adapters } = await createHarness();
+    expect(adapters.hotkeys.registeredBindings).toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    await controller.dispose();
+    expect(adapters.hotkeys.registeredBindings).toEqual([]);
+  });
+
+  it("speaks selected text via hotkey, interrupts paused Read-Aloud, and resets overlay to speaking", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    adapters.selectionCapture.nextSelection = " First selection. ";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(workerClient.speakCalls[0]?.text).toBe("First selection.");
+
+    workerClient.emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 1,
+    });
+    await controller.controlSpeech({ action: "pause" });
+    expect(controller.getState().overlay.phase).toBe("paused");
+
+    adapters.selectionCapture.nextSelection = "Second selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(2));
+    expect(workerClient.speakCalls[1]?.text).toBe("Second selection.");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("speaking"));
+    expect(controller.getState().overlay.subtitle).toBe("Second selection.");
+
+    await controller.dispose();
+  });
+
   it("handles hold-to-talk and toggle dictation with lazy STT loading", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     const phases: string[] = [];
@@ -452,6 +491,60 @@ describe("AppController & Coordinators", () => {
       expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
     });
     expect(adapters.audioCapture.isCapturing()).toBe(false);
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    await controller.dispose();
+  });
+
+  it("cancels active Read-Aloud before surfacing a selection capture failure", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    adapters.selectionCapture.nextSelection = "Currently speaking.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(controller.getState().overlay.phase).toBe("speaking");
+
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+      new Error("Selection capture permission denied"),
+    );
+    adapters.hotkeys.triggerDown("speak_selection");
+
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay.phase).toBe("error");
+    });
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(controller.getState().overlay.errorMessage).toContain(
+      "Selection capture permission denied",
+    );
+    expect(controller.getState().overlay.sessionId).toBeNull();
+
+    // Stale stream events from the cancelled session must not overwrite the error overlay.
+    workerClient.emitStreamEvent({
+      type: "paused",
+      session_id: "sess-1",
+      sentence_index: 0,
+      timestamp_ms: 2,
+    });
+    expect(controller.getState().overlay.phase).toBe("error");
+
+    await controller.dispose();
+  });
+
+  it("finalizes hold-to-talk dictation when the hotkey is released", async () => {
+    const { controller, adapters } = await createHarness();
+
+    adapters.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("recording"));
+    expect(adapters.audioCapture.isCapturing()).toBe(true);
+
+    adapters.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => {
+      expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
+    });
     expect(controller.getState().overlay.phase).toBe("idle");
 
     await controller.dispose();
