@@ -964,3 +964,111 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     }
   }
 });
+
+test("tray dispatcher routes Paragraph commands through real IPC to the Reading Room owner", async () => {
+  test.setTimeout(60_000);
+  const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-tray-routing-e2e-"));
+  const epubPath = join(tempUserData, "tray-routing.epub");
+  buildMultiPageEpub(epubPath);
+
+  let activeApp: ElectronApplication | null = null;
+  let activeWorkerPid: number | null = null;
+
+  try {
+    const session = await launchTranquilityApp(tempUserData);
+    activeApp = session.electronApp;
+    const { mainPage } = session;
+
+    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
+      timeout: 15_000,
+    });
+    activeWorkerPid = await waitForLiveWorkerPid(mainPage);
+
+    await mainPage.evaluate(() =>
+      window.tranquility.updateSettings({
+        tts: {
+          sentencePauseMs: 5000,
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 40 },
+          },
+        },
+      }),
+    );
+
+    const importRes = (await mainPage.evaluate(
+      (path) => window.tranquility.libraryCall({ method: "importEpub", filePath: path }),
+      epubPath,
+    )) as { status: string };
+    expect(importRes.status).toBe("imported");
+
+    const importedCard = mainPage.getByRole("article", { name: "Read-Aloud E2E Primer" });
+    await expect(importedCard).toBeVisible({ timeout: 10_000 });
+
+    const readerWindowPromise = activeApp.waitForEvent("window", {
+      predicate: (win) => win.url().includes("view=reader"),
+    });
+    await importedCard.getByRole("button", { name: /Read-Aloud E2E Primer/i }).click();
+    const readerPage = await readerWindowPromise;
+    await readerPage.waitForLoadState("domcontentloaded");
+
+    const foliateHost = readerPage.getByTestId("foliate-host");
+    await expect(foliateHost).toBeVisible({ timeout: 15_000 });
+    await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
+
+    const fab = readerPage.getByTestId("read-aloud-fab");
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute("data-status", "idle");
+    await focusWindow(activeApp, "reader");
+    await clickFabButton(fab, "Play Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
+
+    const readSubtitle = async (): Promise<string> =>
+      (
+        (await mainPage.evaluate(() => window.tranquility.getState())).overlay.subtitle ?? ""
+      ).trim();
+
+    let currentParagraph = 0;
+    await expect
+      .poll(
+        async () => {
+          const match = /^Sentence alpha (\d+) begins/.exec(await readSubtitle());
+          if (match?.[1]) {
+            currentParagraph = Number(match[1]);
+          }
+          return currentParagraph;
+        },
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(0);
+
+    await activeApp.evaluate(async (_electron, command) => {
+      const hook = (
+        globalThis as unknown as {
+          __tranquilityE2e?: {
+            dispatchReadAloudCommand(command: string): Promise<void>;
+          };
+        }
+      ).__tranquilityE2e;
+      if (!hook) {
+        throw new Error("Expected headless E2E Read-Aloud dispatcher hook");
+      }
+      await hook.dispatchReadAloudCommand(command);
+    }, "next_paragraph");
+
+    await expect
+      .poll(readSubtitle, { timeout: 10_000 })
+      .toContain(`Sentence alpha ${currentParagraph + 1} begins`);
+
+    await clickFabButton(fab, "Stop Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
+    await readerPage.close();
+  } finally {
+    try {
+      if (activeApp) {
+        await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+      }
+    } finally {
+      rmSync(tempUserData, { recursive: true, force: true });
+    }
+  }
+});

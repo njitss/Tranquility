@@ -4,6 +4,9 @@ directories:
   output: dist
 files:
   - out/**
+extraResources:
+  - from: resources/tray
+    to: tray
 mac:
   category: public.app-category.productivity
   extendInfo:
