@@ -81,6 +81,7 @@ export interface FoliateTextSelection {
 export interface FoliatePageCounterUpdate {
   currentPage: number | null;
   totalPages: number | null;
+  targetPages: Readonly<Record<string, number>> | null;
   measuring: boolean;
 }
 
@@ -251,6 +252,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     const measuringRef = useRef(false);
     // Exact counters from a settled measurement/relocate only; fallback estimates never stored here.
     const lastExactCounterRef = useRef<{ currentPage: number; totalPages: number } | null>(null);
+    const lastExactTargetPagesRef = useRef<Readonly<Record<string, number>> | null>(null);
     const latestLiveRef = useRef<{
       sectionIndex?: number;
       visibleScreen?: number;
@@ -323,6 +325,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       emitPageCounter({
         currentPage: counter.currentPage,
         totalPages: counter.totalPages,
+        targetPages: lastExactTargetPagesRef.current,
         measuring: false,
       });
     }, [emitPageCounter, readLiveSectionScreen]);
@@ -393,9 +396,11 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             const counter = resolved ?? { currentPage: 1, totalPages: 1 };
             measuringRef.current = false;
             lastExactCounterRef.current = counter;
+            lastExactTargetPagesRef.current = result?.targetPages ?? {};
             emitPageCounter({
               currentPage: counter.currentPage,
               totalPages: counter.totalPages,
+              targetPages: lastExactTargetPagesRef.current,
               measuring: false,
             });
           } catch {
@@ -602,6 +607,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       publishedIndexRef.current = null;
       measuringRef.current = false;
       lastExactCounterRef.current = null;
+      lastExactTargetPagesRef.current = null;
       latestLiveRef.current = null;
       setReaderBox((prev) =>
         prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 },
@@ -708,6 +714,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               callbacksRef.current.onPageCounterChange?.({
                 currentPage: exact.currentPage,
                 totalPages: exact.totalPages,
+                targetPages: lastExactTargetPagesRef.current,
                 measuring: false,
               });
             } else if (!measuringRef.current) {
@@ -718,6 +725,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               callbacksRef.current.onPageCounterChange?.({
                 currentPage: fallbackCounter.currentPage,
                 totalPages: fallbackCounter.totalPages,
+                targetPages: lastExactTargetPagesRef.current,
                 measuring: false,
               });
             }
@@ -969,6 +977,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       emitPageCounter({
         currentPage: last?.currentPage ?? null,
         totalPages: last?.totalPages ?? null,
+        targetPages: lastExactTargetPagesRef.current,
         measuring: true,
       });
       if (debounceTimerRef.current !== null) {

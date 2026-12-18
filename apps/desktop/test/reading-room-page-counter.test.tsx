@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import type { FoliateTocItem } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
 import {
   type PageIndex,
   type PaginationTarget,
@@ -18,13 +19,20 @@ import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 vi.mock("../src/renderer/src/vendor/foliate-js/view.js", () => ({}));
 
+let nextToc: FoliateTocItem[] = [];
+let nextSections: NonNullable<FoliatePageBookLike["sections"]> = [
+  { linear: "yes" },
+  { linear: "yes" },
+];
+let nextResolveHref: NonNullable<FoliatePageBookLike["resolveHref"]> = () => null;
+
 class FakeFoliateView extends HTMLElement {
   box = { width: 800, height: 600 };
-  book: FoliatePageBookLike & { toc?: []; metadata?: { language?: string } } = {
-    toc: [],
+  book: FoliatePageBookLike & { toc?: FoliateTocItem[]; metadata?: { language?: string } } = {
+    toc: nextToc,
     metadata: { language: "en" },
-    sections: [{ linear: "yes" }, { linear: "yes" }],
-    resolveHref: () => null,
+    sections: nextSections,
+    resolveHref: (href: string) => nextResolveHref(href),
     resolveCFI: () => null,
   };
   currentIndex = 0;
@@ -204,6 +212,9 @@ function fireRelocate(
 
 describe("Reading Room viewport-adaptive footer page counter", () => {
   beforeEach(() => {
+    nextToc = [];
+    nextSections = [{ linear: "yes" }, { linear: "yes" }];
+    nextResolveHref = () => null;
     resizeObservers.length = 0;
     originalResizeObserver = globalThis.ResizeObserver;
     Object.defineProperty(globalThis, "ResizeObserver", {
@@ -409,5 +420,182 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
       expect(counter).toHaveTextContent("2 of 3");
     });
     expect(counter).not.toHaveTextContent("2 of 7");
+  });
+
+  it("shows live whole-book TOC start pages in book order and marks unavailable targets with a placeholder", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    nextToc = [
+      { label: "Chapter One", href: "ch1.xhtml" },
+      { label: "Chapter Two", href: "ch2.xhtml#sec" },
+      { label: "Missing Target", href: "missing.xhtml" },
+      { label: "No Href" },
+      { label: "Nonlinear Aside", href: "aside.xhtml" },
+    ];
+    nextSections = [{ linear: "yes" }, { linear: "yes" }, { linear: "yes" }, { linear: "no" }];
+    nextResolveHref = (href) => {
+      if (href === "ch1.xhtml") return { index: 0, anchor: () => 0 };
+      if (href === "ch2.xhtml#sec") return { index: 1, anchor: () => ({}) };
+      if (href === "aside.xhtml") return { index: 3, anchor: () => ({}) };
+      return null;
+    };
+    const { measurer, calls } = createFakeMeasurer();
+
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    const counter = await screen.findByTestId("reader-page-counter");
+    const firstCall = await waitForMeasureCall(calls, 1);
+    expect(firstCall.targets).toEqual(
+      expect.arrayContaining([
+        { key: "foliate-toc-0", kind: "toc", href: "ch1.xhtml" },
+        { key: "foliate-toc-1", kind: "toc", href: "ch2.xhtml#sec" },
+        { key: "foliate-toc-2", kind: "toc", href: "missing.xhtml" },
+        { key: "foliate-toc-4", kind: "toc", href: "aside.xhtml" },
+      ]),
+    );
+    expect(firstCall.targets).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: "foliate-toc-3" })]),
+    );
+
+    // Before the first exact map arrives, foliate TOC entries show muted unavailable placeholders.
+    fireEvent.click(screen.getByRole("button", { name: /TOC/i }));
+    const tocDialog = await screen.findByRole("dialog", { name: /Table of Contents/i });
+    expect(within(tocDialog).getByText("20%")).toBeInTheDocument();
+    const pendingCell = within(tocDialog)
+      .getByRole("button", { name: /Chapter One/i })
+      .querySelector('[data-toc-page="unavailable"]') as HTMLElement;
+    expect(pendingCell).toHaveTextContent("…");
+    expect(pendingCell).toHaveClass("opacity-60");
+    expect(pendingCell).not.toHaveAttribute("aria-label");
+    expect(pendingCell).not.toHaveAttribute("title");
+    expect(tocDialog.querySelectorAll('[aria-label="Page unavailable"]')).toHaveLength(0);
+    expect(tocDialog.querySelectorAll('[title="Page unavailable"]')).toHaveLength(0);
+
+    firstCall.deferred.resolve(
+      buildPageIndex({
+        sections: foliateView.book.sections ?? [],
+        sectionCounts: [3, 4, 6, 2],
+        targets: [
+          { key: "foliate-toc-0", sectionIndex: 0, screen: 1 },
+          { key: "foliate-toc-1", sectionIndex: 1, screen: 2 },
+          { key: "foliate-toc-4", sectionIndex: 3, screen: 1 },
+        ],
+      }),
+    );
+
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 13"));
+    const buttons = within(tocDialog).getAllByRole("button");
+    expect(buttons).toHaveLength(5);
+    expect(buttons[0]).toHaveTextContent(/Chapter One/);
+    expect(buttons[1]).toHaveTextContent(/Chapter Two/);
+    expect(buttons[2]).toHaveTextContent(/Missing Target/);
+    expect(buttons[3]).toHaveTextContent(/No Href/);
+    expect(buttons[4]).toHaveTextContent(/Nonlinear Aside/);
+
+    const pageCell = (button: HTMLElement) =>
+      button.querySelector("[data-toc-page]") as HTMLElement;
+    expect(pageCell(buttons[0] as HTMLElement)).toHaveTextContent("1");
+    expect(pageCell(buttons[1] as HTMLElement)).toHaveTextContent("5");
+    expect(pageCell(buttons[1] as HTMLElement)).toHaveClass("opacity-100");
+    for (const unavailableButton of buttons.slice(2)) {
+      const cell = pageCell(unavailableButton);
+      expect(cell).toHaveTextContent("…");
+      expect(cell).toHaveAttribute("aria-label", "Page unavailable");
+      expect(cell).toHaveAttribute("title", "Page unavailable");
+    }
+  });
+
+  it("keeps the previous TOC map muted during recalculation and swaps TOC and footer pages atomically", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    nextToc = [
+      { label: "Chapter One", href: "ch1.xhtml" },
+      { label: "Chapter Two", href: "ch2.xhtml" },
+    ];
+    nextSections = [{ linear: "yes" }, { linear: "yes" }];
+    nextResolveHref = (href) => {
+      if (href === "ch1.xhtml") return { index: 0, anchor: () => 0 };
+      if (href === "ch2.xhtml") return { index: 1, anchor: () => 0 };
+      return null;
+    };
+    const { measurer, calls } = createFakeMeasurer();
+
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    const counter = await screen.findByTestId("reader-page-counter");
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildPageIndex({
+        sections: foliateView.book.sections ?? [],
+        sectionCounts: [3, 4],
+        targets: [
+          { key: "foliate-toc-0", sectionIndex: 0, screen: 1 },
+          { key: "foliate-toc-1", sectionIndex: 1, screen: 1 },
+        ],
+      }),
+    );
+
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
+    fireEvent.click(screen.getByRole("button", { name: /TOC/i }));
+    const tocDialog = await screen.findByRole("dialog", { name: /Table of Contents/i });
+    const pageCell = (label: RegExp) =>
+      within(tocDialog)
+        .getByRole("button", { name: label })
+        .querySelector("[data-toc-page]") as HTMLElement;
+    expect(within(tocDialog).getByText("20%")).toBeInTheDocument();
+    expect(pageCell(/Chapter One/)).toHaveTextContent("1");
+    expect(pageCell(/Chapter Two/)).toHaveTextContent("4");
+    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-100");
+
+    // Recalculation starts: footer and TOC keep the previous map muted.
+    foliateView.box = { width: 900, height: 600 };
+    triggerResize();
+    await waitFor(() => expect(counter).toHaveAttribute("aria-busy", "true"));
+    expect(counter).toHaveTextContent("1 of 7");
+    expect(counter).toHaveClass("opacity-60");
+    expect(pageCell(/Chapter One/)).toHaveTextContent("1");
+    expect(pageCell(/Chapter Two/)).toHaveTextContent("4");
+    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-60");
+    expect(within(tocDialog).getByRole("list")).toHaveAttribute("aria-busy", "true");
+
+    const secondCall = await waitForMeasureCall(calls, 2);
+    expect(secondCall.layout.signature).not.toBe(firstCall.layout.signature);
+    secondCall.deferred.resolve(
+      buildPageIndex({
+        sections: foliateView.book.sections ?? [],
+        sectionCounts: [2, 6],
+        targets: [
+          { key: "foliate-toc-0", sectionIndex: 0, screen: 1 },
+          { key: "foliate-toc-1", sectionIndex: 1, screen: 3 },
+        ],
+      }),
+    );
+
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 8"));
+    await waitFor(() => expect(pageCell(/Chapter Two/)).toHaveTextContent("5"));
+    expect(counter).toHaveAttribute("aria-busy", "false");
+    expect(counter).toHaveClass("opacity-100");
+    expect(pageCell(/Chapter One/)).toHaveTextContent("1");
+    expect(pageCell(/Chapter Two/)).toHaveClass("opacity-100");
+    expect(within(tocDialog).getByText("20%")).toBeInTheDocument();
+
+    // Relocate updates keep the live TOC map instead of dropping it.
+    fireRelocate(foliateView, 2, 2);
+    await waitFor(() => expect(counter).toHaveTextContent("2 of 8"));
+    expect(pageCell(/Chapter Two/)).toHaveTextContent("5");
   });
 });

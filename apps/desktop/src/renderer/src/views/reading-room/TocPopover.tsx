@@ -10,6 +10,13 @@ export interface TocPopoverProps {
   activeChapterId: string | null;
   progressPercent: number;
   onSelectChapter: (chapterId: string) => void;
+  /**
+   * Live whole-book start page map keyed by chapter id. When provided, foliate-backed TOC
+   * entries show mapped pages and `…` for unavailable targets; when absent, stored chapter
+   * numbering is preserved (non-foliate books).
+   */
+  livePageNumbers?: Readonly<Record<string, number>> | null;
+  pageNumbersMeasuring?: boolean;
 }
 
 interface TocEntry {
@@ -73,8 +80,12 @@ export function TocPopover({
   activeChapterId,
   progressPercent,
   onSelectChapter,
+  livePageNumbers = null,
+  pageNumbersMeasuring = false,
 }: TocPopoverProps) {
   const entries = useMemo(() => buildTocEntries(chapters), [chapters]);
+  const hasLiveMap = livePageNumbers != null;
+  const isMeasuring = hasLiveMap && pageNumbersMeasuring;
 
   return (
     <Popover
@@ -98,9 +109,17 @@ export function TocPopover({
           No chapters available.
         </Text>
       ) : (
-        <ul className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
+        <ul aria-busy={isMeasuring} className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
           {entries.map(({ chapter, level }) => {
             const isActive = chapter.id === activeChapterId;
+            const rawPage = hasLiveMap ? livePageNumbers[chapter.id] : chapter.startPage;
+            const pageNumber =
+              typeof rawPage === "number" && Number.isFinite(rawPage) && rawPage > 0
+                ? rawPage
+                : null;
+            const hasPage = pageNumber !== null;
+            const pageText =
+              pageNumber === null ? "…" : String(hasLiveMap ? Math.floor(pageNumber) : pageNumber);
             return (
               <li key={chapter.id}>
                 <button
@@ -131,8 +150,16 @@ export function TocPopover({
                     />
                     <span className="truncate">{chapter.title}</span>
                   </span>
-                  <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant shrink-0">
-                    {chapter.startPage}
+                  <span
+                    data-toc-page={hasPage ? "available" : "unavailable"}
+                    aria-label={hasPage ? undefined : "Page unavailable"}
+                    title={hasPage ? undefined : "Page unavailable"}
+                    className={cn(
+                      "font-mono text-mono-sm tabular-nums text-on-surface-variant shrink-0 transition-opacity duration-state-change",
+                      isMeasuring ? "opacity-60" : "opacity-100",
+                    )}
+                  >
+                    {pageText}
                   </span>
                 </button>
               </li>
