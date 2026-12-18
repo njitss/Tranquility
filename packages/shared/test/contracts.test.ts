@@ -148,6 +148,7 @@ describe("@tranquility/shared contracts and fixtures", () => {
   it("validates settings fixture and default settings", () => {
     const parsed = AppSettingsSchema.parse(loadFixture("settings.json"));
     expect(parsed).toEqual(DEFAULT_APP_SETTINGS);
+    expect(parsed.general.preloadReadAloudModel).toBe(false);
     expect(parsed.tts.expressiveness).toBe(0.35);
     expect(() =>
       AppSettingsSchema.parse({

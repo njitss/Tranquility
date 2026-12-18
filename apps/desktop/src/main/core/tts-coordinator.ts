@@ -330,6 +330,14 @@ export class TTSQueueCoordinator {
     }
   }
 
+  async preloadSelectedModel(): Promise<void> {
+    try {
+      await this.ensureTtsModelReady();
+    } catch {
+      // Background preload failures stay out of the Overlay Pill; speech reports its own errors.
+    }
+  }
+
   async ensureTtsModelReady(onPreparing?: () => void): Promise<void> {
     const settings = this.deps.settingsStore.get();
     const providerId = settings.tts.providerId;

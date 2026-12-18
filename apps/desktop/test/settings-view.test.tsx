@@ -231,6 +231,50 @@ describe("SettingsView", () => {
     expect(screen.getByTestId("dictation-section")).toBeVisible();
   });
 
+  it("renders the Preload Read-Aloud Model General switch with exact copy, toggle states, and search terms", () => {
+    const { bridge } = createBridgeMock();
+    const onUpdateSettings = vi.fn();
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+
+    const { rerender } = render(
+      <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
+    );
+
+    const preloadSwitch = screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i });
+    expect(preloadSwitch).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText(
+        "Start loading the selected Speech Engine and Model when Tranquility opens so Read-Aloud starts faster. Uses extra memory; Models not yet downloaded begin downloading.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(preloadSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      general: { preloadReadAloudModel: true },
+    });
+
+    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    enabledSettings.general.preloadReadAloudModel = true;
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={enabledSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const term of ["preload", "Model", "memory", "Read-Aloud", "Speech Engine"]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(
+        screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i }),
+      ).toBeInTheDocument();
+    }
+  });
+
   it("renders Dictation collapsible card with Coming soon badge and development copy", () => {
     const { bridge } = createBridgeMock();
     render(

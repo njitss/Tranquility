@@ -1,4 +1,5 @@
 import {
+  type AppSettings,
   DEFAULT_APP_SETTINGS,
   type HealthResponse,
   type ModelEvent,
@@ -46,7 +47,7 @@ function makeHealth(
   };
 }
 
-function createCoordinatorHarness() {
+function createCoordinatorHarness(settings: AppSettings = DEFAULT_APP_SETTINGS) {
   const overlays: OverlayViewState[] = [];
   const streamListeners = new Set<(event: TTSStreamEvent) => void>();
   const modelEventListeners = new Set<(event: ModelEvent) => void>();
@@ -99,7 +100,7 @@ function createCoordinatorHarness() {
   };
 
   const coordinator = new TTSQueueCoordinator({
-    settingsStore: { get: () => structuredClone(DEFAULT_APP_SETTINGS) } as unknown as SettingsStore,
+    settingsStore: { get: () => structuredClone(settings) } as unknown as SettingsStore,
     workerClient,
     hotkeys: adapters.hotkeys,
     selectionCapture: adapters.selectionCapture,
@@ -377,6 +378,118 @@ describe("TTSQueueCoordinator", () => {
       subtitle: "Ready selection.",
       errorMessage: null,
     });
+
+    coordinator.dispose();
+  });
+
+  it("preloads the selected Model with TTS config, shares one in-flight load with speech, and emits no overlay state on its own", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.expressiveness = 0.75;
+    settings.tts.providerConfig["mock-tts"] = { instruct: "Calm narration" };
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness(settings);
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
+    let resolveLoad!: (response: ModelStateResponse) => void;
+    vi.mocked(workerClient.loadModel).mockImplementationOnce(
+      () =>
+        new Promise<ModelStateResponse>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const preload = coordinator.preloadSelectedModel();
+    await vi.waitFor(() => expect(workerClient.loadModel).toHaveBeenCalledTimes(1));
+    expect(workerClient.loadModel).toHaveBeenCalledWith({
+      kind: "tts",
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      config: { instruct: "Calm narration", expressiveness: 0.75 },
+    });
+    expect(overlays).toHaveLength(0);
+
+    adapters.selectionCapture.nextSelection = "Shared load selection.";
+    const speech = coordinator.speakSelection();
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech...",
+      }),
+    );
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    resolveLoad({
+      kind: "tts",
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      state: "ready",
+      error_message: null,
+    });
+    await preload;
+    await expect(speech).resolves.toMatchObject({ session_id: "sess-1" });
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      subtitle: "Shared load selection.",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("clears a failed background preload promise without showing an Overlay Pill error and retries on later speech", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
+    vi.mocked(workerClient.loadModel).mockRejectedValueOnce(new Error("Model load failed"));
+
+    await expect(coordinator.preloadSelectedModel()).resolves.toBeUndefined();
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(overlays).toHaveLength(0);
+
+    adapters.selectionCapture.nextSelection = "Retry selection.";
+    await expect(coordinator.speakSelection()).resolves.toMatchObject({ session_id: "sess-1" });
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(2);
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      subtitle: "Retry selection.",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("starts a background download for an uninstalled Model without waiting or emitting an overlay error", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
+    vi.mocked(workerClient.loadModel).mockResolvedValueOnce({
+      kind: "tts",
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      state: "downloading",
+      error_message: null,
+    });
+
+    await expect(coordinator.preloadSelectedModel()).resolves.toBeUndefined();
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(overlays).toHaveLength(0);
+
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("downloading"));
+    adapters.selectionCapture.nextSelection = "While downloading.";
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+    });
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+  });
+
+  it("does not reload a selected Model that is already ready during preload", async () => {
+    const { coordinator, workerClient } = createCoordinatorHarness();
+
+    await expect(coordinator.preloadSelectedModel()).resolves.toBeUndefined();
+    expect(workerClient.health).toHaveBeenCalledTimes(1);
+    expect(workerClient.loadModel).not.toHaveBeenCalled();
 
     coordinator.dispose();
   });

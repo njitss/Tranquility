@@ -3,6 +3,7 @@
     "launchAtLogin": false,
     "showOverlay": true,
     "startMinimizedToTray": false,
+    "preloadReadAloudModel": false,
     "dockMode": "menu-bar-only",
     "theme": "system"
   },

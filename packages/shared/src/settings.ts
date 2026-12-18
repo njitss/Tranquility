@@ -23,6 +23,7 @@ export const GeneralSettingsSchema = z.object({
   launchAtLogin: z.boolean().default(false),
   showOverlay: z.boolean().default(true),
   startMinimizedToTray: z.boolean().default(false),
+  preloadReadAloudModel: z.boolean().default(false),
   dockMode: DockModeSchema.default("menu-bar-only"),
   theme: AppThemeSchema.default("system"),
 });

@@ -155,7 +155,11 @@ export class AppController {
       this.workerClient.subscribeToModelEvents?.((event) => {
         this.handleModelEvent(event);
       }) ?? null;
-    return this.refreshWorker();
+    const state = await this.refreshWorker();
+    if (this.settingsStore.get().general.preloadReadAloudModel) {
+      void this.tts.preloadSelectedModel();
+    }
+    return state;
   }
 
   private handleModelEvent(event: ModelEvent): void {
@@ -223,6 +227,9 @@ export class AppController {
     }
     if (previous.general.theme !== updated.general.theme) {
       this.onThemeChange?.(updated.general.theme);
+    }
+    if (!previous.general.preloadReadAloudModel && updated.general.preloadReadAloudModel) {
+      void this.tts.preloadSelectedModel();
     }
     return updated;
   }

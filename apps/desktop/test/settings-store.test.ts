@@ -48,6 +48,18 @@ describe("SettingsStore", () => {
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(reloaded.get());
   });
 
+  it("defaults preloadReadAloudModel to false and persists toggling it on and off", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.preloadReadAloudModel).toBe(false);
+
+    store.update({ general: { preloadReadAloudModel: true } });
+    expect(new SettingsStore({ storageDir: dir }).get().general.preloadReadAloudModel).toBe(true);
+
+    store.update({ general: { preloadReadAloudModel: false } });
+    expect(new SettingsStore({ storageDir: dir }).get().general.preloadReadAloudModel).toBe(false);
+  });
+
   it("rejects invalid updates via Zod schema", () => {
     const dir = makeTempDir();
     const store = new SettingsStore({ storageDir: dir });

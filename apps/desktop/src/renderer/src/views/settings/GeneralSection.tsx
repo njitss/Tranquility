@@ -88,7 +88,19 @@ export function GeneralSection({
     "Floating status overlay",
     "Overlay Pill",
   );
-  const showWindowStartup = showDock || showLaunch || showStartMinimized || showOverlay;
+  const showPreloadReadAloud = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Window & Startup",
+    "Preload Read-Aloud Model",
+    "preload",
+    "Model",
+    "memory",
+    "Read-Aloud",
+    "Speech Engine",
+  );
+  const showWindowStartup =
+    showDock || showLaunch || showStartMinimized || showOverlay || showPreloadReadAloud;
 
   const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
   const showAccessibility = shouldShowRow(
@@ -141,7 +153,7 @@ export function GeneralSection({
                 </div>
               ) : null}
 
-              {showLaunch || showStartMinimized || showOverlay ? (
+              {showLaunch || showStartMinimized || showOverlay || showPreloadReadAloud ? (
                 <div className="flex flex-col divide-y divide-outline-variant/60 border-t border-outline-variant/60">
                   {showLaunch ? (
                     <Switch
@@ -181,6 +193,22 @@ export function GeneralSection({
                         void onUpdateSettings({ general: { showOverlay: checked } })
                       }
                       label="Floating status overlay"
+                    />
+                  ) : null}
+
+                  {showPreloadReadAloud ? (
+                    <Switch
+                      id="general-preload-read-aloud-model"
+                      data-testid="general-preload-read-aloud-model"
+                      className="py-2"
+                      checked={settings.general.preloadReadAloudModel}
+                      onCheckedChange={(checked) =>
+                        void onUpdateSettings({
+                          general: { preloadReadAloudModel: checked },
+                        })
+                      }
+                      label="Preload Read-Aloud Model"
+                      description="Start loading the selected Speech Engine and Model when Tranquility opens so Read-Aloud starts faster. Uses extra memory; Models not yet downloaded begin downloading."
                     />
                   ) : null}
                 </div>
