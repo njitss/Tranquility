@@ -1732,6 +1732,257 @@ describe("ReadingRoomReadAloudController", () => {
     controller.dispose();
   });
 
+  it("jumps to adjacent Paragraph starts while playing with lookahead, highlight, auto-follow, and sentence-slot mapping updates", async () => {
+    const reader = createFakeReaderPort([
+      {
+        html: "<p>Alpha one. Alpha two. Alpha three.</p><p>Bravo one. Bravo two.</p><h2>Charlie heading</h2>",
+      },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha two.");
+    tts.speakCalls.length = 0;
+
+    // Mid-paragraph Next skips remaining current-Paragraph sentences and speaks the target Paragraph start.
+    await controller.nextParagraph();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Bravo one.", policy: "interrupt" });
+    expect(tts.speakCalls.slice(1).map((call) => call.text)).toEqual([
+      "Bravo two.",
+      "Charlie heading",
+    ]);
+    expect(reader.highlighted.at(-1)?.text).toBe("Bravo one.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Bravo one.");
+    expect(controller.getSnapshot()).toMatchObject({ status: "playing", autoFollow: true });
+
+    // Worker slots stay mapped to the new Paragraph's sentences after the jump.
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-2",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Bravo two.");
+
+    // Mid-paragraph Previous jumps to the preceding Paragraph start, not the current Paragraph start.
+    tts.speakCalls.length = 0;
+    await controller.prevParagraph();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Alpha one.", policy: "interrupt" });
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha one.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Alpha one.");
+
+    controller.dispose();
+  });
+
+  it("crosses non-empty spine sections, restarts at book start, and stops Read-Aloud at book end for Paragraph navigation", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Section zero one. Section zero two.</p><p>Section zero three.</p>" },
+      { html: '<figure><img src="art.png" /></figure>' },
+      { html: "<p>Section two one.</p><p>Section two two. Section two three.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+
+    // Book start Previous restarts the first sentence of the first Paragraph.
+    await controller.prevParagraph();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Section zero one.", policy: "interrupt" });
+    expect(reader.highlighted.at(-1)?.text).toBe("Section zero one.");
+
+    // Next Paragraph moves to the second Paragraph in the current section.
+    await controller.nextParagraph();
+    expect(tts.speakCalls.filter((call) => call.policy === "interrupt").at(-1)).toMatchObject({
+      text: "Section zero three.",
+      policy: "interrupt",
+    });
+    expect(reader.highlighted.at(-1)?.text).toBe("Section zero three.");
+
+    // Next Paragraph from the last Paragraph crosses the empty section to the next non-empty section.
+    await controller.nextParagraph();
+    expect(tts.speakCalls.filter((call) => call.policy === "interrupt").at(-1)).toMatchObject({
+      text: "Section two one.",
+      policy: "interrupt",
+    });
+    expect(reader.highlighted.at(-1)?.text).toBe("Section two one.");
+    expect(reader.port.getCurrentSection()?.index).toBe(2);
+
+    // Previous Paragraph from a section's first Paragraph lands on the last Paragraph start of the previous section.
+    await controller.prevParagraph();
+    expect(tts.speakCalls.filter((call) => call.policy === "interrupt").at(-1)).toMatchObject({
+      text: "Section zero three.",
+      policy: "interrupt",
+    });
+    expect(reader.highlighted.at(-1)?.text).toBe("Section zero three.");
+
+    // Return to section two and advance to its last Paragraph.
+    await controller.nextParagraph();
+    await controller.nextParagraph();
+    expect(tts.speakCalls.filter((call) => call.policy === "interrupt").at(-1)).toMatchObject({
+      text: "Section two two.",
+      policy: "interrupt",
+    });
+    expect(reader.highlighted.at(-1)?.text).toBe("Section two two.");
+
+    // Move mid-Paragraph in the final Paragraph, then Next Paragraph reaches book end and stops Read-Aloud.
+    const finalSessionCount = tts.speakCalls.filter((call) => call.policy === "interrupt").length;
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: `sess-${finalSessionCount}`,
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Section two three.");
+    await controller.nextParagraph();
+    expect(controller.getSnapshot().status).toBe("idle");
+    expect(reader.highlighted.at(-1)?.text).toBeNull();
+
+    controller.dispose();
+  });
+
+  it("moves position and highlight while staying paused on Paragraph jumps and resumes from the target on Play", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Alpha one. Alpha two.</p><p>Alpha three.</p>" },
+      { html: "<p>Beta one. Beta two.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    await controller.pause();
+    expect(controller.getSnapshot().status).toBe("paused");
+    tts.speakCalls.length = 0;
+
+    await controller.nextParagraph();
+    expect(controller.getSnapshot()).toMatchObject({ status: "paused", autoFollow: true });
+    expect(tts.speakCalls).toEqual([]);
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha three.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Alpha three.");
+    expect(controller.getSnapshot().activeCfi).toBeTruthy();
+    expect(reader.persistedCfis.at(-1)).toBe(controller.getSnapshot().activeCfi);
+    expect(tts.controlCalls).toContainEqual({ action: "cancel", session_id: "sess-1" });
+
+    // Play resumes from the paused-jump target instead of the old paused session sentence.
+    await controller.play();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Alpha three.", policy: "interrupt" });
+    expect(controller.getSnapshot().status).toBe("playing");
+
+    // Paused cross-section Next stays paused and lands on the next non-empty section's first Paragraph.
+    await controller.pause();
+    tts.speakCalls.length = 0;
+    await controller.nextParagraph();
+    expect(controller.getSnapshot().status).toBe("paused");
+    expect(tts.speakCalls).toEqual([]);
+    expect(reader.highlighted.at(-1)?.text).toBe("Beta one.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Beta one.");
+
+    await controller.play();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Beta one.", policy: "interrupt" });
+
+    // Paused Previous from a section's first Paragraph crosses back to the previous section's last Paragraph.
+    await controller.pause();
+    tts.speakCalls.length = 0;
+    await controller.prevParagraph();
+    expect(controller.getSnapshot().status).toBe("paused");
+    expect(tts.speakCalls).toEqual([]);
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha three.");
+
+    await controller.play();
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Alpha three.", policy: "interrupt" });
+
+    controller.dispose();
+  });
+
+  it("no-ops Paragraph navigation when idle/stopped or in error without an active position", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>First para one. First para two.</p><p>Second para.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.nextParagraph();
+    await controller.prevParagraph();
+    expect(tts.speakCalls).toEqual([]);
+    expect(reader.highlighted).toEqual([]);
+    expect(controller.getSnapshot().status).toBe("idle");
+
+    await controller.play();
+    await controller.stop();
+    const speakCountAfterStop = tts.speakCalls.length;
+    const highlightCountAfterStop = reader.highlighted.length;
+    await controller.nextParagraph();
+    await controller.prevParagraph();
+    expect(tts.speakCalls).toHaveLength(speakCountAfterStop);
+    expect(reader.highlighted).toHaveLength(highlightCountAfterStop);
+    expect(controller.getSnapshot().status).toBe("idle");
+
+    tts.setNextSpeakError(new Error("Speech Engine unavailable"));
+    await controller.play();
+    expect(controller.getSnapshot().status).toBe("error");
+    const speakCountAfterError = tts.speakCalls.length;
+    const highlightCountAfterError = reader.highlighted.length;
+    await controller.nextParagraph();
+    await controller.prevParagraph();
+    expect(tts.speakCalls).toHaveLength(speakCountAfterError);
+    expect(reader.highlighted).toHaveLength(highlightCountAfterError);
+    expect(controller.getSnapshot().status).toBe("error");
+
+    controller.dispose();
+  });
+
   it("restarts from resumePosition instead of getting stuck in playing when resume returns terminal/idle or throws", async () => {
     const reader = createFakeReaderPort([
       { html: "<p>Sentence one. Sentence two. Sentence three.</p>" },

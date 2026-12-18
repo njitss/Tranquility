@@ -73,6 +73,59 @@ describe("read-aloud-sentences", () => {
     ).toEqual([]);
   });
 
+  it("exposes Paragraph grouping metadata across headings, paragraphs, nested lists, blockquotes, table cells, pre, and div inline runs while ignoring empty and skipped blocks", () => {
+    const doc = createSectionDoc(
+      `<h1>Chapter <em>One</em></h1>
+       <p>First para sentence one. First para sentence two.</p>
+       <p>   </p>
+       <blockquote><p>Quote one. Quote two.</p><p>Quote three.</p></blockquote>
+       <ul><li>Parent item.<ul><li>Nested item.</li></ul></li><li>Sibling item.</li></ul>
+       <table><tr><td>Cell one.</td><th>Cell two.</th></tr></table>
+       <pre>Pre line one.
+Pre line two.</pre>
+       <div>Lead run one. Lead run two.<p>Nested body.</p>Tail run.</div>
+       <nav epub:type="page-list"><ol><li><a href="#p1">1</a></li></ol></nav>
+       <aside epub:type="footnote"><p>Footnote text.</p></aside>
+       <section role="doc-endnote"><p>Endnote text.</p></section>
+       <div role="doc-pagebreak">Page 43</div>`,
+      "en",
+    );
+
+    const sentences = extractSectionSentences({
+      doc,
+      sectionIndex: 0,
+      language: "en",
+      getCfi: (index, range) =>
+        `epubcfi(/6/${(index + 1) * 2}!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    });
+
+    expect(
+      sentences.map((sentence) => ({
+        paragraphIndex: sentence.paragraphIndex,
+        isParagraphStart: sentence.isParagraphStart,
+        text: sentence.text,
+      })),
+    ).toEqual([
+      { paragraphIndex: 0, isParagraphStart: true, text: "Chapter One" },
+      { paragraphIndex: 1, isParagraphStart: true, text: "First para sentence one." },
+      { paragraphIndex: 1, isParagraphStart: false, text: "First para sentence two." },
+      { paragraphIndex: 2, isParagraphStart: true, text: "Quote one." },
+      { paragraphIndex: 2, isParagraphStart: false, text: "Quote two." },
+      { paragraphIndex: 3, isParagraphStart: true, text: "Quote three." },
+      { paragraphIndex: 4, isParagraphStart: true, text: "Parent item." },
+      { paragraphIndex: 5, isParagraphStart: true, text: "Nested item." },
+      { paragraphIndex: 6, isParagraphStart: true, text: "Sibling item." },
+      { paragraphIndex: 7, isParagraphStart: true, text: "Cell one." },
+      { paragraphIndex: 8, isParagraphStart: true, text: "Cell two." },
+      { paragraphIndex: 9, isParagraphStart: true, text: "Pre line one." },
+      { paragraphIndex: 9, isParagraphStart: false, text: "Pre line two." },
+      { paragraphIndex: 10, isParagraphStart: true, text: "Lead run one." },
+      { paragraphIndex: 10, isParagraphStart: false, text: "Lead run two." },
+      { paragraphIndex: 11, isParagraphStart: true, text: "Nested body." },
+      { paragraphIndex: 12, isParagraphStart: true, text: "Tail run." },
+    ]);
+  });
+
   it("finds the sentence containing a Passage Range or closest starting sentence for a spread Range", () => {
     const doc = createSectionDoc(
       "<p>First sentence here. Second sentence with a <strong>bold passage</strong> inside. Third sentence.</p>",
