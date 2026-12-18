@@ -441,4 +441,174 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+
+  it("handles generic Play/Pause toggle and Stop cancellation to idle", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "One. Two.", policy: "interrupt" });
+
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "pause",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({ phase: "paused", sessionId: "sess-1" });
+
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "resume",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    await coordinator.handleReadAloudCommand("stop");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      ownerBookId: null,
+    });
+
+    // Commands on idle sessions are safe no-ops.
+    const controlsBeforeIdle = vi.mocked(workerClient.controlSpeech).mock.calls.length;
+    await coordinator.handleReadAloudCommand("toggle_play_pause");
+    await coordinator.handleReadAloudCommand("next_sentence");
+    await coordinator.handleReadAloudCommand("stop");
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls).toHaveLength(controlsBeforeIdle);
+
+    coordinator.dispose();
+  });
+
+  it("handles generic Previous/Next Sentence boundaries, clamps previous at 0, and stops at last", async () => {
+    const { coordinator, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 3,
+      status: "started",
+    });
+
+    await coordinator.speakText({ text: "Zero. One. Two.", policy: "interrupt" });
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 2,
+      total_sentences: 3,
+      text: "Two.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 100,
+    });
+    vi.mocked(workerClient.controlSpeech).mockClear();
+
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 1,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 0,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("previous_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 0,
+      session_id: "sess-1",
+    });
+
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 1,
+      session_id: "sess-1",
+    });
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "seek_sentence",
+      sentence_index: 2,
+      session_id: "sess-1",
+    });
+
+    await coordinator.handleReadAloudCommand("next_sentence");
+    expect(workerClient.controlSpeech).toHaveBeenLastCalledWith({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(coordinator.getActivePlayback()).toEqual({ sessionId: null, ownerBookId: null });
+
+    coordinator.dispose();
+  });
+
+  it("serializes rapid generic commands in order and ignores stale responses after a newer session starts", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 3,
+      status: "started",
+    });
+
+    await coordinator.speakText({ text: "Zero. One. Two.", policy: "interrupt" });
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-1",
+      sentence_index: 2,
+      total_sentences: 3,
+      text: "Two.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 100,
+    });
+    vi.mocked(workerClient.controlSpeech).mockClear();
+
+    const firstPrevious = coordinator.handleReadAloudCommand("previous_sentence");
+    const secondPrevious = coordinator.handleReadAloudCommand("previous_sentence");
+    await Promise.all([firstPrevious, secondPrevious]);
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls.map(([req]) => req)).toEqual([
+      { action: "seek_sentence", sentence_index: 1, session_id: "sess-1" },
+      { action: "seek_sentence", sentence_index: 0, session_id: "sess-1" },
+    ]);
+
+    // Generic Paragraph commands are safe no-ops (arbitrary text has no Paragraph metadata).
+    const callsBeforeParagraph = vi.mocked(workerClient.controlSpeech).mock.calls.length;
+    await coordinator.handleReadAloudCommand("previous_paragraph");
+    await coordinator.handleReadAloudCommand("next_paragraph");
+    expect(vi.mocked(workerClient.controlSpeech).mock.calls).toHaveLength(callsBeforeParagraph);
+
+    let resolvePause!: (res: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePause = resolve;
+        }),
+    );
+    const stalePause = coordinator.handleReadAloudCommand("toggle_play_pause");
+    await vi.waitFor(() => expect(resolvePause).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New session.", policy: "interrupt" });
+    resolvePause({ session_id: "sess-1", status: "paused", sentence_index: 0 });
+    await stalePause;
+
+    expect(coordinator.getActivePlayback()).toEqual({ sessionId: "sess-2", ownerBookId: null });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+    });
+
+    coordinator.dispose();
+  });
 });

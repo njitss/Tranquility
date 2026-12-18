@@ -1,5 +1,6 @@
 import type {
   OverlayViewState,
+  ReadAloudCommand,
   TTSControlRequest,
   TTSControlResponse,
   TTSPlaybackProgress,
@@ -32,6 +33,7 @@ export class TTSQueueCoordinator {
   private lastTotalSentences: number | null = null;
   private audioHostConnected = false;
   private isPaused = false;
+  private commandChain: Promise<void> = Promise.resolve();
   private readonly handledSessions = new Map<string, "active" | "terminal">();
   private readonly sentenceCache = new Map<
     string,
@@ -48,6 +50,13 @@ export class TTSQueueCoordinator {
 
   getActiveOwnerBookId(): string | null {
     return this.activeOwnerBookId;
+  }
+
+  getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
+    return {
+      sessionId: this.activeSessionId,
+      ownerBookId: this.activeOwnerBookId,
+    };
   }
 
   private clearSessionCache(): void {
@@ -410,11 +419,12 @@ export class TTSQueueCoordinator {
   }
 
   async control(request: TTSControlRequest): Promise<TTSControlResponse> {
+    const targetSessionId = request.session_id ?? this.activeSessionId;
     let res: TTSControlResponse;
     try {
       res = await this.deps.workerClient.controlSpeech({
         ...request,
-        session_id: request.session_id ?? this.activeSessionId ?? undefined,
+        session_id: targetSessionId ?? undefined,
       });
     } catch (err) {
       if (request.action === "cancel") {
@@ -431,6 +441,19 @@ export class TTSQueueCoordinator {
         });
       }
       throw err;
+    }
+    if (
+      targetSessionId !== null &&
+      this.activeSessionId !== null &&
+      this.activeSessionId !== targetSessionId
+    ) {
+      return res;
+    }
+    if (
+      (request.action === "seek_sentence" || request.action === "skip_next") &&
+      (res.status === "speaking" || res.status === "paused")
+    ) {
+      this.lastSentenceIndex = res.sentence_index;
     }
     if (res.status === "paused") {
       this.isPaused = true;
@@ -478,6 +501,55 @@ export class TTSQueueCoordinator {
       });
     }
     return res;
+  }
+
+  handleReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+    const sessionId = this.activeSessionId;
+    const run = async (): Promise<void> => {
+      if (!sessionId || this.activeSessionId !== sessionId) {
+        return;
+      }
+      switch (command) {
+        case "toggle_play_pause":
+          await this.control({
+            action: this.isPaused ? "resume" : "pause",
+            session_id: sessionId,
+          });
+          return;
+        case "stop":
+          await this.control({ action: "cancel", session_id: sessionId });
+          return;
+        case "previous_sentence": {
+          const currentIndex = Math.max(0, this.lastSentenceIndex ?? 0);
+          await this.control({
+            action: "seek_sentence",
+            sentence_index: Math.max(0, currentIndex - 1),
+            session_id: sessionId,
+          });
+          return;
+        }
+        case "next_sentence": {
+          const currentIndex = Math.max(0, this.lastSentenceIndex ?? 0);
+          const totalSentences = this.lastTotalSentences;
+          if (totalSentences !== null && currentIndex + 1 >= totalSentences) {
+            await this.control({ action: "cancel", session_id: sessionId });
+            return;
+          }
+          await this.control({
+            action: "seek_sentence",
+            sentence_index: currentIndex + 1,
+            session_id: sessionId,
+          });
+          return;
+        }
+        case "previous_paragraph":
+        case "next_paragraph":
+          return;
+      }
+    };
+    const next = this.commandChain.then(run, run);
+    this.commandChain = next.catch(() => {});
+    return next;
   }
 
   handleAudioSentenceStarted(progress: TTSPlaybackProgress): void {

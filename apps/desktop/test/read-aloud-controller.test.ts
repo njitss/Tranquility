@@ -2060,4 +2060,205 @@ describe("ReadingRoomReadAloudController", () => {
 
     controller.dispose();
   });
+
+  it("handles typed Read-Aloud commands for the owned session, preserves lookahead/highlight, and ignores stale expected session ids", async () => {
+    const reader = createFakeReaderPort([
+      {
+        html: "<p>Alpha one. Alpha two. Alpha three.</p><p>Bravo one. Bravo two.</p>",
+      },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha two.");
+
+    // Every command with a stale/mismatched expectedSessionId is ignored.
+    tts.speakCalls.length = 0;
+    tts.controlCalls.length = 0;
+    for (const command of [
+      "toggle_play_pause",
+      "stop",
+      "previous_sentence",
+      "next_sentence",
+      "previous_paragraph",
+      "next_paragraph",
+    ] as const) {
+      await controller.handleReadAloudCommand({
+        command,
+        expectedSessionId: "sess-stale",
+      });
+    }
+    expect(tts.speakCalls).toEqual([]);
+    expect(tts.controlCalls).toEqual([]);
+    expect(controller.getSnapshot().status).toBe("playing");
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha two.");
+
+    // Play/Pause toggles pause while playing, then resume while paused.
+    await controller.handleReadAloudCommand({
+      command: "toggle_play_pause",
+      expectedSessionId: "sess-1",
+    });
+    expect(controller.getSnapshot().status).toBe("paused");
+    expect(tts.controlCalls).toContainEqual({ action: "pause", session_id: "sess-1" });
+
+    await controller.handleReadAloudCommand({
+      command: "toggle_play_pause",
+      expectedSessionId: "sess-1",
+    });
+    expect(controller.getSnapshot().status).toBe("playing");
+    expect(tts.controlCalls).toContainEqual({ action: "resume", session_id: "sess-1" });
+
+    // Next Paragraph via command routes through the controller with lookahead, highlight, and auto-follow.
+    tts.speakCalls.length = 0;
+    await controller.handleReadAloudCommand({
+      command: "next_paragraph",
+      expectedSessionId: "sess-1",
+    });
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Bravo one.", policy: "interrupt" });
+    expect(tts.speakCalls.slice(1).map((call) => call.text)).toEqual(["Bravo two."]);
+    expect(tts.speakCalls.slice(1).every((call) => call.policy === "append")).toBe(true);
+    expect(reader.highlighted.at(-1)?.text).toBe("Bravo one.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Bravo one.");
+    expect(controller.getSnapshot()).toMatchObject({ status: "playing", autoFollow: true });
+
+    // After the jump the old session id is stale and must be ignored.
+    tts.speakCalls.length = 0;
+    tts.controlCalls.length = 0;
+    await controller.handleReadAloudCommand({
+      command: "stop",
+      expectedSessionId: "sess-1",
+    });
+    expect(tts.speakCalls).toEqual([]);
+    expect(tts.controlCalls).toEqual([]);
+    expect(controller.getSnapshot().status).toBe("playing");
+
+    // Stop with the current active session cancels and returns to idle.
+    await controller.handleReadAloudCommand({
+      command: "stop",
+      expectedSessionId: "sess-2",
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    expect(tts.controlCalls).toEqual([{ action: "cancel", session_id: "sess-2" }]);
+    expect(reader.highlighted.at(-1)?.text).toBeNull();
+
+    controller.dispose();
+  });
+
+  it("handles Prev/Next Sentence commands at boundaries and keeps paused Paragraph jumps consistent while unfocused", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>Alpha one. Alpha two.</p><p>Alpha three.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+
+    // Previous Sentence at the first sentence restarts sentence 0.
+    tts.speakCalls.length = 0;
+    await controller.handleReadAloudCommand({
+      command: "previous_sentence",
+      expectedSessionId: "sess-1",
+    });
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Alpha one.", policy: "interrupt" });
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha one.");
+
+    // Next Sentence re-attaches auto-follow, updates highlight, and keeps lookahead fed.
+    controller.notifyManualNavigation();
+    expect(controller.getSnapshot().autoFollow).toBe(false);
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-2",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+    tts.speakCalls.length = 0;
+    await controller.handleReadAloudCommand({
+      command: "next_sentence",
+      expectedSessionId: "sess-2",
+    });
+    expect(tts.speakCalls[0]).toMatchObject({ text: "Alpha two.", policy: "interrupt" });
+    expect(tts.speakCalls.every((call, index) => index === 0 || call.policy === "append")).toBe(
+      true,
+    );
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha two.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Alpha two.");
+    expect(controller.getSnapshot().autoFollow).toBe(true);
+
+    // Next Sentence at the final sentence stops Read-Aloud.
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-3",
+        ownerBookId: "book-1",
+        sentenceIndex: 1,
+      }),
+    );
+    await controller.handleReadAloudCommand({
+      command: "next_sentence",
+      expectedSessionId: "sess-3",
+    });
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("idle"));
+    expect(reader.highlighted.at(-1)?.text).toBeNull();
+
+    // Paused Paragraph jump via typed command preserves paused state and highlight even when unfocused.
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-4",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+    await controller.pause();
+    expect(controller.getSnapshot().status).toBe("paused");
+    tts.speakCalls.length = 0;
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    window.dispatchEvent(new Event("blur"));
+    expect(document.visibilityState).toBe("hidden");
+
+    await controller.handleReadAloudCommand({
+      command: "previous_paragraph",
+      expectedSessionId: "sess-4",
+    });
+    expect(controller.getSnapshot()).toMatchObject({ status: "paused", autoFollow: true });
+    expect(tts.speakCalls).toEqual([]);
+    expect(tts.controlCalls).toContainEqual({ action: "cancel", session_id: "sess-4" });
+    expect(reader.highlighted.at(-1)?.text).toBe("Alpha one.");
+    expect(reader.scrolled.at(-1)?.text).toBe("Alpha one.");
+    visibilitySpy.mockRestore();
+
+    controller.dispose();
+  });
 });

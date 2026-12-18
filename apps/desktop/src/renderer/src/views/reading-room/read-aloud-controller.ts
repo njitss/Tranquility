@@ -1,6 +1,7 @@
 import type {
   EpubCfi,
   OverlayViewState,
+  ReadAloudCommandMessage,
   TTSControlRequest,
   TTSControlResponse,
   TTSSpeakRequest,
@@ -186,6 +187,51 @@ export class ReadingRoomReadAloudController {
   private emit(): void {
     if (!this.disposed) {
       this.onChange(this.getSnapshot());
+    }
+  }
+
+  private matchesActiveOwnedSession(expectedSessionId: string): boolean {
+    return (
+      (this.status === "playing" || this.status === "paused") &&
+      this.activeSessionId !== null &&
+      this.activeSessionId === expectedSessionId
+    );
+  }
+
+  async handleReadAloudCommand(message: ReadAloudCommandMessage): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    switch (message.command) {
+      case "toggle_play_pause":
+        await this.togglePlayPause(message.expectedSessionId);
+        return;
+      case "stop":
+        await this.stop(message.expectedSessionId);
+        return;
+      case "previous_sentence":
+        await this.prevSentence(message.expectedSessionId);
+        return;
+      case "next_sentence":
+        await this.nextSentence(message.expectedSessionId);
+        return;
+      case "previous_paragraph":
+        await this.prevParagraph(message.expectedSessionId);
+        return;
+      case "next_paragraph":
+        await this.nextParagraph(message.expectedSessionId);
+        return;
+    }
+  }
+
+  async togglePlayPause(expectedSessionId: string): Promise<void> {
+    if (!this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
+    if (this.status === "playing") {
+      await this.pause();
+    } else if (this.status === "paused") {
+      await this.play();
     }
   }
 
@@ -717,7 +763,10 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  async stop(): Promise<void> {
+  async stop(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     const sessionId = this.activeSessionId;
     this.resetToIdle(true);
     if (sessionId) {
@@ -805,8 +854,11 @@ export class ReadingRoomReadAloudController {
     await this.startFromSentenceList(sectionIndex, sentences, targetIdx, language);
   }
 
-  async nextParagraph(): Promise<void> {
-    if (!this.canNavigateParagraph()) {
+  async nextParagraph(expectedSessionId?: string): Promise<void> {
+    if (
+      (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) ||
+      !this.canNavigateParagraph()
+    ) {
       return;
     }
     const token = this.runToken;
@@ -845,8 +897,11 @@ export class ReadingRoomReadAloudController {
     );
   }
 
-  async prevParagraph(): Promise<void> {
-    if (!this.canNavigateParagraph()) {
+  async prevParagraph(expectedSessionId?: string): Promise<void> {
+    if (
+      (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) ||
+      !this.canNavigateParagraph()
+    ) {
       return;
     }
     const token = this.runToken;
@@ -894,7 +949,10 @@ export class ReadingRoomReadAloudController {
     );
   }
 
-  async nextSentence(): Promise<void> {
+  async nextSentence(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     if (this.sectionSentences.length === 0) {
       await this.play();
       return;
@@ -938,7 +996,10 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  async prevSentence(): Promise<void> {
+  async prevSentence(expectedSessionId?: string): Promise<void> {
+    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+      return;
+    }
     if (this.sectionSentences.length === 0) {
       await this.play();
       return;

@@ -49,6 +49,19 @@ export class ReaderWindowManager {
     return null;
   }
 
+  sendToBookWindow(bookId: string, channel: string, payload: unknown): boolean {
+    const win = this.windows.get(bookId);
+    if (!win || win.isDestroyed()) {
+      return false;
+    }
+    const contents = win.webContents;
+    if (!contents || contents.isDestroyed?.()) {
+      return false;
+    }
+    contents.send(channel, payload);
+    return true;
+  }
+
   async openBook(bookId: string): Promise<BrowserWindow> {
     const pending = this.pendingOpens.get(bookId);
     if (pending) {

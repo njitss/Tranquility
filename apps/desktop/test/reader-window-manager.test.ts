@@ -197,6 +197,74 @@ describe("ReaderWindowManager", () => {
     expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
   });
 
+  it("sends commands only to the targeted Reading Room window without focusing or broadcasting", async () => {
+    const libraryRepository = createTestLibraryRepository();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
+    const winA = electronMocks.instances[0];
+    const winB = electronMocks.instances[1];
+    winA?.show.mockClear();
+    winA?.focus.mockClear();
+    winA?.restore.mockClear();
+    winB?.show.mockClear();
+    winB?.focus.mockClear();
+    winB?.restore.mockClear();
+
+    const delivered = manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+      command: "next_paragraph",
+      expectedSessionId: "sess-a",
+    });
+
+    expect(delivered).toBe(true);
+    expect(winA?.webContents.send).toHaveBeenCalledWith("tranquility:read-aloud:command", {
+      command: "next_paragraph",
+      expectedSessionId: "sess-a",
+    });
+    expect(winB?.webContents.send).not.toHaveBeenCalled();
+    expect(winA?.show).not.toHaveBeenCalled();
+    expect(winA?.focus).not.toHaveBeenCalled();
+    expect(winA?.restore).not.toHaveBeenCalled();
+    expect(winB?.show).not.toHaveBeenCalled();
+    expect(winB?.focus).not.toHaveBeenCalled();
+    expect(winB?.restore).not.toHaveBeenCalled();
+
+    // Minimized/unfocused windows still receive commands; closed/missing owners return false.
+    if (winA) {
+      winA.minimized = true;
+    }
+    expect(
+      manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(true);
+    expect(winA?.restore).not.toHaveBeenCalled();
+    expect(winA?.webContents.send).toHaveBeenLastCalledWith("tranquility:read-aloud:command", {
+      command: "stop",
+      expectedSessionId: "sess-a",
+    });
+
+    expect(
+      manager.sendToBookWindow("missing-book", "tranquility:read-aloud:command", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(false);
+    winA?.handlers.closed?.();
+    expect(
+      manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+        command: "stop",
+        expectedSessionId: "sess-a",
+      }),
+    ).toBe(false);
+  });
+
   it("skips showing window if destroyed while loadFile is awaiting", async () => {
     let resolveLoadFile: (() => void) | undefined;
     electronMocks.setNextLoadFileImpl(

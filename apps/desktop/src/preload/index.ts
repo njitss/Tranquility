@@ -9,6 +9,7 @@ import type {
   LibraryRpcRequest,
   LoadModelRequest,
   PartialAppSettings,
+  ReadAloudCommandMessage,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSPlaybackProgress,
@@ -60,6 +61,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
     subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
+  onReadAloudCommand: (listener: (message: ReadAloudCommandMessage) => void) =>
+    subscribeChannel(IPC_CHANNELS.READ_ALOUD_COMMAND, listener),
   onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
     const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
     void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);

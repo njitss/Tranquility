@@ -641,9 +641,13 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
         controller.handleOverlayState(nextState.overlay);
       }
     });
+    const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
+      void controller.handleReadAloudCommand(message).catch(() => {});
+    });
 
     return () => {
       unsubState?.();
+      unsubCommand?.();
       controller.dispose();
       if (readAloudControllerRef.current === controller) {
         readAloudControllerRef.current = null;
