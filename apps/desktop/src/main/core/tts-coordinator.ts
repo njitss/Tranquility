@@ -395,17 +395,7 @@ export class TTSQueueCoordinator {
     try {
       await this.control({ action: "cancel" });
     } catch {
-      this.clearSessionCache();
-      this.deps.onOverlayUpdate({
-        phase: "idle",
-        subtitle: null,
-        sessionId: null,
-        ownerBookId: null,
-        sentenceIndex: null,
-        totalSentences: null,
-        activeWord: null,
-        errorMessage: null,
-      });
+      // control() owns cancel cleanup, including guarding against stale rejections.
     }
     return true;
   }
@@ -429,11 +419,7 @@ export class TTSQueueCoordinator {
     } catch (err) {
       if (
         request.action === "cancel" &&
-        !(
-          targetSessionId !== null &&
-          this.activeSessionId !== null &&
-          this.activeSessionId !== targetSessionId
-        )
+        !(this.activeSessionId !== null && this.activeSessionId !== targetSessionId)
       ) {
         this.clearSessionCache();
         this.deps.onOverlayUpdate({
@@ -449,11 +435,7 @@ export class TTSQueueCoordinator {
       }
       throw err;
     }
-    if (
-      targetSessionId !== null &&
-      this.activeSessionId !== null &&
-      this.activeSessionId !== targetSessionId
-    ) {
+    if (this.activeSessionId !== null && this.activeSessionId !== targetSessionId) {
       return res;
     }
     if (

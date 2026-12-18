@@ -653,4 +653,118 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+
+  it("does not clear a newer session when a cancel without session_id succeeds after new speech starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    let resolveCancel!: (res: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const idleCancel = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    resolveCancel({ session_id: "sess-old", status: "cancelled", sentence_index: 0 });
+    await idleCancel;
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when a cancel without session_id rejects after new speech starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const idleCancel = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("no_active_session"));
+    await expect(idleCancel).rejects.toThrow("no_active_session");
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("does not clear a newer session when stopIfOwnedByBook cancel rejects after another book starts", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Old.", policy: "interrupt" }, "book-1");
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const stopOldBook = coordinator.stopIfOwnedByBook("book-1");
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("unknown_session"));
+    await expect(stopOldBook).resolves.toBe(true);
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
 });
