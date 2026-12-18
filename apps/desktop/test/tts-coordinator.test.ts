@@ -228,6 +228,44 @@ describe("TTSQueueCoordinator", () => {
     }
   });
 
+  it("cancels a pending transient error timer when a later error is reported and after dispose", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, adapters } = createCoordinatorHarness();
+    try {
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "No text selected.",
+      });
+
+      vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+        new Error("Selection capture failed"),
+      );
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "Couldn't read the selected text.",
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: "Couldn't read the selected text.",
+      });
+
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      const overlayCount = overlays.length;
+      coordinator.dispose();
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(overlays).toHaveLength(overlayCount);
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("maps selection capture failures to exact Overlay Pill copy", async () => {
     const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
     const capture = vi.spyOn(adapters.selectionCapture, "captureSelectedText");
@@ -515,7 +553,7 @@ describe("TTSQueueCoordinator", () => {
     }
   });
 
-  it("does not repeatedly poll health while subscribed to Model events", async () => {
+  it("keeps bounded fallback health polling while subscribed to Model events", async () => {
     vi.useFakeTimers();
     const { coordinator, overlays, workerClient, adapters, emitModelEvent } =
       createCoordinatorHarness();
@@ -531,7 +569,9 @@ describe("TTSQueueCoordinator", () => {
       });
       const healthCalls = vi.mocked(workerClient.health).mock.calls.length;
       await vi.advanceTimersByTimeAsync(2000);
-      expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(healthCalls);
+      const polledCalls = vi.mocked(workerClient.health).mock.calls.length - healthCalls;
+      expect(polledCalls).toBeGreaterThan(0);
+      expect(polledCalls).toBeLessThanOrEqual(5);
 
       vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
       emitModelEvent({
@@ -542,6 +582,32 @@ describe("TTSQueueCoordinator", () => {
         state: "ready",
         error_message: null,
       });
+      await expect(pending).resolves.toMatchObject({ session_id: "sess-1" });
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers when a Model ready event is missed while subscribed to Model events", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    try {
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+      adapters.selectionCapture.nextSelection = "Missed event selection.";
+      const pending = coordinator.speakSelection();
+      await flushPromises();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+
+      vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+
+      expect(workerClient.speak).toHaveBeenCalledTimes(1);
       await expect(pending).resolves.toMatchObject({ session_id: "sess-1" });
     } finally {
       coordinator.dispose();

@@ -676,9 +676,10 @@ export class TTSQueueCoordinator {
           return;
         }
       }
-      const pollWhenEventsUnavailable = unsubscribe === null;
+      // Model events only cover transitions and can be missed while the SSE stream connects or
+      // reconnects, so keep a slow fallback poll even when subscribed to events.
       void checkHealth().then(() => {
-        if (!settled && pollWhenEventsUnavailable) {
+        if (!settled) {
           schedulePoll();
         }
       });
