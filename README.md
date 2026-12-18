@@ -20,7 +20,7 @@ Cross-platform desktop voice and speech assistant built with a decoupled Electro
 
 ```bash
 pnpm install
-uv sync --directory services/inference
+uv sync --directory services/inference --extra mlx
 ```
 
 ## Development & Mock Mode

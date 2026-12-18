@@ -2,7 +2,7 @@ import {
   Badge,
   Bookmark as BookmarkIcon,
   Button,
-  Chip,
+  Check,
   Copy,
   Highlighter,
   Icon,
@@ -162,7 +162,7 @@ export function AnnotationOverviewPopover({
       if (activeTab === "bookmarks" && item.kind !== "bookmark") {
         return false;
       }
-      if (selectedColor) {
+      if (activeTab !== "bookmarks" && selectedColor) {
         if (item.kind !== "highlight" || item.highlight.color !== selectedColor) {
           return false;
         }
@@ -396,32 +396,6 @@ export function AnnotationOverviewPopover({
         />
       </div>
 
-      <fieldset
-        aria-label="Filter by highlight color"
-        className="m-0 p-0 border-0 flex flex-wrap items-center gap-gutter-xs"
-      >
-        {HIGHLIGHT_COLORS.map((color) => {
-          const meta = HIGHLIGHT_COLOR_META[color];
-          const isSelected = selectedColor === color;
-          return (
-            <Chip
-              key={color}
-              variant="filter"
-              selected={isSelected}
-              onClick={() => setSelectedColor((prev) => (prev === color ? null : color))}
-              className="px-2.5 py-1 text-label-sm"
-            >
-              <span
-                aria-hidden="true"
-                className="h-2.5 w-2.5 rounded-full shrink-0 border border-white/60"
-                style={{ backgroundColor: meta.swatchColor }}
-              />
-              <span>{meta.label}</span>
-            </Chip>
-          );
-        })}
-      </fieldset>
-
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as AnnotationFilterTab)}>
         <TabList aria-label="Filter annotations" className="w-full grid grid-cols-3">
           <Tab value="all" aria-label="All" title="All">
@@ -434,6 +408,36 @@ export function AnnotationOverviewPopover({
             <Icon icon={BookmarkIcon} size="sm" />
           </Tab>
         </TabList>
+
+        <fieldset
+          aria-label="Filter by highlight color"
+          className="m-0 p-0 border-0 flex items-center justify-center gap-gutter-md"
+        >
+          {HIGHLIGHT_COLORS.map((color) => {
+            const meta = HIGHLIGHT_COLOR_META[color];
+            const isSelected = selectedColor === color;
+            return (
+              <button
+                key={color}
+                type="button"
+                aria-label={`${meta.label} color filter`}
+                aria-pressed={isSelected}
+                title={meta.label}
+                onClick={() => setSelectedColor((prev) => (prev === color ? null : color))}
+                style={{ backgroundColor: meta.swatchColor }}
+                className={cn(
+                  "h-6 w-6 rounded-full border-2 flex items-center justify-center text-white cursor-pointer",
+                  "transition-transform duration-state-change ease-state-change hover:scale-110",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  isSelected ? "border-on-surface ring-2 ring-primary/40" : "border-white/70",
+                )}
+              >
+                {isSelected ? <Check size={12} strokeWidth={3} aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
+        </fieldset>
+
         <TabPanel value="all">{renderAnnotationList()}</TabPanel>
         <TabPanel value="highlights">{renderAnnotationList()}</TabPanel>
         <TabPanel value="bookmarks">{renderAnnotationList()}</TabPanel>

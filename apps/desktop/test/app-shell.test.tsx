@@ -96,10 +96,10 @@ describe("AppShell", () => {
       const nav = within(sidebar).getByRole("navigation", { name: /library/i });
       expect(nav).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
       expect(within(nav).queryByText("Tranquility")).not.toBeInTheDocument();
-      expect(within(nav).getByRole("button", { name: /^Library$/i })).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
+      const libraryToggle = within(nav).getByRole("button", { name: /^Library$/i });
+      expect(libraryToggle).toHaveAttribute("aria-expanded", "true");
+      const libraryChildren = libraryToggle.nextElementSibling as HTMLElement;
+      expect(libraryChildren).toHaveClass("pl-gutter-md");
       expect(within(nav).getByText("Collections")).toBeInTheDocument();
 
       const main = screen.getByRole("main");

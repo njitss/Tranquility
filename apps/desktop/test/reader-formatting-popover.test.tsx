@@ -27,7 +27,12 @@ describe("ReaderFormattingPopover", () => {
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
     expect(dialog).toBeInTheDocument();
     expect(dialog).toHaveClass("tq-glass");
-    expect(dialog.querySelector(".tq-nested-card")).toBeInTheDocument();
+    expect(dialog).toHaveClass("overflow-y-auto");
+    expect(dialog).toHaveClass("overscroll-contain");
+    expect(dialog).toHaveClass("max-h-[min(32rem,calc(100vh-5rem))]");
+    const nestedCard = dialog.querySelector(".tq-nested-card");
+    expect(nestedCard).toBeInTheDocument();
+    expect(nestedCard).toHaveClass("shrink-0");
     expect(aaButton).toHaveAttribute("aria-expanded", "true");
 
     // Toggle closed via Aa button
