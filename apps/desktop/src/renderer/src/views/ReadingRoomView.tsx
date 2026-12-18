@@ -46,17 +46,16 @@ import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSe
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import {
   type FoliateLocationUpdate,
+  type FoliatePageCounterUpdate,
   FoliateReaderCanvas,
   type FoliateReaderHandle,
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
-import {
-  FONT_FAMILY_MAP,
-  formatViewportPageLabel,
-  resolveReaderTextAlign,
-} from "./reading-room/foliate-helpers.js";
+import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
+import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
+import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
 import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
@@ -116,6 +115,7 @@ export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
   themePreference?: ThemePreference;
+  pageMeasurer?: FoliatePageMeasurer;
 }
 
 interface ViewportSize {
@@ -368,7 +368,12 @@ function findParagraphHighlights(
 /**
  * Reading Room workspace rendering a full-bleed two-page spread with floating header and footer controls.
  */
-export function ReadingRoomView({ repository, bookId, themePreference }: ReadingRoomViewProps) {
+export function ReadingRoomView({
+  repository,
+  bookId,
+  themePreference,
+  pageMeasurer,
+}: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -389,6 +394,9 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
   const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
   const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
   const [foliateLocation, setFoliateLocation] = useState<FoliateLocationUpdate | null>(null);
+  const [foliatePageCounter, setFoliatePageCounter] = useState<FoliatePageCounterUpdate | null>(
+    null,
+  );
   const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
@@ -434,6 +442,7 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
         setFoliateChapters(null);
         setFoliateHrefMap(new Map());
         setFoliateLocation(null);
+        setFoliatePageCounter(null);
         setHighlights(annotations.filter((item): item is Highlight => item.type === "highlight"));
         setNotes(annotations.filter((item): item is Note => item.type === "note"));
         setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
@@ -740,15 +749,19 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
     };
   }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
-  const spreadPageLabel = isFoliateBook
-    ? foliateLocation
-      ? formatViewportPageLabel(foliateLocation)
-      : ""
-    : leftPage
+  const spreadPageLabel =
+    !isFoliateBook && leftPage
       ? rightPage
         ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
         : `${leftPage.pageNumber}`
       : "";
+  const pageCounterIsMeasuring = isFoliateBook && (foliatePageCounter?.measuring ?? true);
+  const foliatePageLabel =
+    foliatePageCounter &&
+    typeof foliatePageCounter.currentPage === "number" &&
+    typeof foliatePageCounter.totalPages === "number"
+      ? formatWholeBookPageLabel(foliatePageCounter.currentPage, foliatePageCounter.totalPages)
+      : "… of …";
 
   const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
     setSelectionState(null);
@@ -1514,6 +1527,8 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
               onManualNavigation={() => {
                 readAloudControllerRef.current?.notifyManualNavigation();
               }}
+              pageMeasurer={pageMeasurer}
+              onPageCounterChange={setFoliatePageCounter}
             />
           ) : (
             <div
@@ -1643,13 +1658,26 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
               footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
             )}
           >
-            <div className="flex items-center gap-gutter-md w-full max-w-3xl">
-              {formatting.showPageNumbers && spreadPageLabel ? (
-                isFoliateBook ? (
-                  <Text as="span" variant="mono-md" tabularNums>
-                    {spreadPageLabel}
-                  </Text>
-                ) : leftPage && rightPage ? (
+            <div className="flex items-center justify-center gap-gutter-md w-full max-w-3xl">
+              {formatting.showPageNumbers && isFoliateBook ? (
+                <Text
+                  as="output"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  aria-busy={pageCounterIsMeasuring}
+                  data-testid="reader-page-counter"
+                  data-measuring={pageCounterIsMeasuring ? "true" : "false"}
+                  variant="mono-md"
+                  tabularNums
+                  className={cn(
+                    "transition-opacity duration-state-change",
+                    pageCounterIsMeasuring ? "opacity-60" : "opacity-100",
+                  )}
+                >
+                  {foliatePageLabel}
+                </Text>
+              ) : formatting.showPageNumbers && spreadPageLabel ? (
+                leftPage && rightPage ? (
                   <>
                     <div
                       aria-hidden="true"
@@ -1677,11 +1705,6 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
                     </Text>
                   </div>
                 ) : null
-              ) : null}
-              {book ? (
-                <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                  {book.progressPercent}%
-                </Text>
               ) : null}
             </div>
           </footer>

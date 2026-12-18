@@ -10,8 +10,23 @@ import {
   getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "./foliate-helpers.js";
+import {
+  type PageIndex,
+  type PaginationTarget,
+  buildLayoutSignature,
+  resolveLivePage,
+  resolvePageCounter,
+} from "./page-index.js";
+import {
+  type FoliatePageBookLike,
+  type FoliatePageLayout,
+  type FoliatePageMeasurer,
+  createFoliatePageMeasurer,
+} from "./page-measurer.js";
 import type { CurrentSectionInfo } from "./read-aloud-controller.js";
 import { normalizeLanguageCode } from "./read-aloud-sentences.js";
+
+const PAGE_MEASURE_DEBOUNCE_MS = 150;
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 
@@ -63,6 +78,12 @@ export interface FoliateTextSelection {
   range?: Range;
 }
 
+export interface FoliatePageCounterUpdate {
+  currentPage: number | null;
+  totalPages: number | null;
+  measuring: boolean;
+}
+
 export interface FoliateReaderHandle {
   prev: () => Promise<void>;
   next: () => Promise<void>;
@@ -95,6 +116,8 @@ export interface FoliateReaderCanvasProps {
   onTextSelected: (selection: FoliateTextSelection) => void;
   onSelectHighlight: (highlight: Highlight) => void;
   onManualNavigation?: () => void;
+  pageMeasurer?: FoliatePageMeasurer;
+  onPageCounterChange?: (update: FoliatePageCounterUpdate) => void;
 }
 
 interface FoliateOverlayerLike {
@@ -124,6 +147,7 @@ interface FoliateRendererElement extends HTMLElement {
   setStyles: (css: string) => void;
   getContents?: () => FoliateContentEntry[];
   scrollToAnchor?: (anchor: Range | Element | number, select?: boolean) => Promise<void>;
+  render?: () => void;
 }
 
 function applyFoliateRendererSettings(
@@ -141,17 +165,12 @@ function applyFoliateRendererSettings(
   renderer.setAttribute("margin", attrs.margin);
   renderer.setAttribute("max-inline-size", attrs.maxInlineSize);
   renderer.setAttribute("max-column-count", attrs.maxColumnCount);
-}
-
-interface FoliateSectionLike {
-  size?: number;
-  createDocument?: () => Promise<Document>;
+  renderer.render?.();
 }
 
 interface FoliateViewElement extends HTMLElement {
-  book?: {
+  book?: FoliatePageBookLike & {
     toc?: FoliateTocItem[];
-    sections?: FoliateSectionLike[];
     metadata?: { language?: string | string[] };
   };
   lastLocation?: { range?: Range };
@@ -201,6 +220,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onTextSelected,
       onSelectHighlight,
       onManualNavigation,
+      pageMeasurer,
+      onPageCounterChange,
     },
     ref,
   ) {
@@ -212,6 +233,29 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     const activeTransientRef = useRef<{ sectionIndex: number; range: Range } | null>(null);
     const [ready, setReady] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [readerBox, setReaderBox] = useState({ width: 0, height: 0 });
+
+    const pageMeasurerRef = useRef<FoliatePageMeasurer | undefined>(pageMeasurer);
+    pageMeasurerRef.current = pageMeasurer;
+    const ownedMeasurerRef = useRef<FoliatePageMeasurer | null>(null);
+    const usedMeasurerRef = useRef<FoliatePageMeasurer | null>(null);
+    const disposedRef = useRef(false);
+    const generationRef = useRef(0);
+    const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const desiredLayoutRef = useRef<FoliatePageLayout | null>(null);
+    const startRequestedRef = useRef(false);
+    const loopRunningRef = useRef(false);
+    const activeSignatureRef = useRef<string | null>(null);
+    const currentLayoutRef = useRef<FoliatePageLayout | null>(null);
+    const publishedIndexRef = useRef<{ signature: string; index: PageIndex } | null>(null);
+    const measuringRef = useRef(false);
+    // Exact counters from a settled measurement/relocate only; fallback estimates never stored here.
+    const lastExactCounterRef = useRef<{ currentPage: number; totalPages: number } | null>(null);
+    const latestLiveRef = useRef<{
+      sectionIndex?: number;
+      visibleScreen?: number;
+      fallback?: { currentPage: number; totalPages: number };
+    } | null>(null);
 
     const hrefMapRef = useRef<ReadonlyMap<string, string>>(new Map());
     const latestLocRef = useRef<{
@@ -233,6 +277,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onTextSelected,
       onSelectHighlight,
       onManualNavigation,
+      onPageCounterChange,
     });
     callbacksRef.current = {
       onTocLoaded,
@@ -240,10 +285,140 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onTextSelected,
       onSelectHighlight,
       onManualNavigation,
+      onPageCounterChange,
     };
 
     const formattingRef = useRef({ formatting, resolvedTheme, viewportWidth });
     formattingRef.current = { formatting, resolvedTheme, viewportWidth };
+
+    const emitPageCounter = useCallback((update: FoliatePageCounterUpdate): void => {
+      callbacksRef.current.onPageCounterChange?.(update);
+    }, []);
+
+    const readLiveSectionScreen = useCallback(() => {
+      const view = viewRef.current;
+      const renderer = view?.renderer;
+      const entryIndex = renderer?.getContents?.()[0]?.index;
+      const latest = latestLiveRef.current;
+      const sectionIndex =
+        typeof entryIndex === "number" && Number.isInteger(entryIndex)
+          ? entryIndex
+          : latest?.sectionIndex;
+      const rawVisibleScreen = renderer?.visibleScreen;
+      const visibleScreen =
+        typeof rawVisibleScreen === "number" && Number.isFinite(rawVisibleScreen)
+          ? rawVisibleScreen
+          : latest?.visibleScreen;
+      return { sectionIndex, visibleScreen, fallback: latest?.fallback };
+    }, []);
+
+    const publishFallbackCounter = useCallback((): void => {
+      measuringRef.current = false;
+      const live = readLiveSectionScreen();
+      const resolved = resolvePageCounter(null, live.sectionIndex, live.visibleScreen, {
+        currentPage: live.fallback?.currentPage,
+        totalPages: live.fallback?.totalPages,
+      });
+      const counter = resolved ?? { currentPage: 1, totalPages: 1 };
+      emitPageCounter({
+        currentPage: counter.currentPage,
+        totalPages: counter.totalPages,
+        measuring: false,
+      });
+    }, [emitPageCounter, readLiveSectionScreen]);
+
+    const getMeasurer = useCallback((): FoliatePageMeasurer => {
+      if (pageMeasurerRef.current) {
+        return pageMeasurerRef.current;
+      }
+      if (!ownedMeasurerRef.current) {
+        ownedMeasurerRef.current = createFoliatePageMeasurer();
+      }
+      return ownedMeasurerRef.current;
+    }, []);
+
+    const buildPaginationTargets = useCallback((): PaginationTarget[] => {
+      const targets: PaginationTarget[] = [];
+      for (const [key, href] of hrefMapRef.current) {
+        if (href) {
+          targets.push({ key, kind: "toc", href });
+        }
+      }
+      const seenCfis = new Set<string>();
+      for (const highlight of highlightsRef.current) {
+        const cfi = highlight.anchor?.cfi;
+        if (!cfi || seenCfis.has(cfi)) {
+          continue;
+        }
+        seenCfis.add(cfi);
+        targets.push({ key: cfi, kind: "annotation", cfi });
+      }
+      return targets;
+    }, []);
+
+    const runMeasureLoopRef = useRef<() => Promise<void>>(async () => {});
+    const runMeasureLoop = useCallback(async (): Promise<void> => {
+      if (loopRunningRef.current) {
+        return;
+      }
+      loopRunningRef.current = true;
+      try {
+        while (startRequestedRef.current) {
+          startRequestedRef.current = false;
+          if (disposedRef.current) {
+            break;
+          }
+          const layout = desiredLayoutRef.current;
+          const book = viewRef.current?.book;
+          if (!layout || !book) {
+            continue;
+          }
+          const generation = generationRef.current;
+          const measurer = getMeasurer();
+          usedMeasurerRef.current = measurer;
+          try {
+            const result = await measurer.measure(layout, book, buildPaginationTargets(), {
+              generation,
+              isStale: () => disposedRef.current || generation !== generationRef.current,
+            });
+            if (disposedRef.current || generation !== generationRef.current) {
+              continue;
+            }
+            publishedIndexRef.current = { signature: layout.signature, index: result };
+            const live = readLiveSectionScreen();
+            const resolved = resolvePageCounter(result, live.sectionIndex, live.visibleScreen, {
+              currentPage: live.fallback?.currentPage ?? 1,
+              totalPages: result?.totalPages,
+            });
+            const counter = resolved ?? { currentPage: 1, totalPages: 1 };
+            measuringRef.current = false;
+            lastExactCounterRef.current = counter;
+            emitPageCounter({
+              currentPage: counter.currentPage,
+              totalPages: counter.totalPages,
+              measuring: false,
+            });
+          } catch {
+            if (disposedRef.current || generation !== generationRef.current) {
+              continue;
+            }
+            publishFallbackCounter();
+          }
+        }
+      } finally {
+        loopRunningRef.current = false;
+        if (startRequestedRef.current && !disposedRef.current) {
+          void runMeasureLoopRef.current();
+        }
+      }
+    }, [
+      buildPaginationTargets,
+      emitPageCounter,
+      getMeasurer,
+      publishFallbackCounter,
+      readLiveSectionScreen,
+    ]);
+    runMeasureLoopRef.current = runMeasureLoop;
 
     const applyTransientHighlightToOverlayer = useCallback(
       (sectionIndex: number, range: Range | null): void => {
@@ -415,6 +590,23 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       let mountedView: FoliateViewElement | null = null;
       let activeDocCleanup: (() => void) | null = null;
 
+      generationRef.current += 1;
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      startRequestedRef.current = false;
+      desiredLayoutRef.current = null;
+      activeSignatureRef.current = null;
+      currentLayoutRef.current = null;
+      publishedIndexRef.current = null;
+      measuringRef.current = false;
+      lastExactCounterRef.current = null;
+      latestLiveRef.current = null;
+      setReaderBox((prev) =>
+        prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 },
+      );
+
       const mount = async () => {
         setReady(false);
         setErrorMessage(null);
@@ -462,8 +654,9 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             const sectionSize =
               activeSectionIndex !== undefined ? sections[activeSectionIndex]?.size : undefined;
             const totalBookBytes = sectionSizes.reduce((sum, size) => sum + size, 0);
+            const screenPage = detail.visibleScreen ?? view.renderer?.visibleScreen;
             const metricsInput = {
-              screenPage: detail.visibleScreen ?? view.renderer?.visibleScreen,
+              screenPage,
               screenTotal: detail.visibleScreenCount ?? view.renderer?.visibleScreenCount,
               rendererPage: view.renderer?.page,
               rendererPages: view.renderer?.pages,
@@ -476,11 +669,60 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               locationCurrent: detail.location?.current,
               locationTotal: detail.location?.total,
             };
-            const pageMetrics = computeViewportPageMetrics(metricsInput);
+            const fallbackMetrics = computeViewportPageMetrics(metricsInput);
             const progressPercent = Math.min(
               100,
               Math.max(0, Math.round(computeViewportProgressFraction(metricsInput) * 100)),
             );
+            latestLiveRef.current = {
+              sectionIndex: typeof activeSectionIndex === "number" ? activeSectionIndex : undefined,
+              visibleScreen: typeof screenPage === "number" ? screenPage : undefined,
+              fallback: {
+                currentPage: fallbackMetrics.currentPage,
+                totalPages: fallbackMetrics.totalPages,
+              },
+            };
+            const published = publishedIndexRef.current;
+            let matchesCurrentLayout = false;
+            if (published) {
+              const rect = view.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) {
+                const fmt = formattingRef.current;
+                const attrs = buildFoliatePaginatorAttributes(fmt.formatting, fmt.viewportWidth);
+                const liveSignature = buildLayoutSignature(
+                  fmt.formatting,
+                  { width: rect.width, height: rect.height },
+                  attrs,
+                );
+                matchesCurrentLayout = liveSignature === published.signature;
+              } else {
+                matchesCurrentLayout = currentLayoutRef.current?.signature === published.signature;
+              }
+            }
+            const exact = matchesCurrentLayout
+              ? resolveLivePage(published?.index, activeSectionIndex, screenPage)
+              : null;
+            if (exact) {
+              measuringRef.current = false;
+              lastExactCounterRef.current = exact;
+              callbacksRef.current.onPageCounterChange?.({
+                currentPage: exact.currentPage,
+                totalPages: exact.totalPages,
+                measuring: false,
+              });
+            } else if (!measuringRef.current) {
+              const fallbackCounter = resolvePageCounter(null, activeSectionIndex, screenPage, {
+                currentPage: fallbackMetrics.currentPage,
+                totalPages: fallbackMetrics.totalPages,
+              }) ?? { currentPage: 1, totalPages: 1 };
+              callbacksRef.current.onPageCounterChange?.({
+                currentPage: fallbackCounter.currentPage,
+                totalPages: fallbackCounter.totalPages,
+                measuring: false,
+              });
+            }
+            const currentPage = exact?.currentPage ?? fallbackMetrics.currentPage;
+            const totalPages = exact?.totalPages ?? fallbackMetrics.totalPages;
             const canGoPrev = !(view.renderer?.atStart ?? false);
             const canGoNext = !(view.renderer?.atEnd ?? false);
             const chapterId = resolveChapterIdFromHref(detail.tocItem?.href, hrefMapRef.current);
@@ -488,15 +730,15 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             latestLocRef.current = {
               chapterId: chapterId ?? "ch-1",
               chapterTitle,
-              pageNumber: pageMetrics.currentPage,
+              pageNumber: currentPage,
             };
             callbacksRef.current.onRelocate({
               cfi: detail.cfi as EpubCfi,
-              currentPage: pageMetrics.currentPage,
-              totalPages: pageMetrics.totalPages,
-              chapterCurrentPage: pageMetrics.chapterCurrentPage,
-              chapterTotalPages: pageMetrics.chapterTotalPages,
-              pagesLeftInChapter: pageMetrics.pagesLeftInChapter,
+              currentPage,
+              totalPages,
+              chapterCurrentPage: fallbackMetrics.chapterCurrentPage,
+              chapterTotalPages: fallbackMetrics.chapterTotalPages,
+              pagesLeftInChapter: fallbackMetrics.pagesLeftInChapter,
               progressPercent,
               canGoPrev,
               canGoNext,
@@ -666,6 +908,114 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         applyTransientHighlightToOverlayer(activeTransient.sectionIndex, activeTransient.range);
       }
     }, [ready, formatting, resolvedTheme, viewportWidth, applyTransientHighlightToOverlayer]);
+
+    useEffect(() => {
+      if (!ready) {
+        return;
+      }
+      const view = viewRef.current;
+      if (!view) {
+        return;
+      }
+      const updateBox = () => {
+        const rect = view.getBoundingClientRect();
+        setReaderBox((prev) =>
+          prev.width === rect.width && prev.height === rect.height
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      };
+      updateBox();
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+      const observer = new ResizeObserver(updateBox);
+      observer.observe(view);
+      return () => observer.disconnect();
+    }, [ready]);
+
+    useEffect(() => {
+      if (!ready || !viewRef.current) {
+        return;
+      }
+      if (!(readerBox.width > 0 && readerBox.height > 0)) {
+        if (debounceTimerRef.current !== null) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+        startRequestedRef.current = false;
+        desiredLayoutRef.current = null;
+        return;
+      }
+      const attributes = buildFoliatePaginatorAttributes(formatting, viewportWidth);
+      const signature = buildLayoutSignature(formatting, readerBox, attributes);
+      const layout: FoliatePageLayout = {
+        signature,
+        formatting,
+        resolvedTheme,
+        box: readerBox,
+        attributes,
+      };
+      currentLayoutRef.current = layout;
+      if (activeSignatureRef.current === signature) {
+        return;
+      }
+      activeSignatureRef.current = signature;
+      desiredLayoutRef.current = layout;
+      publishedIndexRef.current = null;
+      const generation = ++generationRef.current;
+      const last = lastExactCounterRef.current;
+      measuringRef.current = true;
+      emitPageCounter({
+        currentPage: last?.currentPage ?? null,
+        totalPages: last?.totalPages ?? null,
+        measuring: true,
+      });
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        if (disposedRef.current || generation !== generationRef.current) {
+          return;
+        }
+        startRequestedRef.current = true;
+        void runMeasureLoopRef.current();
+      }, PAGE_MEASURE_DEBOUNCE_MS);
+    }, [ready, formatting, resolvedTheme, viewportWidth, readerBox, emitPageCounter]);
+
+    useEffect(() => {
+      disposedRef.current = false;
+      return () => {
+        disposedRef.current = true;
+        measuringRef.current = false;
+        generationRef.current += 1;
+        startRequestedRef.current = false;
+        if (debounceTimerRef.current !== null) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+        const measurers = new Set<FoliatePageMeasurer>();
+        if (usedMeasurerRef.current) {
+          measurers.add(usedMeasurerRef.current);
+        }
+        if (pageMeasurerRef.current) {
+          measurers.add(pageMeasurerRef.current);
+        }
+        if (ownedMeasurerRef.current) {
+          measurers.add(ownedMeasurerRef.current);
+        }
+        for (const measurer of measurers) {
+          try {
+            measurer.dispose();
+          } catch {
+            // Best-effort measurement cleanup on unmount.
+          }
+        }
+        usedMeasurerRef.current = null;
+        ownedMeasurerRef.current = null;
+      };
+    }, []);
 
     useEffect(() => {
       const view = viewRef.current;

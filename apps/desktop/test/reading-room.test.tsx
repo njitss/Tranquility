@@ -163,11 +163,10 @@ describe("ReadingRoomView", () => {
     fireEvent.mouseLeave(footerZone);
     expect(footer).toHaveAttribute("data-visible", "false");
 
-    // Page numbers and progress % live exclusively inside #reader-footer
+    // Stored seed page numbering stays in #reader-footer; footer progress % is removed.
     expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
-    expect(within(footer).getByText("20%")).toBeInTheDocument();
+    expect(within(footer).queryByText("20%")).not.toBeInTheDocument();
     expect(within(screen.getByTestId("reader-canvas")).queryByText("12")).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("reader-canvas")).queryByText("20%")).not.toBeInTheDocument();
   });
 
   it("navigates spreads via side-edge buttons and arrow keys, ignores arrows inside inputs, and updates progress", async () => {
@@ -651,76 +650,6 @@ describe("ReadingRoomView", () => {
     expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
     expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
     expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
-  });
-
-  it("renders viewport-adaptive Apple Books page label and persists book-wide metrics on foliate relocate", async () => {
-    const repo = createTestLibraryRepository();
-    const updateProgressSpy = vi.spyOn(repo, "updateReadingProgress");
-    const seedBooks = await repo.listBooks();
-    const seedBook = seedBooks[0];
-    if (!seedBook) {
-      throw new Error("Expected seed book");
-    }
-    const epubBook = {
-      ...seedBook,
-      id: "book-imported-viewport",
-      title: "Viewport Metrics EPUB",
-      epubSha256: "c".repeat(64),
-    };
-    const origGetBook = repo.getBook.bind(repo);
-    repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
-
-    render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
-
-    const foliateHost = await screen.findByTestId("foliate-host");
-    const foliateView = await waitFor(() => {
-      const el = foliateHost.querySelector("foliate-view");
-      expect(el).not.toBeNull();
-      return el as HTMLElement & {
-        book?: { sections?: Array<{ size?: number }> };
-        renderer?: {
-          page?: number;
-          pages?: number;
-          atStart?: boolean;
-          atEnd?: boolean;
-          getContents?: () => Array<{ index: number }>;
-        };
-      };
-    });
-
-    foliateView.book = { sections: [{ size: 4000 }, { size: 4000 }] };
-    foliateView.renderer = {
-      page: 2,
-      pages: 6,
-      atStart: false,
-      atEnd: false,
-      getContents: () => [{ index: 0 }],
-    };
-
-    fireEvent(
-      foliateView,
-      new CustomEvent("relocate", {
-        detail: {
-          cfi: "epubcfi(/6/2!/4/2/1:0)",
-          fraction: 0.25,
-          tocItem: { label: "Chapter I", href: "ch1.xhtml" },
-          location: { current: 0, total: 10 },
-        },
-      }),
-    );
-
-    const region = screen.getByRole("region", { name: /Reading Room/i });
-    const footer = region.querySelector("#reader-footer") as HTMLElement;
-    expect(await within(footer).findByText("Page 2 of 4 · 2 pages left")).toBeInTheDocument();
-    expect(updateProgressSpy).toHaveBeenCalledWith(
-      epubBook.id,
-      expect.objectContaining({
-        currentPage: 3,
-        totalPages: 8,
-        progressPercent: 25,
-        currentCfi: "epubcfi(/6/2!/4/2/1:0)",
-      }),
-    );
   });
 
   it("hides Read-Aloud FAB on non-EPUB legacy fixtures and reserves Space for next-page navigation", async () => {
