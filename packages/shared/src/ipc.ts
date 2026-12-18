@@ -8,6 +8,7 @@ import {
   type LoadModelRequest,
   ModelDownloadProgressEventSchema,
   type ModelStateResponse,
+  type ReadAloudCommandMessage,
   type TTSControlRequest,
   type TTSControlResponse,
   type TTSPlaybackProgress,
@@ -18,6 +19,7 @@ import {
   type UnloadModelRequest,
 } from "./api.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
+import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
@@ -122,6 +124,7 @@ export interface TranquilityBridge {
   openSettings?(): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
+  onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
@@ -135,4 +138,8 @@ export interface TranquilityBridge {
   requestAccessibilityPermission?(): Promise<PermissionStatus>;
   requestInputMonitoringPermission?(): Promise<PermissionStatus>;
   refreshPermissions?(): Promise<DesktopAppState>;
+  getMcpServerStatus?(): Promise<McpServerStatus>;
+  retryMcpServer?(): Promise<McpServerStatus>;
+  regenerateMcpServerToken?(): Promise<McpServerStatus>;
+  onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
 }

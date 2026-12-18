@@ -6,7 +6,6 @@ import {
   buildFoliateStyles,
   computeViewportPageMetrics,
   computeViewportProgressFraction,
-  formatViewportPageLabel,
   getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
@@ -224,7 +223,6 @@ describe("foliate-helpers", () => {
       currentPage: 1,
       totalPages: 3,
     });
-    expect(formatViewportPageLabel(page1)).toBe("Page 1 of 3 · 2 pages left");
 
     const page2 = computeViewportPageMetrics({
       ...common,
@@ -240,7 +238,6 @@ describe("foliate-helpers", () => {
       currentPage: 2,
       totalPages: 3,
     });
-    expect(formatViewportPageLabel(page2)).toBe("Page 2 of 3 · 1 page left");
 
     const page3 = computeViewportPageMetrics({
       ...common,
@@ -256,7 +253,6 @@ describe("foliate-helpers", () => {
       currentPage: 3,
       totalPages: 3,
     });
-    expect(formatViewportPageLabel(page3)).toBe("Page 3 of 3 · Last page in chapter");
 
     // Canonical screen metrics avoid the end-of-page fraction even when byte sizes are unavailable.
     expect(
@@ -274,49 +270,5 @@ describe("foliate-helpers", () => {
         fraction: 0.75,
       }),
     ).toBe(0.25);
-  });
-
-  it("formats Apple Books-style viewport page labels for single-page, fixed-layout, mid-chapter, penultimate, and final chapter pages", () => {
-    expect(
-      formatViewportPageLabel({
-        chapterCurrentPage: 1,
-        chapterTotalPages: 1,
-        pagesLeftInChapter: 0,
-      }),
-    ).toBe("Page 1 of 1");
-
-    expect(
-      formatViewportPageLabel({
-        chapterCurrentPage: 1,
-        chapterTotalPages: 1,
-        pagesLeftInChapter: 0,
-        currentPage: 5,
-        totalPages: 12,
-      }),
-    ).toBe("Page 5 of 12");
-
-    expect(
-      formatViewportPageLabel({
-        chapterCurrentPage: 1,
-        chapterTotalPages: 5,
-        pagesLeftInChapter: 4,
-      }),
-    ).toBe("Page 1 of 5 · 4 pages left");
-
-    expect(
-      formatViewportPageLabel({
-        chapterCurrentPage: 4,
-        chapterTotalPages: 5,
-        pagesLeftInChapter: 1,
-      }),
-    ).toBe("Page 4 of 5 · 1 page left");
-
-    expect(
-      formatViewportPageLabel({
-        chapterCurrentPage: 5,
-        chapterTotalPages: 5,
-        pagesLeftInChapter: 0,
-      }),
-    ).toBe("Page 5 of 5 · Last page in chapter");
   });
 });

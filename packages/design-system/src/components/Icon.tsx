@@ -89,6 +89,8 @@ export {
   Palette,
   Pause,
   PenLine,
+  PilcrowLeft,
+  PilcrowRight,
   Play,
   Plus,
   Power,

@@ -21,13 +21,27 @@ func emitHotkeyError(_ reason: String) -> Never {
 
 // MARK: - Hotkey mode
 
+struct ReleaseBinding {
+    let action: String
+    let keyCode: CGKeyCode
+    let requiredFlags: CGEventFlags
+}
+
+struct HotkeyConfig {
+    let fnActions: [String]
+    let releaseBindings: [ReleaseBinding]
+}
+
 final class HotkeyController {
-    private let actions: [String]
+    private let fnActions: [String]
+    private let releaseBindings: [ReleaseBinding]
     private var chordDown = false
+    private var activeReleaseBindings: Set<Int> = []
     var tapPort: CFMachPort?
 
-    init(actions: [String]) {
-        self.actions = actions
+    init(config: HotkeyConfig) {
+        self.fnActions = config.fnActions
+        self.releaseBindings = config.releaseBindings
     }
 
     func handle(type: CGEventType, event: CGEvent) {
@@ -37,20 +51,46 @@ final class HotkeyController {
             }
             return
         }
-        guard type == .flagsChanged else {
-            return
-        }
-        let flags = event.flags
-        let bothDown = flags.contains(.maskAlternate) && flags.contains(.maskSecondaryFn)
-        if bothDown {
-            if !chordDown {
-                chordDown = true
-                for action in actions {
-                    emitJSON(["type": "hotkey", "action": action])
+        switch type {
+        case .flagsChanged:
+            let flags = event.flags
+            let bothDown = flags.contains(.maskAlternate) && flags.contains(.maskSecondaryFn)
+            if bothDown {
+                if !chordDown {
+                    chordDown = true
+                    for action in fnActions {
+                        emitJSON(["type": "hotkey", "action": action])
+                    }
+                }
+            } else if chordDown {
+                chordDown = false
+                for action in fnActions {
+                    emitJSON(["type": "hotkey-up", "action": action])
                 }
             }
-        } else {
-            chordDown = false
+        case .keyDown:
+            guard !releaseBindings.isEmpty else {
+                return
+            }
+            let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            let flags = event.flags
+            for (index, binding) in releaseBindings.enumerated()
+                where binding.keyCode == keyCode && flags.isSuperset(of: binding.requiredFlags)
+            {
+                activeReleaseBindings.insert(index)
+            }
+        case .keyUp:
+            guard !releaseBindings.isEmpty else {
+                return
+            }
+            let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            let matching = activeReleaseBindings.filter { releaseBindings[$0].keyCode == keyCode }
+            for index in matching {
+                activeReleaseBindings.remove(index)
+                emitJSON(["type": "hotkey-up", "action": releaseBindings[index].action])
+            }
+        default:
+            return
         }
     }
 }
@@ -82,11 +122,129 @@ func isSupportedOptionFnAccelerator(_ accelerator: String) -> Bool {
     return hasFn && hasOption
 }
 
-func parseHotkeyActions(_ args: [String]) -> [String]? {
-    var actions: [String] = []
+func modifierFlag(for token: String) -> CGEventFlags? {
+    switch token {
+    case "option", "alt":
+        return .maskAlternate
+    case "command", "cmd":
+        return .maskCommand
+    case "control", "ctrl":
+        return .maskControl
+    case "shift":
+        return .maskShift
+    default:
+        return nil
+    }
+}
+
+func keyCode(for token: String) -> CGKeyCode? {
+    switch token {
+    case "a": return 0x00
+    case "s": return 0x01
+    case "d": return 0x02
+    case "f": return 0x03
+    case "h": return 0x04
+    case "g": return 0x05
+    case "z": return 0x06
+    case "x": return 0x07
+    case "c": return 0x08
+    case "v": return 0x09
+    case "b": return 0x0B
+    case "q": return 0x0C
+    case "w": return 0x0D
+    case "e": return 0x0E
+    case "r": return 0x0F
+    case "y": return 0x10
+    case "t": return 0x11
+    case "1": return 0x12
+    case "2": return 0x13
+    case "3": return 0x14
+    case "4": return 0x15
+    case "6": return 0x16
+    case "5": return 0x17
+    case "=": return 0x18
+    case "9": return 0x19
+    case "7": return 0x1A
+    case "-": return 0x1B
+    case "8": return 0x1C
+    case "0": return 0x1D
+    case "]": return 0x1E
+    case "o": return 0x1F
+    case "u": return 0x20
+    case "[": return 0x21
+    case "i": return 0x22
+    case "p": return 0x23
+    case "return", "enter": return 0x24
+    case "l": return 0x25
+    case "j": return 0x26
+    case "'": return 0x27
+    case "k": return 0x28
+    case ";": return 0x29
+    case "\\": return 0x2A
+    case ",": return 0x2B
+    case "/": return 0x2C
+    case "n": return 0x2D
+    case "m": return 0x2E
+    case ".": return 0x2F
+    case "tab": return 0x30
+    case "space": return 0x31
+    case "delete", "backspace": return 0x33
+    case "escape", "esc": return 0x35
+    case "f1": return 0x7A
+    case "f2": return 0x78
+    case "f3": return 0x63
+    case "f4": return 0x76
+    case "f5": return 0x60
+    case "f6": return 0x61
+    case "f7": return 0x62
+    case "f8": return 0x64
+    case "f9": return 0x65
+    case "f10": return 0x6D
+    case "f11": return 0x67
+    case "f12": return 0x6F
+    case "left": return 0x7B
+    case "right": return 0x7C
+    case "down": return 0x7D
+    case "up": return 0x7E
+    default: return nil
+    }
+}
+
+func parseOrdinaryBinding(action: String, accelerator: String) -> ReleaseBinding? {
+    let tokens = accelerator
+        .split(separator: "+")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        .filter { !$0.isEmpty }
+    guard !tokens.isEmpty else {
+        return nil
+    }
+    var requiredFlags: CGEventFlags = []
+    var code: CGKeyCode?
+    for token in tokens {
+        if let flag = modifierFlag(for: token) {
+            requiredFlags.insert(flag)
+        } else if let key = keyCode(for: token) {
+            guard code == nil else {
+                return nil
+            }
+            code = key
+        } else {
+            return nil
+        }
+    }
+    guard let keyCode = code else {
+        return nil
+    }
+    return ReleaseBinding(action: action, keyCode: keyCode, requiredFlags: requiredFlags)
+}
+
+func parseHotkeyConfig(_ args: [String]) -> HotkeyConfig? {
+    var fnActions: [String] = []
+    var releaseBindings: [ReleaseBinding] = []
     var index = 0
     while index < args.count {
-        if args[index] == "--binding", index + 1 < args.count {
+        let flag = args[index]
+        if (flag == "--binding" || flag == "--release-binding"), index + 1 < args.count {
             let spec = args[index + 1]
             let parts = spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard parts.count == 2, !parts[0].isEmpty else {
@@ -94,30 +252,53 @@ func parseHotkeyActions(_ args: [String]) -> [String]? {
             }
             let action = String(parts[0])
             let accelerator = String(parts[1])
-            guard isSupportedOptionFnAccelerator(accelerator) else {
-                return nil
-            }
-            if !actions.contains(action) {
-                actions.append(action)
+            if flag == "--binding" {
+                guard isSupportedOptionFnAccelerator(accelerator) else {
+                    return nil
+                }
+                if !fnActions.contains(action) {
+                    fnActions.append(action)
+                }
+            } else {
+                guard let binding = parseOrdinaryBinding(action: action, accelerator: accelerator)
+                else {
+                    return nil
+                }
+                let duplicate = releaseBindings.contains {
+                    $0.action == binding.action
+                        && $0.keyCode == binding.keyCode
+                        && $0.requiredFlags == binding.requiredFlags
+                }
+                if !duplicate {
+                    releaseBindings.append(binding)
+                }
             }
             index += 2
         } else {
             index += 1
         }
     }
-    return actions.isEmpty ? nil : actions
+    guard !fnActions.isEmpty || !releaseBindings.isEmpty else {
+        return nil
+    }
+    return HotkeyConfig(fnActions: fnActions, releaseBindings: releaseBindings)
 }
 
 func runHotkeys(_ args: [String]) -> Never {
-    guard let actions = parseHotkeyActions(args) else {
+    guard let config = parseHotkeyConfig(args) else {
         emitHotkeyError("unsupported-fn")
     }
     guard CGPreflightListenEventAccess() else {
         emitHotkeyError("input-monitoring")
     }
 
-    let controller = HotkeyController(actions: actions)
-    let mask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
+    let controller = HotkeyController(config: config)
+    var maskBits = UInt64(1) << CGEventType.flagsChanged.rawValue
+    if !config.releaseBindings.isEmpty {
+        maskBits |= UInt64(1) << CGEventType.keyDown.rawValue
+        maskBits |= UInt64(1) << CGEventType.keyUp.rawValue
+    }
+    let mask = CGEventMask(maskBits)
     guard let tapPort = CGEvent.tapCreate(
         tap: .cgSessionEventTap,
         place: .headInsertEventTap,
@@ -327,6 +508,12 @@ func restorePasteboard(_ pasteboard: NSPasteboard, items: [SavedPasteboardItem])
     _ = pasteboard.writeObjects(restoredItems)
 }
 
+var captureTerminateRequested: sig_atomic_t = 0
+
+func requestCaptureTerminate(_: Int32) {
+    captureTerminateRequested = 1
+}
+
 func runCapture() -> Never {
     let accessibility = AXIsProcessTrusted()
     if accessibility, let text = captureViaAXWithElectronRetry(), !text.isEmpty {
@@ -359,6 +546,15 @@ func runCapture() -> Never {
         emitJSON(["status": "capture-failed", "message": "Unable to create copy events."])
         exit(0)
     }
+
+    // Defer SIGTERM/SIGINT until after the pasteboard restore completes whenever Cmd+C is posted.
+    captureTerminateRequested = 0
+    signal(SIGTERM, requestCaptureTerminate)
+    signal(SIGINT, requestCaptureTerminate)
+    if captureTerminateRequested != 0 {
+        exit(0)
+    }
+
     keyDown.flags = .maskCommand
     keyUp.flags = .maskCommand
     keyDown.post(tap: .cghidEventTap)
@@ -377,12 +573,18 @@ func runCapture() -> Never {
     if changed {
         let copiedText = pasteboard.string(forType: .string)
         restorePasteboard(pasteboard, items: savedItems)
+        if captureTerminateRequested != 0 {
+            exit(0)
+        }
         if let text = copiedText, !text.isEmpty {
             emitJSON(["status": "ok", "text": text])
         } else {
             emitJSON(["status": "no-selection"])
         }
     } else {
+        if captureTerminateRequested != 0 {
+            exit(0)
+        }
         emitJSON(["status": "no-selection"])
     }
     exit(0)

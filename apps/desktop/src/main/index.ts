@@ -1,12 +1,20 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ReadAloudCommand } from "@tranquility/shared";
 import { net, app, dialog, nativeTheme, protocol } from "electron";
-import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
+import {
+  createAdaptersForRuntime,
+  resolveMacHelperPath,
+  resolveRuntimeConfig,
+} from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
+import { McpHttpServerController } from "./core/mcp-http-server.js";
+import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
+import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
@@ -68,12 +76,13 @@ async function bootstrapApplication(): Promise<void> {
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
-  const macHelperPath = app.isPackaged
-    ? join(process.resourcesPath, "native", "macos", "tranquility-macos-helper")
-    : join(appRootDir, "native", "macos", "build", "tranquility-macos-helper");
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
-    helperPath: macHelperPath,
+    helperPath: resolveMacHelperPath({
+      appRootDir,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+    }),
   });
 
   const workerManager = new WorkerManager({
@@ -134,6 +143,7 @@ async function bootstrapApplication(): Promise<void> {
     settingsWindow?.destroy();
   });
 
+  let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({
     settingsStore,
     customVoiceStore,
@@ -148,8 +158,20 @@ async function bootstrapApplication(): Promise<void> {
     onThemeChange: (theme) => {
       nativeTheme.themeSource = theme;
     },
+    onMcpServerEnabledChange: async (enabled) => {
+      await mcpServer?.setEnabled(enabled);
+    },
   });
   cleanupSteps.push(() => appController.dispose());
+
+  const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
+  const mcpServerController = new McpHttpServerController({
+    userDataDir: runtime.userDataDir,
+    speechPort: mcpSpeechAdapter,
+  });
+  mcpServer = mcpServerController;
+  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
+
   const unsubOverlayState = appController.onStateChanged((state) => {
     overlayController.setOverlayState(state.overlay);
   });
@@ -205,17 +227,57 @@ async function bootstrapApplication(): Promise<void> {
   });
   cleanupSteps.push(() => readerWindowManager.destroyAll());
 
-  const trayController = new TrayController({
-    onOpenLibrary: () => {
-      void settingsWindow?.openRoute("library");
-    },
-    onOpenSettings: () => {
-      void settingsWindow?.openRoute("settings");
-    },
-    onQuit: () => {
-      app.quit();
-    },
+  const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
+    getActivePlayback: () => appController.getActivePlayback(),
+    sendToReadingRoomWindow: (bookId, message) =>
+      readerWindowManager.sendReadAloudCommand(bookId, message),
+    dispatchGeneric: (command) => appController.dispatchGenericReadAloudCommand(command),
   });
+
+  if (runtime.headlessE2e) {
+    const e2eGlobal = globalThis as typeof globalThis & {
+      __tranquilityE2e?: {
+        dispatchReadAloudCommand(command: ReadAloudCommand): Promise<void>;
+      };
+    };
+    e2eGlobal.__tranquilityE2e = {
+      dispatchReadAloudCommand: (command) => readAloudCommandDispatcher.dispatch(command),
+    };
+    cleanupSteps.push(() => {
+      e2eGlobal.__tranquilityE2e = undefined;
+    });
+  }
+
+  const trayAssetDir = app.isPackaged
+    ? join(process.resourcesPath, "tray")
+    : join(appRootDir, "resources/tray");
+  const trayController = new TrayController(
+    {
+      onOpenLibrary: () => {
+        void settingsWindow?.openRoute("library");
+      },
+      onOpenSettings: () => {
+        void settingsWindow?.openRoute("settings");
+      },
+      onQuit: () => {
+        app.quit();
+      },
+      onReadAloudCommand: (command: ReadAloudCommand) => {
+        void readAloudCommandDispatcher.dispatch(command).catch((err) => {
+          process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
+        });
+      },
+    },
+    {
+      platform: process.platform,
+      assetDir: trayAssetDir,
+      stateStream: {
+        getOverlay: () => appController.getState().overlay,
+        subscribe: (listener) => appController.onStateChanged((state) => listener(state.overlay)),
+      },
+    },
+  );
+  cleanupSteps.push(() => trayController.destroy());
 
   const unregisterIpc = registerIpcHandlers(
     appController,
@@ -235,6 +297,7 @@ async function bootstrapApplication(): Promise<void> {
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
+      mcpServer: mcpServerController,
     },
   );
   cleanupSteps.push(() => unregisterIpc());
@@ -243,10 +306,13 @@ async function bootstrapApplication(): Promise<void> {
   if (isQuitting) {
     return;
   }
+  await mcpServerController.setEnabled(initialSettings.general.mcpServerEnabled);
+  if (isQuitting) {
+    return;
+  }
   dockPolicy.applyStartup();
 
   trayController.create();
-  cleanupSteps.push(() => trayController.destroy());
 
   await overlayController.create(initialSettings.general.showOverlay);
   if (isQuitting) {

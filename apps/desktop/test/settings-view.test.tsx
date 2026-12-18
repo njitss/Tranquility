@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
@@ -420,6 +420,272 @@ describe("SettingsView", () => {
       "Option+Fn is unavailable. Using Option+S.",
     );
     expect(screen.getByLabelText("Input Monitoring: prompt")).toBeInTheDocument();
+  });
+
+  it("renders the nested Built-in MCP server card with switch, help copy, search terms, status states, and Retry", async () => {
+    let statusListener:
+      | ((status: {
+          status: "stopped" | "starting" | "running" | "error";
+          url: string | null;
+          token: string | null;
+          error: string | null;
+        }) => void)
+      | null = null;
+    const getMcpServerStatus = vi.fn().mockResolvedValue({
+      status: "stopped",
+      url: null,
+      token: null,
+      error: null,
+    });
+    const retryMcpServer = vi.fn().mockResolvedValue({
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      token: null,
+      error: null,
+    });
+    const onMcpServerStatusChanged = vi.fn().mockImplementation((listener) => {
+      statusListener = listener;
+      return () => {
+        statusListener = null;
+      };
+    });
+    const { bridge } = createBridgeMock(createTestState(), {
+      getMcpServerStatus,
+      retryMcpServer,
+      onMcpServerStatusChanged,
+    });
+    const onUpdateSettings = vi.fn();
+
+    const { rerender } = render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const card = await screen.findByTestId("mcp-server-card");
+    expect(within(card).getAllByText("Built-in MCP server").length).toBeGreaterThan(0);
+    expect(
+      within(card).getByText(
+        /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByText(/Listens only on 127\.0\.0\.1 and requires a bearer token/i),
+    ).toBeInTheDocument();
+    expect(within(card).getByText(/Tranquility must stay running/i)).toBeInTheDocument();
+
+    const mcpSwitch = within(card).getByRole("switch", { name: /Built-in MCP server/i });
+    expect(mcpSwitch).toHaveAttribute("aria-checked", "false");
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
+    expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+    expect(within(card).getByText(/Turn on Built-in MCP server/i)).toBeInTheDocument();
+
+    fireEvent.click(mcpSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { mcpServerEnabled: true } });
+
+    // Status transitions via settings status broadcast
+    act(() => {
+      statusListener?.({ status: "starting", url: null, token: null, error: null });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Starting…");
+    expect(within(card).getByText(/Starting Built-in MCP server/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
+
+    act(() => {
+      statusListener?.({
+        status: "running",
+        url: "http://127.0.0.1:38471/mcp",
+        token: null,
+        error: null,
+      });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Running at http://127.0.0.1:38471/mcp",
+    );
+
+    act(() => {
+      statusListener?.({ status: "error", url: null, token: null, error: "Port unavailable" });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Error: Port unavailable",
+    );
+    expect(within(card).getByText(/failed to start/i)).toBeInTheDocument();
+    expect(within(card).getByText(/Retry it above/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
+    const retryButton = within(card).getByRole("button", { name: /^Retry$/i });
+    await act(async () => {
+      fireEvent.click(retryButton);
+    });
+    expect(retryMcpServer).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+        "Running at http://127.0.0.1:38471/mcp",
+      );
+    });
+
+    // Search terms reveal the card from General search
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(screen.getByTestId("mcp-server-card")).toBeVisible();
+      expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
+    }
+    fireEvent.change(searchInput, { target: { value: "" } });
+
+    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    enabledSettings.general.mcpServerEnabled = true;
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={enabledSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("mcp-server-card")).getByRole("switch", {
+        name: /Built-in MCP server/i,
+      }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("masks the MCP token by default, supports Reveal/Copy and confirmed Regenerate, and shows copyable client snippets with setup guidance", async () => {
+    const token = "a".repeat(64);
+    const rotatedToken = "b".repeat(64);
+    const url = "http://127.0.0.1:38471/mcp";
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const getMcpServerStatus = vi.fn().mockResolvedValue({
+      status: "running",
+      url,
+      token,
+      error: null,
+    });
+    const regenerateMcpServerToken = vi.fn().mockResolvedValue({
+      status: "running",
+      url,
+      token: rotatedToken,
+      error: null,
+    });
+    const { bridge } = createBridgeMock(createTestState(), {
+      getMcpServerStatus,
+      regenerateMcpServerToken,
+    });
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.general.mcpServerEnabled = true;
+
+    render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
+
+    const card = await screen.findByTestId("mcp-server-card");
+    const tokenField = await within(card).findByTestId("mcp-server-token");
+    expect(within(card).getByTestId("mcp-server-security-warning")).toHaveTextContent(
+      "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.",
+    );
+    expect(tokenField).not.toHaveTextContent(token);
+    expect(tokenField.textContent).toMatch(/^•+$/);
+    expect(card.textContent).not.toContain(token);
+
+    // Reveal toggles the token visibility and Hide restores masking
+    const revealButton = within(card).getByRole("button", { name: /^Reveal$/i });
+    fireEvent.click(revealButton);
+    expect(tokenField).toHaveTextContent(token);
+    expect(within(card).getByRole("button", { name: /^Hide$/i })).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /^Hide$/i }));
+    expect(tokenField).not.toHaveTextContent(token);
+
+    // Copy copies the real token, not the mask
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /^Copy$/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith(token);
+    expect(within(card).getByText("Token copied.")).toBeInTheDocument();
+
+    // Regenerate requires explicit confirmation and can be cancelled
+    fireEvent.click(within(card).getByRole("button", { name: /^Regenerate token$/i }));
+    expect(regenerateMcpServerToken).not.toHaveBeenCalled();
+    let dialog = screen.getByRole("alertdialog", { name: /Regenerate token/i });
+    expect(dialog).toHaveTextContent(/immediately invalidates existing client tokens/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Cancel$/i }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: /^Regenerate token$/i }));
+    dialog = screen.getByRole("alertdialog", { name: /Regenerate token/i });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Confirm regenerate$/i }));
+    });
+    expect(regenerateMcpServerToken).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(tokenField).not.toHaveTextContent(rotatedToken);
+    expect(tokenField.textContent).toMatch(/^•+$/);
+    expect(card.textContent).not.toContain(rotatedToken);
+
+    // Guidance positions built-in HTTP primary, stdio alternative, cloud loopback limit, and OS caveats
+    const guidance = within(card).getByTestId("mcp-server-guidance");
+    expect(guidance).toHaveTextContent(/Built-in Streamable HTTP is the primary option/i);
+    expect(guidance).toHaveTextContent(/stdio-only clients/i);
+    expect(guidance).toHaveTextContent(/tranquility-mcp bridge/i);
+    expect(guidance).toHaveTextContent(/one or the other/i);
+    expect(guidance).toHaveTextContent(/Claude Desktop/i);
+    expect(guidance).toHaveTextContent(
+      /claude\.ai cloud custom connectors cannot reach 127\.0\.0\.1/i,
+    );
+    expect(guidance).toHaveTextContent(/0600/i);
+    expect(guidance).toHaveTextContent(/Windows/i);
+    expect(guidance).toHaveTextContent(/ACLs/i);
+
+    // Collapsible Connect an AI client section reveals snippets using the current URL/token
+    expect(within(card).queryByTestId("mcp-snippet-claude-code-cli")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+
+    const snippetIds = [
+      "claude-code-cli",
+      "claude-code-json",
+      "cursor-vscode-copilot-json",
+      "codex-toml",
+      "gemini-cli",
+      "generic-http",
+    ];
+    for (const id of snippetIds) {
+      const snippet = within(card).getByTestId(`mcp-snippet-${id}`);
+      expect(snippet.textContent).toContain(url);
+      expect(snippet.textContent).toContain(rotatedToken);
+      expect(snippet.textContent).not.toContain(token);
+    }
+    expect(within(card).getByTestId("mcp-snippet-claude-code-cli")).toHaveTextContent(
+      "claude mcp add --transport http tranquility",
+    );
+    expect(within(card).getByTestId("mcp-snippet-claude-code-json")).toHaveTextContent(
+      '"mcpServers"',
+    );
+    expect(within(card).getByTestId("mcp-snippet-cursor-vscode-copilot-json")).toHaveTextContent(
+      '"servers"',
+    );
+    expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent(
+      "bearer_token_env_var",
+    );
+    expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent("http_headers");
+    expect(within(card).getByTestId("mcp-snippet-gemini-cli")).toHaveTextContent(
+      "gemini mcp add --transport http",
+    );
+    expect(within(card).getByTestId("mcp-snippet-generic-http")).toHaveTextContent(
+      "Authorization: Bearer <token>",
+    );
+    expect(within(card).getByTestId("mcp-connect-security-note")).toHaveTextContent(
+      /Do not paste the token into shared or committed configuration files/i,
+    );
+
+    // Snippet Copy action copies the exact snippet including the current URL/token
+    const claudeCode = within(card).getByTestId("mcp-snippet-code-claude-code-cli-0").textContent;
+    await act(async () => {
+      fireEvent.click(within(card).getByTestId("mcp-snippet-copy-claude-code-cli-0"));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(claudeCode);
   });
 
   it("renders Dictation collapsible card with Coming soon badge and development copy", () => {

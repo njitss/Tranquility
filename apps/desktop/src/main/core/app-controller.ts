@@ -1,33 +1,35 @@
-import type {
-  AppSettings,
-  AppTheme,
-  CancelModelDownloadRequest,
-  CancelModelDownloadResponse,
-  CreateCustomVoiceRequest,
-  CustomVoice,
-  DeleteModelCacheRequest,
-  DeleteModelCacheResponse,
-  DesktopAppState,
-  DockMode,
-  LoadModelRequest,
-  ModelEvent,
-  ModelStateResponse,
-  OverlayViewState,
-  PartialAppSettings,
-  PermissionStatus,
-  ProvidersResponse,
-  ReadAloudShortcutState,
-  TTSAudioStreamFrame,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSPlaybackProgress,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
-  TTSStreamAck,
-  UnloadModelRequest,
-  UpdateCustomVoiceRequest,
-  VoiceDesignPreviewRequest,
-  VoiceDesignPreviewResponse,
+import {
+  type AppSettings,
+  type AppTheme,
+  type CancelModelDownloadRequest,
+  type CancelModelDownloadResponse,
+  type CreateCustomVoiceRequest,
+  type CustomVoice,
+  DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  type DeleteModelCacheRequest,
+  type DeleteModelCacheResponse,
+  type DesktopAppState,
+  type DockMode,
+  type LoadModelRequest,
+  type ModelEvent,
+  type ModelStateResponse,
+  type OverlayViewState,
+  type PartialAppSettings,
+  type PermissionStatus,
+  type ProvidersResponse,
+  type ReadAloudCommand,
+  type ReadAloudShortcutState,
+  type TTSAudioStreamFrame,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSPlaybackProgress,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type TTSStreamAck,
+  type UnloadModelRequest,
+  type UpdateCustomVoiceRequest,
+  type VoiceDesignPreviewRequest,
+  type VoiceDesignPreviewResponse,
 } from "@tranquility/shared";
 import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
@@ -56,14 +58,8 @@ export interface AppControllerDeps {
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: AppTheme) => void;
+  onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
 }
-
-const INITIAL_READ_ALOUD_SHORTCUT_STATE: ReadAloudShortcutState = {
-  active: "Option+Fn",
-  optionFnAvailable: true,
-  fallbackAvailable: true,
-  optionFnReason: null,
-};
 
 function deriveReadAloudShortcutState(
   results: readonly HotkeyRegistrationResult[],
@@ -103,6 +99,7 @@ export class AppController {
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
   private readonly onDockModeChange?: (mode: DockMode) => void;
   private readonly onThemeChange?: (theme: AppTheme) => void;
+  private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
 
@@ -117,7 +114,7 @@ export class AppController {
       inputMonitoring: "prompt",
       postEvent: "prompt",
     },
-    readAloudShortcut: { ...INITIAL_READ_ALOUD_SHORTCUT_STATE },
+    readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
     modelDownloads: {},
   };
 
@@ -136,6 +133,7 @@ export class AppController {
     this.onOverlayVisibilityChange = deps.onOverlayVisibilityChange;
     this.onDockModeChange = deps.onDockModeChange;
     this.onThemeChange = deps.onThemeChange;
+    this.onMcpServerEnabledChange = deps.onMcpServerEnabledChange;
 
     const updateOverlay = (overlay: OverlayViewState): void => {
       this.setState({ overlay });
@@ -260,6 +258,9 @@ export class AppController {
     }
     if (previous.general.theme !== updated.general.theme) {
       this.onThemeChange?.(updated.general.theme);
+    }
+    if (previous.general.mcpServerEnabled !== updated.general.mcpServerEnabled) {
+      await this.onMcpServerEnabledChange?.(updated.general.mcpServerEnabled);
     }
     return updated;
   }
@@ -451,8 +452,28 @@ export class AppController {
     return this.tts.speakText(request, ownerBookId);
   }
 
+  async speakAndWait(
+    request: TTSSpeakRequest,
+    timeoutMs?: number,
+    onSessionCreated?: (sessionId: string) => void,
+  ): Promise<Awaited<ReturnType<TTSQueueCoordinator["speakTextAndWait"]>>> {
+    return this.tts.speakTextAndWait(request, undefined, timeoutMs, onSessionCreated);
+  }
+
   getActiveOwnerBookId(): string | null {
     return this.tts.getActiveOwnerBookId();
+  }
+
+  getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
+    return this.tts.getActivePlayback();
+  }
+
+  getActiveSpeechSessionId(): string | null {
+    return this.tts.getActiveSessionId();
+  }
+
+  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+    await this.tts.handleReadAloudCommand(command);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {
