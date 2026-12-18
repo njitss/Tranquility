@@ -29,6 +29,7 @@ const OpenBookIdSchema = z.string().trim().min(1);
 export interface McpServerIpcPort {
   getStatus(): McpServerStatus;
   retry(): Promise<McpServerStatus>;
+  regenerateToken(): Promise<McpServerStatus>;
   onStatusChanged(listener: (status: McpServerStatus) => void): () => void;
 }
 
@@ -200,6 +201,12 @@ export function registerIpcHandlers(
       return Promise.reject(new Error("MCP server is unavailable."));
     }
     return options.mcpServer.retry();
+  });
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN, () => {
+    if (!options.mcpServer) {
+      return Promise.reject(new Error("MCP server is unavailable."));
+    }
+    return options.mcpServer.regenerateToken();
   });
 
   const unsubSettings = controller.onSettingsChanged((settings) => {

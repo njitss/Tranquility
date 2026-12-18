@@ -617,10 +617,17 @@ describe("registerIpcHandlers", () => {
     electronMocks.windows.push(aliveWin, destroyedWin);
 
     const statusListeners = new Set<(status: unknown) => void>();
-    const initialStatus = { status: "stopped", url: null, error: null };
+    const initialStatus = { status: "stopped", url: null, token: null, error: null };
     const runningStatus = {
       status: "running",
       url: "http://127.0.0.1:38471/mcp",
+      token: "a".repeat(64),
+      error: null,
+    };
+    const rotatedStatus = {
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      token: "b".repeat(64),
       error: null,
     };
     const onStatusChanged = vi.fn((listener: (status: unknown) => void) => {
@@ -632,6 +639,7 @@ describe("registerIpcHandlers", () => {
     const mcpServer = {
       getStatus: vi.fn(() => initialStatus),
       retry: vi.fn(async () => runningStatus),
+      regenerateToken: vi.fn(async () => rotatedStatus),
       onStatusChanged,
     };
 
@@ -648,6 +656,9 @@ describe("registerIpcHandlers", () => {
 
     await expect(invoke(IPC_CHANNELS.MCP_SERVER_RETRY)).resolves.toEqual(runningStatus);
     expect(mcpServer.retry).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN)).resolves.toEqual(rotatedStatus);
+    expect(mcpServer.regenerateToken).toHaveBeenCalledTimes(1);
 
     for (const listener of statusListeners) {
       listener(runningStatus);

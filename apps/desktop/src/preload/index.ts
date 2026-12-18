@@ -85,6 +85,7 @@ const bridge: TranquilityBridge = {
   requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
   getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
   retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),
+  regenerateMcpServerToken: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN),
   onMcpServerStatusChanged: (listener: (status: McpServerStatus) => void) =>
     subscribeChannel(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, listener),
 };

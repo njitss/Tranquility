@@ -99,6 +99,11 @@ describe("preload bridge", () => {
     await bridge?.retryMcpServer?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.MCP_SERVER_RETRY);
 
+    await bridge?.regenerateMcpServerToken?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN,
+    );
+
     const statusListener = vi.fn();
     const unsubscribe = bridge?.onMcpServerStatusChanged?.(statusListener);
     expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(

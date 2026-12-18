@@ -109,5 +109,6 @@ export interface TranquilityBridge {
   requestMicrophonePermission?(): Promise<PermissionStatus>;
   getMcpServerStatus?(): Promise<McpServerStatus>;
   retryMcpServer?(): Promise<McpServerStatus>;
+  regenerateMcpServerToken?(): Promise<McpServerStatus>;
   onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
 }

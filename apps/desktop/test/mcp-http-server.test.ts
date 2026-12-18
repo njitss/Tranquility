@@ -293,7 +293,7 @@ describe("McpHttpServerController", () => {
     }
 
     const stopped = await controller.stop();
-    expect(stopped).toEqual({ status: "stopped", url: null, error: null });
+    expect(stopped).toEqual({ status: "stopped", url: null, token: null, error: null });
     expect(existsSync(discoveryPath)).toBe(false);
     expect(speechPort.cancelOwnedSessions).toHaveBeenCalledTimes(1);
   });
@@ -474,6 +474,55 @@ describe("McpHttpServerController", () => {
     expect(existsSync(overridePath)).toBe(false);
   });
 
+  it("regenerates the token by restarting the listener, updating discovery, and invalidating old tokens immediately", async () => {
+    const dir = makeDir();
+    const speechPort = createFakeSpeechPort();
+    const controller = new McpHttpServerController({
+      userDataDir: dir,
+      speechPort,
+      preferredPort: 0,
+    });
+    const before = await controller.start();
+    expect(before.status).toBe("running");
+    expect(before.token).toMatch(/^[a-f0-9]{64}$/);
+    const discoveryPath = join(dir, "mcp-server.json");
+    expect(readDiscovery(discoveryPath).token).toBe(before.token);
+
+    const rotated = await controller.regenerateToken();
+    expect(rotated.status).toBe("running");
+    expect(rotated.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(rotated.token).toMatch(/^[a-f0-9]{64}$/);
+    expect(rotated.token).not.toBe(before.token);
+    const discovery = readDiscovery(discoveryPath);
+    expect(discovery.url).toBe(rotated.url);
+    expect(discovery.token).toBe(rotated.token);
+
+    const newPort = Number(new URL(rotated.url ?? "").port);
+    const oldTokenResponse = await rawRequest(newPort, {
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${before.token}`,
+      },
+      body: "{}",
+    });
+    expect(oldTokenResponse.status).toBe(401);
+    expect(oldTokenResponse.headers["www-authenticate"]).toContain("Bearer");
+
+    const client = new Client({ name: "mcp-rotate-test", version: "0.1.0" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(rotated.url ?? ""), {
+          requestInit: { headers: { Authorization: `Bearer ${rotated.token}` } },
+        }),
+      );
+      const tools = await client.listTools();
+      expect(tools.tools.map((tool) => tool.name)).toContain("speak");
+    } finally {
+      await client.close().catch(() => {});
+      await controller.stop();
+    }
+  });
+
   it("prefers the stable high port and falls back to an ephemeral port on EADDRINUSE", async () => {
     expect(MCP_SERVER_DEFAULT_PORT).toBeGreaterThanOrEqual(1024);
     const dir = makeDir();
@@ -579,7 +628,12 @@ describe("McpHttpServerController", () => {
     const enablePromise = controller.setEnabled(true);
     const disablePromise = controller.setEnabled(false);
     await Promise.all([enablePromise, disablePromise]);
-    expect(controller.getStatus()).toEqual({ status: "stopped", url: null, error: null });
+    expect(controller.getStatus()).toEqual({
+      status: "stopped",
+      url: null,
+      token: null,
+      error: null,
+    });
     expect(existsSync(join(dir, "mcp-server.json"))).toBe(false);
 
     const status = await controller.start();
