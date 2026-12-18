@@ -167,7 +167,7 @@ export function LibrarySidebar({
             </button>
 
             {libraryOpen ? (
-              <div className="pl-gutter-xs pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
+              <div className="pl-gutter-md pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
                 <button
                   type="button"
                   onClick={() => onSelectCollection(null)}

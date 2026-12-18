@@ -137,7 +137,7 @@ export function ReaderFormattingPopover({
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Themes and Settings"
-      className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-[32rem] overflow-y-auto flex flex-col gap-3"
+      className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-[min(32rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain flex flex-col gap-3"
     >
       <Slider
         label="Page Brightness"
@@ -183,7 +183,7 @@ export function ReaderFormattingPopover({
       <Card
         as="div"
         variant="nested"
-        className="p-0 bg-surface-container-lowest/90 divide-y divide-outline-variant/50 overflow-hidden"
+        className="shrink-0 p-0 bg-surface-container-lowest/90 divide-y divide-outline-variant/50 overflow-hidden"
       >
         <div className="px-3 py-2 flex items-center justify-between gap-2">
           <Text as="span" variant="label-md" className="font-ui text-ui-md font-normal">

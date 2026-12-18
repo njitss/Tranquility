@@ -257,6 +257,19 @@ describe("Reading Room annotations popovers", () => {
     expect(highlightsTab.textContent).toBe("");
     expect(bookmarksTab.textContent).toBe("");
 
+    // Color filters are unlabeled swatches placed beneath the icon tabs
+    const colorFilter = within(dialog).getByRole("group", { name: /Filter by highlight color/i });
+    expect(tablist.compareDocumentPosition(colorFilter) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    for (const label of ["Botanical Sage", "Seafoam Teal", "Cerulean", "Iris Plum", "Coral Rose"]) {
+      const swatch = within(colorFilter).getByRole("button", { name: new RegExp(label, "i") });
+      expect(swatch).toHaveAttribute("aria-pressed", "false");
+      expect(swatch).toHaveAttribute("title", label);
+      expect(swatch.textContent).toBe("");
+      expect(within(dialog).queryByText(label)).not.toBeInTheDocument();
+    }
+
     // Chapter grouping + attached Note + Bookmark
     expect(within(dialog).getByText("I. Morning Light")).toBeInTheDocument();
     expect(within(dialog).getAllByText("II. Quiet Corners").length).toBeGreaterThanOrEqual(1);
@@ -313,9 +326,16 @@ describe("Reading Room annotations popovers", () => {
     expect(within(dialog).getByText(/Two steady pages side by side/i)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Early light enters the room/i)).not.toBeInTheDocument();
 
+    // Highlight color filter does not hide Bookmarks
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Bookmarks$/i }));
+    expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights & Notes$/i }));
+
     // Clear color chip and search by note text & page number
-    fireEvent.click(ceruleanChip);
-    expect(ceruleanChip).toHaveAttribute("aria-pressed", "false");
+    const selectedCeruleanChip = within(dialog).getByRole("button", { name: /Cerulean/i });
+    expect(selectedCeruleanChip).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(selectedCeruleanChip);
+    expect(selectedCeruleanChip).toHaveAttribute("aria-pressed", "false");
 
     const searchInput = within(dialog).getByPlaceholderText("Search highlights and notes");
     fireEvent.change(searchInput, { target: { value: "daylight" } });
