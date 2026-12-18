@@ -1,4 +1,6 @@
 import type {
+  ActiveSlotStatus,
+  ModelEvent,
   OverlayViewState,
   TTSControlRequest,
   TTSControlResponse,
@@ -10,6 +12,46 @@ import type {
 import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
 import type { SettingsStore } from "./settings-store.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
+
+export const NO_TEXT_SELECTED_MESSAGE = "No text selected.";
+export const SELECTION_CAPTURE_PERMISSION_MESSAGE =
+  "Couldn't read the selected text. Check Accessibility permissions in Settings.";
+export const SELECTION_CAPTURE_FAILED_MESSAGE = "Couldn't read the selected text.";
+export const TTS_MODEL_DOWNLOADING_MESSAGE =
+  "Read-Aloud Model is downloading. Wait for it to finish in Settings.";
+export const TRANSIENT_OVERLAY_ERROR_MS = 2500;
+const TTS_MODEL_READY_POLL_MS = 50;
+const PREPARING_SPEECH_SUBTITLE = "Preparing speech...";
+
+class TtsModelDownloadingError extends Error {
+  constructor() {
+    super(TTS_MODEL_DOWNLOADING_MESSAGE);
+    this.name = "TtsModelDownloadingError";
+  }
+}
+
+function createIdleOverlay(): OverlayViewState {
+  return {
+    phase: "idle",
+    subtitle: null,
+    sessionId: null,
+    ownerBookId: null,
+    sentenceIndex: null,
+    totalSentences: null,
+    activeWord: null,
+    errorMessage: null,
+  };
+}
+
+function selectionCaptureErrorMessage(error: unknown): string {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  return code === "permission-denied"
+    ? SELECTION_CAPTURE_PERMISSION_MESSAGE
+    : SELECTION_CAPTURE_FAILED_MESSAGE;
+}
 
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
@@ -33,6 +75,8 @@ export class TTSQueueCoordinator {
   private lastTotalSentences: number | null = null;
   private audioHostConnected = false;
   private isPaused = false;
+  private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly modelLoadPromises = new Map<string, Promise<void>>();
   private readonly handledSessions = new Map<string, "active" | "terminal">();
   private readonly sentenceCache = new Map<
     string,
@@ -94,10 +138,39 @@ export class TTSQueueCoordinator {
     }
   }
 
+  private cancelTransientErrorTimer(): void {
+    if (this.transientErrorTimer !== null) {
+      clearTimeout(this.transientErrorTimer);
+      this.transientErrorTimer = null;
+    }
+  }
+
+  private updateOverlay(overlay: OverlayViewState): void {
+    this.cancelTransientErrorTimer();
+    this.deps.onOverlayUpdate(overlay);
+  }
+
+  private showTransientError(message: string): void {
+    this.updateOverlay({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: message,
+    });
+    this.transientErrorTimer = setTimeout(() => {
+      this.transientErrorTimer = null;
+      this.updateOverlay(createIdleOverlay());
+    }, TRANSIENT_OVERLAY_ERROR_MS);
+  }
+
   private reportError(err: unknown, sessionId: string | null = null): void {
     const message = err instanceof Error ? err.message : String(err);
     this.clearSessionCache();
-    this.deps.onOverlayUpdate({
+    this.updateOverlay({
       phase: "error",
       subtitle: null,
       sessionId,
@@ -152,9 +225,9 @@ export class TTSQueueCoordinator {
         this.recordSessionState(event.session_id, "active");
         this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
         this.lastSentenceIndex = alreadyActive ? (this.lastSentenceIndex ?? 0) : 0;
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "speaking",
-          subtitle: this.lastSubtitle ?? "Preparing speech...",
+          subtitle: this.lastSubtitle ?? PREPARING_SPEECH_SUBTITLE,
           sessionId: event.session_id,
           ownerBookId: this.activeOwnerBookId,
           sentenceIndex: this.lastSentenceIndex,
@@ -182,7 +255,7 @@ export class TTSQueueCoordinator {
         }
         this.lastSubtitle = event.text;
         this.lastSentenceIndex = event.sentence_index;
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "speaking",
           subtitle: event.text,
           sessionId: event.session_id,
@@ -196,7 +269,7 @@ export class TTSQueueCoordinator {
       case "paused":
         this.isPaused = true;
         this.recordSessionState(event.session_id, "active");
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "paused",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
@@ -212,7 +285,7 @@ export class TTSQueueCoordinator {
       case "resumed":
         this.isPaused = false;
         this.recordSessionState(event.session_id, "active");
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "speaking",
           subtitle: this.lastSubtitle,
           sessionId: event.session_id,
@@ -229,7 +302,7 @@ export class TTSQueueCoordinator {
       case "cancelled":
         this.recordSessionState(event.session_id, "terminal");
         this.clearSessionCache();
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "idle",
           subtitle: null,
           sessionId: null,
@@ -243,7 +316,7 @@ export class TTSQueueCoordinator {
       case "error":
         this.recordSessionState(event.session_id, "terminal");
         this.clearSessionCache();
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "error",
           subtitle: null,
           sessionId: event.session_id,
@@ -257,41 +330,233 @@ export class TTSQueueCoordinator {
     }
   }
 
-  async ensureTtsModelReady(): Promise<void> {
+  async ensureTtsModelReady(onPreparing?: () => void): Promise<void> {
     const settings = this.deps.settingsStore.get();
-    const health = await this.deps.workerClient.health();
-    if (
-      health.active_tts.state !== "ready" ||
-      health.active_tts.provider_id !== settings.tts.providerId ||
-      health.active_tts.model_id !== settings.tts.modelId
-    ) {
-      await this.deps.workerClient.loadModel({
-        kind: "tts",
-        provider_id: settings.tts.providerId,
-        model_id: settings.tts.modelId,
-        config: {
-          ...(settings.tts.providerConfig[settings.tts.providerId] ?? {}),
-          expressiveness: settings.tts.expressiveness,
-        },
-      });
+    const providerId = settings.tts.providerId;
+    const modelId = settings.tts.modelId;
+    const key = `${providerId}:${modelId}`;
+    const existing = this.modelLoadPromises.get(key);
+    if (existing) {
+      onPreparing?.();
+      return existing;
     }
+
+    const loadPromise = this.loadTtsModelForSpeech(providerId, modelId, settings, onPreparing);
+    this.modelLoadPromises.set(key, loadPromise);
+    try {
+      await loadPromise;
+    } finally {
+      if (this.modelLoadPromises.get(key) === loadPromise) {
+        this.modelLoadPromises.delete(key);
+      }
+    }
+  }
+
+  private async loadTtsModelForSpeech(
+    providerId: string,
+    modelId: string,
+    settings: ReturnType<SettingsStore["get"]>,
+    onPreparing?: () => void,
+  ): Promise<void> {
+    const health = await this.deps.workerClient.health();
+    const slot = health.active_tts;
+    const matchesSelected = slot.provider_id === providerId && slot.model_id === modelId;
+    if (matchesSelected) {
+      if (slot.state === "ready") {
+        return;
+      }
+      if (slot.state === "downloading") {
+        throw new TtsModelDownloadingError();
+      }
+      if (slot.state === "error") {
+        throw new Error(slot.error_message ?? "Read-Aloud Model failed to load.");
+      }
+      if (slot.state === "loading") {
+        onPreparing?.();
+        await this.waitForTtsModelReady(providerId, modelId);
+        return;
+      }
+    }
+
+    onPreparing?.();
+    const response = await this.deps.workerClient.loadModel({
+      kind: "tts",
+      provider_id: providerId,
+      model_id: modelId,
+      config: {
+        ...(settings.tts.providerConfig[providerId] ?? {}),
+        expressiveness: settings.tts.expressiveness,
+      },
+    });
+    if (response.state === "downloading") {
+      throw new TtsModelDownloadingError();
+    }
+    if (response.state === "error") {
+      throw new Error(response.error_message ?? "Read-Aloud Model failed to load.");
+    }
+    if (response.state === "loading") {
+      await this.waitForTtsModelReady(providerId, modelId);
+    }
+  }
+
+  private waitForTtsModelReady(providerId: string, modelId: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let unsubscribe: (() => void) | null = null;
+
+      const cleanup = (): void => {
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        unsubscribe?.();
+        unsubscribe = null;
+      };
+      const finishResolve = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const finishReject = (error: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+      const inspectSlot = (slot: ActiveSlotStatus): void => {
+        if (slot.provider_id !== providerId || slot.model_id !== modelId) {
+          if (slot.state === "error") {
+            finishReject(new Error(slot.error_message ?? "Read-Aloud Model failed to load."));
+          }
+          return;
+        }
+        if (slot.state === "ready") {
+          finishResolve();
+        } else if (slot.state === "downloading") {
+          finishReject(new TtsModelDownloadingError());
+        } else if (slot.state === "error") {
+          finishReject(new Error(slot.error_message ?? "Read-Aloud Model failed to load."));
+        }
+      };
+      const onModelEvent = (event: ModelEvent): void => {
+        if (settled) {
+          return;
+        }
+        if (event.type === "model_state") {
+          if (event.kind !== "tts") {
+            return;
+          }
+          if (event.provider_id === null && event.model_id === null) {
+            if (event.state === "error") {
+              finishReject(new Error(event.error_message ?? "Read-Aloud Model failed to load."));
+            } else if (event.state === "unloaded") {
+              finishReject(new Error("Read-Aloud Model is not ready."));
+            }
+            return;
+          }
+          if (event.provider_id !== providerId || event.model_id !== modelId) {
+            return;
+          }
+          if (event.state === "ready") {
+            finishResolve();
+          } else if (event.state === "downloading") {
+            finishReject(new TtsModelDownloadingError());
+          } else if (event.state === "error") {
+            finishReject(new Error(event.error_message ?? "Read-Aloud Model failed to load."));
+          }
+          return;
+        }
+        if (event.provider_id !== providerId || event.model_id !== modelId) {
+          return;
+        }
+        if (event.state === "downloading") {
+          finishReject(new TtsModelDownloadingError());
+        } else if (event.state === "error") {
+          finishReject(new Error("Read-Aloud Model failed to download."));
+        }
+      };
+      const checkHealth = async (): Promise<void> => {
+        if (settled) {
+          return;
+        }
+        try {
+          const health = await this.deps.workerClient.health();
+          if (!settled) {
+            inspectSlot(health.active_tts);
+          }
+        } catch (error) {
+          if (!settled) {
+            finishReject(error instanceof Error ? error : new Error(String(error)));
+          }
+        }
+      };
+      const schedulePoll = (): void => {
+        if (settled) {
+          return;
+        }
+        pollTimer = setTimeout(() => {
+          pollTimer = null;
+          void checkHealth().then(() => {
+            if (!settled) {
+              schedulePoll();
+            }
+          });
+        }, TTS_MODEL_READY_POLL_MS);
+      };
+
+      if (typeof this.deps.workerClient.subscribeToModelEvents === "function") {
+        unsubscribe = this.deps.workerClient.subscribeToModelEvents(onModelEvent) ?? null;
+      }
+      void checkHealth().then(() => {
+        if (!settled) {
+          schedulePoll();
+        }
+      });
+    });
   }
 
   async speakText(
     request: TTSSpeakRequest,
     ownerBookId?: string | null,
+    selectionToken?: number,
   ): Promise<TTSSpeakResponse> {
     this.start();
     const isAppend = request.policy === "append";
     const seq = isAppend ? this.speakSeq : ++this.speakSeq;
     if (!isAppend) {
-      this.selectionSeq += 1;
+      if (selectionToken === undefined) {
+        this.selectionSeq += 1;
+      }
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId ?? null;
     }
+    const isSuperseded = (): boolean =>
+      !isAppend &&
+      (seq !== this.speakSeq ||
+        (selectionToken !== undefined && selectionToken !== this.selectionSeq));
 
     try {
-      await this.ensureTtsModelReady();
+      await this.ensureTtsModelReady(() => {
+        if (isSuperseded()) {
+          return;
+        }
+        this.updateOverlay({
+          phase: "speaking",
+          subtitle: PREPARING_SPEECH_SUBTITLE,
+          sessionId: null,
+          ownerBookId: ownerBookId ?? null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+      });
     } catch (error) {
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
@@ -299,7 +564,7 @@ export class TTSQueueCoordinator {
       throw error;
     }
 
-    if (!isAppend && seq !== this.speakSeq) {
+    if (isSuperseded()) {
       return { session_id: "cancelled", sentence_count: 0, status: "queued" };
     }
 
@@ -334,7 +599,7 @@ export class TTSQueueCoordinator {
       throw error;
     }
 
-    if (!isAppend && seq !== this.speakSeq) {
+    if (isSuperseded()) {
       this.recordSessionState(response.session_id, "terminal");
       // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
       if (this.activeSessionId === null) {
@@ -361,7 +626,7 @@ export class TTSQueueCoordinator {
       this.lastSubtitle = request.text;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "speaking",
         subtitle: request.text,
         sessionId: response.session_id,
@@ -373,7 +638,7 @@ export class TTSQueueCoordinator {
       });
     } else if (!isAppend) {
       this.isPaused = false;
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "speaking",
         subtitle: this.lastSubtitle ?? request.text,
         sessionId: response.session_id,
@@ -401,7 +666,7 @@ export class TTSQueueCoordinator {
       await this.control({ action: "cancel" });
     } catch {
       this.clearSessionCache();
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "idle",
         subtitle: null,
         sessionId: null,
@@ -417,14 +682,33 @@ export class TTSQueueCoordinator {
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
     const requestSeq = ++this.selectionSeq;
-    const selected = await this.deps.selectionCapture.captureSelectedText();
+    let selected: string | null;
+    try {
+      selected = await this.deps.selectionCapture.captureSelectedText();
+    } catch (error) {
+      if (requestSeq !== this.selectionSeq) {
+        return null;
+      }
+      this.reportError(new Error(selectionCaptureErrorMessage(error)));
+      return null;
+    }
     if (requestSeq !== this.selectionSeq) {
       return null;
     }
     if (!selected || !selected.trim()) {
+      this.showTransientError(NO_TEXT_SELECTED_MESSAGE);
       return null;
     }
-    return this.speakText({ text: selected.trim() });
+    try {
+      const response = await this.speakText({ text: selected.trim() }, undefined, requestSeq);
+      return response.session_id === "cancelled" ? null : response;
+    } catch (error) {
+      if (requestSeq !== this.selectionSeq) {
+        return null;
+      }
+      this.reportError(error);
+      return null;
+    }
   }
 
   async control(request: TTSControlRequest): Promise<TTSControlResponse> {
@@ -437,7 +721,7 @@ export class TTSQueueCoordinator {
     } catch (err) {
       if (request.action === "cancel") {
         this.clearSessionCache();
-        this.deps.onOverlayUpdate({
+        this.updateOverlay({
           phase: "idle",
           subtitle: null,
           sessionId: null,
@@ -452,7 +736,7 @@ export class TTSQueueCoordinator {
     }
     if (res.status === "paused") {
       this.isPaused = true;
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "paused",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
@@ -464,7 +748,7 @@ export class TTSQueueCoordinator {
       });
     } else if (res.status === "speaking") {
       this.isPaused = false;
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "speaking",
         subtitle: this.lastSubtitle,
         sessionId: res.session_id,
@@ -484,7 +768,7 @@ export class TTSQueueCoordinator {
         this.recordSessionState(res.session_id, "terminal");
       }
       this.clearSessionCache();
-      this.deps.onOverlayUpdate({
+      this.updateOverlay({
         phase: "idle",
         subtitle: null,
         sessionId: null,
@@ -514,7 +798,7 @@ export class TTSQueueCoordinator {
       progress.text ||
       cached?.texts.get(progress.sentence_index) ||
       this.lastSubtitle ||
-      "Preparing speech...";
+      PREPARING_SPEECH_SUBTITLE;
     const totalSentences = Math.max(
       progress.total_sentences,
       cached?.totalSentences ?? 0,
@@ -525,7 +809,7 @@ export class TTSQueueCoordinator {
     this.lastSentenceIndex = progress.sentence_index;
     this.lastTotalSentences = totalSentences;
 
-    this.deps.onOverlayUpdate({
+    this.updateOverlay({
       phase: this.isPaused ? "paused" : "speaking",
       subtitle,
       sessionId: progress.session_id,
@@ -538,10 +822,12 @@ export class TTSQueueCoordinator {
   }
 
   dispose(): void {
+    this.cancelTransientErrorTimer();
     this.unsubHotkey?.();
     this.unsubHotkey = null;
     this.unsubStream?.();
     this.unsubStream = null;
+    this.modelLoadPromises.clear();
     this.handledSessions.clear();
     this.sentenceCache.clear();
   }

@@ -1,5 +1,9 @@
 import {
   DEFAULT_APP_SETTINGS,
+  type HealthResponse,
+  type ModelEvent,
+  type ModelLifecycleState,
+  type ModelStateResponse,
   type OverlayViewState,
   type TTSControlRequest,
   type TTSControlResponse,
@@ -9,33 +13,58 @@ import {
 } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import { SelectionCaptureError } from "../src/main/adapters/platform/darwin.js";
 import type { SettingsStore } from "../src/main/core/settings-store.js";
-import { TTSQueueCoordinator } from "../src/main/core/tts-coordinator.js";
+import {
+  NO_TEXT_SELECTED_MESSAGE,
+  SELECTION_CAPTURE_FAILED_MESSAGE,
+  SELECTION_CAPTURE_PERMISSION_MESSAGE,
+  TRANSIENT_OVERLAY_ERROR_MS,
+  TTSQueueCoordinator,
+  TTS_MODEL_DOWNLOADING_MESSAGE,
+} from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+
+function makeHealth(
+  ttsState: ModelLifecycleState,
+  providerId: string | null = DEFAULT_APP_SETTINGS.tts.providerId,
+  modelId: string | null = DEFAULT_APP_SETTINGS.tts.modelId,
+): HealthResponse {
+  return {
+    status: "ok",
+    version: "0.1.0",
+    pid: 1,
+    mock_mode: true,
+    active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+    active_tts: {
+      provider_id: providerId,
+      model_id: modelId,
+      state: ttsState,
+      error_message: null,
+    },
+    playback_state: "idle",
+  };
+}
 
 function createCoordinatorHarness() {
   const overlays: OverlayViewState[] = [];
   const streamListeners = new Set<(event: TTSStreamEvent) => void>();
+  const modelEventListeners = new Set<(event: ModelEvent) => void>();
   const adapters = createMockAdapters();
   let nextControlResult: TTSControlResponse | null = null;
 
   const workerClient: InferenceWorkerClientPort = {
-    health: vi.fn(async () => ({
-      status: "ok",
-      version: "0.1.0",
-      pid: 1,
-      mock_mode: true,
-      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
-      active_tts: {
-        provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-        model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+    health: vi.fn(async () => makeHealth("ready")),
+    listProviders: vi.fn(async () => ({ stt: [], tts: [] })),
+    loadModel: vi.fn(
+      async (request): Promise<ModelStateResponse> => ({
+        kind: request.kind,
+        provider_id: request.provider_id,
+        model_id: request.model_id,
         state: "ready",
         error_message: null,
-      },
-      playback_state: "idle",
-    })),
-    listProviders: vi.fn(async () => ({ stt: [], tts: [] })),
-    loadModel: vi.fn(),
+      }),
+    ),
     unloadModel: vi.fn(),
     transcribe: vi.fn(),
     speak: vi.fn(
@@ -62,6 +91,10 @@ function createCoordinatorHarness() {
       streamListeners.add(listener);
       return () => streamListeners.delete(listener);
     },
+    subscribeToModelEvents: (listener) => {
+      modelEventListeners.add(listener);
+      return () => modelEventListeners.delete(listener);
+    },
     close: vi.fn(),
   };
 
@@ -81,6 +114,11 @@ function createCoordinatorHarness() {
     adapters,
     emitStreamEvent: (event: TTSStreamEvent) => {
       for (const listener of streamListeners) {
+        listener(event);
+      }
+    },
+    emitModelEvent: (event: ModelEvent) => {
+      for (const listener of modelEventListeners) {
         listener(event);
       }
     },
@@ -132,6 +170,217 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+  it("shows a transient No text selected error for blank selection without calling TTS and auto-clears", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    try {
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(coordinator.speakSelection()).resolves.toBeNull();
+      expect(workerClient.speak).not.toHaveBeenCalled();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "error",
+        errorMessage: NO_TEXT_SELECTED_MESSAGE,
+        sessionId: null,
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS - 1);
+      expect(overlays.at(-1)?.phase).toBe("error");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "idle",
+        errorMessage: null,
+        sessionId: null,
+      });
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the transient error timer when a newer speech state arrives", async () => {
+    vi.useFakeTimers();
+    const { coordinator, overlays, adapters } = createCoordinatorHarness();
+    try {
+      adapters.selectionCapture.nextSelection = "";
+      await coordinator.speakSelection();
+      adapters.selectionCapture.nextSelection = "Fresh selection.";
+      await coordinator.speakSelection();
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Fresh selection.",
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS);
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Fresh selection.",
+      });
+    } finally {
+      coordinator.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("maps selection capture failures to exact Overlay Pill copy", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    const capture = vi.spyOn(adapters.selectionCapture, "captureSelectedText");
+
+    capture.mockRejectedValueOnce(
+      new SelectionCaptureError("permission-denied", "Selection capture permission denied"),
+    );
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: SELECTION_CAPTURE_PERMISSION_MESSAGE,
+      sessionId: null,
+    });
+
+    capture.mockRejectedValueOnce(new Error("Selection capture failed"));
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: SELECTION_CAPTURE_FAILED_MESSAGE,
+      sessionId: null,
+    });
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+  });
+
+  it("shows Preparing speech while the selected Model is loading and speaks only the latest selection once ready", async () => {
+    const { coordinator, overlays, workerClient, adapters, emitModelEvent } =
+      createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+
+    adapters.selectionCapture.nextSelection = "First selection.";
+    const first = coordinator.speakSelection();
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech...",
+      }),
+    );
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    adapters.selectionCapture.nextSelection = "Newer selection.";
+    const second = coordinator.speakSelection();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+    emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "ready",
+      error_message: null,
+    });
+
+    await expect(second).resolves.toMatchObject({ session_id: "sess-1" });
+    await expect(first).resolves.toBeNull();
+    expect(workerClient.loadModel).not.toHaveBeenCalled();
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Newer selection." }),
+    );
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      subtitle: "Newer selection.",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("shares a single in-flight Model load across repeated presses and uses the latest selection", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
+    let resolveLoad!: (response: ModelStateResponse) => void;
+    vi.mocked(workerClient.loadModel).mockImplementationOnce(
+      () =>
+        new Promise<ModelStateResponse>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    adapters.selectionCapture.nextSelection = "Stale selection.";
+    const first = coordinator.speakSelection();
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech...",
+      }),
+    );
+    adapters.selectionCapture.nextSelection = "Latest selection.";
+    const second = coordinator.speakSelection();
+    await vi.waitFor(() => expect(workerClient.loadModel).toHaveBeenCalledTimes(1));
+
+    resolveLoad({
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "ready",
+      error_message: null,
+    });
+    await expect(second).resolves.toMatchObject({ session_id: "sess-1" });
+    await expect(first).resolves.toBeNull();
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Latest selection." }),
+    );
+
+    coordinator.dispose();
+  });
+
+  it("shows the downloading error without queuing stale text and retries once the Model is ready", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
+    vi.mocked(workerClient.loadModel).mockResolvedValueOnce({
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "downloading",
+      error_message: null,
+    });
+
+    adapters.selectionCapture.nextSelection = "Selection while downloading.";
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+      sessionId: null,
+    });
+    expect(workerClient.speak).not.toHaveBeenCalled();
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+
+    // While still downloading, retries show the same error without starting another load or speaking.
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("downloading"));
+    adapters.selectionCapture.nextSelection = "Still downloading.";
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: TTS_MODEL_DOWNLOADING_MESSAGE,
+    });
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    // Once ready, the stale selection was not queued and a fresh press speaks cleanly.
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+    adapters.selectionCapture.nextSelection = "Ready selection.";
+    await expect(coordinator.speakSelection()).resolves.toMatchObject({ session_id: "sess-1" });
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Ready selection." }),
+    );
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      subtitle: "Ready selection.",
+      errorMessage: null,
+    });
+
+    coordinator.dispose();
+  });
+
   it("holds highlight/subtitle sync behind audio start when audioHostConnected is true and ignores buffered pause/resume jumps", async () => {
     const { coordinator, overlays, emitStreamEvent, setNextControlResult } =
       createCoordinatorHarness();
