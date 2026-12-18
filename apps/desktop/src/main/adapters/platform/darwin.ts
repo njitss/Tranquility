@@ -74,8 +74,12 @@ function mapHelperErrorReason(raw: unknown): HotkeyRegistrationReason {
   return "helper-unavailable";
 }
 
+function isReleaseDependentAction(action: HotkeyAction): boolean {
+  return action === "dictate";
+}
+
 function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
-  return binding.action === "dictate";
+  return isReleaseDependentAction(binding.action);
 }
 
 export class DarwinHotkeyAdapter implements HotkeyAdapter {
@@ -95,6 +99,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private helperBuffer = "";
   private helperDownActions = new Set<HotkeyAction>();
   private helperUpActions = new Set<HotkeyAction>();
+  private readonly heldReleaseActions = new Set<HotkeyAction>();
   private helperFailureReason: HotkeyRegistrationReason | null = null;
 
   constructor(options: DarwinHotkeyAdapterOptions) {
@@ -106,14 +111,26 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   private emitDown(action: HotkeyAction): void {
+    if (isReleaseDependentAction(action)) {
+      this.heldReleaseActions.add(action);
+    }
     for (const listener of this.downListeners) {
       listener(action);
     }
   }
 
   private emitUp(action: HotkeyAction): void {
+    this.heldReleaseActions.delete(action);
     for (const listener of this.upListeners) {
       listener(action);
+    }
+  }
+
+  private releaseHeldReleaseActions(): void {
+    const held = [...this.heldReleaseActions];
+    this.heldReleaseActions.clear();
+    for (const action of held) {
+      this.emitUp(action);
     }
   }
 
@@ -151,6 +168,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     this.stopHelper();
     this.registeredFnBindings = [];
     this.registeredReleaseBindings = [];
+    this.heldReleaseActions.clear();
     this.helperFailureReason = null;
     this.results = [];
   }
@@ -177,6 +195,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       }
     }
     this.registeredReleaseBindings = retained;
+    this.releaseHeldReleaseActions();
   }
 
   private registerOrdinary(binding: HotkeyBinding): HotkeyRegistrationResult {
@@ -341,9 +360,10 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       });
 
       child.once("error", () => {
-        if (this.helperChild === child) {
-          this.stopHelper();
+        if (this.helperChild !== child) {
+          return;
         }
+        this.stopHelper();
         if (!settled) {
           finish({ status: "unavailable", reason: "helper-unavailable" });
         } else {

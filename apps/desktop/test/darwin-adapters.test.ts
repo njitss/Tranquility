@@ -354,6 +354,106 @@ describe("DarwinHotkeyAdapter", () => {
     await adapter.dispose();
   });
 
+  it("emits a synthetic hotkey-up for a held dictate binding when the helper crashes", async () => {
+    const crashChild = new FakeChildProcess();
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    crashChild.emitStdout('{"type":"ready"}\n');
+    await promise;
+
+    const up = vi.fn();
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(up).not.toHaveBeenCalled();
+
+    crashChild.emit("exit", 1, null);
+    expect(up).toHaveBeenCalledTimes(1);
+    expect(up).toHaveBeenCalledWith("dictate");
+
+    await adapter.dispose();
+    expect(up).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late helper error after dispose and re-registration", async () => {
+    const firstChild = new FakeChildProcess();
+    const secondChild = new FakeChildProcess();
+    const spawnFn = vi
+      .fn()
+      .mockImplementationOnce(() => firstChild as unknown as ChildProcess)
+      .mockImplementationOnce(() => secondChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const bindings = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" as const },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" as const },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection" as const,
+      },
+    ];
+
+    const firstPromise = adapter.register(bindings);
+    firstChild.emitStdout('{"type":"ready"}\n');
+    await firstPromise;
+    await adapter.dispose();
+
+    const secondPromise = adapter.register(bindings);
+    secondChild.emitStdout('{"type":"ready"}\n');
+    await expect(secondPromise).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+
+    firstChild.emit("error", new Error("late error from disposed helper"));
+
+    expect(adapter.getRegistrationResults()).toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(true);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+
+    await adapter.dispose();
+  });
+
   it("reports helper-unavailable on spawn failure, timeout, and post-ready helper crash", async () => {
     const spawnErrorChild = new FakeChildProcess();
     const spawnErrorAdapter = new DarwinHotkeyAdapter({

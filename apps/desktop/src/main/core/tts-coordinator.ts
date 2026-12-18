@@ -26,6 +26,7 @@ export class TTSQueueCoordinator {
   private activeSessionId: string | null = null;
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
+  private lastErrorSessionId: string | null = null;
   private speakSeq = 0;
   private selectionSeq = 0;
   private lastSubtitle: string | null = null;
@@ -57,6 +58,7 @@ export class TTSQueueCoordinator {
     }
     this.activeSessionId = null;
     this.activeOwnerBookId = null;
+    this.lastErrorSessionId = null;
     this.lastSubtitle = null;
     this.lastSentenceIndex = null;
     this.lastTotalSentences = null;
@@ -97,6 +99,7 @@ export class TTSQueueCoordinator {
   private reportError(err: unknown, sessionId: string | null = null): void {
     const message = err instanceof Error ? err.message : String(err);
     this.clearSessionCache();
+    this.lastErrorSessionId = sessionId;
     this.deps.onOverlayUpdate({
       phase: "error",
       subtitle: null,
@@ -260,6 +263,7 @@ export class TTSQueueCoordinator {
       case "error":
         this.recordSessionState(event.session_id, "terminal");
         this.clearSessionCache();
+        this.lastErrorSessionId = event.session_id;
         this.deps.onOverlayUpdate({
           phase: "error",
           subtitle: null,
@@ -465,13 +469,20 @@ export class TTSQueueCoordinator {
     targetSessionId: string | undefined,
     responseSessionId?: string | null,
   ): boolean {
-    if (targetSessionId === undefined || this.activeSessionId === null) {
+    if (targetSessionId === undefined) {
       return true;
+    }
+    const responseMatches =
+      responseSessionId === undefined ||
+      responseSessionId === null ||
+      responseSessionId === targetSessionId;
+    if (this.activeSessionId === null) {
+      return targetSessionId === this.lastErrorSessionId && responseMatches;
     }
     if (this.activeSessionId !== targetSessionId) {
       return false;
     }
-    return responseSessionId === undefined || responseSessionId === targetSessionId;
+    return responseMatches;
   }
 
   async control(request: TTSControlRequest): Promise<TTSControlResponse> {

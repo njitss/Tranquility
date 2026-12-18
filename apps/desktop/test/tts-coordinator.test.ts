@@ -264,6 +264,57 @@ describe("TTSQueueCoordinator", () => {
     coordinator.dispose();
   });
 
+  it("clears the matching active session on an idle cancellation response with a null session id", async () => {
+    const { coordinator, overlays, setNextControlResult } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    setNextControlResult({ session_id: null, status: "idle", sentence_index: 0 });
+    await coordinator.control({ action: "cancel" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+
+    coordinator.dispose();
+  });
+
+  it("preserves a newer selection error when a stale cancellation response resolves", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const cancelPromise = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockResolvedValueOnce(
+      "Newer selection.",
+    );
+    vi.mocked(workerClient.speak).mockRejectedValueOnce(new Error("Newer selection failed"));
+
+    await expect(coordinator.speakSelection()).rejects.toThrow("Newer selection failed");
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "Newer selection failed",
+    });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await cancelPromise;
+
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "error",
+      errorMessage: "Newer selection failed",
+    });
+
+    coordinator.dispose();
+  });
+
   it("does not unpause a session paused between its started event and a delayed speak response", async () => {
     const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
 
