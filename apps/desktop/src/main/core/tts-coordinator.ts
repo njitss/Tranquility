@@ -119,11 +119,22 @@ export class TTSQueueCoordinator {
       this.unsubHotkey = this.deps.hotkeys.onHotkeyDown((action) => {
         if (action === "speak_selection") {
           void this.speakSelection().catch((err) => {
-            this.reportError(err);
+            void this.reportSelectionError(err);
           });
         }
       });
     }
+  }
+
+  private async reportSelectionError(err: unknown): Promise<void> {
+    if (this.activeSessionId) {
+      try {
+        await this.control({ action: "cancel" });
+      } catch {
+        // control() resets the overlay on cancel failure; still report the capture error below.
+      }
+    }
+    this.reportError(err);
   }
 
   private shouldIgnoreSessionEvent(sessionId: string): boolean {
@@ -371,8 +382,7 @@ export class TTSQueueCoordinator {
         activeWord: null,
         errorMessage: null,
       });
-    } else if (!isAppend) {
-      this.isPaused = false;
+    } else if (!isAppend && !this.isPaused) {
       this.deps.onOverlayUpdate({
         phase: "speaking",
         subtitle: this.lastSubtitle ?? request.text,
@@ -417,7 +427,15 @@ export class TTSQueueCoordinator {
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
     const requestSeq = ++this.selectionSeq;
-    const selected = await this.deps.selectionCapture.captureSelectedText();
+    let selected: string | null;
+    try {
+      selected = await this.deps.selectionCapture.captureSelectedText();
+    } catch (err) {
+      if (requestSeq !== this.selectionSeq) {
+        return null;
+      }
+      throw err;
+    }
     if (requestSeq !== this.selectionSeq) {
       return null;
     }

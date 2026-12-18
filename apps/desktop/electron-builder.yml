@@ -4,11 +4,14 @@ directories:
   output: dist
 files:
   - out/**
-extraResources:
-  - from: native/macos/build/tranquility-macos-helper
-    to: native/macos/tranquility-macos-helper
+beforePack: ./scripts/before-pack.cjs
 mac:
   category: public.app-category.productivity
+  extraResources:
+    - from: native/macos/build/tranquility-macos-helper
+      to: native/macos/tranquility-macos-helper
+  binaries:
+    - Contents/Resources/native/macos/tranquility-macos-helper
   extendInfo:
     LSUIElement: true
     NSMicrophoneUsageDescription: "Tranquility needs microphone access for offline dictation."

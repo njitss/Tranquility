@@ -1,7 +1,11 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { net, app, dialog, nativeTheme, protocol } from "electron";
-import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
+import {
+  createAdaptersForRuntime,
+  resolveMacHelperPath,
+  resolveRuntimeConfig,
+} from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
@@ -68,12 +72,13 @@ async function bootstrapApplication(): Promise<void> {
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
-  const macHelperPath = app.isPackaged
-    ? join(process.resourcesPath, "native", "macos", "tranquility-macos-helper")
-    : join(appRootDir, "native", "macos", "build", "tranquility-macos-helper");
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
-    helperPath: macHelperPath,
+    helperPath: resolveMacHelperPath({
+      appRootDir,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+    }),
   });
 
   const workerManager = new WorkerManager({

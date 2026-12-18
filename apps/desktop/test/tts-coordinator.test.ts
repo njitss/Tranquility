@@ -132,6 +132,74 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+
+  it("ignores a stale selection capture rejection after a newer selection request wins", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+
+    let rejectFirst!: (error: Error) => void;
+    let resolveSecond!: (text: string | null) => void;
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const first = coordinator.speakSelection();
+    const second = coordinator.speakSelection();
+
+    resolveSecond("Newer selection.");
+    await second;
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+
+    rejectFirst(new Error("Stale capture timed out"));
+    await expect(first).resolves.toBeNull();
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);
+
+    coordinator.dispose();
+  });
+
+  it("does not unpause a session paused between its started event and a delayed speak response", async () => {
+    const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
+
+    let resolveSpeak!: (response: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSpeak = resolve;
+        }),
+    );
+
+    const pending = coordinator.speakText({ text: "Delayed speech.", policy: "interrupt" });
+    await vi.waitFor(() => expect(resolveSpeak).toBeDefined());
+
+    emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 1,
+    });
+    await coordinator.control({ action: "pause" });
+    expect(overlays.at(-1)?.phase).toBe("paused");
+    const overlayCountAfterPause = overlays.length;
+
+    resolveSpeak({ session_id: "sess-1", sentence_count: 1, status: "started" });
+    await pending;
+
+    expect(overlays).toHaveLength(overlayCountAfterPause);
+    expect(overlays.at(-1)?.phase).toBe("paused");
+
+    coordinator.dispose();
+  });
+
   it("holds highlight/subtitle sync behind audio start when audioHostConnected is true and ignores buffered pause/resume jumps", async () => {
     const { coordinator, overlays, emitStreamEvent, setNextControlResult } =
       createCoordinatorHarness();

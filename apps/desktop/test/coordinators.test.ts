@@ -473,6 +473,60 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("cancels active Read-Aloud before surfacing a selection capture failure", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    adapters.selectionCapture.nextSelection = "Currently speaking.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(controller.getState().overlay.phase).toBe("speaking");
+
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
+      new Error("Selection capture permission denied"),
+    );
+    adapters.hotkeys.triggerDown("speak_selection");
+
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay.phase).toBe("error");
+    });
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(controller.getState().overlay.errorMessage).toContain(
+      "Selection capture permission denied",
+    );
+    expect(controller.getState().overlay.sessionId).toBeNull();
+
+    // Stale stream events from the cancelled session must not overwrite the error overlay.
+    workerClient.emitStreamEvent({
+      type: "paused",
+      session_id: "sess-1",
+      sentence_index: 0,
+      timestamp_ms: 2,
+    });
+    expect(controller.getState().overlay.phase).toBe("error");
+
+    await controller.dispose();
+  });
+
+  it("finalizes hold-to-talk dictation when the hotkey is released", async () => {
+    const { controller, adapters } = await createHarness();
+
+    adapters.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("recording"));
+    expect(adapters.audioCapture.isCapturing()).toBe(true);
+
+    adapters.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => {
+      expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
+    });
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    await controller.dispose();
+  });
+
   it("catches hotkey errors in Dictation and TTS without unhandled rejections", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     const unhandled: unknown[] = [];

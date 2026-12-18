@@ -54,7 +54,7 @@ import {
   DarwinHotkeyAdapter,
   DarwinSelectionCaptureAdapter,
 } from "../src/main/adapters/platform/darwin.js";
-import { createAdaptersForRuntime } from "../src/main/bootstrap.js";
+import { createAdaptersForRuntime, resolveMacHelperPath } from "../src/main/bootstrap.js";
 
 describe("bootstrap macOS microphone permissions", () => {
   beforeEach(() => {
@@ -78,7 +78,7 @@ describe("bootstrap macOS microphone permissions", () => {
   });
 
   it("wires real macOS systemPreferences and session.defaultSession.setPermissionRequestHandler in live darwin mode", async () => {
-    const adapters = createAdaptersForRuntime(false, "darwin");
+    const adapters = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
 
     expect(electronMocks.setPermissionRequestHandler).toHaveBeenCalledTimes(1);
     const handler = electronMocks.getPermissionHandler();
@@ -178,6 +178,19 @@ describe("bootstrap macOS microphone permissions", () => {
     await live.hotkeys.dispose();
     expect(electronMocks.unregisterGlobalShortcut).toHaveBeenCalledWith("Alt+Space");
 
+    // Mic permission override only affects permissions; real Darwin adapters still wire up.
+    process.env.TRANQUILITY_MIC_PERMISSION = "denied";
+    const overrideLive = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
+    expect(overrideLive.hotkeys).toBeInstanceOf(DarwinHotkeyAdapter);
+    expect(overrideLive.selectionCapture).toBeInstanceOf(DarwinSelectionCaptureAdapter);
+    await expect(overrideLive.permissions.checkPermissions()).resolves.toEqual({
+      microphone: "denied",
+      accessibility: "granted",
+    });
+    await expect(overrideLive.permissions.requestMicrophonePermission()).resolves.toBe("denied");
+    await overrideLive.hotkeys.dispose();
+    Reflect.deleteProperty(process.env, "TRANQUILITY_MIC_PERMISSION");
+
     for (const adapters of [
       createAdaptersForRuntime(true, "darwin"),
       (() => {
@@ -186,11 +199,6 @@ describe("bootstrap macOS microphone permissions", () => {
       })(),
       (() => {
         Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
-        process.env.TRANQUILITY_MIC_PERMISSION = "denied";
-        return createAdaptersForRuntime(false, "darwin");
-      })(),
-      (() => {
-        Reflect.deleteProperty(process.env, "TRANQUILITY_MIC_PERMISSION");
         return createAdaptersForRuntime(false, "linux");
       })(),
     ]) {
@@ -201,6 +209,21 @@ describe("bootstrap macOS microphone permissions", () => {
       ]);
     }
     expect(electronMocks.registerGlobalShortcut).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves development and packaged macOS helper paths from explicit inputs", () => {
+    expect(resolveMacHelperPath({ appRootDir: "/repo/apps/desktop" })).toBe(
+      "/repo/apps/desktop/native/macos/build/tranquility-macos-helper",
+    );
+    expect(
+      resolveMacHelperPath({
+        appRootDir: "/repo/apps/desktop",
+        isPackaged: true,
+        resourcesPath: "/Applications/Tranquility.app/Contents/Resources",
+      }),
+    ).toBe(
+      "/Applications/Tranquility.app/Contents/Resources/native/macos/tranquility-macos-helper",
+    );
   });
 
   it("retains deterministic mock overrides under mockMode or TRANQUILITY_E2E_HEADLESS without touching macOS prompts", async () => {

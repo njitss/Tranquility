@@ -78,7 +78,15 @@ describe("DarwinHotkeyAdapter", () => {
       { shell: boolean; stdio: unknown },
     ];
     expect(command).toBe("/app/helper");
-    expect(args).toEqual(["hotkeys", "--binding", "speak_selection=Option+Fn"]);
+    expect(args).toEqual([
+      "hotkeys",
+      "--binding",
+      "speak_selection=Option+Fn",
+      "--release-binding",
+      "dictate=Alt+Space",
+      "--release-binding",
+      "speak_selection=Alt+S",
+    ]);
     expect(options.shell).toBe(false);
     expect(options.stdio).toEqual(["pipe", "pipe", "pipe"]);
 
@@ -122,7 +130,9 @@ describe("DarwinHotkeyAdapter", () => {
     expect(adapter.getRegistrationResults()).toHaveLength(6);
 
     const down = vi.fn();
+    const up = vi.fn();
     adapter.onHotkeyDown(down);
+    adapter.onHotkeyUp(up);
     globalShortcut.callbacks.get("Alt+S")?.();
     expect(down).toHaveBeenCalledWith("speak_selection");
     globalShortcut.callbacks.get("Alt+Space")?.();
@@ -133,6 +143,12 @@ describe("DarwinHotkeyAdapter", () => {
     fakeChild.emitStdout('ion":"speak_selection"}\n');
     expect(down).toHaveBeenCalledTimes(3);
     expect(down).toHaveBeenLastCalledWith("speak_selection");
+
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
+    expect(up).toHaveBeenCalledWith("dictate");
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"speak_selection"}\n');
+    expect(up).toHaveBeenCalledTimes(2);
+    expect(up).toHaveBeenLastCalledWith("speak_selection");
 
     await adapter.dispose();
     expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
@@ -147,26 +163,61 @@ describe("DarwinHotkeyAdapter", () => {
     expect(globalShortcut.unregister).toHaveBeenCalledTimes(2);
     expect(fakeChild.kill).toHaveBeenCalledTimes(1);
     fakeChild.emitStdout('{"type":"hotkey","action":"speak_selection"}\n');
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
     expect(down).toHaveBeenCalledTimes(3);
+    expect(up).toHaveBeenCalledTimes(2);
     expect(adapter.getRegistrationResults()).toEqual([]);
   });
 
-  it("does not spawn a helper when only ordinary bindings are registered", async () => {
-    const spawnFn = vi.fn();
+  it("registers ordinary bindings via globalShortcut and observes key-up releases via the helper", async () => {
+    const fakeChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
     const globalShortcut = createFakeGlobalShortcut();
     const adapter = new DarwinHotkeyAdapter({
       helperPath: "/app/helper",
       globalShortcut: globalShortcut.port,
       spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
     });
 
-    const results = await adapter.register([
+    const registerPromise = adapter.register([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
     ]);
-    expect(spawnFn).not.toHaveBeenCalled();
-    expect(results).toEqual([
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    const [, args] = spawnFn.mock.calls[0] as unknown as [string, string[], unknown];
+    expect(args).toEqual(["hotkeys", "--release-binding", "dictate=Alt+Space"]);
+    fakeChild.emitStdout('{"type":"ready"}\n');
+    await expect(registerPromise).resolves.toEqual([
       { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
     ]);
+
+    const down = vi.fn();
+    const up = vi.fn();
+    adapter.onHotkeyDown(down);
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(down).toHaveBeenCalledWith("dictate");
+    fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
+    expect(up).toHaveBeenCalledWith("dictate");
+    await adapter.dispose();
+  });
+
+  it("keeps ordinary bindings registered when the release helper is unavailable", async () => {
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/missing/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => {
+        throw new Error("spawn failed");
+      }) as unknown as typeof spawn,
+    });
+
+    await expect(
+      adapter.register([{ id: "dictate", accelerator: "Alt+Space", action: "dictate" }]),
+    ).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+    ]);
+    expect(globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
     await adapter.dispose();
   });
 
@@ -298,6 +349,10 @@ describe("DarwinHotkeyAdapter", () => {
 });
 
 describe("DarwinSelectionCaptureAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("invokes capture and maps ok and no-selection structured statuses", async () => {
     const fakeChild = new FakeChildProcess();
     const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
@@ -379,6 +434,27 @@ describe("DarwinSelectionCaptureAdapter", () => {
     await expect(timeoutAdapter.captureSelectedText()).rejects.toMatchObject({
       code: "timeout",
     });
+    expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("leaves timeout headroom for helper pasteboard restore before sending SIGTERM", async () => {
+    vi.useFakeTimers();
+    const timeoutChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => timeoutChild as unknown as ChildProcess);
+    const adapter = new DarwinSelectionCaptureAdapter({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+
+    const outcome = adapter.captureSelectedText().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(timeoutChild.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1100);
+
+    await expect(outcome).resolves.toMatchObject({ code: "timeout" });
     expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
   });
 });

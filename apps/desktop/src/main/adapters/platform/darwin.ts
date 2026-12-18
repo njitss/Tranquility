@@ -11,7 +11,6 @@ import type {
 export interface GlobalShortcutPort {
   register(accelerator: string, callback: () => void): boolean;
   unregister(accelerator: string): void;
-  isRegistered?(accelerator: string): boolean;
 }
 
 export interface DarwinHotkeyAdapterOptions {
@@ -89,7 +88,8 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private results: HotkeyRegistrationResult[] = [];
   private helperChild: ChildProcess | null = null;
   private helperBuffer = "";
-  private helperActions = new Set<HotkeyAction>();
+  private helperDownActions = new Set<HotkeyAction>();
+  private helperUpActions = new Set<HotkeyAction>();
   private helperFailureReason: HotkeyRegistrationReason | null = null;
 
   constructor(options: DarwinHotkeyAdapterOptions) {
@@ -106,11 +106,18 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
   }
 
+  private emitUp(action: HotkeyAction): void {
+    for (const listener of this.upListeners) {
+      listener(action);
+    }
+  }
+
   private stopHelper(): void {
     const child = this.helperChild;
     this.helperChild = null;
     this.helperBuffer = "";
-    this.helperActions.clear();
+    this.helperDownActions.clear();
+    this.helperUpActions.clear();
     if (!child) {
       return;
     }
@@ -172,15 +179,25 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     });
   }
 
-  private async registerFnBindings(fnBindings: HotkeyBinding[]): Promise<HelperOutcome> {
+  private async registerHelperBindings(
+    fnBindings: HotkeyBinding[],
+    releaseBindings: HotkeyBinding[],
+  ): Promise<HelperOutcome> {
     this.registeredFnBindings = [...fnBindings];
-    this.helperActions = new Set(fnBindings.map((binding) => binding.action));
+    this.helperDownActions = new Set(fnBindings.map((binding) => binding.action));
+    this.helperUpActions = new Set(
+      [...fnBindings, ...releaseBindings].map((binding) => binding.action),
+    );
     this.helperBuffer = "";
     this.helperFailureReason = null;
 
     const args = [
       "hotkeys",
       ...fnBindings.flatMap((binding) => ["--binding", `${binding.action}=${binding.accelerator}`]),
+      ...releaseBindings.flatMap((binding) => [
+        "--release-binding",
+        `${binding.action}=${binding.accelerator}`,
+      ]),
     ];
 
     let child: ChildProcess;
@@ -251,9 +268,17 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         if (
           message.type === "hotkey" &&
           typeof message.action === "string" &&
-          this.helperActions.has(message.action as HotkeyAction)
+          this.helperDownActions.has(message.action as HotkeyAction)
         ) {
           this.emitDown(message.action as HotkeyAction);
+          return;
+        }
+        if (
+          message.type === "hotkey-up" &&
+          typeof message.action === "string" &&
+          this.helperUpActions.has(message.action as HotkeyAction)
+        ) {
+          this.emitUp(message.action as HotkeyAction);
         }
       };
 
@@ -287,7 +312,8 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         }
         this.helperChild = null;
         this.helperBuffer = "";
-        this.helperActions.clear();
+        this.helperDownActions.clear();
+        this.helperUpActions.clear();
         const reason = this.helperFailureReason ?? "helper-unavailable";
         if (!settled) {
           finish({ status: "unavailable", reason });
@@ -303,6 +329,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
     const slots: Array<HotkeyRegistrationResult | null> = new Array(bindings.length).fill(null);
     const fnBindings: HotkeyBinding[] = [];
+    const releaseBindings: HotkeyBinding[] = [];
     bindings.forEach((binding, index) => {
       if (isFnAccelerator(binding.accelerator)) {
         if (isSupportedFnAccelerator(binding.accelerator)) {
@@ -312,13 +339,17 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         }
         return;
       }
-      slots[index] = this.registerOrdinary(binding);
+      const result = this.registerOrdinary(binding);
+      slots[index] = result;
+      if (result.status === "registered") {
+        releaseBindings.push(binding);
+      }
     });
 
-    if (fnBindings.length > 0) {
-      const outcome = await this.registerFnBindings(fnBindings);
+    if (fnBindings.length > 0 || releaseBindings.length > 0) {
+      const outcome = await this.registerHelperBindings(fnBindings, releaseBindings);
       const effectiveOutcome: HelperOutcome =
-        outcome.status === "registered" && this.helperChild === null
+        outcome.status === "registered" && fnBindings.length > 0 && this.helperChild === null
           ? {
               status: "unavailable",
               reason: this.helperFailureReason ?? "helper-unavailable",
@@ -404,7 +435,9 @@ export class DarwinSelectionCaptureAdapter {
   constructor(options: DarwinSelectionCaptureAdapterOptions) {
     this.helperPath = options.helperPath;
     this.spawnFn = options.spawnFn ?? spawn;
-    this.timeoutMs = options.timeoutMs ?? 500;
+    // Helper capture worst-case internal budget is ~330ms (release wait + AX retries + pasteboard
+    // wait), so leave ample headroom before SIGTERM to let pasteboard restoration finish.
+    this.timeoutMs = options.timeoutMs ?? 2000;
     this.env = options.env;
   }
 
