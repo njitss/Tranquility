@@ -69,7 +69,12 @@
         "$type": "color",
         "$value": "{palette.neutrals.charcoal-gray}"
       },
-      "reader-warm-border": { "$type": "color", "$value": "#D8D0B8" }
+      "reader-warm-border": { "$type": "color", "$value": "#D8D0B8" },
+      "highlight-sage": { "$type": "color", "$value": "#597D58" },
+      "highlight-teal": { "$type": "color", "$value": "#4A9592" },
+      "highlight-cerulean": { "$type": "color", "$value": "#4A86C4" },
+      "highlight-iris": { "$type": "color", "$value": "#8A66A8" },
+      "highlight-coral": { "$type": "color", "$value": "#D46A72" }
     }
   }
 }

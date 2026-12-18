@@ -113,8 +113,9 @@ describe("Library domain schemas", () => {
       publisherFont: false,
       showPageNumbers: true,
       matchSystemTheme: false,
+      alignment: "left",
+      zenMode: false,
     });
-    expect("zenMode" in initial).toBe(false);
 
     const updated = await repo.updateReaderFormatting({
       brightness: 80,
@@ -131,14 +132,38 @@ describe("Library domain schemas", () => {
       publisherFont: true,
       showPageNumbers: false,
       matchSystemTheme: true,
+      alignment: "center",
+      zenMode: true,
     });
     expect(updated.surfaceTheme).toBe("obsidian");
     expect(updated.showPageNumbers).toBe(false);
-    expect("zenMode" in updated).toBe(false);
+    expect(updated.alignment).toBe("center");
+    expect(updated.zenMode).toBe(true);
     expect(await repo.getReaderFormatting()).toEqual(updated);
 
     await expect(repo.updateReaderFormatting({ brightness: 25 })).rejects.toThrow();
+    await expect(repo.updateReaderFormatting({ alignment: "justify" as never })).rejects.toThrow();
     expect(() => ReaderFormattingSchema.parse({ lineHeight: 2.5 })).toThrow();
+
+    // Legacy persisted formatting JSON without alignment/zenMode parses with defaults
+    const legacy = ReaderFormattingSchema.parse({
+      brightness: 90,
+      fontSizePx: 20,
+      surfaceTheme: "warm",
+      fontFamily: "gelasio",
+      fontWeight: "regular",
+      lineHeight: 1.65,
+      paragraphSpacingPx: 16,
+      margins: "standard",
+      columnGapPx: 56,
+      justifyText: true,
+      autoHyphenation: true,
+      publisherFont: false,
+      showPageNumbers: true,
+      matchSystemTheme: false,
+    });
+    expect(legacy.alignment).toBe("left");
+    expect(legacy.zenMode).toBe(false);
 
     const reset = await repo.resetReaderFormatting();
     expect(reset).toEqual(DEFAULT_READER_FORMATTING);

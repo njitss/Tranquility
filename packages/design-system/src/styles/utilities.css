@@ -12,6 +12,11 @@
   box-shadow: var(--tq-glass-specular), var(--tq-shadow-ambient);
 }
 
+@utility tq-nested-card {
+  border-radius: var(--tq-radius-control);
+  border: 1px solid var(--tq-outline-variant);
+}
+
 @utility duration-state-change {
   transition-duration: var(--tq-duration-state-change);
 }

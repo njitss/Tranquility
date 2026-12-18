@@ -13,7 +13,7 @@ export const cardVariants = cva("border border-outline-variant text-on-surface",
         "transition-colors duration-state-change ease-state-change",
       ].join(" "),
       shell: "rounded-shell bg-surface-card p-panel-padding shadow-card",
-      nested: "rounded-control bg-transparent p-3",
+      nested: "rounded-control bg-transparent tq-nested-card p-3",
     },
   },
   defaultVariants: {

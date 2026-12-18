@@ -44,6 +44,17 @@ describe("ReadAloudFab", () => {
 
     const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
     expect(region).toBeInTheDocument();
+    expect(region).toHaveClass("tq-fab-pill", "tq-glass", "rounded-pill");
+    expect(region.querySelector(".tq-fab-rest-icon")).toHaveAttribute("aria-hidden", "true");
+    expect(region.querySelector(".tq-fab-expanded-bar")).toContainElement(
+      screen.getByRole("button", { name: /Play Read-Aloud/i }),
+    );
+    const fabRoot = screen.getByTestId("read-aloud-fab");
+    expect(region).not.toHaveAttribute("data-expanded");
+    fireEvent.mouseEnter(fabRoot);
+    expect(region).toHaveAttribute("data-expanded", "true");
+    fireEvent.mouseLeave(fabRoot);
+    expect(region).not.toHaveAttribute("data-expanded");
 
     fireEvent.click(screen.getByRole("button", { name: /Play Read-Aloud/i }));
     expect(onPlay).toHaveBeenCalledTimes(1);
@@ -221,11 +232,6 @@ describe("ReadAloudFab", () => {
         note={null}
         onSelectColor={vi.fn()}
         onSaveNote={vi.fn()}
-        onLookupDefinition={vi.fn(async () => ({
-          term: "quiet",
-          definition: null,
-          message: "Not found",
-        }))}
         onRemoveHighlight={vi.fn()}
         onReadAloudFromHere={onReadAloudFromHere}
       />,

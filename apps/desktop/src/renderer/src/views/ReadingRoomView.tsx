@@ -3,6 +3,7 @@ import {
   Button,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Highlighter,
   Icon,
   List,
@@ -49,7 +50,11 @@ import {
 } from "./reading-room/FoliateReaderCanvas.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
-import { FONT_FAMILY_MAP, formatViewportPageLabel } from "./reading-room/foliate-helpers.js";
+import {
+  FONT_FAMILY_MAP,
+  formatViewportPageLabel,
+  resolveReaderTextAlign,
+} from "./reading-room/foliate-helpers.js";
 import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
@@ -826,18 +831,50 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       });
   };
 
-  const handleUpdateFormatting = (patch: PartialReaderFormatting) => {
-    setFormatting((prev) => ({ ...prev, ...patch }));
-    const seq = ++formattingSeqRef.current;
-    void repository
-      .updateReaderFormatting(patch)
-      .then((updated) => {
-        if (formattingSeqRef.current === seq && updated) {
-          setFormatting(updated);
-        }
-      })
-      .catch(() => {});
-  };
+  const handleUpdateFormatting = useCallback(
+    (patch: PartialReaderFormatting) => {
+      setFormatting((prev) => ({ ...prev, ...patch }));
+      const seq = ++formattingSeqRef.current;
+      void repository
+        .updateReaderFormatting(patch)
+        .then((updated) => {
+          if (formattingSeqRef.current === seq && updated) {
+            setFormatting(updated);
+          }
+        })
+        .catch(() => {});
+    },
+    [repository],
+  );
+
+  useEffect(() => {
+    if (!formatting.zenMode) {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      handleUpdateFormatting({ zenMode: false });
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [formatting.zenMode, handleUpdateFormatting]);
+
+  useEffect(() => {
+    if (formatting.zenMode) {
+      setActivePopover(null);
+      setSelectionState(null);
+    }
+    setHeaderHovered(false);
+    setHeaderFocused(false);
+    setFooterHovered(false);
+    setHoveredEdge(null);
+    setFocusedEdge(null);
+  }, [formatting.zenMode]);
 
   const handleResetFormatting = () => {
     setFormatting(DEFAULT_READER_FORMATTING);
@@ -934,7 +971,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     fontWeight: formatting.fontWeight === "medium" ? 500 : 400,
     lineHeight: String(formatting.lineHeight),
     rowGap: pxToRel(formatting.paragraphSpacingPx, "rem"),
-    textAlign: formatting.justifyText ? "justify" : "left",
+    textAlign: resolveReaderTextAlign(formatting),
     hyphens: formatting.autoHyphenation ? "auto" : "none",
   };
 
@@ -1155,7 +1192,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       <article
         key={`${page.pageNumber}-${slot}`}
         data-page-number={page.pageNumber}
-        className="flex flex-col justify-between gap-gutter-lg"
+        className="flex flex-col justify-between gap-gutter-lg w-full max-w-[66ch] mx-auto"
       >
         <div lang="en" style={proseStyle} className="flex flex-col">
           {page.paragraphs.map((paragraph, pIndex) => {
@@ -1230,6 +1267,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       aria-label="Reading Room"
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
+      data-zen-mode={formatting.zenMode ? "true" : undefined}
       onMouseMove={(event) => {
         const inHeaderZone = event.clientY <= 56 && event.clientX >= window.innerWidth - 256;
         setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));
@@ -1237,131 +1275,144 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
       <WindowTitlebar title={book?.title ?? "Reading Room"} />
-      <div
-        data-testid="reader-header-zone"
-        onMouseEnter={() => setHeaderHovered(true)}
-        onMouseLeave={() => setHeaderHovered(false)}
-        onFocus={() => setHeaderFocused(true)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setHeaderFocused(false);
-          }
-        }}
-        className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
-      >
-        <header
-          id="reader-header"
-          data-visible={headerVisible ? "true" : "false"}
-          className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
-            headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-          )}
+      {!formatting.zenMode ? (
+        <div
+          data-testid="reader-header-zone"
+          onMouseEnter={() => setHeaderHovered(true)}
+          onMouseLeave={() => setHeaderHovered(false)}
+          onFocus={() => setHeaderFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setHeaderFocused(false);
+            }
+          }}
+          className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
         >
-          <div
-            data-testid="reader-header-actions"
-            className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
+          <header
+            id="reader-header"
+            data-visible={headerVisible ? "true" : "false"}
+            className={cn(
+              "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
+              headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+            )}
           >
-            <div className="relative">
-              <span ref={tocAnchorRef} className="inline-flex">
-                <Button
-                  variant="icon"
-                  size="icon"
-                  aria-label="TOC"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "toc"}
-                  onClick={() => togglePopover("toc")}
-                >
-                  <Icon icon={List} size="sm" />
-                </Button>
-              </span>
-              {book ? (
-                <TocPopover
-                  open={activePopover === "toc"}
-                  onOpenChange={(open) =>
-                    setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
-                  }
-                  anchorRef={tocAnchorRef}
-                  chapters={foliateChapters ?? book.chapters}
-                  activeChapterId={
-                    foliateLocation?.chapterId ?? currentSpread?.chapter.id ?? book.currentChapterId
-                  }
-                  progressPercent={book.progressPercent}
-                  onSelectChapter={handleSelectChapter}
-                />
-              ) : null}
-            </div>
-            <div className="relative">
-              <span ref={formattingAnchorRef} className="inline-flex">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-label="Formatting (Aa)"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "formatting"}
-                  onClick={() => togglePopover("formatting")}
-                >
-                  <span>Aa</span>
-                </Button>
-              </span>
-              <ReaderFormattingPopover
-                open={activePopover === "formatting"}
-                onOpenChange={(open) =>
-                  setActivePopover((prev) =>
-                    open ? "formatting" : prev === "formatting" ? null : prev,
-                  )
-                }
-                anchorRef={formattingAnchorRef}
-                formatting={formatting}
-                onUpdateFormatting={handleUpdateFormatting}
-                onResetFormatting={handleResetFormatting}
-              />
-            </div>
-            <div className="relative">
-              <span ref={annotationsAnchorRef} className="inline-flex">
-                <Button
-                  variant="icon"
-                  size="icon"
-                  aria-label="Annotations"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "annotations"}
-                  onClick={() => togglePopover("annotations")}
-                >
-                  <Icon icon={Highlighter} size="sm" />
-                </Button>
-              </span>
-              {book ? (
-                <AnnotationOverviewPopover
-                  open={activePopover === "annotations"}
+            <div
+              data-testid="reader-header-actions"
+              className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
+            >
+              <div className="relative">
+                <span ref={tocAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="TOC"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "toc"}
+                    onClick={() => togglePopover("toc")}
+                  >
+                    <Icon icon={List} size="sm" />
+                  </Button>
+                </span>
+                {book ? (
+                  <TocPopover
+                    open={activePopover === "toc"}
+                    onOpenChange={(open) =>
+                      setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+                    }
+                    anchorRef={tocAnchorRef}
+                    chapters={foliateChapters ?? book.chapters}
+                    activeChapterId={
+                      foliateLocation?.chapterId ??
+                      currentSpread?.chapter.id ??
+                      book.currentChapterId
+                    }
+                    progressPercent={book.progressPercent}
+                    onSelectChapter={handleSelectChapter}
+                  />
+                ) : null}
+              </div>
+              <div className="relative">
+                <span ref={formattingAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="Formatting (Aa)"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "formatting"}
+                    onClick={() => togglePopover("formatting")}
+                  >
+                    <span className="font-label text-label-md">Aa</span>
+                  </Button>
+                </span>
+                <ReaderFormattingPopover
+                  open={activePopover === "formatting"}
                   onOpenChange={(open) =>
                     setActivePopover((prev) =>
-                      open ? "annotations" : prev === "annotations" ? null : prev,
+                      open ? "formatting" : prev === "formatting" ? null : prev,
                     )
                   }
-                  anchorRef={annotationsAnchorRef}
-                  bookTitle={book.title}
-                  chapters={foliateChapters ?? book.chapters}
-                  highlights={highlights}
-                  notes={notes}
-                  bookmarks={bookmarks}
-                  onSelectLocation={handleSelectAnnotationLocation}
+                  anchorRef={formattingAnchorRef}
+                  formatting={formatting}
+                  onUpdateFormatting={handleUpdateFormatting}
+                  onResetFormatting={handleResetFormatting}
                 />
-              ) : null}
+              </div>
+              <div className="relative">
+                <span ref={annotationsAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="Annotations"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "annotations"}
+                    onClick={() => togglePopover("annotations")}
+                  >
+                    <Icon icon={Highlighter} size="sm" />
+                  </Button>
+                </span>
+                {book ? (
+                  <AnnotationOverviewPopover
+                    open={activePopover === "annotations"}
+                    onOpenChange={(open) =>
+                      setActivePopover((prev) =>
+                        open ? "annotations" : prev === "annotations" ? null : prev,
+                      )
+                    }
+                    anchorRef={annotationsAnchorRef}
+                    bookTitle={book.title}
+                    chapters={foliateChapters ?? book.chapters}
+                    highlights={highlights}
+                    notes={notes}
+                    bookmarks={bookmarks}
+                    onSelectLocation={handleSelectAnnotationLocation}
+                  />
+                ) : null}
+              </div>
+              <Button
+                variant="icon"
+                size="icon"
+                aria-label="Bookmark"
+                aria-pressed={Boolean(activeBookmark)}
+                onClick={handleToggleBookmark}
+                className={cn(
+                  activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
+                )}
+              >
+                <Icon icon={BookmarkIcon} size="sm" />
+              </Button>
             </div>
-            <Button
-              variant="icon"
-              size="icon"
-              aria-label="Bookmark"
-              aria-pressed={Boolean(activeBookmark)}
-              onClick={handleToggleBookmark}
-              className={cn(
-                activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
-              )}
-            >
-              <Icon icon={BookmarkIcon} size="sm" />
-            </Button>
-          </div>
-        </header>
-      </div>
+          </header>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => handleUpdateFormatting({ zenMode: false })}
+          className="fixed top-4 right-6 z-30 inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-surface-container-low/80 text-on-surface-variant border border-outline-variant/70 backdrop-blur-md opacity-40 hover:opacity-100 font-label text-label-md transition-opacity duration-state-change cursor-pointer [-webkit-app-region:no-drag] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <Icon icon={Eye} size="xs" />
+          <span>Show UI</span>
+        </button>
+      )}
 
       {loading ? (
         <div className="flex-1 flex items-center justify-center">
@@ -1479,7 +1530,6 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}
           onSaveNote={handleSaveNote}
-          onLookupDefinition={(term) => repository.lookupDefinition(term)}
           onRemoveHighlight={handleRemoveHighlight}
           onReadAloudFromHere={
             isFoliateBook
@@ -1497,7 +1547,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         />
       ) : null}
 
-      {!loading && isFoliateBook ? (
+      {!loading && isFoliateBook && (!formatting.zenMode || readAloudState.status !== "idle") ? (
         <ReadAloudFab
           status={readAloudState.status}
           autoFollow={readAloudState.autoFollow}
@@ -1519,34 +1569,65 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         />
       ) : null}
 
-      <div
-        data-testid="reader-footer-zone"
-        onMouseEnter={() => setFooterHovered(true)}
-        onMouseLeave={() => setFooterHovered(false)}
-        className="absolute bottom-0 inset-x-0 h-14 z-20"
-      >
-        <footer
-          id="reader-footer"
-          data-visible={footerVisible ? "true" : "false"}
-          className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-center bg-transparent transition-opacity duration-state-change",
-            footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-          )}
+      {!formatting.zenMode ? (
+        <div
+          data-testid="reader-footer-zone"
+          onMouseEnter={() => setFooterHovered(true)}
+          onMouseLeave={() => setFooterHovered(false)}
+          className="absolute bottom-0 inset-x-0 h-14 z-20"
         >
-          <div className="flex items-center gap-gutter-md">
-            {formatting.showPageNumbers && spreadPageLabel ? (
-              <Text as="span" variant="mono-md" tabularNums>
-                {spreadPageLabel}
-              </Text>
-            ) : null}
-            {book ? (
-              <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                {book.progressPercent}%
-              </Text>
-            ) : null}
-          </div>
-        </footer>
-      </div>
+          <footer
+            id="reader-footer"
+            data-visible={footerVisible ? "true" : "false"}
+            className={cn(
+              "w-full h-full px-gutter-lg flex items-center justify-center bg-transparent transition-opacity duration-state-change",
+              footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+            )}
+          >
+            <div className="flex items-center gap-gutter-md w-full max-w-3xl">
+              {formatting.showPageNumbers && spreadPageLabel ? (
+                isFoliateBook ? (
+                  <Text as="span" variant="mono-md" tabularNums>
+                    {spreadPageLabel}
+                  </Text>
+                ) : leftPage && rightPage ? (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="flex-1 grid grid-cols-2 gap-gutter-xl items-center"
+                    >
+                      <div className="text-center">
+                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                          {leftPage.pageNumber}
+                        </Text>
+                      </div>
+                      <div className="text-center">
+                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                          {rightPage.pageNumber}
+                        </Text>
+                      </div>
+                    </div>
+                    <span className="sr-only">
+                      {`${leftPage.pageNumber} / ${rightPage.pageNumber}`}
+                    </span>
+                  </>
+                ) : leftPage ? (
+                  <div className="flex-1 flex items-center justify-center">
+                    <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                      {leftPage.pageNumber}
+                    </Text>
+                  </div>
+                ) : null
+              ) : null}
+              {book ? (
+                <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                  {book.progressPercent}%
+                </Text>
+              ) : null}
+            </div>
+          </footer>
+        </div>
+      ) : null}
     </section>
   );
 }

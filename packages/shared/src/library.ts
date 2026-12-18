@@ -87,6 +87,9 @@ export type ReaderFontWeight = z.infer<typeof ReaderFontWeightSchema>;
 export const ReaderMarginsSchema = z.enum(["tight", "standard", "wide"]);
 export type ReaderMargins = z.infer<typeof ReaderMarginsSchema>;
 
+export const ReaderAlignmentSchema = z.enum(["left", "center", "right"]);
+export type ReaderAlignment = z.infer<typeof ReaderAlignmentSchema>;
+
 export const ReaderFormattingSchema = z.object({
   brightness: z.number().int().min(40).max(100).default(100),
   fontSizePx: z.number().int().min(12).max(32).default(18),
@@ -102,6 +105,8 @@ export const ReaderFormattingSchema = z.object({
   publisherFont: z.boolean().default(false),
   showPageNumbers: z.boolean().default(true),
   matchSystemTheme: z.boolean().default(false),
+  alignment: ReaderAlignmentSchema.default("left"),
+  zenMode: z.boolean().default(false),
 });
 export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
 

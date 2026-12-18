@@ -117,6 +117,7 @@ describe("@tranquility/design-system tokens", () => {
 
     const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
     expect(utilitiesCss).toContain('[data-reader-surface="warm"]');
+    expect(utilitiesCss).toContain("@utility tq-nested-card");
   });
 
   it("defines typography, spacing, radii, fab, voiceOrb, and motion token scales", () => {
