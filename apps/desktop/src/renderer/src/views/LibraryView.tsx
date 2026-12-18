@@ -210,86 +210,86 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
   );
 
   return (
-    <section aria-label="Library" className="flex flex-col gap-gutter-xl">
+    <section
+      aria-label="Library"
+      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <Text as="h1" variant="headline-md">
+          {activeCollectionName}
+        </Text>
+      </header>
+
       {!loading && continueBook ? (
         <ContinueReadingCard book={continueBook} onResume={onOpenBook} />
       ) : null}
 
-      <div className="flex flex-col gap-gutter-lg">
-        <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-          <div className="flex items-baseline gap-gutter-md">
-            <Text as="h1" variant="headline-md">
-              {activeCollectionName}
-            </Text>
-            <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
-              {books.length} {books.length === 1 ? "volume" : "volumes"}
-            </span>
-          </div>
+      <div className="flex items-center justify-end gap-gutter-sm">
+        <select
+          aria-label="Sort books"
+          value={sortBy}
+          onChange={(event) => setSortBy(event.target.value as BookSortBy)}
+          className="px-2 py-1 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-md border-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          {SORT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
 
-          <div className="flex items-center gap-gutter-sm">
-            <select
-              aria-label="Sort books"
-              value={sortBy}
-              onChange={(event) => setSortBy(event.target.value as BookSortBy)}
-              className="px-2.5 py-1.5 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-md border-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-
-            <div
-              role="radiogroup"
-              aria-label="Library view mode"
-              className="inline-flex items-center p-0.5 rounded-default bg-surface-container border border-outline-variant/80"
-            >
-              {(
-                [
-                  { value: "grid", label: "Cover grid view", icon: Library },
-                  { value: "list", label: "Editorial list view", icon: List },
-                ] as const
-              ).map((option) => {
-                const selected = viewMode === option.value;
-                return (
-                  <label
-                    key={option.value}
-                    className={cn(
-                      "inline-flex items-center justify-center w-8 h-7 rounded-sm transition-colors duration-state-change cursor-pointer focus-within:outline-2 focus-within:outline-primary",
-                      selected
-                        ? "bg-surface-container-lowest dark:bg-surface-container-high text-on-surface shadow-sm"
-                        : "text-on-surface-variant hover:text-on-surface",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name={viewModeGroupName}
-                      value={option.value}
-                      checked={selected}
-                      aria-label={option.label}
-                      onChange={() => setViewMode(option.value)}
-                      className="sr-only"
-                    />
-                    <Icon icon={option.icon} size="sm" />
-                  </label>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              aria-label="Import EPUB"
-              title="Import EPUB"
-              onClick={() => void handleImportEpub()}
-              disabled={importing}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary hover:opacity-90 transition-opacity duration-state-change cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <Icon icon={Plus} size="md" />
-            </button>
-          </div>
+        <div
+          role="radiogroup"
+          aria-label="Library view mode"
+          className="inline-flex items-center p-0.5 rounded-default bg-surface-container-low border border-outline-variant/70"
+        >
+          {(
+            [
+              { value: "grid", label: "Cover grid view", icon: Library },
+              { value: "list", label: "Editorial list view", icon: List },
+            ] as const
+          ).map((option) => {
+            const selected = viewMode === option.value;
+            return (
+              <label
+                key={option.value}
+                className={cn(
+                  "inline-flex items-center justify-center w-7 h-6 rounded-sm transition-colors duration-state-change cursor-pointer focus-within:outline-2 focus-within:outline-primary",
+                  selected
+                    ? "bg-surface-container-lowest dark:bg-surface-container-high text-on-surface shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                <input
+                  type="radio"
+                  name={viewModeGroupName}
+                  value={option.value}
+                  checked={selected}
+                  aria-label={option.label}
+                  onChange={() => setViewMode(option.value)}
+                  className="sr-only"
+                />
+                <Icon icon={option.icon} size="sm" />
+              </label>
+            );
+          })}
         </div>
 
+        <Button
+          variant="utility"
+          size="sm"
+          aria-label="Import EPUB"
+          title="Import EPUB"
+          onClick={() => void handleImportEpub()}
+          disabled={importing}
+          className="gap-gutter-xs px-2 py-1 text-primary hover:bg-surface-container-low"
+        >
+          <Icon icon={Plus} size="sm" />
+          <span>Import</span>
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-gutter-lg">
         {importFeedback ? (
           <Card
             as="div"
@@ -332,7 +332,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
         ) : viewMode === "grid" ? (
           <section
             aria-label="Book covers"
-            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-gutter-lg gap-y-gutter-xl"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-gutter-md gap-y-gutter-lg"
           >
             {books.map((book) => (
               <BookGridCard

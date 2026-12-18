@@ -65,7 +65,7 @@ export function LibrarySidebar({
   onCycleTheme,
   onOpenSettings,
 }: LibrarySidebarProps) {
-  const [ebooksOpen, setEbooksOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [collectionName, setCollectionName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -99,13 +99,14 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface flex flex-col justify-between overflow-hidden transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-10 transition-all duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
+      <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 [-webkit-app-region:drag]" />
       <div
         className={cn(
-          "shrink-0 border-b border-outline-variant flex items-center gap-gutter-sm pt-10 [-webkit-app-region:drag]",
+          "shrink-0 border-b border-outline-variant/80 flex items-center gap-gutter-sm [-webkit-app-region:drag]",
           collapsed
             ? "flex-col px-gutter-sm pb-gutter-md"
             : "justify-between px-gutter-md pb-gutter-md",
@@ -149,8 +150,8 @@ export function LibrarySidebar({
           <div className="flex flex-col gap-gutter-xs">
             <button
               type="button"
-              onClick={() => setEbooksOpen((prev) => !prev)}
-              aria-expanded={ebooksOpen}
+              onClick={() => setLibraryOpen((prev) => !prev)}
+              aria-expanded={libraryOpen}
               className={cn(
                 "w-full px-gutter-sm py-2 rounded-default flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                 activeRoute === "library"
@@ -160,12 +161,12 @@ export function LibrarySidebar({
             >
               <span className="flex items-center gap-gutter-sm min-w-0">
                 <Icon icon={Library} size="md" />
-                <span className="font-label text-label-lg truncate">E-Books</span>
+                <span className="font-label text-label-lg truncate">Library</span>
               </span>
-              <Icon icon={ebooksOpen ? ChevronDown : ChevronRight} size="md" />
+              <Icon icon={libraryOpen ? ChevronDown : ChevronRight} size="md" />
             </button>
 
-            {ebooksOpen ? (
+            {libraryOpen ? (
               <div className="pl-gutter-xs pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
                 <button
                   type="button"
@@ -338,7 +339,7 @@ export function LibrarySidebar({
 
       <div
         className={cn(
-          "shrink-0 p-gutter-sm border-t border-outline-variant flex flex-col gap-gutter-xs",
+          "shrink-0 p-gutter-sm border-t border-outline-variant/80 flex flex-col gap-gutter-xs",
           collapsed && "items-center",
         )}
       >
