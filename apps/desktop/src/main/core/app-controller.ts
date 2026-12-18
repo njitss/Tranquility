@@ -135,7 +135,9 @@ export class AppController {
     this.onThemeChange = deps.onThemeChange;
     this.onMcpServerEnabledChange = deps.onMcpServerEnabledChange;
 
+    let ttsCoordinator: TTSQueueCoordinator | null = null;
     const updateOverlay = (overlay: OverlayViewState): void => {
+      ttsCoordinator?.cancelTransientOverlayError();
       this.setState({ overlay });
     };
 
@@ -155,6 +157,7 @@ export class AppController {
       selectionCapture: this.adapters.selectionCapture,
       onOverlayUpdate: updateOverlay,
     });
+    ttsCoordinator = this.tts;
   }
 
   private setState(partial: Partial<DesktopAppState>): void {

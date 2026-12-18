@@ -426,7 +426,7 @@ describe("TrayController", () => {
     stateStream.emit(makeOverlay({ phase: "recording", subtitle: "Listening..." }));
     stateStream.emit(makeOverlay({ phase: "transcribing", subtitle: "Transcribing..." }));
     stateStream.emit(
-      makeOverlay({ phase: "speaking", sessionId: null, subtitle: "Preparing speech..." }),
+      makeOverlay({ phase: "speaking", sessionId: null, subtitle: "Preparing speech…" }),
     );
     stateStream.emit(makeOverlay({ phase: "error", sessionId: "sess-1", errorMessage: "Failed" }));
     expect(electronMocks.buildFromTemplate).toHaveBeenCalledTimes(5);
@@ -442,7 +442,7 @@ describe("TrayController", () => {
       makeOverlay({ phase: "transcribing", subtitle: "Transcribing..." }),
       makeOverlay({
         phase: "speaking",
-        subtitle: "Preparing speech...",
+        subtitle: "Preparing speech…",
         sessionId: "sess-1",
         ownerBookId: "book-1",
       }),

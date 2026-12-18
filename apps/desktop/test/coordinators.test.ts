@@ -27,11 +27,12 @@ import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/
 import { AppController } from "../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
+import { TRANSIENT_OVERLAY_ERROR_MS } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public sttState: "unloaded" | "ready" = "unloaded";
-  public ttsState: "unloaded" | "ready" = "unloaded";
+  public ttsState: "unloaded" | "downloading" | "loading" | "ready" = "unloaded";
   public healthCalls = 0;
   public listProvidersCalls = 0;
   public loadCalls: LoadModelRequest[] = [];
@@ -59,8 +60,8 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
         error_message: null,
       },
       active_tts: {
-        provider_id: this.ttsState === "ready" ? "mock-tts" : null,
-        model_id: this.ttsState === "ready" ? "mock-tts-qwen-warm" : null,
+        provider_id: this.ttsState === "unloaded" ? null : "mock-tts",
+        model_id: this.ttsState === "unloaded" ? null : "mock-tts-qwen-warm",
         state: this.ttsState,
         error_message: null,
       },
@@ -571,7 +572,7 @@ describe("AppController & Coordinators", () => {
       total_sentences: 1,
       timestamp_ms: 1010,
     });
-    expect(controller.getState().overlay.subtitle).toBe("Preparing speech...");
+    expect(controller.getState().overlay.subtitle).toBe("Preparing speech…");
 
     await controller.controlSpeech({ action: "cancel", session_id: "sess-2" });
     expect(controller.getState().overlay).toMatchObject({
@@ -612,6 +613,35 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("keeps Dictation overlay state when a transient No text selected timer was pending", async () => {
+    const { controller, adapters } = await createHarness();
+    vi.useFakeTimers();
+    try {
+      adapters.selectionCapture.nextSelection = "   ";
+      await expect(controller.tts.speakSelection()).resolves.toBeNull();
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "error",
+        errorMessage: "No text selected.",
+        sessionId: null,
+      });
+
+      await controller.dictation.beginRecording();
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "recording",
+        subtitle: "Listening...",
+      });
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_OVERLAY_ERROR_MS + 100);
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "recording",
+        subtitle: "Listening...",
+      });
+    } finally {
+      vi.useRealTimers();
+      await controller.dispose();
+    }
+  });
+
   it("cancels active Read-Aloud before surfacing a selection capture failure", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     workerClient.ttsState = "ready";
@@ -622,7 +652,9 @@ describe("AppController & Coordinators", () => {
     expect(controller.getState().overlay.phase).toBe("speaking");
 
     vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
-      new Error("Selection capture permission denied"),
+      Object.assign(new Error("Selection capture permission denied"), {
+        code: "permission-denied",
+      }),
     );
     adapters.hotkeys.triggerDown("speak_selection");
 
@@ -633,8 +665,8 @@ describe("AppController & Coordinators", () => {
       action: "cancel",
       session_id: "sess-1",
     });
-    expect(controller.getState().overlay.errorMessage).toContain(
-      "Selection capture permission denied",
+    expect(controller.getState().overlay.errorMessage).toBe(
+      "Couldn't read the selected text. Check Accessibility permissions in Settings.",
     );
     expect(controller.getState().overlay.sessionId).toBeNull();
 
@@ -684,18 +716,238 @@ describe("AppController & Coordinators", () => {
       });
       expect(controller.getState().overlay.errorMessage).toContain("Simulated STT error");
 
-      vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockRejectedValueOnce(
-        new Error("Selection capture denied"),
+      const capture = vi.spyOn(adapters.selectionCapture, "captureSelectedText");
+      capture.mockRejectedValueOnce(new Error("Selection capture denied"));
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage: "Couldn't read the selected text.",
+          sessionId: null,
+        });
+      });
+
+      capture.mockRejectedValueOnce(
+        Object.assign(new Error("Selection capture permission denied"), {
+          code: "permission-denied",
+        }),
       );
       adapters.hotkeys.triggerDown("speak_selection");
       await vi.waitFor(() => {
-        expect(controller.getState().overlay.errorMessage).toContain("Selection capture denied");
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage:
+            "Couldn't read the selected text. Check Accessibility permissions in Settings.",
+          sessionId: null,
+        });
       });
+      expect(workerClient.speakCalls).toHaveLength(0);
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
       await controller.dispose();
     }
+  });
+
+  it("does not leak unhandled rejections from hotkey loading and downloading failure paths", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      workerClient.ttsState = "loading";
+      adapters.selectionCapture.nextSelection = "Loading selection.";
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "speaking",
+          subtitle: "Preparing speech…",
+          sessionId: null,
+        });
+      });
+      workerClient.emitModelEvent({
+        type: "model_state",
+        kind: "tts",
+        provider_id: "mock-tts",
+        model_id: "mock-tts-qwen-warm",
+        state: "error",
+        error_message: "TTS failed to load.",
+      });
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage: "TTS failed to load.",
+          sessionId: null,
+        });
+      });
+
+      workerClient.ttsState = "unloaded";
+      workerClient.loadModel = async (request) => {
+        workerClient.loadCalls.push(request);
+        if (request.kind === "tts") {
+          workerClient.ttsState = "downloading";
+          return {
+            kind: "tts",
+            provider_id: request.provider_id,
+            model_id: request.model_id,
+            state: "downloading",
+            error_message: null,
+          };
+        }
+        workerClient.sttState = "ready";
+        return {
+          kind: "stt",
+          provider_id: request.provider_id,
+          model_id: request.model_id,
+          state: "ready",
+          error_message: null,
+        };
+      };
+      adapters.selectionCapture.nextSelection = "Downloading selection.";
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => {
+        expect(controller.getState().overlay).toMatchObject({
+          phase: "error",
+          errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+          sessionId: null,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(workerClient.speakCalls).toHaveLength(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await controller.dispose();
+    }
+  });
+
+  it("keeps Option+Fn Input Monitoring/helper unavailability as a Settings warning while Option+S fallback still speaks", async () => {
+    for (const reason of ["input-monitoring", "helper-unavailable"] as const) {
+      const { controller, adapters, workerClient } = await createHarness((mockAdapters) => {
+        mockAdapters.hotkeys.unavailableReasons["speak-selection"] = reason;
+      });
+
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "idle",
+        errorMessage: null,
+      });
+      expect(adapters.hotkeys.getRegistrationResults()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "speak-selection", status: "unavailable", reason }),
+          expect.objectContaining({ id: "speak-selection-fallback", status: "registered" }),
+        ]),
+      );
+
+      adapters.selectionCapture.nextSelection = "Fallback selection.";
+      adapters.hotkeys.triggerDown("speak_selection");
+      await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+      expect(workerClient.speakCalls[0]?.text).toBe("Fallback selection.");
+      expect(controller.getState().overlay.errorMessage).toBeNull();
+
+      await controller.dispose();
+    }
+  });
+
+  it("shows Preparing speech while the selected Model is loading and speaks the latest selection once ready", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "loading";
+
+    adapters.selectionCapture.nextSelection = "First selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+      });
+    });
+    expect(workerClient.speakCalls).toHaveLength(0);
+
+    adapters.selectionCapture.nextSelection = "Latest selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    workerClient.ttsState = "ready";
+    workerClient.emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      state: "ready",
+      error_message: null,
+    });
+
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(workerClient.speakCalls).toHaveLength(1);
+    expect(workerClient.speakCalls[0]?.text).toBe("Latest selection.");
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "speaking",
+        subtitle: "Latest selection.",
+        errorMessage: null,
+      });
+    });
+
+    await controller.dispose();
+  });
+
+  it("shows the downloading error for a selected Model, queues no stale text, and retries cleanly after ready", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.loadModel = async (request) => {
+      workerClient.loadCalls.push(request);
+      if (request.kind === "tts") {
+        workerClient.ttsState = "downloading";
+        return {
+          kind: "tts",
+          provider_id: request.provider_id,
+          model_id: request.model_id,
+          state: "downloading",
+          error_message: null,
+        };
+      }
+      workerClient.sttState = "ready";
+      return {
+        kind: "stt",
+        provider_id: request.provider_id,
+        model_id: request.model_id,
+        state: "ready",
+        error_message: null,
+      };
+    };
+
+    adapters.selectionCapture.nextSelection = "Stale selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "error",
+        errorMessage: "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+        sessionId: null,
+      });
+    });
+    expect(workerClient.speakCalls).toHaveLength(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(workerClient.speakCalls).toHaveLength(0);
+
+    adapters.selectionCapture.nextSelection = "Still downloading.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() =>
+      expect(controller.getState().overlay.errorMessage).toBe(
+        "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(workerClient.speakCalls).toHaveLength(0);
+    expect(workerClient.loadCalls.filter((call) => call.kind === "tts")).toHaveLength(1);
+
+    workerClient.ttsState = "ready";
+    adapters.selectionCapture.nextSelection = "Ready selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(workerClient.speakCalls[0]?.text).toBe("Ready selection.");
+
+    await controller.dispose();
   });
 
   it("does not run redundant refreshWorker() calls on speak() or controlSpeech()", async () => {

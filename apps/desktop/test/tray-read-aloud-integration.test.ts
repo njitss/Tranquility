@@ -351,7 +351,7 @@ describe("TrayController Read-Aloud integration", () => {
     });
     expect(harness.appController.getState().overlay).toMatchObject({
       phase: "speaking",
-      subtitle: "Preparing speech...",
+      subtitle: "Preparing speech…",
       sessionId: "sess-1",
       ownerBookId: "book-1",
     });

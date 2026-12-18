@@ -6,7 +6,7 @@ import {
   createTrayIconFactory,
 } from "./tray-icons.js";
 
-const PREPARING_OVERLAY_SUBTITLE = "Preparing speech...";
+const PREPARING_OVERLAY_SUBTITLE = "Preparing speech…";
 
 export type TrayPlaybackDisplayState = "hidden" | "playing" | "paused";
 
