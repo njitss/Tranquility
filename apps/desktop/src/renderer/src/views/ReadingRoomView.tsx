@@ -1398,6 +1398,8 @@ export function ReadingRoomView({
                     }
                     progressPercent={book.progressPercent}
                     onSelectChapter={handleSelectChapter}
+                    livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
+                    pageNumbersMeasuring={pageCounterIsMeasuring}
                   />
                 ) : null}
               </div>
