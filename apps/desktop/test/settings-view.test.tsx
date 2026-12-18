@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
@@ -229,6 +229,124 @@ describe("SettingsView", () => {
 
     fireEvent.change(searchInput, { target: { value: "" } });
     expect(screen.getByTestId("dictation-section")).toBeVisible();
+  });
+
+  it("renders the nested Built-in MCP server card with switch, help copy, search terms, status states, and Retry", async () => {
+    let statusListener:
+      | ((status: {
+          status: "stopped" | "starting" | "running" | "error";
+          url: string | null;
+          error: string | null;
+        }) => void)
+      | null = null;
+    const getMcpServerStatus = vi.fn().mockResolvedValue({
+      status: "stopped",
+      url: null,
+      error: null,
+    });
+    const retryMcpServer = vi.fn().mockResolvedValue({
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      error: null,
+    });
+    const onMcpServerStatusChanged = vi.fn().mockImplementation((listener) => {
+      statusListener = listener;
+      return () => {
+        statusListener = null;
+      };
+    });
+    const { bridge } = createBridgeMock(createTestState(), {
+      getMcpServerStatus,
+      retryMcpServer,
+      onMcpServerStatusChanged,
+    });
+    const onUpdateSettings = vi.fn();
+
+    const { rerender } = render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const card = await screen.findByTestId("mcp-server-card");
+    expect(within(card).getAllByText("Built-in MCP server").length).toBeGreaterThan(0);
+    expect(
+      within(card).getByText(
+        /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByText(/Listens only on 127\.0\.0\.1 and requires a bearer token/i),
+    ).toBeInTheDocument();
+    expect(within(card).getByText(/Tranquility must stay running/i)).toBeInTheDocument();
+
+    const mcpSwitch = within(card).getByRole("switch", { name: /Built-in MCP server/i });
+    expect(mcpSwitch).toHaveAttribute("aria-checked", "false");
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
+    expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(mcpSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { mcpServerEnabled: true } });
+
+    // Status transitions via settings status broadcast
+    act(() => {
+      statusListener?.({ status: "starting", url: null, error: null });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Starting…");
+
+    act(() => {
+      statusListener?.({
+        status: "running",
+        url: "http://127.0.0.1:38471/mcp",
+        error: null,
+      });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Running at http://127.0.0.1:38471/mcp",
+    );
+
+    act(() => {
+      statusListener?.({ status: "error", url: null, error: "Port unavailable" });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Error: Port unavailable",
+    );
+    const retryButton = within(card).getByRole("button", { name: /^Retry$/i });
+    await act(async () => {
+      fireEvent.click(retryButton);
+    });
+    expect(retryMcpServer).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+        "Running at http://127.0.0.1:38471/mcp",
+      );
+    });
+
+    // Search terms reveal the card from General search
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(screen.getByTestId("mcp-server-card")).toBeVisible();
+      expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
+    }
+    fireEvent.change(searchInput, { target: { value: "" } });
+
+    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    enabledSettings.general.mcpServerEnabled = true;
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={enabledSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("mcp-server-card")).getByRole("switch", {
+        name: /Built-in MCP server/i,
+      }),
+    ).toHaveAttribute("aria-checked", "true");
   });
 
   it("renders Dictation collapsible card with Coming soon badge and development copy", () => {
