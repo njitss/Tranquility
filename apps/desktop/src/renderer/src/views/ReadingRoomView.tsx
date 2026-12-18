@@ -392,6 +392,9 @@ export function ReadingRoomView({
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
+  const [pendingAnnotationPageNumbers, setPendingAnnotationPageNumbers] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const [initialFoliateCfi, setInitialFoliateCfi] = useState<EpubCfi | null>(null);
   const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
   const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
@@ -430,6 +433,7 @@ export function ReadingRoomView({
     setLoading(true);
     setActivePopover(null);
     setSelectionState(null);
+    setPendingAnnotationPageNumbers({});
     void Promise.all([
       repository.getBook(bookId),
       repository.listAnnotations(bookId).catch((): Annotation[] => []),
@@ -550,9 +554,29 @@ export function ReadingRoomView({
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
-  const liveAnnotationPageNumbers = isFoliateBook
-    ? (foliatePageCounter?.targetPages ?? EMPTY_LIVE_PAGE_NUMBERS)
-    : undefined;
+  const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
+    if (!isFoliateBook) {
+      return undefined;
+    }
+    const targetPages = foliatePageCounter?.targetPages ?? EMPTY_LIVE_PAGE_NUMBERS;
+    if (Object.keys(pendingAnnotationPageNumbers).length === 0) {
+      return targetPages;
+    }
+    return { ...pendingAnnotationPageNumbers, ...targetPages };
+  }, [foliatePageCounter?.targetPages, isFoliateBook, pendingAnnotationPageNumbers]);
+
+  const rememberCreatedAnnotationPage = useCallback(
+    (cfi: string, pageNumber: number) => {
+      if (!isFoliateBook || !cfi || !Number.isFinite(pageNumber) || pageNumber < 1) {
+        return;
+      }
+      const livePage = Math.floor(pageNumber);
+      setPendingAnnotationPageNumbers((prev) =>
+        prev[cfi] === livePage ? prev : { ...prev, [cfi]: livePage },
+      );
+    },
+    [isFoliateBook],
+  );
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -872,6 +896,7 @@ export function ReadingRoomView({
     if (!anchor) {
       return;
     }
+    rememberCreatedAnnotationPage(anchor.cfi, anchor.pageNumber);
     const tempId = `pending-bm-${Date.now()}-${Math.random()}`;
     const optimistic: Bookmark = {
       id: tempId,
@@ -1135,6 +1160,7 @@ export function ReadingRoomView({
         quote: selectionState.quote,
       },
     });
+    rememberCreatedAnnotationPage(created.anchor.cfi, created.anchor.pageNumber);
     setHighlights((prev) => [...prev, created]);
     setSelectionState((prev) => (prev ? { ...prev, highlightId: created.id } : prev));
   };
@@ -1156,6 +1182,7 @@ export function ReadingRoomView({
           quote: selectionState.quote,
         },
       });
+      rememberCreatedAnnotationPage(targetHighlight.anchor.cfi, targetHighlight.anchor.pageNumber);
       setHighlights((prev) => [...prev, targetHighlight as Highlight]);
       setSelectionState((prev) =>
         prev ? { ...prev, highlightId: targetHighlight?.id ?? null } : prev,

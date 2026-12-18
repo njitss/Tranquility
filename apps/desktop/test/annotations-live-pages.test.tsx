@@ -200,10 +200,22 @@ describe("AnnotationOverviewPopover live page numbers", () => {
       livePageNumbersByCfi: {},
     });
     const dialog = screen.getByRole("dialog", { name: "Annotations" });
-    expect(within(dialog).getAllByText(/p\. … ·/)).toHaveLength(2);
+    expect(cardLabels(dialog).filter((label) => label.includes("p. … ·"))).toHaveLength(2);
     expect(within(dialog).getAllByText("Page unavailable")).toHaveLength(2);
+    expect(within(dialog).getAllByText("p. …")).toHaveLength(2);
     const quoteButton = within(dialog).getByRole("button", { name: /Unresolved quote/i });
-    expect(quoteButton).toHaveAccessibleName(/Page unavailable/i);
+    const bookmarkButton = within(dialog).getByRole("button", {
+      name: /I\. Morning Light|II\. Quiet Corners/i,
+    });
+    const expectedTimestamp = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+    }).format(new Date(highlight.createdAt));
+    expect(quoteButton).toHaveAccessibleName(new RegExp(`Page unavailable.*${expectedTimestamp}`));
+    expect(bookmarkButton).toHaveAccessibleName(
+      new RegExp(`Page unavailable.*${expectedTimestamp}`),
+    );
+    expect(quoteButton).not.toHaveAccessibleName(/p\. …/);
 
     unmount();
 

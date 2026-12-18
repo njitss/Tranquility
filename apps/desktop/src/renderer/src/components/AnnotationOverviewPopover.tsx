@@ -114,13 +114,21 @@ function AnnotationPageStamp({
   pageNumber: number | null;
   createdAt: string;
 }) {
-  const unavailable = pageNumber === null;
-  return (
-    <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
-      {unavailable ? <span className="sr-only">Page unavailable</span> : null}
-      <span aria-hidden={unavailable ? "true" : undefined}>
-        p. {unavailable ? "…" : pageNumber} · {formatAnnotationTimestamp(createdAt)}
+  const timestamp = formatAnnotationTimestamp(createdAt);
+  const stampClassName =
+    "font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight";
+  if (pageNumber !== null) {
+    return (
+      <span className={stampClassName}>
+        p. {pageNumber} · {timestamp}
       </span>
+    );
+  }
+  return (
+    <span className={stampClassName}>
+      <span className="sr-only">Page unavailable</span>
+      <span aria-hidden="true">p. …</span>
+      <span> · {timestamp}</span>
     </span>
   );
 }

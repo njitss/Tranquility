@@ -491,6 +491,54 @@ describe("Reading Room live annotation page numbers", () => {
     expect(within(selectionDialog).getByText("Page unavailable")).toBeInTheDocument();
   });
 
+  it("shows ellipsis and Page unavailable for non-linear foliate annotation targets", async () => {
+    const { repository, epubBook } = await makeLiveEpubRepository();
+    const { measurer, calls } = createFakeMeasurer();
+
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    const counter = await screen.findByTestId("reader-page-counter");
+    foliateView.book.sections = [{ linear: "yes" }, { linear: "no" }];
+
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildIndex(
+        foliateView.book.sections,
+        [3, 2],
+        [
+          { key: HL_CH1_CFI, sectionIndex: 0, screen: 1 },
+          { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
+          { key: BM_CH2_CFI, sectionIndex: 1, screen: 1 },
+        ],
+      ),
+    );
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 3"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Annotations/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Annotations" });
+    expect(within(dialog).getByRole("button", { name: /Early passage marker/i })).toHaveTextContent(
+      "p. 1",
+    );
+    const nonLinearHighlight = within(dialog).getByRole("button", {
+      name: /Desk passage marker/i,
+    });
+    const nonLinearBookmark = within(dialog).getByRole("button", {
+      name: /Quiet nook bookmark/i,
+    });
+    expect(nonLinearHighlight).toHaveTextContent("p. …");
+    expect(nonLinearHighlight).toHaveAccessibleName(/Page unavailable/i);
+    expect(nonLinearBookmark).toHaveTextContent("p. …");
+    expect(nonLinearBookmark).toHaveAccessibleName(/Page unavailable/i);
+    expect(within(dialog).queryByText(/p\. 12 ·/)).not.toBeInTheDocument();
+  });
+
   it("snapshots the live current page when creating a Bookmark and leaves stored anchor snapshots untouched", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const createBookmarkSpy = vi.spyOn(repository, "createBookmark");
@@ -536,6 +584,13 @@ describe("Reading Room live annotation page numbers", () => {
       },
       label: "Chapter I · p. 2",
     });
+
+    fireEvent.click(screen.getByRole("button", { name: /Annotations/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Annotations" });
+    const bookmarkItem = within(dialog).getByRole("button", { name: /Chapter I · p\. 2/ });
+    expect(bookmarkItem).toHaveTextContent("p. 2 ·");
+    expect(bookmarkItem).not.toHaveTextContent("p. …");
+    expect(within(dialog).queryByText("Page unavailable")).not.toBeInTheDocument();
   });
 
   it("snapshots the live current page when creating a Highlight from a foliate Passage selection", async () => {
@@ -594,5 +649,78 @@ describe("Reading Room live annotation page numbers", () => {
         },
       }),
     );
+
+    await waitFor(() =>
+      expect(
+        within(popover).getByRole("button", { name: /Seafoam Teal highlight/i }),
+      ).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(within(popover).getByText(/Chapter I · p\. 2/i)).toBeInTheDocument();
+    expect(within(popover).queryByText("Page unavailable")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Annotations/i }));
+    const overview = await screen.findByRole("dialog", { name: "Annotations" });
+    const highlightItem = within(overview).getByRole("button", { name: /Selected live passage/i });
+    expect(highlightItem).toHaveTextContent("p. 2 ·");
+    expect(highlightItem).not.toHaveTextContent("p. …");
+  });
+
+  it("keeps the live page in the selection popover when creating a Note before follow-up measurement resolves", async () => {
+    const { repository, epubBook } = await makeLiveEpubRepository();
+    const createHighlightSpy = vi.spyOn(repository, "createHighlight");
+    const createNoteSpy = vi.spyOn(repository, "createNote");
+    const { measurer, calls } = createFakeMeasurer();
+
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    const counter = await screen.findByTestId("reader-page-counter");
+
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildIndex(
+        foliateView.book.sections,
+        [3, 4],
+        [
+          { key: HL_CH1_CFI, sectionIndex: 0, screen: 2 },
+          { key: HL_CH2_CFI, sectionIndex: 1, screen: 1 },
+          { key: BM_CH2_CFI, sectionIndex: 1, screen: 3 },
+        ],
+      ),
+    );
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
+
+    fireRelocate(foliateView, 2, 3);
+    await waitFor(() => expect(counter).toHaveTextContent("2 of 7"));
+
+    foliateView.selectionQuote = "Passage to annotate";
+    foliateView.selectionCfi = "epubcfi(/6/2!/4/2,/1:0,/1:18)";
+    await act(async () => {
+      foliateView.docTarget.dispatchEvent(new Event("mouseup"));
+      await Promise.resolve();
+    });
+
+    const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    fireEvent.click(within(popover).getByRole("button", { name: /^Note$/i }));
+    fireEvent.change(within(popover).getByLabelText("Note"), {
+      target: { value: "Fresh margin note" },
+    });
+    fireEvent.click(within(popover).getByRole("button", { name: /Save note/i }));
+
+    await waitFor(() => expect(createNoteSpy).toHaveBeenCalledTimes(1));
+    expect(createHighlightSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        within(popover).getByRole("button", { name: /Botanical Sage highlight/i }),
+      ).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(within(popover).getByText(/Chapter I · p\. 2/i)).toBeInTheDocument();
+    expect(within(popover).queryByText("Page unavailable")).not.toBeInTheDocument();
   });
 });
