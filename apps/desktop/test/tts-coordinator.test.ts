@@ -611,4 +611,46 @@ describe("TTSQueueCoordinator", () => {
 
     coordinator.dispose();
   });
+
+  it("does not clear a newer session when a stale cancel request rejects", async () => {
+    const { coordinator, overlays, workerClient } = createCoordinatorHarness();
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-1",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Old.", policy: "interrupt" }, "book-1");
+
+    let rejectCancel!: (err: Error) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const staleCancel = coordinator.control({ action: "cancel", session_id: "sess-1" });
+    await vi.waitFor(() => expect(rejectCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "New.", policy: "interrupt" }, "book-2");
+
+    rejectCancel(new Error("unknown_session"));
+    await expect(staleCancel).rejects.toThrow("unknown_session");
+
+    expect(coordinator.getActivePlayback()).toEqual({
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: "book-2",
+    });
+
+    coordinator.dispose();
+  });
 });

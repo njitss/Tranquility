@@ -427,7 +427,14 @@ export class TTSQueueCoordinator {
         session_id: targetSessionId ?? undefined,
       });
     } catch (err) {
-      if (request.action === "cancel") {
+      if (
+        request.action === "cancel" &&
+        !(
+          targetSessionId !== null &&
+          this.activeSessionId !== null &&
+          this.activeSessionId !== targetSessionId
+        )
+      ) {
         this.clearSessionCache();
         this.deps.onOverlayUpdate({
           phase: "idle",
