@@ -78,6 +78,7 @@ function createCoordinatorHarness() {
     coordinator,
     overlays,
     workerClient,
+    adapters,
     emitStreamEvent: (event: TTSStreamEvent) => {
       for (const listener of streamListeners) {
         listener(event);
@@ -90,6 +91,47 @@ function createCoordinatorHarness() {
 }
 
 describe("TTSQueueCoordinator", () => {
+  it("speaks trimmed selection, ignores blank selection, and discards stale selection captures", async () => {
+    const { coordinator, workerClient, adapters } = createCoordinatorHarness();
+
+    adapters.selectionCapture.nextSelection = "   ";
+    await expect(coordinator.speakSelection()).resolves.toBeNull();
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    let resolveFirst!: (text: string | null) => void;
+    let resolveSecond!: (text: string | null) => void;
+    const capture = vi
+      .spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const first = coordinator.speakSelection();
+    const second = coordinator.speakSelection();
+
+    resolveSecond("  Newer selection.  ");
+    await second;
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(workerClient.speak).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Newer selection." }),
+    );
+
+    resolveFirst("Stale selection.");
+    await expect(first).resolves.toBeNull();
+    expect(workerClient.speak).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledTimes(2);
+
+    coordinator.dispose();
+  });
   it("holds highlight/subtitle sync behind audio start when audioHostConnected is true and ignores buffered pause/resume jumps", async () => {
     const { coordinator, overlays, emitStreamEvent, setNextControlResult } =
       createCoordinatorHarness();

@@ -15,12 +15,16 @@ const electronMocks = vi.hoisted(() => {
   const setPermissionRequestHandler = vi.fn((handler: PermissionRequestHandler | null) => {
     permissionHandler = handler;
   });
+  const registerGlobalShortcut = vi.fn((_accelerator: string, _callback: () => void) => true);
+  const unregisterGlobalShortcut = vi.fn((_accelerator: string) => undefined);
 
   return {
     getMediaAccessStatus,
     askForMediaAccess,
     isTrustedAccessibilityClient,
     setPermissionRequestHandler,
+    registerGlobalShortcut,
+    unregisterGlobalShortcut,
     getPermissionHandler: () => permissionHandler,
     resetHandler: () => {
       permissionHandler = null;
@@ -39,8 +43,17 @@ vi.mock("electron", () => ({
       setPermissionRequestHandler: electronMocks.setPermissionRequestHandler,
     },
   },
+  globalShortcut: {
+    register: electronMocks.registerGlobalShortcut,
+    unregister: electronMocks.unregisterGlobalShortcut,
+  },
 }));
 
+import { FakeHotkeyAdapter, FakeSelectionCaptureAdapter } from "../src/main/adapters/mocks.js";
+import {
+  DarwinHotkeyAdapter,
+  DarwinSelectionCaptureAdapter,
+} from "../src/main/adapters/platform/darwin.js";
 import { createAdaptersForRuntime } from "../src/main/bootstrap.js";
 
 describe("bootstrap macOS microphone permissions", () => {
@@ -52,6 +65,8 @@ describe("bootstrap macOS microphone permissions", () => {
     electronMocks.isTrustedAccessibilityClient.mockReset();
     electronMocks.isTrustedAccessibilityClient.mockReturnValue(true);
     electronMocks.setPermissionRequestHandler.mockClear();
+    electronMocks.registerGlobalShortcut.mockClear();
+    electronMocks.unregisterGlobalShortcut.mockClear();
     electronMocks.resetHandler();
     Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
     Reflect.deleteProperty(process.env, "TRANQUILITY_MIC_PERMISSION");
@@ -147,6 +162,45 @@ describe("bootstrap macOS microphone permissions", () => {
       handler?.(appWebContents, "geolocation", resolve);
     });
     expect(geoResult).toBe(false);
+  });
+
+  it("wires real Darwin hotkey and selection adapters only in live non-mock macOS mode", async () => {
+    const live = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
+    expect(live.hotkeys).toBeInstanceOf(DarwinHotkeyAdapter);
+    expect(live.selectionCapture).toBeInstanceOf(DarwinSelectionCaptureAdapter);
+    expect(electronMocks.registerGlobalShortcut).not.toHaveBeenCalled();
+
+    await live.hotkeys.register([{ id: "dictate", accelerator: "Alt+Space", action: "dictate" }]);
+    expect(electronMocks.registerGlobalShortcut).toHaveBeenCalledWith(
+      "Alt+Space",
+      expect.any(Function),
+    );
+    await live.hotkeys.dispose();
+    expect(electronMocks.unregisterGlobalShortcut).toHaveBeenCalledWith("Alt+Space");
+
+    for (const adapters of [
+      createAdaptersForRuntime(true, "darwin"),
+      (() => {
+        process.env.TRANQUILITY_E2E_HEADLESS = "1";
+        return createAdaptersForRuntime(false, "darwin");
+      })(),
+      (() => {
+        Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
+        process.env.TRANQUILITY_MIC_PERMISSION = "denied";
+        return createAdaptersForRuntime(false, "darwin");
+      })(),
+      (() => {
+        Reflect.deleteProperty(process.env, "TRANQUILITY_MIC_PERMISSION");
+        return createAdaptersForRuntime(false, "linux");
+      })(),
+    ]) {
+      expect(adapters.hotkeys).toBeInstanceOf(FakeHotkeyAdapter);
+      expect(adapters.selectionCapture).toBeInstanceOf(FakeSelectionCaptureAdapter);
+      await adapters.hotkeys.register([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      ]);
+    }
+    expect(electronMocks.registerGlobalShortcut).toHaveBeenCalledTimes(1);
   });
 
   it("retains deterministic mock overrides under mockMode or TRANQUILITY_E2E_HEADLESS without touching macOS prompts", async () => {

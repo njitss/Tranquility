@@ -6,6 +6,8 @@ import type {
   HotkeyAction,
   HotkeyAdapter,
   HotkeyBinding,
+  HotkeyRegistrationReason,
+  HotkeyRegistrationResult,
   PermissionAdapter,
   PermissionCheckResult,
   PlatformAdapterSet,
@@ -15,11 +17,42 @@ import type {
 
 export class FakeHotkeyAdapter implements HotkeyAdapter {
   public registeredBindings: HotkeyBinding[] = [];
+  public nextRegistrationResults: HotkeyRegistrationResult[] | null = null;
+  public unavailableReasons: Record<string, HotkeyRegistrationReason> = {};
+  private results: HotkeyRegistrationResult[] = [];
   private readonly downListeners = new Set<(action: HotkeyAction) => void>();
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
 
-  async register(bindings: HotkeyBinding[]): Promise<void> {
+  async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
     this.registeredBindings = [...bindings];
+    if (this.nextRegistrationResults) {
+      this.results = this.nextRegistrationResults.map((result) => ({ ...result }));
+      this.nextRegistrationResults = null;
+      return this.results.map((result) => ({ ...result }));
+    }
+    this.results = bindings.map((binding) => {
+      const reason =
+        this.unavailableReasons[binding.id] ?? this.unavailableReasons[binding.accelerator];
+      return reason
+        ? {
+            id: binding.id,
+            accelerator: binding.accelerator,
+            action: binding.action,
+            status: "unavailable" as const,
+            reason,
+          }
+        : {
+            id: binding.id,
+            accelerator: binding.accelerator,
+            action: binding.action,
+            status: "registered" as const,
+          };
+    });
+    return this.results.map((result) => ({ ...result }));
+  }
+
+  getRegistrationResults(): HotkeyRegistrationResult[] {
+    return this.results.map((result) => ({ ...result }));
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -46,6 +79,7 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
 
   async dispose(): Promise<void> {
     this.registeredBindings = [];
+    this.results = [];
     this.downListeners.clear();
     this.upListeners.clear();
   }

@@ -238,6 +238,45 @@ describe("AppController & Coordinators", () => {
     }
   });
 
+  it("registers Option+Fn for speak-selection with Option+S fallback and clears bindings on dispose", async () => {
+    const { controller, adapters } = await createHarness();
+    expect(adapters.hotkeys.registeredBindings).toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    await controller.dispose();
+    expect(adapters.hotkeys.registeredBindings).toEqual([]);
+  });
+
+  it("speaks selected text via hotkey, interrupts paused Read-Aloud, and resets overlay to speaking", async () => {
+    const { controller, adapters, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    adapters.selectionCapture.nextSelection = " First selection. ";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
+    expect(workerClient.speakCalls[0]?.text).toBe("First selection.");
+
+    workerClient.emitStreamEvent({
+      type: "started",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 1,
+    });
+    await controller.controlSpeech({ action: "pause" });
+    expect(controller.getState().overlay.phase).toBe("paused");
+
+    adapters.selectionCapture.nextSelection = "Second selection.";
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(2));
+    expect(workerClient.speakCalls[1]?.text).toBe("Second selection.");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("speaking"));
+    expect(controller.getState().overlay.subtitle).toBe("Second selection.");
+
+    await controller.dispose();
+  });
+
   it("handles hold-to-talk and toggle dictation with lazy STT loading", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     const phases: string[] = [];

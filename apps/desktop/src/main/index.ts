@@ -68,8 +68,12 @@ async function bootstrapApplication(): Promise<void> {
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
+  const macHelperPath = app.isPackaged
+    ? join(process.resourcesPath, "native", "macos", "tranquility-macos-helper")
+    : join(appRootDir, "native", "macos", "build", "tranquility-macos-helper");
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
+    helperPath: macHelperPath,
   });
 
   const workerManager = new WorkerManager({

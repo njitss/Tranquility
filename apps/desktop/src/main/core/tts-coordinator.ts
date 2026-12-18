@@ -27,6 +27,7 @@ export class TTSQueueCoordinator {
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
   private speakSeq = 0;
+  private selectionSeq = 0;
   private lastSubtitle: string | null = null;
   private lastSentenceIndex: number | null = null;
   private lastTotalSentences: number | null = null;
@@ -284,6 +285,7 @@ export class TTSQueueCoordinator {
     const isAppend = request.policy === "append";
     const seq = isAppend ? this.speakSeq : ++this.speakSeq;
     if (!isAppend) {
+      this.selectionSeq += 1;
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId ?? null;
     }
@@ -369,6 +371,18 @@ export class TTSQueueCoordinator {
         activeWord: null,
         errorMessage: null,
       });
+    } else if (!isAppend) {
+      this.isPaused = false;
+      this.deps.onOverlayUpdate({
+        phase: "speaking",
+        subtitle: this.lastSubtitle ?? request.text,
+        sessionId: response.session_id,
+        ownerBookId: this.activeOwnerBookId ?? resolvedOwner,
+        sentenceIndex: this.lastSentenceIndex ?? 0,
+        totalSentences: this.lastTotalSentences ?? response.sentence_count,
+        activeWord: null,
+        errorMessage: null,
+      });
     }
     return response;
   }
@@ -402,7 +416,11 @@ export class TTSQueueCoordinator {
   }
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
+    const requestSeq = ++this.selectionSeq;
     const selected = await this.deps.selectionCapture.captureSelectedText();
+    if (requestSeq !== this.selectionSeq) {
+      return null;
+    }
     if (!selected || !selected.trim()) {
       return null;
     }

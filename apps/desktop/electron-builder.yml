@@ -4,6 +4,9 @@ directories:
   output: dist
 files:
   - out/**
+extraResources:
+  - from: native/macos/build/tranquility-macos-helper
+    to: native/macos/tranquility-macos-helper
 mac:
   category: public.app-category.productivity
   extendInfo:
