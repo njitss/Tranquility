@@ -96,13 +96,17 @@ function readPersistedToken(filePath: string): string | null {
   return null;
 }
 
+function writeBearerTokenFile(tokenFilePath: string, token: string): void {
+  writeFileAtomically(tokenFilePath, `${JSON.stringify({ version: 1, token }, null, 2)}\n`);
+}
+
 function ensureBearerToken(tokenFilePath: string): string {
   const existing = readPersistedToken(tokenFilePath);
   if (existing) {
     return existing;
   }
   const token = randomBytes(32).toString("hex");
-  writeFileAtomically(tokenFilePath, `${JSON.stringify({ version: 1, token }, null, 2)}\n`);
+  writeBearerTokenFile(tokenFilePath, token);
   return token;
 }
 
@@ -208,6 +212,7 @@ export class McpHttpServerController {
     if (
       this.status.status === next.status &&
       this.status.url === next.url &&
+      this.status.token === next.token &&
       this.status.error === next.error
     ) {
       return;
@@ -246,6 +251,31 @@ export class McpHttpServerController {
         return this.getStatus();
       }
       await this.stopInternal();
+      return this.startInternal();
+    });
+  }
+
+  regenerateToken(): Promise<McpServerStatus> {
+    return this.enqueue(async () => {
+      const wasRunning = this.server !== null || this.status.status === "running";
+      if (wasRunning) {
+        await this.stopInternal();
+      }
+      const token = randomBytes(32).toString("hex");
+      try {
+        writeBearerTokenFile(this.tokenFilePath, token);
+      } catch (error) {
+        this.setStatus({
+          status: "error",
+          url: null,
+          token: null,
+          error: sanitizeError(error, token),
+        });
+        return this.getStatus();
+      }
+      if (!wasRunning) {
+        return this.getStatus();
+      }
       return this.startInternal();
     });
   }
@@ -309,7 +339,7 @@ export class McpHttpServerController {
       return this.getStatus();
     }
 
-    this.setStatus({ status: "starting", url: null, error: null });
+    this.setStatus({ status: "starting", url: null, token: null, error: null });
     let token: string | null = null;
 
     try {
@@ -344,7 +374,7 @@ export class McpHttpServerController {
         started_at: new Date().toISOString(),
       });
 
-      this.setStatus({ status: "running", url, error: null });
+      this.setStatus({ status: "running", url, token: boundToken, error: null });
       return this.getStatus();
     } catch (error) {
       const message = sanitizeError(error, token);
@@ -356,7 +386,7 @@ export class McpHttpServerController {
       if (server) {
         await closeHttpServer(server, this.closeTimeoutMs).catch(() => undefined);
       }
-      this.setStatus({ status: "error", url: null, error: message });
+      this.setStatus({ status: "error", url: null, token: null, error: message });
       return this.getStatus();
     }
   }
@@ -379,6 +409,7 @@ export class McpHttpServerController {
     this.setStatus({
       status: "error",
       url: null,
+      token: null,
       error: sanitizeError(error, token),
     });
   }
@@ -405,7 +436,7 @@ export class McpHttpServerController {
     }
 
     this.removeDiscoveryFile();
-    this.setStatus({ status: "stopped", url: null, error: null });
+    this.setStatus({ status: "stopped", url: null, token: null, error: null });
     return this.getStatus();
   }
 

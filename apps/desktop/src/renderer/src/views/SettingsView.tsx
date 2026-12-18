@@ -63,6 +63,7 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
   const [mcpServerStatus, setMcpServerStatus] =
     useState<McpServerStatus>(STOPPED_MCP_SERVER_STATUS);
   const [mcpServerRetrying, setMcpServerRetrying] = useState(false);
+  const [mcpServerRegenerating, setMcpServerRegenerating] = useState(false);
   const [localPlayback, setLocalPlayback] = useState<{
     phase: OverlayPhase;
     sessionId: string | null;
@@ -169,8 +170,15 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       "server",
       "Claude Code",
       "Cursor",
+      "VS Code",
+      "Copilot",
       "Codex",
       "Gemini",
+      "Connect an AI client",
+      "Streamable HTTP",
+      "stdio",
+      "tranquility-mcp",
+      "token",
     );
 
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
@@ -400,6 +408,23 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
     }
   };
 
+  const handleRegenerateMcpServerToken = async () => {
+    if (!bridge || typeof bridge.regenerateMcpServerToken !== "function" || mcpServerRegenerating) {
+      return;
+    }
+    setMcpServerRegenerating(true);
+    try {
+      const nextStatus = await bridge.regenerateMcpServerToken();
+      if (nextStatus) {
+        setMcpServerStatus(nextStatus);
+      }
+    } catch {
+      // Main process remains authoritative via onMcpServerStatusChanged.
+    } finally {
+      setMcpServerRegenerating(false);
+    }
+  };
+
   return (
     <section
       aria-label="Settings"
@@ -468,7 +493,9 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
           onUpdateSettings={onUpdateSettings}
           mcpServerStatus={mcpServerStatus}
           mcpServerRetrying={mcpServerRetrying}
+          mcpServerRegenerating={mcpServerRegenerating}
           onRetryMcpServer={() => void handleRetryMcpServer()}
+          onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
         />
       ) : null}
 
