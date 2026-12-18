@@ -34,6 +34,12 @@ describe("foliate-helpers", () => {
     expect(css).toContain("hyphens: none");
     expect(css).toContain("color-scheme: dark");
 
+    const centeredCss = buildFoliateStyles(
+      { ...formatting, justifyText: true, alignment: "center" },
+      "light",
+    );
+    expect(centeredCss).toContain("text-align: center");
+
     const pubCss = buildFoliateStyles({ ...formatting, publisherFont: true }, "light");
     expect(pubCss).not.toContain("font-family:");
 

@@ -50,6 +50,8 @@ describe("ReadingRoomView", () => {
 
     expect(screen.getByText(/Two steady pages side by side/i)).toBeInTheDocument();
     expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    // Quiet per-column page numbers render one cell per open-book column.
+    expect(within(footer).getAllByText(/^(12|13)$/)).toHaveLength(2);
   });
 
   it("hides #reader-header at rest and reveals it on top zone hover, open popover, or descendant keyboard focus", async () => {
@@ -501,6 +503,63 @@ describe("ReadingRoomView", () => {
     ]);
   });
 
+  it("enters Zen Mode from persisted formatting, hides chrome and idle Read-Aloud FAB, and restores via Show UI", async () => {
+    const repository = createTestLibraryRepository();
+    await repository.updateReaderFormatting({ zenMode: true });
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    expect(region).toHaveAttribute("data-zen-mode", "true");
+    expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
+    expect(region.querySelector("#reader-footer")).not.toBeInTheDocument();
+
+    const showUiButton = within(region).getByRole("button", { name: /Show UI/i });
+    const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
+    fireEvent.click(showUiButton);
+
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ zenMode: false });
+    expect(region).not.toHaveAttribute("data-zen-mode");
+    const restoredHeader = region.querySelector("#reader-header") as HTMLElement;
+    expect(restoredHeader).toBeInTheDocument();
+    expect(restoredHeader).toHaveAttribute("data-visible", "false");
+    expect(region.querySelector("#reader-footer")).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the idle Read-Aloud FAB in Zen Mode for EPUB books while keeping Show UI restoration", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const epubBook = {
+      ...seedBook,
+      id: "book-zen-epub",
+      title: "Zen Mode EPUB",
+      epubSha256: "d".repeat(64),
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
+
+    render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await screen.findByTestId("foliate-host");
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    fireEvent.click(within(dialog).getByRole("switch", { name: /Zen Mode/i }));
+
+    expect(region).toHaveAttribute("data-zen-mode", "true");
+    expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
+    fireEvent.click(within(region).getByRole("button", { name: /Show UI/i }));
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+  });
+
   it("mounts FoliateReaderCanvas instead of seed spread grid when book.epubSha256 is set", async () => {
     const repo = createTestLibraryRepository();
     const seedBooks = await repo.listBooks();
@@ -613,6 +672,8 @@ describe("ReadingRoomView", () => {
     expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: " " });
-    expect(within(footer).getByText("24")).toBeInTheDocument();
+    const singlePageNumber = within(footer).getByText("24");
+    expect(singlePageNumber).toBeInTheDocument();
+    expect(singlePageNumber.closest('[aria-hidden="true"]')).toBeNull();
   });
 });

@@ -130,12 +130,13 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.click(noteToggle);
     expect(noteToggle).toHaveAttribute("aria-expanded", "true");
 
-    // Inline note composer shows quote preview, page/chapter label, textarea, Cancel, Save Note
-    expect(within(popover).getByText(/“reflection”/)).toBeInTheDocument();
-    expect(
-      within(popover).getAllByText(/II\. Quiet Corners · p\. 12/i).length,
-    ).toBeGreaterThanOrEqual(1);
+    // Unified Note nested card with "Add a note..." placeholder and icon-only Cancel/Save
+    const noteCard = popover.querySelector(".tq-nested-card") as HTMLElement;
+    expect(noteCard).toBeInTheDocument();
+    expect(within(noteCard).queryByText(/“reflection”/)).not.toBeInTheDocument();
+    expect(within(popover).getAllByText(/II\. Quiet Corners · p\. 12/i)).toHaveLength(1);
     const textarea = within(popover).getByRole("textbox", { name: /Note/i });
+    expect(textarea).toHaveAttribute("placeholder", "Add a note...");
     const saveButton = within(popover).getByRole("button", { name: /Save Note/i });
     expect(saveButton).toBeDisabled();
 
@@ -180,9 +181,8 @@ describe("Reading Room annotations popovers", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("handles Copy passage (including missing clipboard fallback), Look up definition, and Remove highlight", async () => {
+  it("handles Copy passage (including missing clipboard fallback), Read aloud from here, and Remove highlight without dictionary action", async () => {
     const repository = createTestLibraryRepository();
-    const lookupSpy = vi.spyOn(repository, "lookupDefinition");
     const deleteHighlightSpy = vi.spyOn(repository, "deleteHighlight");
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -215,14 +215,10 @@ describe("Reading Room annotations popovers", () => {
       await within(popover).findByText(/Clipboard unavailable|Passage copied/i),
     ).toBeInTheDocument();
 
-    // Look up definition
-    fireEvent.click(within(popover).getByRole("button", { name: /Look up definition/i }));
-    expect(lookupSpy).toHaveBeenCalledWith(
-      "A quiet desk by a north window keeps morning thoughts steady and unhurried throughout the day.",
-    );
+    // Obsolete dictionary action is removed from the selection popover
     expect(
-      await within(popover).findByText(/Dictionary lookup is stubbed in Sprint 1/i),
-    ).toBeInTheDocument();
+      within(popover).queryByRole("button", { name: /Look up definition/i }),
+    ).not.toBeInTheDocument();
 
     // Remove highlight
     fireEvent.click(within(popover).getByRole("button", { name: /Remove highlight/i }));
@@ -249,21 +245,26 @@ describe("Reading Room annotations popovers", () => {
     const dialog = await screen.findByRole("dialog", { name: /Annotations/i });
     expect(within(dialog).getByText(/3 highlights · 1 bookmark/i)).toBeInTheDocument();
 
-    // Tabs All, Highlights, Bookmarks
+    // Icon-only tabs All, Highlights & Notes, Bookmarks
     const tablist = within(dialog).getByRole("tablist");
-    expect(within(tablist).getByRole("tab", { name: /^All$/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(within(tablist).getByRole("tab", { name: /^Highlights$/i })).toBeInTheDocument();
-    expect(within(tablist).getByRole("tab", { name: /^Bookmarks$/i })).toBeInTheDocument();
+    const allTab = within(tablist).getByRole("tab", { name: /^All$/i });
+    const highlightsTab = within(tablist).getByRole("tab", { name: /^Highlights & Notes$/i });
+    const bookmarksTab = within(tablist).getByRole("tab", { name: /^Bookmarks$/i });
+    expect(allTab).toHaveAttribute("aria-selected", "true");
+    expect(highlightsTab).toBeInTheDocument();
+    expect(bookmarksTab).toBeInTheDocument();
+    expect(allTab.textContent).toBe("");
+    expect(highlightsTab.textContent).toBe("");
+    expect(bookmarksTab.textContent).toBe("");
 
     // Chapter grouping + attached Note + Bookmark
     expect(within(dialog).getByText("I. Morning Light")).toBeInTheDocument();
     expect(within(dialog).getAllByText("II. Quiet Corners").length).toBeGreaterThanOrEqual(1);
-    expect(
-      within(dialog).getByText(/Natural daylight reduces visual strain during morning study\./i),
-    ).toBeInTheDocument();
+    const noteText = within(dialog).getByText(
+      /Natural daylight reduces visual strain during morning study\./i,
+    );
+    expect(noteText).toHaveClass("line-clamp-2");
+    expect(within(dialog).getByText(/A quiet desk by a north window/i)).toHaveClass("line-clamp-3");
     expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
 
     // Clicking an annotation in Chapter I (p. 1) jumps Reading Room and closes popover
@@ -304,8 +305,8 @@ describe("Reading Room annotations popovers", () => {
     expect(within(dialog).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Two steady pages side by side/i)).not.toBeInTheDocument();
 
-    // Switch to Highlights tab and filter by Cerulean color chip
-    fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights$/i }));
+    // Switch to Highlights & Notes tab and filter by Cerulean color chip
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights & Notes$/i }));
     const ceruleanChip = within(dialog).getByRole("button", { name: /Cerulean/i });
     fireEvent.click(ceruleanChip);
     expect(ceruleanChip).toHaveAttribute("aria-pressed", "true");
@@ -316,7 +317,7 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.click(ceruleanChip);
     expect(ceruleanChip).toHaveAttribute("aria-pressed", "false");
 
-    const searchInput = within(dialog).getByPlaceholderText("Filter notes or pages…");
+    const searchInput = within(dialog).getByPlaceholderText("Search highlights and notes");
     fireEvent.change(searchInput, { target: { value: "daylight" } });
     expect(within(dialog).getByText(/A quiet desk by a north window/i)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Two steady pages side by side/i)).not.toBeInTheDocument();

@@ -40,15 +40,29 @@ export const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
 };
 
 const HIGHLIGHT_FILL_MAP: Record<string, string> = {
-  "botanical-sage": "#597D58",
-  "seafoam-teal": "#4A9592",
-  cerulean: "#4A86C4",
-  "iris-plum": "#8A66A8",
-  "coral-rose": "#D46A72",
+  "botanical-sage": tokens.light["highlight-sage"],
+  "seafoam-teal": tokens.light["highlight-teal"],
+  cerulean: tokens.light["highlight-cerulean"],
+  "iris-plum": tokens.light["highlight-iris"],
+  "coral-rose": tokens.light["highlight-coral"],
 };
 
 export function getHighlightColorCss(color: string): string {
-  return HIGHLIGHT_FILL_MAP[color] ?? "#597D58";
+  return HIGHLIGHT_FILL_MAP[color] ?? tokens.light["highlight-sage"];
+}
+
+/**
+ * Resolves ReaderFormatting.alignment as the authoritative reading text alignment.
+ * Legacy justifyText remains persisted for backward compatibility but no longer overrides alignment.
+ */
+export function resolveReaderTextAlign(
+  formatting: Pick<ReaderFormatting, "alignment">,
+  { logical = false }: { logical?: boolean } = {},
+): "left" | "center" | "right" | "start" {
+  if (formatting.alignment === "left" && logical) {
+    return "start";
+  }
+  return formatting.alignment;
 }
 
 /**
@@ -59,9 +73,9 @@ export function buildFoliateStyles(
   resolvedTheme: "light" | "dark",
 ): string {
   const isDark = resolvedTheme === "dark";
-  const textColor = isDark ? "#EAE7E0" : "#1D1D1F";
+  const textColor = isDark ? tokens.dark["on-surface"] : tokens.light["on-surface"];
   const fontWeight = formatting.fontWeight === "medium" ? "500" : "400";
-  const textAlign = formatting.justifyText ? "justify" : "start";
+  const textAlign = resolveReaderTextAlign(formatting, { logical: true });
   const hyphens = formatting.autoHyphenation ? "auto" : "none";
   const fontFamilyRule = formatting.publisherFont
     ? ""

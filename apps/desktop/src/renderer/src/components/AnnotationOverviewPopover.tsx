@@ -4,8 +4,10 @@ import {
   Button,
   Chip,
   Copy,
+  Highlighter,
   Icon,
   Input,
+  List,
   Popover,
   Search,
   Tab,
@@ -243,7 +245,7 @@ export function AnnotationOverviewPopover({
       <div className="flex flex-col gap-gutter-md">
         {groupedByChapter.map((group) => (
           <section key={group.chapterId} className="flex flex-col gap-gutter-xs">
-            <Text as="h3" variant="label-md" tone="muted" className="truncate">
+            <Text as="h3" variant="label-sm" tone="muted" className="truncate">
               {group.chapterTitle}
             </Text>
             <ul className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
@@ -277,7 +279,7 @@ export function AnnotationOverviewPopover({
                             />
                             <Badge variant="status">Highlight</Badge>
                           </span>
-                          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
                             p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
                           </span>
                         </div>
@@ -294,7 +296,7 @@ export function AnnotationOverviewPopover({
                           <Text
                             variant="ui-md"
                             tone="muted"
-                            className="bg-surface-container px-2 py-1 rounded-sm"
+                            className="line-clamp-2 bg-surface-container px-2 py-1 rounded-sm"
                           >
                             {item.note.body}
                           </Text>
@@ -326,7 +328,7 @@ export function AnnotationOverviewPopover({
                           <Icon icon={BookmarkIcon} size="xs" />
                           <span>Bookmark</span>
                         </Badge>
-                        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
                           p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
                         </span>
                       </div>
@@ -386,8 +388,8 @@ export function AnnotationOverviewPopover({
         />
         <Input
           type="search"
-          aria-label="Filter annotations"
-          placeholder="Filter notes or pages…"
+          aria-label="Search highlights and notes"
+          placeholder="Search highlights and notes"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
           className="pl-8 py-1.5"
@@ -421,10 +423,16 @@ export function AnnotationOverviewPopover({
       </fieldset>
 
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as AnnotationFilterTab)}>
-        <TabList className="w-full grid grid-cols-3">
-          <Tab value="all">All</Tab>
-          <Tab value="highlights">Highlights</Tab>
-          <Tab value="bookmarks">Bookmarks</Tab>
+        <TabList aria-label="Filter annotations" className="w-full grid grid-cols-3">
+          <Tab value="all" aria-label="All" title="All">
+            <Icon icon={List} size="sm" />
+          </Tab>
+          <Tab value="highlights" aria-label="Highlights & Notes" title="Highlights & Notes">
+            <Icon icon={Highlighter} size="sm" />
+          </Tab>
+          <Tab value="bookmarks" aria-label="Bookmarks" title="Bookmarks">
+            <Icon icon={BookmarkIcon} size="sm" />
+          </Tab>
         </TabList>
         <TabPanel value="all">{renderAnnotationList()}</TabPanel>
         <TabPanel value="highlights">{renderAnnotationList()}</TabPanel>

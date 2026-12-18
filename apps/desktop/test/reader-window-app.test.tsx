@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
@@ -82,6 +82,27 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       await vi.waitFor(() => {
         expect(region).toHaveAttribute("data-reader-surface", "obsidian");
         expect(region).toHaveAttribute("data-theme", "dark");
+      });
+
+      // Cross-window Zen Mode broadcasts clear hover/popover chrome and restore hidden header
+      const headerZone = screen.getByTestId("reader-header-zone");
+      fireEvent.mouseEnter(headerZone);
+      expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "true");
+      await backendRepo.updateReaderFormatting({ zenMode: true });
+      await act(async () => {
+        libraryListener?.({ kind: "formatting" });
+      });
+      await vi.waitFor(() => {
+        expect(region).toHaveAttribute("data-zen-mode", "true");
+        expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
+      });
+      await backendRepo.updateReaderFormatting({ zenMode: false });
+      await act(async () => {
+        libraryListener?.({ kind: "formatting" });
+      });
+      await vi.waitFor(() => {
+        expect(region).not.toHaveAttribute("data-zen-mode");
+        expect(region.querySelector("#reader-header")).toHaveAttribute("data-visible", "false");
       });
 
       // Annotations sync for matching bookId, ignoring other books

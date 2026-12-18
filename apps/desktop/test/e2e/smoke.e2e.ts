@@ -140,12 +140,12 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     });
     expect(actionsDrag).toBe("no-drag");
 
-    // Open Formatting (Aa), verify Zen Mode is absent, and verify header stays pinned when pointer leaves.
+    // Open Formatting (Aa), verify Zen Mode switch is present, and verify header stays pinned when pointer leaves.
     await formattingBtn.focus();
     await formattingBtn.click();
     const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
     await expect(formattingDialog).toBeVisible();
-    await expect(formattingDialog.getByText(/Zen Mode/i)).toHaveCount(0);
+    await expect(formattingDialog.getByRole("switch", { name: /Zen Mode/i })).toBeVisible();
     await readingRoom.getByTestId("reader-canvas").hover({ position: { x: 200, y: 200 } });
     await expect(readerHeader).toHaveAttribute("data-visible", "true");
     await formattingBtn.click();

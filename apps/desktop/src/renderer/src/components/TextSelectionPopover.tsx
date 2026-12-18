@@ -1,5 +1,4 @@
 import {
-  BookOpen,
   Button,
   Card,
   Check,
@@ -8,13 +7,14 @@ import {
   Popover,
   StickyNote,
   Text,
+  Textarea,
   Trash2,
   Volume2,
+  X,
   cn,
   tokens,
 } from "@tranquility/design-system";
 import {
-  type DefinitionLookupResult,
   HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
@@ -29,36 +29,51 @@ export interface HighlightColorMeta {
   highlightBorder: string;
 }
 
+function withAlpha(hexColor: string, alpha: number): string {
+  const normalized = hexColor.replace("#", "");
+  const r = Number.parseInt(normalized.slice(0, 2), 16);
+  const g = Number.parseInt(normalized.slice(2, 4), 16);
+  const b = Number.parseInt(normalized.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
+}
+
+const SAGE_SWATCH = tokens.palette.greens["sage-green"];
+const TEAL_SWATCH = tokens.palette.greens.eucalyptus;
+const CERULEAN_SWATCH = tokens.palette.blues["cerulean-blue"];
+const IRIS_SWATCH = tokens.palette.purples["muted-lavender"];
+const IRIS_BORDER = tokens.palette.purples["dusty-plum"];
+const CORAL_SWATCH = tokens.palette.pinks["rose-pink"];
+
 export const HIGHLIGHT_COLOR_META: Record<HighlightColor, HighlightColorMeta> = {
   "botanical-sage": {
     label: "Botanical Sage",
-    swatchColor: tokens.palette.greens["sage-green"],
-    highlightBg: "rgba(113, 134, 109, 0.24)",
-    highlightBorder: "rgba(113, 134, 109, 0.65)",
+    swatchColor: SAGE_SWATCH,
+    highlightBg: withAlpha(SAGE_SWATCH, 0.24),
+    highlightBorder: withAlpha(SAGE_SWATCH, 0.65),
   },
   "seafoam-teal": {
     label: "Seafoam Teal",
-    swatchColor: tokens.palette.greens.eucalyptus,
-    highlightBg: "rgba(122, 161, 153, 0.26)",
-    highlightBorder: "rgba(122, 161, 153, 0.65)",
+    swatchColor: TEAL_SWATCH,
+    highlightBg: withAlpha(TEAL_SWATCH, 0.26),
+    highlightBorder: withAlpha(TEAL_SWATCH, 0.65),
   },
   cerulean: {
     label: "Cerulean",
-    swatchColor: tokens.palette.blues["cerulean-blue"],
-    highlightBg: "rgba(100, 183, 197, 0.26)",
-    highlightBorder: "rgba(100, 183, 197, 0.65)",
+    swatchColor: CERULEAN_SWATCH,
+    highlightBg: withAlpha(CERULEAN_SWATCH, 0.26),
+    highlightBorder: withAlpha(CERULEAN_SWATCH, 0.65),
   },
   "iris-plum": {
     label: "Iris Plum",
-    swatchColor: tokens.palette.purples["muted-lavender"],
-    highlightBg: "rgba(181, 166, 201, 0.30)",
-    highlightBorder: "rgba(110, 80, 102, 0.55)",
+    swatchColor: IRIS_SWATCH,
+    highlightBg: withAlpha(IRIS_SWATCH, 0.3),
+    highlightBorder: withAlpha(IRIS_BORDER, 0.55),
   },
   "coral-rose": {
     label: "Coral Rose",
-    swatchColor: tokens.palette.pinks["rose-pink"],
-    highlightBg: "rgba(219, 126, 126, 0.24)",
-    highlightBorder: "rgba(219, 126, 126, 0.65)",
+    swatchColor: CORAL_SWATCH,
+    highlightBg: withAlpha(CORAL_SWATCH, 0.24),
+    highlightBorder: withAlpha(CORAL_SWATCH, 0.65),
   },
 };
 
@@ -101,7 +116,6 @@ export interface TextSelectionPopoverProps {
   note: Note | null;
   onSelectColor: (color: HighlightColor) => Promise<void> | void;
   onSaveNote: (body: string) => Promise<void> | void;
-  onLookupDefinition: (term: string) => Promise<DefinitionLookupResult>;
   onRemoveHighlight: () => Promise<void> | void;
   onReadAloudFromHere?: () => void;
 }
@@ -120,7 +134,6 @@ export function TextSelectionPopover({
   note,
   onSelectColor,
   onSaveNote,
-  onLookupDefinition,
   onRemoveHighlight,
   onReadAloudFromHere,
 }: TextSelectionPopoverProps) {
@@ -170,19 +183,6 @@ export function TextSelectionPopover({
     setFeedback(copied ? "Passage copied." : "Clipboard unavailable.");
   };
 
-  const handleLookupDefinition = async () => {
-    const term = passageQuote.trim();
-    if (!term) {
-      return;
-    }
-    try {
-      const result = await onLookupDefinition(term);
-      setFeedback(result.definition ?? result.message);
-    } catch {
-      setFeedback("Dictionary lookup unavailable.");
-    }
-  };
-
   const handleRemoveHighlight = async () => {
     if (!highlight) {
       return;
@@ -219,7 +219,7 @@ export function TextSelectionPopover({
             <button
               key={color}
               type="button"
-              aria-label={meta.label}
+              aria-label={`${meta.label} highlight`}
               aria-pressed={isSelected}
               title={meta.label}
               onClick={() => void handleSelectColor(color)}
@@ -237,78 +237,97 @@ export function TextSelectionPopover({
         })}
       </fieldset>
 
-      <div className="flex flex-wrap items-center gap-gutter-xs pt-gutter-xs border-t border-outline-variant/60">
+      <div className="flex items-center justify-between gap-gutter-xs pt-gutter-xs border-t border-outline-variant/60">
         <Button
-          variant={noteComposerOpen ? "primary" : "secondary"}
+          variant="utility"
           size="sm"
+          className="text-primary hover:text-primary"
           aria-expanded={noteComposerOpen}
           onClick={handleToggleNoteComposer}
         >
           <Icon icon={StickyNote} size="xs" />
           <span>Note</span>
         </Button>
-        <Button variant="secondary" size="sm" onClick={() => void handleCopyPassage()}>
-          <Icon icon={Copy} size="xs" />
-          <span>Copy passage</span>
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => void handleLookupDefinition()}>
-          <Icon icon={BookOpen} size="xs" />
-          <span>Look up definition</span>
-        </Button>
-        {onReadAloudFromHere ? (
-          <Button variant="secondary" size="sm" onClick={onReadAloudFromHere}>
-            <Icon icon={Volume2} size="xs" />
-            <span>Read aloud from here</span>
-          </Button>
-        ) : null}
-        {highlight ? (
+        <div className="flex items-center gap-0.5">
           <Button
-            variant="tertiary"
+            variant="utility"
             size="sm"
-            onClick={() => void handleRemoveHighlight()}
-            className="text-error hover:bg-error-container/40"
+            className="h-7 w-7 px-0 py-0 rounded-full"
+            aria-label="Copy passage"
+            title="Copy passage"
+            onClick={() => void handleCopyPassage()}
           >
-            <Icon icon={Trash2} size="xs" />
-            <span>Remove highlight</span>
+            <Icon icon={Copy} size="sm" />
           </Button>
-        ) : null}
+          {onReadAloudFromHere ? (
+            <Button
+              variant="utility"
+              size="sm"
+              className="h-7 w-7 px-0 py-0 rounded-full"
+              aria-label="Read aloud from here"
+              title="Read aloud from here"
+              onClick={onReadAloudFromHere}
+            >
+              <Icon icon={Volume2} size="sm" />
+            </Button>
+          ) : null}
+          {highlight ? (
+            <Button
+              variant="utility"
+              size="sm"
+              className="h-7 w-7 px-0 py-0 rounded-full text-error hover:bg-error-container/40"
+              aria-label="Remove highlight"
+              title="Remove highlight"
+              onClick={() => void handleRemoveHighlight()}
+            >
+              <Icon icon={Trash2} size="sm" />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {noteComposerOpen ? (
         <Card
           as="div"
-          className="p-gutter-sm bg-surface-container-low border-outline-variant flex flex-col gap-gutter-sm"
+          variant="nested"
+          className="p-0 bg-transparent flex flex-col gap-0 overflow-hidden"
         >
-          <Text
-            variant="ui-md"
-            tone="muted"
-            className="italic line-clamp-3 border-l-2 border-primary pl-2"
-          >
-            “{passageQuote}”
-          </Text>
-          <textarea
-            aria-label="Note"
-            rows={3}
-            value={noteDraft}
-            onChange={(event) => setNoteDraft(event.target.value)}
-            placeholder="Write a note for this passage..."
-            className="w-full rounded-default border border-outline-variant bg-surface-container-lowest px-3 py-2 font-ui text-ui-md text-on-surface placeholder:text-outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary resize-y"
-          />
-          <div className="flex items-center justify-between gap-gutter-sm">
-            <Text as="span" variant="label-md" tone="muted" className="truncate">
-              {chapterTitle} · p. {pageNumber}
+          <div className="flex items-center gap-1.5 px-3 py-2">
+            <Icon icon={StickyNote} size="xs" className="text-primary" />
+            <Text as="span" variant="label-md" className="font-semibold">
+              Note
             </Text>
-            <div className="flex items-center gap-gutter-xs shrink-0">
-              <Button variant="secondary" size="sm" onClick={handleCancelNote}>
-                <span>Cancel</span>
+          </div>
+          <div className="p-2.5 bg-surface-container-low/70 border-t border-outline-variant/60 flex flex-col gap-1.5">
+            <Textarea
+              aria-label="Note"
+              rows={2}
+              value={noteDraft}
+              onChange={(event) => setNoteDraft(event.target.value)}
+              placeholder="Add a note..."
+              className="border-0 bg-transparent p-0 resize-none"
+            />
+            <div className="flex items-center justify-end gap-1">
+              <Button
+                variant="utility"
+                size="sm"
+                className="w-7 h-7 px-0 py-0 rounded-sm"
+                aria-label="Cancel note"
+                title="Cancel note"
+                onClick={handleCancelNote}
+              >
+                <Icon icon={X} size="sm" />
               </Button>
               <Button
                 variant="primary"
                 size="sm"
+                className="w-7 h-7 px-0 py-0 rounded-sm"
+                aria-label="Save note"
+                title="Save note"
                 disabled={!noteDraft.trim() || savingNote}
                 onClick={() => void handleSubmitNote()}
               >
-                <span>Save Note</span>
+                <Icon icon={Check} size="sm" />
               </Button>
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { tokens } from "@tranquility/design-system";
 import type { Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
@@ -14,7 +15,7 @@ import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 
 export function getTransientReadAloudColor(theme: "light" | "dark"): string {
-  return theme === "dark" ? "#A9D1A6" : "#597D58";
+  return theme === "dark" ? tokens.dark.primary : tokens.light.primary;
 }
 
 export interface FoliateLocationUpdate {
