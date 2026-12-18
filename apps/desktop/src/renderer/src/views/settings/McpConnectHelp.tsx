@@ -1,4 +1,5 @@
 import { Button, CollapsibleSection, Globe, Text } from "@tranquility/design-system";
+import type { McpServerStatus } from "@tranquility/shared";
 import { useState } from "react";
 import { copyTextToClipboard } from "../../components/TextSelectionPopover.js";
 
@@ -110,10 +111,23 @@ export function buildMcpClientSnippets(url: string, token: string): McpClientSni
 export interface McpConnectHelpProps {
   url: string | null;
   token: string | null;
-  serverRunning: boolean;
+  status: McpServerStatus["status"];
 }
 
-export function McpConnectHelp({ url, token, serverRunning }: McpConnectHelpProps) {
+function connectHelpMessage(status: McpServerStatus["status"]): string {
+  switch (status) {
+    case "starting":
+      return "Starting Built-in MCP server… Client snippets will appear once it is running.";
+    case "error":
+      return "Built-in MCP server failed to start. Retry it above to generate copyable client snippets using the current URL and token.";
+    case "running":
+      return "Waiting for the Built-in MCP server URL and token before generating client snippets.";
+    default:
+      return "Turn on Built-in MCP server to generate copyable client snippets using the current URL and token.";
+  }
+}
+
+export function McpConnectHelp({ url, token, status }: McpConnectHelpProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<{
     key: string;
@@ -122,7 +136,7 @@ export function McpConnectHelp({ url, token, serverRunning }: McpConnectHelpProp
   } | null>(null);
   const copiedKey = copied && copied.url === url && copied.token === token ? copied.key : null;
 
-  const canShowSnippets = serverRunning && Boolean(url) && Boolean(token);
+  const canShowSnippets = status === "running" && Boolean(url) && Boolean(token);
   const snippets = canShowSnippets && url && token ? buildMcpClientSnippets(url, token) : [];
 
   const handleCopy = async (key: string, text: string): Promise<void> => {
@@ -210,8 +224,7 @@ export function McpConnectHelp({ url, token, serverRunning }: McpConnectHelpProp
               </>
             ) : (
               <Text variant="ui-md" tone="muted">
-                Turn on Built-in MCP server to generate copyable client snippets using the current
-                URL and token.
+                {connectHelpMessage(status)}
               </Text>
             )}
           </div>

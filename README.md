@@ -93,10 +93,18 @@ Client configuration examples are shown below (replace `<port>` and `<token>`; S
   }
   ```
 
-- VS Code (`.vscode/mcp.json`):
+- VS Code (`.vscode/mcp.json`, prompts for the token via top-level `inputs`):
 
   ```json
   {
+    "inputs": [
+      {
+        "id": "tranquility-mcp-token",
+        "type": "promptString",
+        "description": "Tranquility MCP bearer token",
+        "password": true
+      }
+    ],
     "servers": {
       "tranquility": {
         "type": "http",

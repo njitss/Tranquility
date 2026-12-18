@@ -374,7 +374,7 @@ export function GeneralSection({
               <McpConnectHelp
                 url={mcpServerStatus.url}
                 token={mcpToken}
-                serverRunning={mcpRunning}
+                status={mcpServerStatus.status}
               />
 
               <Modal

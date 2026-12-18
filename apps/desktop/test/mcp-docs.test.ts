@@ -22,6 +22,9 @@ describe("MCP documentation", () => {
     expect(readme).toMatch(/\.mcp\.json/);
     expect(readme).toMatch(/"mcpServers"/);
     expect(readme).toMatch(/"servers"/);
+    expect(readme).toMatch(/"id": "tranquility-mcp-token"/);
+    expect(readme).toMatch(/"type": "promptString"/);
+    expect(readme).toMatch(/"password": true/);
     expect(readme).toMatch(/Cursor/i);
     expect(readme).toMatch(/VS Code/i);
     expect(readme).toMatch(/Copilot/i);

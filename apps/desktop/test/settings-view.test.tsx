@@ -290,6 +290,9 @@ describe("SettingsView", () => {
     expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
     expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
 
+    fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+    expect(within(card).getByText(/Turn on Built-in MCP server/i)).toBeInTheDocument();
+
     fireEvent.click(mcpSwitch);
     expect(onUpdateSettings).toHaveBeenCalledWith({ general: { mcpServerEnabled: true } });
 
@@ -298,6 +301,8 @@ describe("SettingsView", () => {
       statusListener?.({ status: "starting", url: null, token: null, error: null });
     });
     expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Starting…");
+    expect(within(card).getByText(/Starting Built-in MCP server/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
 
     act(() => {
       statusListener?.({
@@ -317,6 +322,9 @@ describe("SettingsView", () => {
     expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
       "Error: Port unavailable",
     );
+    expect(within(card).getByText(/failed to start/i)).toBeInTheDocument();
+    expect(within(card).getByText(/Retry it above/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
     const retryButton = within(card).getByRole("button", { name: /^Retry$/i });
     await act(async () => {
       fireEvent.click(retryButton);
