@@ -189,7 +189,7 @@ export class Overlayer {
         }
         const mergeGap = Math.max(1, padX * 2)
         const clusters = []
-        for (const row of rows) {
+        rows.forEach((row, rowIndex) => {
             const sorted = [...row.boxes].sort((a, b) => a.left - b.left)
             const rowClusters = []
             for (const box of sorted) {
@@ -202,14 +202,19 @@ export class Overlayer {
                 }
             }
             for (const cluster of rowClusters) {
+                const baseTop = row.rawTop - padY
+                const baseBottom = row.rawBottom + padY
                 clusters.push({
                     left: cluster.left,
                     right: cluster.right,
-                    top: row.rawTop - padY,
-                    bottom: row.rawBottom + padY,
+                    rowIndex,
+                    baseTop,
+                    baseBottom,
+                    top: baseTop,
+                    bottom: baseBottom,
                 })
             }
-        }
+        })
 
         // Connect stacked line boxes only inside the same column lane so ranges that cross
         // page/column boundaries never bridge unrelated rows on different pages.
@@ -246,20 +251,36 @@ export class Overlayer {
         }
         const seamOverlap = Math.min(2, cornerRadius)
         for (const lane of lanes.values()) {
-            lane.sort((a, b) => a.top - b.top || a.left - b.left)
-            for (let i = 0; i < lane.length - 1; i += 1) {
-                const current = lane[i]
-                const next = lane[i + 1]
-                if (current.bottom < next.top) {
-                    const gap = next.top - current.bottom
-                    const maxFillGap = Math.max(
-                        32,
-                        Math.max(current.bottom - current.top, next.bottom - next.top) * 3,
-                    )
-                    if (gap <= maxFillGap) {
-                        const midpoint = (current.bottom + next.top) / 2
-                        current.bottom = midpoint + seamOverlap
-                        next.top = midpoint - seamOverlap
+            const rowIndices = [...new Set(lane.map((cluster) => cluster.rowIndex))].sort(
+                (a, b) => a - b,
+            )
+            for (let rowOffset = 0; rowOffset < rowIndices.length - 1; rowOffset += 1) {
+                const upperRow = rowIndices[rowOffset]
+                const lowerRow = rowIndices[rowOffset + 1]
+                const upperClusters = lane.filter((cluster) => cluster.rowIndex === upperRow)
+                const lowerClusters = lane.filter((cluster) => cluster.rowIndex === lowerRow)
+                for (const upper of upperClusters) {
+                    for (const lower of lowerClusters) {
+                        if (Math.min(upper.right, lower.right) <= Math.max(upper.left, lower.left)) {
+                            continue
+                        }
+                        if (upper.baseBottom >= lower.baseTop) {
+                            continue
+                        }
+                        const gap = lower.baseTop - upper.baseBottom
+                        const maxFillGap = Math.max(
+                            32,
+                            Math.max(
+                                upper.baseBottom - upper.baseTop,
+                                lower.baseBottom - lower.baseTop,
+                            ) * 3,
+                        )
+                        if (gap > maxFillGap) {
+                            continue
+                        }
+                        const midpoint = (upper.baseBottom + lower.baseTop) / 2
+                        upper.bottom = Math.max(upper.bottom, midpoint + seamOverlap)
+                        lower.top = Math.min(lower.top, midpoint - seamOverlap)
                     }
                 }
             }

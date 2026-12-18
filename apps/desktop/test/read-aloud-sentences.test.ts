@@ -138,6 +138,39 @@ describe("read-aloud-sentences", () => {
     ]);
   });
 
+  it("bridges every same-row fragment into the next line of a multi-line highlight", () => {
+    const overlayer = new Overlayer();
+    const fragmentedRange = {
+      getClientRects: () =>
+        [
+          { left: 10, top: 10, width: 20, height: 18, right: 30, bottom: 28 },
+          { left: 50, top: 10, width: 20, height: 18, right: 70, bottom: 28 },
+          { left: 10, top: 42, width: 60, height: 18, right: 70, bottom: 60 },
+        ] as unknown as DOMRectList,
+    } as unknown as Range;
+
+    overlayer.add(TRANSIENT_READ_ALOUD_KEY, fragmentedRange, Overlayer.highlight, {
+      color: getTransientReadAloudColor("light"),
+      opacity: getTransientReadAloudOpacity("light"),
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
+
+    const rects = Array.from(overlayer.element.querySelectorAll("rect")).map((rect) => ({
+      x: Number(rect.getAttribute("x")),
+      y: Number(rect.getAttribute("y")),
+      width: Number(rect.getAttribute("width")),
+      height: Number(rect.getAttribute("height")),
+    }));
+    expect(rects).toEqual([
+      { x: 6, y: 7, width: 28, height: 30 },
+      { x: 46, y: 7, width: 28, height: 30 },
+      { x: 6, y: 33, width: 68, height: 30 },
+    ]);
+  });
+
   it("does not bridge highlight rows across page or column boundaries", () => {
     const overlayer = new Overlayer();
     const crossColumnRange = {
@@ -200,6 +233,12 @@ describe("read-aloud-sentences", () => {
     expect(getTransientReadAloudOpacity("dark")).toBe("0.3");
     expect(overlayer.element.children).toHaveLength(2);
     expect(overlayer.element.children[0]?.getAttribute("fill")).toBe("#597D58");
+    const persistedRect = overlayer.element.children[0]?.querySelector("rect");
+    expect(persistedRect?.getAttribute("x")).toBe("10");
+    expect(persistedRect?.getAttribute("y")).toBe("10");
+    expect(persistedRect?.getAttribute("width")).toBe("80");
+    expect(persistedRect?.getAttribute("height")).toBe("18");
+    expect(persistedRect?.getAttribute("rx")).toBeNull();
     expect(overlayer.element.children[1]?.getAttribute("fill")).toBe("#597D58");
     expect((overlayer.element.children[1] as SVGElement).style.getPropertyValue("opacity")).toBe(
       "0.32",

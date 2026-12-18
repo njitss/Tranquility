@@ -427,6 +427,7 @@ class StreamingPlaybackQueue:
         session.ack_event.set()
         session.seek_target = clamped
         session.interrupt_event.set()
+        self._prune_prefetch_tasks(session, keep_index=clamped)
         return TTSControlResponse(
             session_id=session.session_id,
             status=self._status,
@@ -505,6 +506,19 @@ class StreamingPlaybackQueue:
                 session.prefetch_tasks[idx] = asyncio.create_task(
                     self._synthesize_sentence(session, idx)
                 )
+
+    def _prune_prefetch_tasks(
+        self, session: _PlaybackSession, *, keep_index: int | None = None
+    ) -> None:
+        for idx, task in list(session.prefetch_tasks.items()):
+            if idx == keep_index:
+                continue
+            if task.done():
+                if keep_index is not None and idx < keep_index:
+                    session.prefetch_tasks.pop(idx, None)
+                continue
+            session.prefetch_tasks.pop(idx, None)
+            task.cancel()
 
     async def _cancel_prefetch_tasks(self, session: _PlaybackSession) -> None:
         for task in session.prefetch_tasks.values():
@@ -631,7 +645,7 @@ class StreamingPlaybackQueue:
                 try:
                     synthesized = await session.prefetch_tasks[idx]
                 except asyncio.CancelledError:
-                    if not session.cancelled:
+                    if not session.cancelled and session.seek_target is None:
                         raise
                     continue
                 finally:

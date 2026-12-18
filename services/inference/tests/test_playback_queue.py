@@ -563,6 +563,72 @@ async def test_skip_next_keeps_the_window_aligned_without_acks() -> None:
 
 
 @pytest.mark.asyncio
+async def test_seek_cancels_stale_prefetch_tasks_so_target_starts_first() -> None:
+    release = asyncio.Event()
+
+    class SerializedGatedTTS(MockTTSProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self._lock = asyncio.Lock()
+            self.started: list[str] = []
+
+        async def synthesize_stream(
+            self,
+            text: str,
+            voice_id: str | None = None,
+            params: dict[str, object] | None = None,
+        ):
+            async with self._lock:
+                self.started.append(text)
+                if text in {"Three.", "Four.", "Five."}:
+                    await release.wait()
+                async for chunk in super().synthesize_stream(
+                    text, voice_id=voice_id, params=params
+                ):
+                    yield chunk
+
+    tts = SerializedGatedTTS()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+
+    async def next_sentence_index() -> int:
+        while True:
+            frame = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+            assert frame is not None
+            if frame.event.type == "sentence":
+                return frame.event.sentence_index
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Zero. One. Two. Three. Four. Five.",
+                sentence_pause_ms=0,
+            ),
+            tts,
+        )
+        seen: list[int] = [await next_sentence_index()]
+        await playback.acknowledge(speak.session_id, 0)
+        while seen[-1] != 2:
+            seen.append(await next_sentence_index())
+        assert seen == [0, 1, 2]
+
+        for _ in range(100):
+            if "Three." in tts.started:
+                break
+            await asyncio.sleep(0.01)
+        assert "Three." in tts.started
+
+        # Seeking back to "Two." must cancel the blocked "Three." prefetch instead of
+        # queueing target synthesis behind stale work on the serialized executor.
+        await playback.seek_sentence(2, session_id=speak.session_id)
+        assert await next_sentence_index() == 2
+    finally:
+        release.set()
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_seeking_backwards_reopens_the_ack_window_from_the_new_position() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
