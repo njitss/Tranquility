@@ -8,7 +8,11 @@ import type {
   SelectionCaptureAdapter,
 } from "./adapters/interfaces.js";
 import { createMockAdapters } from "./adapters/mocks.js";
-import { DarwinHotkeyAdapter, DarwinSelectionCaptureAdapter } from "./adapters/platform/darwin.js";
+import {
+  DarwinHotkeyAdapter,
+  DarwinPermissionAdapter,
+  DarwinSelectionCaptureAdapter,
+} from "./adapters/platform/darwin.js";
 
 export interface RuntimeConfig {
   mockMode: boolean;
@@ -38,44 +42,6 @@ function parsePermissionOverride(raw: string | undefined): PermissionStatus | un
     return raw;
   }
   return undefined;
-}
-
-function mapMediaAccessStatus(status: string): PermissionStatus {
-  if (status === "granted") {
-    return "granted";
-  }
-  if (status === "denied" || status === "restricted") {
-    return "denied";
-  }
-  return "prompt";
-}
-
-function createMacPermissionAdapter(): PermissionAdapter {
-  const readMicrophone = (): PermissionStatus =>
-    mapMediaAccessStatus(electron.systemPreferences.getMediaAccessStatus("microphone"));
-
-  const readAccessibility = (): PermissionStatus =>
-    typeof electron.systemPreferences.isTrustedAccessibilityClient === "function" &&
-    electron.systemPreferences.isTrustedAccessibilityClient(false)
-      ? "granted"
-      : "prompt";
-
-  return {
-    async checkPermissions() {
-      return {
-        microphone: readMicrophone(),
-        accessibility: readAccessibility(),
-      };
-    },
-    async requestMicrophonePermission() {
-      const current = readMicrophone();
-      if (current === "granted" || current === "denied") {
-        return current;
-      }
-      const allowed = await electron.systemPreferences.askForMediaAccess("microphone");
-      return allowed ? "granted" : "denied";
-    },
-  };
 }
 
 function isTrustedMicrophoneOrigin(requestingUrl: string): boolean {
@@ -161,6 +127,7 @@ export function createAdaptersForRuntime(
   const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
   const override = parsePermissionOverride(process.env.TRANQUILITY_MIC_PERMISSION);
   const isTestMode = mockMode || headlessE2e || override !== undefined;
+  const helperPath = options.helperPath ?? resolveDefaultMacHelperPath();
 
   let permissions: PermissionAdapter = mockAdapters.permissions;
   if (isTestMode) {
@@ -170,15 +137,19 @@ export function createAdaptersForRuntime(
   } else if (
     platform === "darwin" &&
     typeof electron.systemPreferences?.getMediaAccessStatus === "function" &&
-    typeof electron.systemPreferences?.askForMediaAccess === "function"
+    typeof electron.systemPreferences?.askForMediaAccess === "function" &&
+    typeof electron.systemPreferences?.isTrustedAccessibilityClient === "function"
   ) {
-    permissions = createMacPermissionAdapter();
+    permissions = new DarwinPermissionAdapter({
+      helperPath,
+      systemPreferences: electron.systemPreferences,
+      shell: electron.shell,
+    });
   }
 
   let hotkeys: HotkeyAdapter = mockAdapters.hotkeys;
   let selectionCapture: SelectionCaptureAdapter = mockAdapters.selectionCapture;
   if (!isTestMode && platform === "darwin") {
-    const helperPath = options.helperPath ?? resolveDefaultMacHelperPath();
     hotkeys = new DarwinHotkeyAdapter({
       helperPath,
       globalShortcut: electron.globalShortcut,

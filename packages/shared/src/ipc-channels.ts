@@ -30,4 +30,7 @@ export const IPC_CHANNELS = {
   VOICES_GET_AUDIO: "tranquility:voices:get-audio",
   VOICE_DESIGN_PREVIEW: "tranquility:voice-design:preview",
   PERMISSIONS_REQUEST_MIC: "tranquility:permissions:request-mic",
+  PERMISSIONS_REQUEST_ACCESSIBILITY: "tranquility:permissions:request-accessibility",
+  PERMISSIONS_REQUEST_INPUT_MONITORING: "tranquility:permissions:request-input-monitoring",
+  PERMISSIONS_REFRESH: "tranquility:permissions:refresh",
 } as const;

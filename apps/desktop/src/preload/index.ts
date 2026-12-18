@@ -82,6 +82,11 @@ const bridge: TranquilityBridge = {
   getCustomVoiceAudio: (voiceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.VOICES_GET_AUDIO, voiceId),
   requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
+  requestAccessibilityPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY),
+  requestInputMonitoringPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING),
+  refreshPermissions: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REFRESH),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

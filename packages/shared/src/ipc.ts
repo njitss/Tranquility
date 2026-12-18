@@ -36,6 +36,29 @@ export type AppRoute = z.infer<typeof AppRouteSchema>;
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
 
+export const ReadAloudShortcutStateSchema = z.object({
+  active: z.enum(["Option+Fn", "Option+S", "unavailable"]),
+  optionFnAvailable: z.boolean(),
+  fallbackAvailable: z.boolean(),
+  optionFnReason: z
+    .enum([
+      "conflict",
+      "invalid-accelerator",
+      "input-monitoring",
+      "helper-unavailable",
+      "unsupported-fn",
+    ])
+    .nullable(),
+});
+export type ReadAloudShortcutState = z.infer<typeof ReadAloudShortcutStateSchema>;
+
+export const DEFAULT_READ_ALOUD_SHORTCUT_STATE: ReadAloudShortcutState = {
+  active: "Option+Fn",
+  optionFnAvailable: true,
+  fallbackAvailable: true,
+  optionFnReason: null,
+};
+
 export const ActiveWordHighlightSchema = z.object({
   sessionId: z.string(),
   sentenceIndex: z.number().int().nonnegative(),
@@ -66,7 +89,10 @@ export const DesktopAppStateSchema = z.object({
   permissions: z.object({
     microphone: PermissionStatusSchema,
     accessibility: PermissionStatusSchema,
+    inputMonitoring: PermissionStatusSchema.default("prompt"),
+    postEvent: PermissionStatusSchema.default("prompt"),
   }),
+  readAloudShortcut: ReadAloudShortcutStateSchema.default(DEFAULT_READ_ALOUD_SHORTCUT_STATE),
   modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
@@ -106,4 +132,7 @@ export interface TranquilityBridge {
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;
+  requestAccessibilityPermission?(): Promise<PermissionStatus>;
+  requestInputMonitoringPermission?(): Promise<PermissionStatus>;
+  refreshPermissions?(): Promise<DesktopAppState>;
 }

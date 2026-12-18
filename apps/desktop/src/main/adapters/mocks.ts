@@ -55,6 +55,10 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
     return this.results.map((result) => ({ ...result }));
   }
 
+  setRegistrationResults(results: HotkeyRegistrationResult[]): void {
+    this.results = results.map((result) => ({ ...result }));
+  }
+
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
     this.downListeners.add(listener);
     return () => this.downListeners.delete(listener);
@@ -130,12 +134,18 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
 export class MockPermissionAdapter implements PermissionAdapter {
   public microphone: PermissionStatus = "granted";
   public accessibility: PermissionStatus = "granted";
+  public inputMonitoring: PermissionStatus = "granted";
+  public postEvent: PermissionStatus = "granted";
   public nextRequestedMicrophone?: PermissionStatus;
+  public nextRequestedAccessibility?: PermissionStatus;
+  public nextRequestedInputMonitoring?: PermissionStatus;
 
   async checkPermissions(): Promise<PermissionCheckResult> {
     return {
       microphone: this.microphone,
       accessibility: this.accessibility,
+      inputMonitoring: this.inputMonitoring,
+      postEvent: this.postEvent,
     };
   }
 
@@ -145,6 +155,22 @@ export class MockPermissionAdapter implements PermissionAdapter {
       this.nextRequestedMicrophone = undefined;
     }
     return this.microphone;
+  }
+
+  async requestAccessibilityPermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedAccessibility !== undefined) {
+      this.accessibility = this.nextRequestedAccessibility;
+      this.nextRequestedAccessibility = undefined;
+    }
+    return this.accessibility;
+  }
+
+  async requestInputMonitoringPermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedInputMonitoring !== undefined) {
+      this.inputMonitoring = this.nextRequestedInputMonitoring;
+      this.nextRequestedInputMonitoring = undefined;
+    }
+    return this.inputMonitoring;
   }
 }
 

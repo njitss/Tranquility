@@ -32,7 +32,18 @@ function makeAppState(overlay: OverlayViewState): DesktopAppState {
     workerHealth: null,
     providers: { stt: [], tts: [] },
     overlay,
-    permissions: { microphone: "granted", accessibility: "granted" },
+    permissions: {
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
+    },
   };
 }
 

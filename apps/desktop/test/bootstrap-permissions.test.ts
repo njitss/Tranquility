@@ -17,6 +17,8 @@ const electronMocks = vi.hoisted(() => {
   });
   const registerGlobalShortcut = vi.fn((_accelerator: string, _callback: () => void) => true);
   const unregisterGlobalShortcut = vi.fn((_accelerator: string) => undefined);
+  const openExternal = vi.fn(async (_url: string) => undefined);
+  const spawnMock = vi.fn();
 
   return {
     getMediaAccessStatus,
@@ -25,6 +27,8 @@ const electronMocks = vi.hoisted(() => {
     setPermissionRequestHandler,
     registerGlobalShortcut,
     unregisterGlobalShortcut,
+    openExternal,
+    spawnMock,
     getPermissionHandler: () => permissionHandler,
     resetHandler: () => {
       permissionHandler = null;
@@ -47,14 +51,53 @@ vi.mock("electron", () => ({
     register: electronMocks.registerGlobalShortcut,
     unregister: electronMocks.unregisterGlobalShortcut,
   },
+  shell: {
+    openExternal: electronMocks.openExternal,
+  },
 }));
 
+vi.mock("node:child_process", () => ({
+  spawn: (...args: unknown[]) => electronMocks.spawnMock(...args),
+}));
+
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { FakeHotkeyAdapter, FakeSelectionCaptureAdapter } from "../src/main/adapters/mocks.js";
 import {
+  ACCESSIBILITY_SETTINGS_URL,
   DarwinHotkeyAdapter,
   DarwinSelectionCaptureAdapter,
+  INPUT_MONITORING_SETTINGS_URL,
 } from "../src/main/adapters/platform/darwin.js";
 import { createAdaptersForRuntime } from "../src/main/bootstrap.js";
+
+class FakeHelperCheckChild extends EventEmitter {
+  public stdout = new EventEmitter();
+  public stderr = new EventEmitter();
+  public stdin = { end: vi.fn(), write: vi.fn() };
+  public kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+    this.emit("exit", null, typeof signal === "string" ? signal : "SIGTERM");
+    return true;
+  });
+}
+
+function mockHelperCheck(
+  payload: { accessibility: boolean; inputMonitoring: boolean; postEvent: boolean } | null,
+) {
+  electronMocks.spawnMock.mockImplementation((_command: unknown, args?: unknown) => {
+    const child = new FakeHelperCheckChild();
+    if (payload && Array.isArray(args) && args[0] === "check") {
+      queueMicrotask(() => {
+        child.stdout.emit("data", Buffer.from(`${JSON.stringify(payload)}\n`));
+      });
+    } else if (Array.isArray(args) && args[0] === "check") {
+      queueMicrotask(() => {
+        child.emit("error", Object.assign(new Error("helper unavailable"), { code: "ENOENT" }));
+      });
+    }
+    return child as unknown as ChildProcess;
+  });
+}
 
 describe("bootstrap macOS microphone permissions", () => {
   beforeEach(() => {
@@ -67,6 +110,10 @@ describe("bootstrap macOS microphone permissions", () => {
     electronMocks.setPermissionRequestHandler.mockClear();
     electronMocks.registerGlobalShortcut.mockClear();
     electronMocks.unregisterGlobalShortcut.mockClear();
+    electronMocks.openExternal.mockReset();
+    electronMocks.openExternal.mockResolvedValue(undefined);
+    electronMocks.spawnMock.mockReset();
+    mockHelperCheck({ accessibility: true, inputMonitoring: true, postEvent: true });
     electronMocks.resetHandler();
     Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
     Reflect.deleteProperty(process.env, "TRANQUILITY_MIC_PERMISSION");
@@ -85,18 +132,33 @@ describe("bootstrap macOS microphone permissions", () => {
     expect(handler).toBeTypeOf("function");
 
     // Status mapping: not-determined -> prompt, granted -> granted, denied/restricted -> denied
+    mockHelperCheck({ accessibility: true, inputMonitoring: false, postEvent: true });
     electronMocks.getMediaAccessStatus.mockReturnValueOnce("not-determined");
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "prompt",
       accessibility: "granted",
+      inputMonitoring: "prompt",
+      postEvent: "granted",
     });
+    expect(electronMocks.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(electronMocks.spawnMock).toHaveBeenCalledWith(
+      expect.any(String),
+      ["check"],
+      expect.objectContaining({ shell: false }),
+    );
 
     electronMocks.getMediaAccessStatus.mockReturnValueOnce("restricted");
     electronMocks.isTrustedAccessibilityClient.mockReturnValueOnce(false);
+    mockHelperCheck({ accessibility: false, inputMonitoring: false, postEvent: false });
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "denied",
       accessibility: "prompt",
+      inputMonitoring: "prompt",
+      postEvent: "prompt",
     });
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+    expect(electronMocks.openExternal).not.toHaveBeenCalled();
 
     // requestMicrophonePermission calls askForMediaAccess only when not-determined
     electronMocks.getMediaAccessStatus.mockReturnValueOnce("not-determined");
@@ -164,6 +226,57 @@ describe("bootstrap macOS microphone permissions", () => {
     expect(geoResult).toBe(false);
   });
 
+  it("invokes Accessibility prompts and System Settings deep links only on explicit permission actions", async () => {
+    const adapters = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
+
+    // Creating adapters is silent: no prompts, spawning, or deep links at startup.
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+    expect(electronMocks.openExternal).not.toHaveBeenCalled();
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+
+    // Input Monitoring action opens the Input Monitoring deep link without prompting at check time.
+    mockHelperCheck({ accessibility: true, inputMonitoring: false, postEvent: true });
+    electronMocks.isTrustedAccessibilityClient.mockReturnValueOnce(false);
+    await expect(adapters.permissions.requestInputMonitoringPermission()).resolves.toBe("prompt");
+    expect(electronMocks.openExternal).toHaveBeenCalledWith(INPUT_MONITORING_SETTINGS_URL);
+
+    // Accessibility action shows the native consent prompt when not yet trusted.
+    electronMocks.openExternal.mockClear();
+    electronMocks.isTrustedAccessibilityClient.mockReset();
+    electronMocks.isTrustedAccessibilityClient.mockReturnValue(false);
+    electronMocks.isTrustedAccessibilityClient.mockReturnValueOnce(false);
+    electronMocks.isTrustedAccessibilityClient.mockReturnValueOnce(false);
+    electronMocks.isTrustedAccessibilityClient.mockReturnValueOnce(false);
+    await expect(adapters.permissions.requestAccessibilityPermission()).resolves.toBe("prompt");
+    expect(electronMocks.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(1, false);
+    expect(electronMocks.isTrustedAccessibilityClient).toHaveBeenNthCalledWith(2, true);
+    expect(electronMocks.openExternal).not.toHaveBeenCalled();
+
+    // When Accessibility is granted but PostEvent capture is missing, the folded action opens Accessibility settings.
+    electronMocks.isTrustedAccessibilityClient.mockReset();
+    electronMocks.isTrustedAccessibilityClient.mockReturnValue(true);
+    await expect(adapters.permissions.requestAccessibilityPermission()).resolves.toBe("granted");
+    expect(electronMocks.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(electronMocks.openExternal).toHaveBeenCalledWith(ACCESSIBILITY_SETTINGS_URL);
+  });
+
+  it("keeps silent permission checks non-prompting when the helper check is unavailable", async () => {
+    mockHelperCheck(null);
+    const adapters = createAdaptersForRuntime(false, "darwin", { helperPath: "/missing/helper" });
+    await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
+      microphone: "prompt",
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+      postEvent: "prompt",
+    });
+    expect(electronMocks.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+    expect(electronMocks.openExternal).not.toHaveBeenCalled();
+  });
+
   it("wires real Darwin hotkey and selection adapters only in live non-mock macOS mode", async () => {
     const live = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
     expect(live.hotkeys).toBeInstanceOf(DarwinHotkeyAdapter);
@@ -211,6 +324,8 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "denied",
       accessibility: "granted",
+      inputMonitoring: "granted",
+      postEvent: "granted",
     });
     await expect(adapters.permissions.requestMicrophonePermission()).resolves.toBe("denied");
     expect(electronMocks.getMediaAccessStatus).not.toHaveBeenCalled();
