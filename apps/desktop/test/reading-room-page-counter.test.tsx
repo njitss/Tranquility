@@ -354,15 +354,60 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
 
     fireRelocate(foliateView, 2, 4);
 
+    await waitFor(() => expect(counter).toHaveTextContent("2 of 4"));
+    expect(counter).toHaveAttribute("aria-busy", "false");
     await waitFor(() =>
       expect(updateProgressSpy).toHaveBeenCalledWith(
         epubBook.id,
         expect.objectContaining({
-          currentPage: expect.any(Number),
-          totalPages: expect.any(Number),
+          currentPage: 2,
+          totalPages: 4,
           currentCfi: "epubcfi(/6/2!/4/2/1:0)",
         }),
       ),
     );
+  });
+
+  it("publishes live fallback metrics rather than the previous layout's exact pair when recalculation rejects", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const { measurer, calls } = createFakeMeasurer();
+
+    render(
+      <ReadingRoomView repository={repository} bookId={epubBook.id} pageMeasurer={measurer} />,
+    );
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    const counter = await screen.findByTestId("reader-page-counter");
+    const firstCall = await waitForMeasureCall(calls, 1);
+    firstCall.deferred.resolve(
+      buildPageIndex({
+        sections: foliateView.book.sections ?? [],
+        sectionCounts: [3, 4],
+      }),
+    );
+    await waitFor(() => expect(counter).toHaveTextContent("1 of 7"));
+
+    fireRelocate(foliateView, 2, 3);
+    await waitFor(() => expect(counter).toHaveTextContent("2 of 7"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Aa/i }));
+    const formattingDialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    fireEvent.click(within(formattingDialog).getByRole("button", { name: /A\+/ }));
+    expect(counter).toHaveTextContent("2 of 7");
+    expect(counter).toHaveAttribute("aria-busy", "true");
+
+    const secondCall = await waitForMeasureCall(calls, 2);
+    secondCall.deferred.reject(new Error("recalculation failed"));
+
+    await waitFor(() => {
+      expect(counter).toHaveAttribute("aria-busy", "false");
+      expect(counter).toHaveTextContent("2 of 3");
+    });
+    expect(counter).not.toHaveTextContent("2 of 7");
   });
 });

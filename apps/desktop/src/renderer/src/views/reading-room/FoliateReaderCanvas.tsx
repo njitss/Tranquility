@@ -248,6 +248,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     const activeSignatureRef = useRef<string | null>(null);
     const currentLayoutRef = useRef<FoliatePageLayout | null>(null);
     const publishedIndexRef = useRef<{ signature: string; index: PageIndex } | null>(null);
+    const measuringRef = useRef(false);
+    // Exact counters from a settled measurement/relocate only; fallback estimates never stored here.
     const lastExactCounterRef = useRef<{ currentPage: number; totalPages: number } | null>(null);
     const latestLiveRef = useRef<{
       sectionIndex?: number;
@@ -311,22 +313,13 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     }, []);
 
     const publishFallbackCounter = useCallback((): void => {
-      const last = lastExactCounterRef.current;
-      if (last) {
-        emitPageCounter({
-          currentPage: last.currentPage,
-          totalPages: last.totalPages,
-          measuring: false,
-        });
-        return;
-      }
+      measuringRef.current = false;
       const live = readLiveSectionScreen();
       const resolved = resolvePageCounter(null, live.sectionIndex, live.visibleScreen, {
         currentPage: live.fallback?.currentPage,
         totalPages: live.fallback?.totalPages,
       });
       const counter = resolved ?? { currentPage: 1, totalPages: 1 };
-      lastExactCounterRef.current = counter;
       emitPageCounter({
         currentPage: counter.currentPage,
         totalPages: counter.totalPages,
@@ -398,6 +391,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               totalPages: result?.totalPages,
             });
             const counter = resolved ?? { currentPage: 1, totalPages: 1 };
+            measuringRef.current = false;
             lastExactCounterRef.current = counter;
             emitPageCounter({
               currentPage: counter.currentPage,
@@ -606,6 +600,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       activeSignatureRef.current = null;
       currentLayoutRef.current = null;
       publishedIndexRef.current = null;
+      measuringRef.current = false;
       lastExactCounterRef.current = null;
       latestLiveRef.current = null;
       setReaderBox((prev) =>
@@ -708,10 +703,21 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               ? resolveLivePage(published?.index, activeSectionIndex, screenPage)
               : null;
             if (exact) {
+              measuringRef.current = false;
               lastExactCounterRef.current = exact;
               callbacksRef.current.onPageCounterChange?.({
                 currentPage: exact.currentPage,
                 totalPages: exact.totalPages,
+                measuring: false,
+              });
+            } else if (!measuringRef.current) {
+              const fallbackCounter = resolvePageCounter(null, activeSectionIndex, screenPage, {
+                currentPage: fallbackMetrics.currentPage,
+                totalPages: fallbackMetrics.totalPages,
+              }) ?? { currentPage: 1, totalPages: 1 };
+              callbacksRef.current.onPageCounterChange?.({
+                currentPage: fallbackCounter.currentPage,
+                totalPages: fallbackCounter.totalPages,
                 measuring: false,
               });
             }
@@ -959,6 +965,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       publishedIndexRef.current = null;
       const generation = ++generationRef.current;
       const last = lastExactCounterRef.current;
+      measuringRef.current = true;
       emitPageCounter({
         currentPage: last?.currentPage ?? null,
         totalPages: last?.totalPages ?? null,
@@ -981,6 +988,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       disposedRef.current = false;
       return () => {
         disposedRef.current = true;
+        measuringRef.current = false;
         generationRef.current += 1;
         startRequestedRef.current = false;
         if (debounceTimerRef.current !== null) {

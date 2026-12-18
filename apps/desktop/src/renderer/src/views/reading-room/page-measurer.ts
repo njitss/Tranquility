@@ -101,6 +101,19 @@ function normalizeScreen(value: number | undefined, count: number): number {
   return Math.min(count, Math.max(1, Math.floor(value)));
 }
 
+class StaleMeasurementError extends Error {
+  constructor() {
+    super("Pagination measurement is stale.");
+    this.name = "StaleMeasurementError";
+  }
+}
+
+function throwIfStale(isStale: () => boolean): void {
+  if (isStale()) {
+    throw new StaleMeasurementError();
+  }
+}
+
 function applyLayoutToPaginator(renderer: FoliatePaginatorLike, layout: FoliatePageLayout): void {
   renderer.setStyles?.(buildFoliateStyles(layout.formatting, layout.resolvedTheme));
   renderer.setAttribute?.("gap", layout.attributes.gap);
@@ -161,9 +174,7 @@ export async function measureBookWithPaginator(
   applyLayoutToPaginator(renderer, layout);
 
   for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
-    if (isStale()) {
-      break;
-    }
+    throwIfStale(isStale);
     if (!isLinearSpineSection(sections[sectionIndex])) {
       continue;
     }
@@ -175,9 +186,7 @@ export async function measureBookWithPaginator(
     } catch {
       loaded = false;
     }
-    if (isStale()) {
-      break;
-    }
+    throwIfStale(isStale);
 
     const contents = renderer.getContents?.() ?? [];
     const entry = contents.find((item) => item.index === sectionIndex);
@@ -188,28 +197,36 @@ export async function measureBookWithPaginator(
     }
 
     await waitForSectionLayout(renderer, entry.doc, isStale);
-    if (isStale()) {
-      break;
-    }
+    throwIfStale(isStale);
 
     const screenCount = readVisibleScreenCount(renderer) ?? 1;
     sectionCounts[sectionIndex] = screenCount;
 
     for (const target of groupedTargets.bySection.get(sectionIndex) ?? []) {
-      if (isStale()) {
-        break;
-      }
+      throwIfStale(isStale);
       let screen = 1;
       try {
         const anchor = target.anchor(entry.doc);
-        if (anchor !== 0 && anchor !== null && anchor !== undefined && anchor !== false) {
-          await renderer.scrollToAnchor?.(anchor, false);
-          if (isStale()) {
-            break;
-          }
+        if (
+          typeof renderer.scrollToAnchor === "function" &&
+          anchor !== 0 &&
+          anchor !== null &&
+          anchor !== undefined &&
+          anchor !== false
+        ) {
+          const scrollToAnchor = renderer.scrollToAnchor.bind(renderer);
+          // Reset to the section start first so a no-op target scroll cannot inherit the
+          // previous target's visibleScreen.
+          await scrollToAnchor(0, false);
+          throwIfStale(isStale);
+          await scrollToAnchor(anchor, false);
+          throwIfStale(isStale);
           screen = normalizeScreen(renderer.visibleScreen, screenCount);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof StaleMeasurementError) {
+          throw error;
+        }
         screen = 1;
       }
       resolvedTargets.push({ key: target.key, sectionIndex, screen });
@@ -252,6 +269,7 @@ async function createHiddenPaginator(): Promise<HiddenPaginatorElement> {
   }
   const element = document.createElement("foliate-paginator") as HiddenPaginatorElement;
   element.setAttribute("aria-hidden", "true");
+  element.setAttribute("inert", "");
   Object.assign(element.style, {
     position: "fixed",
     top: "0",
@@ -278,13 +296,10 @@ export function createFoliatePageMeasurer(): FoliatePageMeasurer {
 
   return {
     async measure(layout, book, targets, options) {
-      const sections = book.sections ?? [];
       const isStale = (): boolean => disposed || (options.isStale?.() ?? false);
-      if (isStale()) {
-        return buildPageIndex({ sections, sectionCounts: [] });
-      }
+      throwIfStale(isStale);
       if (!(layout.box.width > 0 && layout.box.height > 0)) {
-        return buildPageIndex({ sections, sectionCounts: [] });
+        throw new Error("Pagination measurement requires a positive reader box.");
       }
 
       try {
@@ -296,9 +311,7 @@ export function createFoliatePageMeasurer(): FoliatePageMeasurer {
           renderer = await createHiddenPaginator();
           state.paginator = renderer;
         }
-        if (isStale()) {
-          return buildPageIndex({ sections, sectionCounts: [] });
-        }
+        throwIfStale(isStale);
         renderer.style.width = `${layout.box.width}px`;
         renderer.style.height = `${layout.box.height}px`;
         if (state.openedBook !== book) {
@@ -309,8 +322,9 @@ export function createFoliatePageMeasurer(): FoliatePageMeasurer {
           generation: options.generation,
           isStale,
         });
-      } catch {
-        return buildPageIndex({ sections, sectionCounts: [] });
+      } catch (error) {
+        destroyHiddenPaginator(state);
+        throw error;
       }
     },
     dispose() {

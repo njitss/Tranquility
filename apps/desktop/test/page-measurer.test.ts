@@ -82,8 +82,18 @@ function makeRenderer() {
       return currentIndex >= 0 ? [{ index: currentIndex, doc: currentDoc }] : [];
     },
     async scrollToAnchor(anchor) {
-      const kind = (anchor as { kind?: string } | null)?.kind ?? "unknown";
+      const kind =
+        typeof anchor === "number"
+          ? "start"
+          : ((anchor as { kind?: string } | null)?.kind ?? "unknown");
       events.push(`scroll:${kind}`);
+      if (kind === "start") {
+        screen = 1;
+        return;
+      }
+      if (kind === "noop") {
+        return;
+      }
       screen = kind === "href" ? 2 : 4;
     },
   };
@@ -115,7 +125,7 @@ describe("page-measurer", () => {
     expect(events.indexOf("render")).toBeGreaterThan(events.indexOf("attr:max-column-count"));
   });
 
-  it("stops iterating once the generation token is stale", async () => {
+  it("stops iterating once the generation token is stale and rejects instead of publishing partial pages", async () => {
     const { renderer } = makeRenderer();
     let stale = false;
     let goToCount = 0;
@@ -128,12 +138,44 @@ describe("page-measurer", () => {
       }
     };
 
-    const result = await measureBookWithPaginator(renderer, layout, makeBook(), targets, {
-      generation: 2,
-      isStale: () => stale,
-    });
+    await expect(
+      measureBookWithPaginator(renderer, layout, makeBook(), targets, {
+        generation: 2,
+        isStale: () => stale,
+      }),
+    ).rejects.toThrow(/stale/i);
 
     expect(goToCount).toBe(1);
-    expect(result.totalPages).toBeGreaterThan(0);
+  });
+
+  it("resets the hidden paginator to section start before each target so a no-op anchor resolves to screen 1", async () => {
+    const { renderer } = makeRenderer();
+    const book: FoliatePageBookLike = {
+      sections: [{ linear: "yes" }],
+      resolveHref(href: string) {
+        if (href === "first.xhtml") {
+          return { index: 0, anchor: () => ({ kind: "href" }) };
+        }
+        if (href === "second.xhtml") {
+          return { index: 0, anchor: () => ({ kind: "noop" }) };
+        }
+        return null;
+      },
+      resolveCFI: () => null,
+    };
+
+    const result = await measureBookWithPaginator(
+      renderer,
+      layout,
+      book,
+      [
+        { key: "first", kind: "toc", href: "first.xhtml" },
+        { key: "second", kind: "toc", href: "second.xhtml" },
+      ],
+      { generation: 1 },
+    );
+
+    expect(result.targetPages.first).toBe(2);
+    expect(result.targetPages.second).toBe(1);
   });
 });

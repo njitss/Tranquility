@@ -9,6 +9,7 @@ import {
 
 class FakePaginator extends HTMLElement {
   static instances: FakePaginator[] = [];
+  static throwOnGetContents = false;
   visibleScreen = 1;
   renderCalls = 0;
   openCalls = 0;
@@ -41,6 +42,9 @@ class FakePaginator extends HTMLElement {
     this.currentDoc = { fonts: { ready: Promise.resolve() } } as unknown as Document;
   }
   getContents() {
+    if (FakePaginator.throwOnGetContents) {
+      throw new Error("hidden paginator contents failed");
+    }
     return this.currentIndex >= 0 ? [{ index: this.currentIndex, doc: this.currentDoc }] : [];
   }
   async scrollToAnchor() {}
@@ -79,6 +83,7 @@ function makeBook(): FoliatePageBookLike {
 describe("production foliate page measurer", () => {
   afterEach(() => {
     FakePaginator.instances.length = 0;
+    FakePaginator.throwOnGetContents = false;
   });
 
   it("reuses one hidden offscreen paginator with the exact box/styles/attributes and removes it on dispose", async () => {
@@ -97,6 +102,7 @@ describe("production foliate page measurer", () => {
     expect(hidden.style.pointerEvents).toBe("none");
     expect(hidden.style.left).not.toBe("0px");
     expect(hidden.getAttribute("aria-hidden")).toBe("true");
+    expect(hidden.getAttribute("inert")).toBe("");
     expect(hidden.getAttribute("gap")).toBe("5%");
     expect(hidden.getAttribute("margin")).toBe("48px");
     expect(hidden.getAttribute("max-inline-size")).toBe("680px");
@@ -119,8 +125,34 @@ describe("production foliate page measurer", () => {
     expect(hidden.destroyed).toBe(true);
     expect(hidden.isConnected).toBe(false);
 
-    const afterDispose = await measurer.measure(layout, book, [], { generation: 3 });
-    expect(afterDispose.totalPages).toBeGreaterThan(0);
+    await expect(measurer.measure(layout, book, [], { generation: 3 })).rejects.toThrow(/stale/i);
     expect(FakePaginator.instances).toHaveLength(1);
+  });
+
+  it("rejects measurement failures and resets hidden paginator state instead of fabricating an exact index", async () => {
+    const measurer = createFoliatePageMeasurer();
+    const book = makeBook();
+    FakePaginator.throwOnGetContents = true;
+
+    await expect(measurer.measure(layout, book, [], { generation: 1 })).rejects.toThrow(
+      /contents failed/,
+    );
+    const failed = FakePaginator.instances[0] as FakePaginator;
+    expect(failed.destroyed).toBe(true);
+    expect(failed.isConnected).toBe(false);
+
+    FakePaginator.throwOnGetContents = false;
+    const result = await measurer.measure(layout, book, [], { generation: 2 });
+    expect(result.totalPages).toBe(5);
+    expect(FakePaginator.instances).toHaveLength(2);
+
+    await expect(
+      measurer.measure({ ...layout, box: { width: 0, height: 600 } }, book, [], { generation: 3 }),
+    ).rejects.toThrow(/reader box/i);
+    await expect(
+      measurer.measure(layout, book, [], { generation: 4, isStale: () => true }),
+    ).rejects.toThrow(/stale/i);
+
+    measurer.dispose();
   });
 });
