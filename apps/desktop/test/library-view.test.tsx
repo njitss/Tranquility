@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { LibraryChangeEvent, LibraryRepository, ListBooksQuery } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
+import {
+  BOOK_SPINE_SHADOW_CLASS,
+  COVER_TONE_STYLES,
+} from "../src/renderer/src/views/library/coverTones.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 function createFakeRepository() {
@@ -58,7 +64,7 @@ describe("LibraryView", () => {
     cleanup();
   });
 
-  it("renders Continue Reading hero for the most recently read book and opens it on Resume", async () => {
+  it("renders compact Continue Reading shell Card for the most recently read book and opens it on Resume", async () => {
     const { repository } = createFakeRepository();
     const onOpenBook = vi.fn();
 
@@ -67,9 +73,19 @@ describe("LibraryView", () => {
     );
 
     const hero = await screen.findByRole("region", { name: /Continue Reading/i });
+    expect(hero).toHaveClass(
+      "rounded-shell",
+      "bg-surface-card",
+      "shadow-card",
+      "flex",
+      "items-center",
+    );
+    expect(within(hero).getByText("CONTINUE READING")).toBeInTheDocument();
     expect(within(hero).getByText("Lanterns at Dusk — Clara Vance")).toBeInTheDocument();
-    expect(within(hero).getByText(/II\. Quiet Corners · p\. 12 of 60/)).toBeInTheDocument();
-    expect(within(hero).getByText(/A quiet desk by a north window/i)).toBeInTheDocument();
+    const progressReadout = within(hero).getByText(/II\. Quiet Corners · p\. 12 of 60/);
+    expect(progressReadout).toBeInTheDocument();
+    expect(progressReadout).toHaveClass("font-mono", "tabular-nums");
+    expect(within(hero).queryByText(/A quiet desk by a north window/i)).not.toBeInTheDocument();
     expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
     expect(within(hero).getByText("20%")).toBeInTheDocument();
     expect(within(hero).queryByText("LD")).not.toBeInTheDocument();
@@ -79,7 +95,7 @@ describe("LibraryView", () => {
     expect(onOpenBook).toHaveBeenCalledWith("book-sample-1");
   });
 
-  it("displays dynamic All Books / Collection heading, volume count, and switches sort order", async () => {
+  it("displays dynamic All Books / Collection heading without volume count and switches sort order", async () => {
     const { repository, spies } = createFakeRepository();
     const onOpenBook = vi.fn();
 
@@ -88,13 +104,24 @@ describe("LibraryView", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
-    expect(screen.getByText("4 volumes")).toBeInTheDocument();
+    expect(screen.queryByText(/volumes?/i)).not.toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenCalledWith({ sortBy: "recent" });
 
     const grid = screen.getByRole("region", { name: "Book covers" });
-    expect(grid).toHaveClass("lg:grid-cols-5");
+    expect(grid).toHaveClass("grid-cols-2", "sm:grid-cols-3", "md:grid-cols-4", "lg:grid-cols-6");
 
+    const hero = await screen.findByRole("region", { name: /Continue Reading/i });
     const sortSelect = screen.getByLabelText(/Sort books/i);
+    const toolbar = sortSelect.parentElement;
+    expect(toolbar).toHaveClass("justify-end");
+    expect(toolbar).toContainElement(screen.getByRole("radiogroup", { name: "Library view mode" }));
+    expect(toolbar).toContainElement(screen.getByRole("button", { name: /Import EPUB/i }));
+    expect(hero.compareDocumentPosition(sortSelect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sortSelect).toHaveClass("border-0", "bg-transparent");
+    const importButton = screen.getByRole("button", { name: /Import EPUB/i });
+    expect(importButton).toHaveClass("bg-transparent", "border-0", "rounded-full");
+    expect(importButton).toHaveTextContent(/Import/i);
+
     fireEvent.change(sortSelect, { target: { value: "title" } });
 
     await screen.findByText("Paper and Ink");
@@ -122,7 +149,7 @@ describe("LibraryView", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "Craft & Design" })).toBeInTheDocument();
-    expect(screen.getByText("2 volumes")).toBeInTheDocument();
+    expect(screen.queryByText(/volumes?/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /Continue Reading/i })).not.toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenLastCalledWith({
       collectionId: "col-beta",
@@ -139,6 +166,7 @@ describe("LibraryView", () => {
     );
 
     const sample1Card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    expect(sample1Card).toHaveClass("max-w-[152px]");
     expect(within(sample1Card).getByText("Essays")).toBeInTheDocument();
     expect(within(sample1Card).getByText("Clara Vance")).toBeInTheDocument();
     expect(within(sample1Card).getByText("20%")).toBeInTheDocument();
@@ -223,7 +251,7 @@ describe("LibraryView", () => {
     );
 
     const importBtn = await screen.findByRole("button", { name: /Import EPUB/i });
-    expect(importBtn).toHaveClass("w-8", "h-8", "rounded-full");
+    expect(importBtn).toHaveClass("bg-transparent", "border-0", "rounded-full");
     fireEvent.click(importBtn);
 
     expect(spies.importEpub).toHaveBeenCalledTimes(1);
@@ -354,6 +382,31 @@ describe("LibraryView", () => {
       expect(spies.importEpub).toHaveBeenCalledTimes(3);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("maps cover tones and Library surfaces onto --tq-* design tokens without hardcoded hex or rgba", () => {
+    expect(BOOK_SPINE_SHADOW_CLASS).not.toMatch(/#[0-9a-f]{3,8}|rgba?\(|shadow-\[/i);
+    for (const tone of Object.values(COVER_TONE_STYLES)) {
+      expect(tone.background).toContain("var(--tq-");
+      expect(tone.foreground).toContain("var(--tq-");
+      expect(tone.accent).toContain("var(--tq-");
+    }
+
+    const libraryFiles = [
+      "LibraryView.tsx",
+      "library/ContinueReadingCard.tsx",
+      "library/BookGridCard.tsx",
+      "library/BookListRow.tsx",
+      "library/coverTones.ts",
+    ];
+    for (const relativePath of libraryFiles) {
+      const source = readFileSync(
+        resolve(__dirname, "../src/renderer/src/views", relativePath),
+        "utf-8",
+      );
+      expect(source, relativePath).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+      expect(source, relativePath).not.toMatch(/rgba?\(/i);
+    }
   });
 
   it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {

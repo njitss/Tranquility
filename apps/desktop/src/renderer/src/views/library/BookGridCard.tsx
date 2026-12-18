@@ -32,7 +32,10 @@ export function BookGridCard({
   const annotationLabel = formatAnnotationCount(book.annotationCount);
 
   return (
-    <article aria-label={book.title} className="flex flex-col gap-gutter-sm group">
+    <article
+      aria-label={book.title}
+      className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
+    >
       <button
         type="button"
         onClick={() => onOpenBook(book.id)}
@@ -40,7 +43,7 @@ export function BookGridCard({
         className={cn(
           "aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
           coverUrl ? "p-0" : "p-gutter-md",
-          "group-hover:-translate-y-1 transition-transform duration-state-change ease-state-change",
+          "group-hover:-translate-y-0.5 transition-transform duration-state-change ease-state-change",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           tone.isLight
             ? "border-outline-variant/60 dark:border-outline-variant/40"

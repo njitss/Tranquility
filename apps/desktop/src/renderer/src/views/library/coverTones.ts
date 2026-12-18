@@ -7,19 +7,18 @@ export interface CoverToneStyle {
   isLight: boolean;
 }
 
-export const BOOK_SPINE_SHADOW_CLASS =
-  "shadow-[0_10px_24px_-8px_rgba(29,29,31,0.16),0_2px_6px_-1px_rgba(29,29,31,0.08),inset_4px_0_8px_-2px_rgba(255,255,255,0.35),inset_-1px_0_2px_rgba(0,0,0,0.08)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.55),inset_4px_0_8px_-2px_rgba(255,255,255,0.08)]";
+export const BOOK_SPINE_SHADOW_CLASS = "shadow-card";
 
 export const COVER_TONE_STYLES: Record<BookCoverTone, CoverToneStyle> = {
   sage: {
     background: "var(--tq-palette-greens-forest-green)",
-    foreground: "#FFFFFF",
+    foreground: "var(--tq-palette-neutrals-off-white)",
     accent: "var(--tq-palette-greens-deep-pine)",
     isLight: false,
   },
   slate: {
     background: "var(--tq-palette-blues-deep-slate-blue)",
-    foreground: "#FFFFFF",
+    foreground: "var(--tq-palette-neutrals-off-white)",
     accent: "var(--tq-palette-blues-mist-blue)",
     isLight: false,
   },
@@ -31,7 +30,7 @@ export const COVER_TONE_STYLES: Record<BookCoverTone, CoverToneStyle> = {
   },
   plum: {
     background: "var(--tq-palette-purples-dusty-plum)",
-    foreground: "#FFFFFF",
+    foreground: "var(--tq-palette-neutrals-off-white)",
     accent: "var(--tq-palette-purples-muted-lavender)",
     isLight: false,
   },
@@ -43,7 +42,7 @@ export const COVER_TONE_STYLES: Record<BookCoverTone, CoverToneStyle> = {
   },
   pine: {
     background: "var(--tq-palette-greens-deep-pine)",
-    foreground: "#FFFFFF",
+    foreground: "var(--tq-palette-neutrals-off-white)",
     accent: "var(--tq-palette-greens-eucalyptus)",
     isLight: false,
   },

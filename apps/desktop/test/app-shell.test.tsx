@@ -85,17 +85,19 @@ describe("AppShell", () => {
       expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();
 
       const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
-      expect(sidebar).toHaveClass("h-full");
+      expect(sidebar).toHaveClass("h-full", "w-64", "pt-10", "bg-surface-low");
       expect(within(sidebar).getByText("Tranquility")).toBeInTheDocument();
       expect(within(sidebar).getByText("Reading Room")).toBeInTheDocument();
+      expect(within(sidebar).queryByText("E-Books")).not.toBeInTheDocument();
 
       const nav = within(sidebar).getByRole("navigation", { name: /library/i });
       expect(nav).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
       expect(within(nav).queryByText("Tranquility")).not.toBeInTheDocument();
-      expect(within(nav).getByRole("button", { name: /E-Books/i })).toHaveAttribute(
+      expect(within(nav).getByRole("button", { name: /^Library$/i })).toHaveAttribute(
         "aria-expanded",
         "true",
       );
+      expect(within(nav).getByText("Collections")).toBeInTheDocument();
 
       const main = screen.getByRole("main");
       expect(main).toHaveClass("h-full", "overflow-y-auto");
@@ -139,7 +141,7 @@ describe("AppShell", () => {
 
       const expandBtn = screen.getByRole("button", { name: /Expand sidebar/i });
       expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-      expect(screen.queryByRole("button", { name: /E-Books/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Library$/i })).not.toBeInTheDocument();
 
       fireEvent.click(expandBtn);
 

@@ -99,13 +99,13 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface flex flex-col justify-between overflow-hidden transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-10 transition-all duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
       <div
         className={cn(
-          "shrink-0 border-b border-outline-variant flex items-center gap-gutter-sm pt-10 [-webkit-app-region:drag]",
+          "shrink-0 border-b border-outline-variant/80 flex items-center gap-gutter-sm [-webkit-app-region:drag]",
           collapsed
             ? "flex-col px-gutter-sm pb-gutter-md"
             : "justify-between px-gutter-md pb-gutter-md",
@@ -160,7 +160,7 @@ export function LibrarySidebar({
             >
               <span className="flex items-center gap-gutter-sm min-w-0">
                 <Icon icon={Library} size="md" />
-                <span className="font-label text-label-lg truncate">E-Books</span>
+                <span className="font-label text-label-lg truncate">Library</span>
               </span>
               <Icon icon={ebooksOpen ? ChevronDown : ChevronRight} size="md" />
             </button>
@@ -338,7 +338,7 @@ export function LibrarySidebar({
 
       <div
         className={cn(
-          "shrink-0 p-gutter-sm border-t border-outline-variant flex flex-col gap-gutter-xs",
+          "shrink-0 p-gutter-sm border-t border-outline-variant/80 flex flex-col gap-gutter-xs",
           collapsed && "items-center",
         )}
       >

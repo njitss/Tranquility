@@ -62,7 +62,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
 
     const bookCovers = librarySection.getByRole("region", { name: "Book covers" });
     await expect(bookCovers).toBeVisible();
-    await expect(bookCovers).toHaveClass(/lg:grid-cols-5/);
+    await expect(bookCovers).toHaveClass(/lg:grid-cols-6/);
     const welcomeCard = bookCovers.getByRole("article", { name: "Welcome to Tranquility" });
     await expect(welcomeCard).toBeVisible();
 
