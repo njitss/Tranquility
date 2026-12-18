@@ -66,7 +66,7 @@ export interface ReadingRoomReadAloudControllerOptions {
   onChange: (snapshot: ReadAloudSnapshot) => void;
 }
 
-const LOOKAHEAD_WINDOW = 2;
+const LOOKAHEAD_WINDOW = 4;
 
 function isUnsupportedLanguageError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -79,7 +79,7 @@ function isUnknownSessionError(error: unknown): boolean {
 }
 
 /**
- * Coordinates continuous EPUB Read-Aloud: 2-sentence lookahead feeding, 1:1 transient highlighting,
+ * Coordinates continuous EPUB Read-Aloud: 4-sentence lookahead feeding, 1:1 transient highlighting,
  * auto-follow detach/re-attach, chapter transitions, progress persistence, and latest-request-wins.
  */
 export class ReadingRoomReadAloudController {

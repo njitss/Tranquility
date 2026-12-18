@@ -15,17 +15,29 @@ import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 
-function hexToRgba(hex: string, alpha: number): string {
-  const normalized = hex.replace("#", "");
-  const red = Number.parseInt(normalized.slice(0, 2), 16);
-  const green = Number.parseInt(normalized.slice(2, 4), 16);
-  const blue = Number.parseInt(normalized.slice(4, 6), 16);
-  return `rgba(${red}, ${green}, ${blue}, ${Number(alpha.toFixed(2))})`;
+export function getTransientReadAloudColor(theme: "light" | "dark"): string {
+  return theme === "dark" ? tokens.dark.primary : tokens.light.primary;
 }
 
-export function getTransientReadAloudColor(theme: "light" | "dark"): string {
-  const primary = theme === "dark" ? tokens.dark.primary : tokens.light.primary;
-  return hexToRgba(primary, theme === "dark" ? 0.3 : 0.32);
+export function getTransientReadAloudOpacity(theme: "light" | "dark"): string {
+  return theme === "dark" ? "0.3" : "0.32";
+}
+
+const TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS = {
+  radius: 4,
+  paddingX: 4,
+  paddingY: 3,
+  fillLineGaps: true,
+} as const;
+
+interface FoliateHighlightOptions {
+  color?: string;
+  opacity?: string;
+  blendMode?: string;
+  radius?: number;
+  paddingX?: number;
+  paddingY?: number;
+  fillLineGaps?: boolean;
 }
 
 export interface FoliateLocationUpdate {
@@ -89,11 +101,8 @@ interface FoliateOverlayerLike {
   add: (
     key: string,
     range: Range,
-    draw: (
-      rects: DOMRect[],
-      options?: { color?: string; opacity?: string; blendMode?: string },
-    ) => SVGElement,
-    options?: { color?: string; opacity?: string; blendMode?: string },
+    draw: (rects: DOMRect[], options?: FoliateHighlightOptions) => SVGElement,
+    options?: FoliateHighlightOptions,
   ) => void;
   remove: (key: string) => void;
   redraw?: () => void;
@@ -198,7 +207,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<FoliateViewElement | null>(null);
     const overlayerDrawRef = useRef<
-      ((rects: DOMRect[], options?: { color?: string }) => SVGElement) | null
+      ((rects: DOMRect[], options?: FoliateHighlightOptions) => SVGElement) | null
     >(null);
     const activeTransientRef = useRef<{ sectionIndex: number; range: Range } | null>(null);
     const [ready, setReady] = useState(false);
@@ -254,7 +263,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           try {
             target.overlayer.add(TRANSIENT_READ_ALOUD_KEY, range, drawFn, {
               color: getTransientReadAloudColor(formattingRef.current.resolvedTheme),
-              opacity: "1",
+              opacity: getTransientReadAloudOpacity(formattingRef.current.resolvedTheme),
+              ...TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS,
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.
@@ -417,10 +427,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             return;
           }
           const OverlayerClass = overlayerMod.Overlayer as {
-            highlight: (
-              rects: DOMRect[],
-              options?: { color?: string; opacity?: string; blendMode?: string },
-            ) => SVGElement;
+            highlight: (rects: DOMRect[], options?: FoliateHighlightOptions) => SVGElement;
           };
           overlayerDrawRef.current = OverlayerClass.highlight;
 

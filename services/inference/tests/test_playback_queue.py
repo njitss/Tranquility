@@ -454,12 +454,21 @@ async def test_filtered_subscriber_for_another_session_does_not_block_playback()
 
 
 @pytest.mark.asyncio
-async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() -> None:
+async def test_synthesis_prefetches_four_sentences_ahead_of_acks() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
     sub = playback.subscribe()
     events: list[TTSStreamEvent] = []
+
+    async def wait_for_synthesized_count(expected: int) -> None:
+        for _ in range(100):
+            if len(tts.synthesized_texts) >= expected:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(
+            f"Expected {expected} synthesized sentences, got {len(tts.synthesized_texts)}"
+        )
 
     try:
         speak = await playback.enqueue(
@@ -471,7 +480,11 @@ async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() ->
             lambda e: e.type == "sentence" and e.sentence_index == 1,
             events,
         )
-        assert len(tts.synthesized_texts) == 2
+        await wait_for_synthesized_count(4)
+        assert len(tts.synthesized_texts) == 4
+        # Publication remains capped by ACK_WINDOW even while synthesis runs ahead.
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.05)
 
         await playback.acknowledge(speak.session_id, 0)
         await _collect_until(
@@ -479,7 +492,8 @@ async def test_synthesis_does_not_run_more_than_two_sentences_ahead_of_acks() ->
             lambda e: e.type == "sentence" and e.sentence_index == 2,
             events,
         )
-        assert len(tts.synthesized_texts) == 3
+        await wait_for_synthesized_count(5)
+        assert len(tts.synthesized_texts) == 5
     finally:
         await playback.shutdown()
 
@@ -545,6 +559,72 @@ async def test_skip_next_keeps_the_window_aligned_without_acks() -> None:
 
         assert seen == [0, 1, 2, 3]
     finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_seek_cancels_stale_prefetch_tasks_so_target_starts_first() -> None:
+    release = asyncio.Event()
+
+    class SerializedGatedTTS(MockTTSProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self._lock = asyncio.Lock()
+            self.started: list[str] = []
+
+        async def synthesize_stream(
+            self,
+            text: str,
+            voice_id: str | None = None,
+            params: dict[str, object] | None = None,
+        ):
+            async with self._lock:
+                self.started.append(text)
+                if text in {"Three.", "Four.", "Five."}:
+                    await release.wait()
+                async for chunk in super().synthesize_stream(
+                    text, voice_id=voice_id, params=params
+                ):
+                    yield chunk
+
+    tts = SerializedGatedTTS()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe()
+
+    async def next_sentence_index() -> int:
+        while True:
+            frame = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+            assert frame is not None
+            if frame.event.type == "sentence":
+                return frame.event.sentence_index
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Zero. One. Two. Three. Four. Five.",
+                sentence_pause_ms=0,
+            ),
+            tts,
+        )
+        seen: list[int] = [await next_sentence_index()]
+        await playback.acknowledge(speak.session_id, 0)
+        while seen[-1] != 2:
+            seen.append(await next_sentence_index())
+        assert seen == [0, 1, 2]
+
+        for _ in range(100):
+            if "Three." in tts.started:
+                break
+            await asyncio.sleep(0.01)
+        assert "Three." in tts.started
+
+        # Seeking back to "Two." must cancel the blocked "Three." prefetch instead of
+        # queueing target synthesis behind stale work on the serialized executor.
+        await playback.seek_sentence(2, session_id=speak.session_id)
+        assert await next_sentence_index() == 2
+    finally:
+        release.set()
         await playback.shutdown()
 
 

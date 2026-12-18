@@ -62,7 +62,7 @@ interface TransientHighlightSnapshot {
   fill: string | null;
   groupOpacity: string;
   signature: string | null;
-  firstRect: { x: number; y: number; width: number; height: number } | null;
+  firstRect: { x: number; y: number; width: number; height: number; rx: number | null } | null;
 }
 
 async function readTransientHighlight(readerPage: Page): Promise<TransientHighlightSnapshot> {
@@ -94,6 +94,8 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
         const y = Number(first?.getAttribute("y") ?? Number.NaN);
         const width = Number(first?.getAttribute("width") ?? Number.NaN);
         const height = Number(first?.getAttribute("height") ?? Number.NaN);
+        const rawRx = first?.getAttribute("rx");
+        const rx = rawRx !== null && rawRx !== undefined ? Number(rawRx) : Number.NaN;
         const sig = `${entry.index}:${rects.length}:${first?.getAttribute("x")}:${first?.getAttribute("y")}:${first?.getAttribute("width")}`;
         return {
           rectCount: rects.length,
@@ -105,7 +107,7 @@ async function readTransientHighlight(readerPage: Page): Promise<TransientHighli
             Number.isFinite(y) &&
             Number.isFinite(width) &&
             Number.isFinite(height)
-              ? { x, y, width, height }
+              ? { x, y, width, height, rx: Number.isFinite(rx) ? rx : null }
               : null,
         };
       }
@@ -421,7 +423,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     });
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
-    // Give mock synthesis realistic chunk latency so 2-sentence lookahead appends into one continuous session.
+    // Give mock synthesis realistic chunk latency so 4-sentence lookahead appends into one continuous session.
     await mainPage.evaluate(() =>
       window.tranquility.updateSettings({
         tts: {
@@ -491,10 +493,9 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
         { timeout: 10_000 },
       )
       .toBeGreaterThan(0);
-    expect(["rgba(89, 125, 88, 0.32)", "rgba(169, 209, 166, 0.3)"]).toContain(
-      initialHighlight.fill,
-    );
-    expect(initialHighlight.groupOpacity).toBe("1");
+    expect(["#597D58", "#A9D1A6"]).toContain(initialHighlight.fill);
+    expect(["0.32", "0.3"]).toContain(initialHighlight.groupOpacity);
+    expect(initialHighlight.firstRect?.rx).toBe(4);
     expect(initialHighlight.signature).not.toBeNull();
 
     // Verify transient highlight advances across sentences and turns past page 1 automatically.
@@ -765,23 +766,24 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     expect(playingNum).toBeGreaterThanOrEqual(2);
 
     const activeHighlight = await readTransientHighlight(readerPage);
-    expect(["rgba(89, 125, 88, 0.32)", "rgba(169, 209, 166, 0.3)"]).toContain(activeHighlight.fill);
-    expect(activeHighlight.groupOpacity).toBe("1");
+    expect(["#597D58", "#A9D1A6"]).toContain(activeHighlight.fill);
+    expect(["0.32", "0.3"]).toContain(activeHighlight.groupOpacity);
     const playingDomRect = await readParagraphFirstRect(readerPage, `Passage ${playingNum} `);
     expect(activeHighlight.firstRect).not.toBeNull();
     expect(playingDomRect).not.toBeNull();
+    expect(activeHighlight.firstRect?.rx).toBe(4);
     expect(
-      Math.abs((activeHighlight.firstRect?.x ?? 0) - (playingDomRect?.x ?? 0)),
+      Math.abs((activeHighlight.firstRect?.x ?? 0) - ((playingDomRect?.x ?? 0) - 4)),
     ).toBeLessThanOrEqual(2);
     expect(
-      Math.abs((activeHighlight.firstRect?.y ?? 0) - (playingDomRect?.y ?? 0)),
+      Math.abs((activeHighlight.firstRect?.y ?? 0) - ((playingDomRect?.y ?? 0) - 3)),
     ).toBeLessThanOrEqual(2);
     expect(
-      Math.abs((activeHighlight.firstRect?.width ?? 0) - (playingDomRect?.width ?? 0)),
+      Math.abs((activeHighlight.firstRect?.width ?? 0) - ((playingDomRect?.width ?? 0) + 8)),
     ).toBeLessThanOrEqual(2);
-    expect(
-      Math.abs((activeHighlight.firstRect?.height ?? 0) - (playingDomRect?.height ?? 0)),
-    ).toBeLessThanOrEqual(2);
+    expect(activeHighlight.firstRect?.height ?? 0).toBeGreaterThan(
+      (playingDomRect?.height ?? 0) + 4,
+    );
 
     // Click FAB Previous sentence -> must step directly back to Passage (K - 1), not repeat Passage K.
     await clickFabButton(fab, "Previous sentence");
@@ -801,12 +803,12 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     const prevDomRect = await readParagraphFirstRect(readerPage, expectedPrevPrefix);
     expect(prevHighlight.firstRect).not.toBeNull();
     expect(prevDomRect).not.toBeNull();
-    expect(Math.abs((prevHighlight.firstRect?.x ?? 0) - (prevDomRect?.x ?? 0))).toBeLessThanOrEqual(
-      2,
-    );
-    expect(Math.abs((prevHighlight.firstRect?.y ?? 0) - (prevDomRect?.y ?? 0))).toBeLessThanOrEqual(
-      2,
-    );
+    expect(
+      Math.abs((prevHighlight.firstRect?.x ?? 0) - ((prevDomRect?.x ?? 0) - 4)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs((prevHighlight.firstRect?.y ?? 0) - ((prevDomRect?.y ?? 0) - 3)),
+    ).toBeLessThanOrEqual(2);
 
     await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
