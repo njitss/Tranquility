@@ -210,6 +210,6 @@ export class TrayController {
   }
 
   private dispatchAsync(callback: () => void): void {
-    queueMicrotask(callback);
+    setTimeout(callback, 0);
   }
 }

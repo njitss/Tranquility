@@ -583,4 +583,62 @@ describe("TrayController Read-Aloud integration", () => {
       session_id: "sess-2",
     });
   });
+
+  it("hides the playback block while an interrupt request loads and updates ownership when the new session starts", async () => {
+    const harness = createHarness();
+    await harness.initialize();
+    harness.openBooks.add("book-1");
+
+    await harness.appController.speak({ text: "Book text.", policy: "interrupt" }, "book-1");
+    expect(harness.appController.getState().overlay).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-1",
+      ownerBookId: "book-1",
+    });
+    expect(menuLabels()).toContain("Previous Paragraph");
+    expect(menuLabels()).toContain("Next Paragraph");
+
+    let resolveGenericSpeak!: (response: TTSSpeakResponse) => void;
+    harness.workerClient.speakImpl = () =>
+      new Promise<TTSSpeakResponse>((resolve) => {
+        resolveGenericSpeak = resolve;
+      });
+    const pendingGeneric = harness.appController.speak({
+      text: "MCP text.",
+      policy: "interrupt",
+    });
+    await vi.waitFor(() => expect(resolveGenericSpeak).toBeDefined());
+
+    expect(harness.appController.getActivePlayback()).toEqual({
+      sessionId: null,
+      ownerBookId: null,
+    });
+    expect(harness.appController.getState().overlay).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      ownerBookId: null,
+      subtitle: null,
+    });
+    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+
+    resolveGenericSpeak({ session_id: "sess-2", sentence_count: 1, status: "started" });
+    await pendingGeneric;
+
+    expect(harness.appController.getState().overlay).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      ownerBookId: null,
+    });
+    expect(menuLabels()).toEqual([
+      "Pause Read-Aloud",
+      "Previous Sentence",
+      "Next Sentence",
+      "Stop Read-Aloud",
+      "---",
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Quit Tranquility",
+    ]);
+  });
 });

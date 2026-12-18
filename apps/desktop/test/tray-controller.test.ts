@@ -166,6 +166,10 @@ function labelsAndSeparators(template: TemplateItem[]): string[] {
   return template.map((item) => (item.type === "separator" ? "---" : (item.label ?? "")));
 }
 
+async function flushMacrotask() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function clickAndFlush(
   item: TemplateItem | undefined,
   event?: { preventDefault: () => void },
@@ -174,6 +178,7 @@ async function clickAndFlush(
   item?.click?.(undefined, undefined, event);
   await Promise.resolve();
   await Promise.resolve();
+  await flushMacrotask();
 }
 
 describe("TrayController", () => {
@@ -287,6 +292,8 @@ describe("TrayController", () => {
       expect(actions.onReadAloudCommand).toHaveBeenCalledTimes(i);
       await Promise.resolve();
       await Promise.resolve();
+      expect(actions.onReadAloudCommand).toHaveBeenCalledTimes(i);
+      await flushMacrotask();
       expect(actions.onReadAloudCommand).toHaveBeenLastCalledWith(expectedCommands[i]);
       expect(preventDefault).not.toHaveBeenCalled();
     }

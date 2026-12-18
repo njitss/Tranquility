@@ -295,6 +295,16 @@ export class TTSQueueCoordinator {
     if (!isAppend) {
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId ?? null;
+      this.deps.onOverlayUpdate({
+        phase: "idle",
+        subtitle: null,
+        sessionId: null,
+        ownerBookId: null,
+        sentenceIndex: null,
+        totalSentences: null,
+        activeWord: null,
+        errorMessage: null,
+      });
     }
 
     try {
