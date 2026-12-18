@@ -329,29 +329,3 @@ export function computeViewportPageMetrics(input: ViewportPageMetricsInput): Vie
     totalPages: chapterTotalPages,
   };
 }
-
-/**
- * Formats an Apple Books-style viewport page counter label for the active chapter.
- */
-export function formatViewportPageLabel({
-  chapterCurrentPage,
-  chapterTotalPages,
-  pagesLeftInChapter,
-  currentPage,
-  totalPages,
-}: Pick<ViewportPageMetrics, "chapterCurrentPage" | "chapterTotalPages" | "pagesLeftInChapter"> &
-  Partial<Pick<ViewportPageMetrics, "currentPage" | "totalPages">>): string {
-  if (chapterTotalPages <= 1) {
-    if (typeof totalPages === "number" && totalPages > 1) {
-      return `Page ${currentPage ?? 1} of ${totalPages}`;
-    }
-    return "Page 1 of 1";
-  }
-  if (pagesLeftInChapter === 0) {
-    return `Page ${chapterCurrentPage} of ${chapterTotalPages} · Last page in chapter`;
-  }
-  if (pagesLeftInChapter === 1) {
-    return `Page ${chapterCurrentPage} of ${chapterTotalPages} · 1 page left`;
-  }
-  return `Page ${chapterCurrentPage} of ${chapterTotalPages} · ${pagesLeftInChapter} pages left`;
-}
