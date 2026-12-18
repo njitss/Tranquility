@@ -1616,6 +1616,8 @@ export function ReadingRoomView({ repository, bookId, themePreference }: Reading
           onStop={() => void readAloudControllerRef.current?.stop()}
           onPrev={() => void readAloudControllerRef.current?.prevSentence()}
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
+          onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
+          onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
           onSpeedChange={(nextSpeed) => {
             setReadAloudSpeed(nextSpeed);
             void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});

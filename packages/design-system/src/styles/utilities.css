@@ -133,7 +133,8 @@
   .tq-fab-pill:hover,
   .tq-fab-pill:focus-within,
   .tq-fab-pill[data-expanded="true"] {
-    width: var(--tq-fab-open-width);
+    width: min(var(--tq-fab-open-width), calc(100vw - 40px));
+    max-width: calc(100vw - 40px);
     height: var(--tq-fab-open-height);
     padding: 0 8px;
   }

@@ -270,6 +270,152 @@ function buildMultiPageEpub(targetPath: string): void {
   );
 }
 
+test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph while playing and paused", async () => {
+  test.setTimeout(60_000);
+  const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-read-aloud-paragraph-e2e-"));
+  const epubPath = join(tempUserData, "read-aloud-paragraphs.epub");
+  buildMultiPageEpub(epubPath);
+
+  let activeApp: ElectronApplication | null = null;
+  let activeWorkerPid: number | null = null;
+
+  try {
+    const session = await launchTranquilityApp(tempUserData);
+    activeApp = session.electronApp;
+    const { mainPage } = session;
+
+    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
+      timeout: 15_000,
+    });
+    activeWorkerPid = await waitForLiveWorkerPid(mainPage);
+
+    await mainPage.evaluate(() =>
+      window.tranquility.updateSettings({
+        tts: {
+          sentencePauseMs: 5000,
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 40 },
+          },
+        },
+      }),
+    );
+
+    const importRes = (await mainPage.evaluate(
+      (path) => window.tranquility.libraryCall({ method: "importEpub", filePath: path }),
+      epubPath,
+    )) as { status: string };
+    expect(importRes.status).toBe("imported");
+
+    const importedCard = mainPage.getByRole("article", { name: "Read-Aloud E2E Primer" });
+    await expect(importedCard).toBeVisible({ timeout: 10_000 });
+
+    const readerWindowPromise = activeApp.waitForEvent("window", {
+      predicate: (win) => win.url().includes("view=reader"),
+    });
+    await importedCard.getByRole("button", { name: /Read-Aloud E2E Primer/i }).click();
+    const readerPage = await readerWindowPromise;
+    await readerPage.waitForLoadState("domcontentloaded");
+
+    const foliateHost = readerPage.getByTestId("foliate-host");
+    await expect(foliateHost).toBeVisible({ timeout: 15_000 });
+    await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
+
+    const fab = readerPage.getByTestId("read-aloud-fab");
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute("data-status", "idle");
+    await fab.hover();
+
+    const prevParagraphBtn = fab.getByRole("button", { name: "Previous paragraph" });
+    const nextParagraphBtn = fab.getByRole("button", { name: "Next paragraph" });
+    await expect(prevParagraphBtn).toBeVisible();
+    await expect(prevParagraphBtn).toHaveAttribute("title", "Previous paragraph");
+    await expect(nextParagraphBtn).toHaveAttribute("title", "Next paragraph");
+    await expect(prevParagraphBtn).toBeDisabled();
+    await expect(nextParagraphBtn).toBeDisabled();
+
+    await focusWindow(activeApp, "reader");
+    await clickFabButton(fab, "Play Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 15_000 });
+    await expect(prevParagraphBtn).toBeEnabled();
+    await expect(nextParagraphBtn).toBeEnabled();
+
+    const readOverlaySubtitle = async (): Promise<string> =>
+      (
+        (await mainPage.evaluate(() => window.tranquility.getState())).overlay.subtitle ?? ""
+      ).trim();
+
+    // Next Paragraph while playing interrupts and speaks the next Paragraph's first sentence.
+    await clickFabButton(fab, "Next paragraph");
+    let paragraphNumber = 0;
+    await expect
+      .poll(
+        async () => {
+          const match = /^Sentence alpha (\d+) begins/.exec(await readOverlaySubtitle());
+          if (match?.[1]) {
+            paragraphNumber = Number(match[1]);
+          }
+          return paragraphNumber;
+        },
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(0);
+
+    // Advance mid-Paragraph to the filler sentence, then Next Paragraph skips the remaining sentence.
+    await clickFabButton(fab, "Next sentence");
+    await expect
+      .poll(readOverlaySubtitle, { timeout: 10_000 })
+      .toContain("Quiet focus turns ordinary pages");
+
+    await clickFabButton(fab, "Next paragraph");
+    const nextParagraphStart = `Sentence alpha ${paragraphNumber + 1} begins`;
+    await expect.poll(readOverlaySubtitle, { timeout: 10_000 }).toContain(nextParagraphStart);
+
+    // Paused Next Paragraph moves highlight/position to the target first sentence and stays paused.
+    await clickFabButton(fab, "Pause Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
+    await clickFabButton(fab, "Next paragraph");
+    await expect(fab).toHaveAttribute("data-status", "paused");
+    const pausedTargetPrefix = `Sentence alpha ${paragraphNumber + 2} `;
+    await expect
+      .poll(
+        async () => {
+          const highlight = await readTransientHighlight(readerPage);
+          const targetRect = await readParagraphFirstRect(readerPage, pausedTargetPrefix);
+          if (!highlight.firstRect || !targetRect) {
+            return false;
+          }
+          return (
+            Math.abs(highlight.firstRect.x - (targetRect.x - 4)) <= 2 &&
+            Math.abs(highlight.firstRect.y - (targetRect.y - 3)) <= 2
+          );
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    // Play resumes from the paused-Paragraph target.
+    await clickFabButton(fab, "Play Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
+    await expect
+      .poll(readOverlaySubtitle, { timeout: 10_000 })
+      .toContain(`Sentence alpha ${paragraphNumber + 2} begins`);
+
+    await clickFabButton(fab, "Stop Read-Aloud");
+    await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
+    await expect(prevParagraphBtn).toBeDisabled();
+    await expect(nextParagraphBtn).toBeDisabled();
+    await readerPage.close();
+  } finally {
+    try {
+      if (activeApp) {
+        await closeAndVerifyWorkerShutdown(activeApp, activeWorkerPid);
+      }
+    } finally {
+      rmSync(tempUserData, { recursive: true, force: true });
+    }
+  }
+});
+
 test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice/cache controls, and Overlay Pill handles Settings Read-Aloud", async () => {
   test.setTimeout(60_000);
   const tempUserData = mkdtempSync(join(tmpdir(), "tranquility-read-aloud-settings-e2e-"));

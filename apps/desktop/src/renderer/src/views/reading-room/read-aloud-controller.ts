@@ -68,6 +68,49 @@ export interface ReadingRoomReadAloudControllerOptions {
 
 const LOOKAHEAD_WINDOW = 4;
 
+function findPreviousParagraphStartIndex(
+  sentences: readonly ReadAloudSentence[],
+  currentIndex: number,
+): number | null {
+  const current = sentences[currentIndex];
+  if (!current) {
+    return null;
+  }
+  for (let i = currentIndex - 1; i >= 0; i -= 1) {
+    const candidate = sentences[i];
+    if (candidate?.isParagraphStart && candidate.paragraphIndex < current.paragraphIndex) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function findNextParagraphStartIndex(
+  sentences: readonly ReadAloudSentence[],
+  currentIndex: number,
+): number | null {
+  const current = sentences[currentIndex];
+  if (!current) {
+    return null;
+  }
+  for (let i = currentIndex + 1; i < sentences.length; i += 1) {
+    const candidate = sentences[i];
+    if (candidate?.isParagraphStart && candidate.paragraphIndex > current.paragraphIndex) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function findLastParagraphStartIndex(sentences: readonly ReadAloudSentence[]): number {
+  for (let i = sentences.length - 1; i >= 0; i -= 1) {
+    if (sentences[i]?.isParagraphStart) {
+      return i;
+    }
+  }
+  return 0;
+}
+
 function isUnsupportedLanguageError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes("unsupported_language");
@@ -103,7 +146,12 @@ export class ReadingRoomReadAloudController {
   private activeWorkerSentenceIdx = -1;
   private latestWorkerSentenceIdx = -1;
   private activeSentence: ReadAloudSentence | null = null;
-  private resumePosition: { sectionIndex: number; cfi: EpubCfi; quote: string } | null = null;
+  private resumePosition: {
+    sectionIndex: number;
+    indexInSection: number;
+    cfi: EpubCfi;
+    quote: string;
+  } | null = null;
 
   private feedingToken: number | null = null;
   private pendingOverlayDuringLoad: OverlayViewState | null = null;
@@ -512,6 +560,7 @@ export class ReadingRoomReadAloudController {
     this.activeSentence = sentence;
     this.resumePosition = {
       sectionIndex: sentence.sectionIndex,
+      indexInSection: sentence.indexInSection,
       cfi: sentence.cfi,
       quote: sentence.text,
     };
@@ -577,7 +626,11 @@ export class ReadingRoomReadAloudController {
       if (doc) {
         const sentences = this.extractForSection(saved.sectionIndex, doc, lang);
         if (sentences.length > 0) {
-          const idx = findSentenceIndexForCfiOrQuote(sentences, saved.cfi, saved.quote);
+          const restored = sentences[saved.indexInSection];
+          const idx =
+            restored?.text === saved.quote
+              ? saved.indexInSection
+              : findSentenceIndexForCfiOrQuote(sentences, saved.cfi, saved.quote);
           await this.startFromSentenceList(
             saved.sectionIndex,
             sentences,
@@ -674,6 +727,171 @@ export class ReadingRoomReadAloudController {
         // Best-effort cancel.
       }
     }
+  }
+
+  private canNavigateParagraph(): boolean {
+    return (
+      this.status !== "idle" && Boolean(this.activeSentence) && this.sectionSentences.length > 0
+    );
+  }
+
+  private async ensureCurrentSectionVisibleForJump(token: number): Promise<boolean> {
+    const visible = this.reader.getCurrentSection();
+    if (!visible || visible.index !== this.currentSectionIndex) {
+      const navigated = await this.reader.goToSection(this.currentSectionIndex);
+      if (this.disposed || this.runToken !== token) {
+        return false;
+      }
+      if (navigated) {
+        this.refreshSectionSentences(this.currentSectionIndex, navigated.doc, navigated.language);
+      }
+    }
+    return true;
+  }
+
+  private async moveActivePositionWhilePaused(
+    sectionIndex: number,
+    sentences: ReadAloudSentence[],
+    targetIdx: number,
+    language: string | undefined,
+  ): Promise<void> {
+    const target = sentences[targetIdx];
+    if (!target) {
+      return;
+    }
+    const oldSessionId = this.activeSessionId;
+    const cancelPromise = oldSessionId
+      ? this.tts.controlSpeech({ action: "cancel", session_id: oldSessionId }).catch(() => {})
+      : Promise.resolve();
+
+    this.clearChapterTimer();
+    this.activeSessionId = null;
+    this.activeSessionHasObservedPlayback = false;
+    this.pendingOverlayDuringLoad = null;
+    this.runToken += 1;
+    this.currentSectionIndex = sectionIndex;
+    this.currentSectionLanguage = language;
+    this.sectionSentences = sentences;
+    this.sessionSentences = [target];
+    this.nextEnqueuedSectionIdx = target.indexInSection + 1;
+    this.activeWorkerSentenceIdx = 0;
+    this.latestWorkerSentenceIdx = 0;
+    this.activeSentence = target;
+    this.resumePosition = {
+      sectionIndex: target.sectionIndex,
+      indexInSection: target.indexInSection,
+      cfi: target.cfi,
+      quote: target.text,
+    };
+    this.reader.setTransientHighlight(target.sectionIndex, target.range);
+    this.reader.persistProgress(target.cfi);
+    this.emit();
+    if (this.autoFollow) {
+      await this.scrollToSentence(target);
+    }
+    await cancelPromise;
+  }
+
+  private async commitParagraphJump(
+    sectionIndex: number,
+    sentences: ReadAloudSentence[],
+    targetIdx: number,
+    language: string | undefined,
+  ): Promise<void> {
+    if (this.status === "paused") {
+      await this.moveActivePositionWhilePaused(sectionIndex, sentences, targetIdx, language);
+      return;
+    }
+    await this.startFromSentenceList(sectionIndex, sentences, targetIdx, language);
+  }
+
+  async nextParagraph(): Promise<void> {
+    if (!this.canNavigateParagraph()) {
+      return;
+    }
+    const token = this.runToken;
+    this.autoFollow = true;
+    const active = this.activeSentence;
+    if (!active) {
+      return;
+    }
+    const currentIndex = active.indexInSection;
+    const nextStart = findNextParagraphStartIndex(this.sectionSentences, currentIndex);
+    if (nextStart !== null) {
+      if (!(await this.ensureCurrentSectionVisibleForJump(token))) {
+        return;
+      }
+      await this.commitParagraphJump(
+        this.currentSectionIndex,
+        this.sectionSentences,
+        nextStart,
+        this.currentSectionLanguage,
+      );
+      return;
+    }
+    const nextSection = await this.loadNextNonEmptySection(this.currentSectionIndex + 1, true);
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
+    if (!nextSection) {
+      await this.stop();
+      return;
+    }
+    await this.commitParagraphJump(
+      nextSection.sectionIndex,
+      nextSection.sentences,
+      0,
+      nextSection.language,
+    );
+  }
+
+  async prevParagraph(): Promise<void> {
+    if (!this.canNavigateParagraph()) {
+      return;
+    }
+    const token = this.runToken;
+    this.autoFollow = true;
+    const active = this.activeSentence;
+    if (!active) {
+      return;
+    }
+    const currentIndex = active.indexInSection;
+    const previousStart = findPreviousParagraphStartIndex(this.sectionSentences, currentIndex);
+    if (previousStart !== null) {
+      if (!(await this.ensureCurrentSectionVisibleForJump(token))) {
+        return;
+      }
+      await this.commitParagraphJump(
+        this.currentSectionIndex,
+        this.sectionSentences,
+        previousStart,
+        this.currentSectionLanguage,
+      );
+      return;
+    }
+    const prevSection = await this.loadPrevNonEmptySection(this.currentSectionIndex - 1);
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
+    if (prevSection) {
+      const targetIndex = findLastParagraphStartIndex(prevSection.sentences);
+      await this.commitParagraphJump(
+        prevSection.sectionIndex,
+        prevSection.sentences,
+        targetIndex,
+        prevSection.language,
+      );
+      return;
+    }
+    if (!(await this.ensureCurrentSectionVisibleForJump(token))) {
+      return;
+    }
+    await this.commitParagraphJump(
+      this.currentSectionIndex,
+      this.sectionSentences,
+      0,
+      this.currentSectionLanguage,
+    );
   }
 
   async nextSentence(): Promise<void> {
