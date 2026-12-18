@@ -1,4 +1,8 @@
-import type { LibraryRepository } from "@tranquility/shared";
+import {
+  IPC_CHANNELS,
+  type LibraryRepository,
+  type ReadAloudCommandMessage,
+} from "@tranquility/shared";
 import { BrowserWindow } from "electron";
 
 export interface ReaderWindowManagerOptions {
@@ -47,6 +51,19 @@ export class ReaderWindowManager {
       }
     }
     return null;
+  }
+
+  sendReadAloudCommand(bookId: string, message: ReadAloudCommandMessage): boolean {
+    const win = this.windows.get(bookId);
+    if (!win || win.isDestroyed()) {
+      return false;
+    }
+    const contents = win.webContents;
+    if (!contents || contents.isDestroyed?.()) {
+      return false;
+    }
+    contents.send(IPC_CHANNELS.READ_ALOUD_COMMAND, message);
+    return true;
   }
 
   async openBook(bookId: string): Promise<BrowserWindow> {

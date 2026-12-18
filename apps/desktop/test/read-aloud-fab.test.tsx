@@ -21,6 +21,8 @@ describe("ReadAloudFab", () => {
     const onStop = vi.fn();
     const onPrev = vi.fn();
     const onNext = vi.fn();
+    const onPrevParagraph = vi.fn();
+    const onNextParagraph = vi.fn();
     const onSpeedChange = vi.fn();
 
     const { rerender } = render(
@@ -35,6 +37,8 @@ describe("ReadAloudFab", () => {
         onStop={onStop}
         onPrev={onPrev}
         onNext={onNext}
+        onPrevParagraph={onPrevParagraph}
+        onNextParagraph={onNextParagraph}
         onSpeedChange={onSpeedChange}
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
@@ -49,6 +53,36 @@ describe("ReadAloudFab", () => {
     expect(region.querySelector(".tq-fab-expanded-bar")).toContainElement(
       screen.getByRole("button", { name: /Play Read-Aloud/i }),
     );
+    const expandedButtons = Array.from(region.querySelectorAll(".tq-fab-expanded-bar button"));
+    expect(
+      expandedButtons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
+    ).toEqual([
+      "Previous paragraph",
+      "Previous sentence",
+      "Play Read-Aloud",
+      "Next sentence",
+      "Next paragraph",
+      "Stop Read-Aloud",
+      "Read-Aloud playback speed",
+    ]);
+    expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
+      "title",
+      "Previous paragraph",
+    );
+    expect(screen.getByRole("button", { name: "Next paragraph" })).toHaveAttribute(
+      "title",
+      "Next paragraph",
+    );
+    expect(screen.getByRole("button", { name: "Previous sentence" })).toHaveAttribute(
+      "title",
+      "Previous sentence",
+    );
+    expect(screen.getByRole("button", { name: "Next sentence" })).toHaveAttribute(
+      "title",
+      "Next sentence",
+    );
+    expect(screen.getByRole("button", { name: "Previous paragraph" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next paragraph" })).toBeDisabled();
     const fabRoot = screen.getByTestId("read-aloud-fab");
     expect(region).not.toHaveAttribute("data-expanded");
     fireEvent.mouseEnter(fabRoot);
@@ -86,6 +120,8 @@ describe("ReadAloudFab", () => {
         onStop={onStop}
         onPrev={onPrev}
         onNext={onNext}
+        onPrevParagraph={onPrevParagraph}
+        onNextParagraph={onNextParagraph}
         onSpeedChange={onSpeedChange}
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
@@ -93,8 +129,10 @@ describe("ReadAloudFab", () => {
       />,
     );
     expect(screen.getByRole("button", { name: /Loading Read-Aloud/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Previous paragraph" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next paragraph" })).toBeDisabled();
 
-    // Playing state toggles Pause
+    // Playing state toggles Pause and enables Paragraph navigation.
     rerender(
       <ReadAloudFab
         status="playing"
@@ -107,6 +145,8 @@ describe("ReadAloudFab", () => {
         onStop={onStop}
         onPrev={onPrev}
         onNext={onNext}
+        onPrevParagraph={onPrevParagraph}
+        onNextParagraph={onNextParagraph}
         onSpeedChange={onSpeedChange}
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
@@ -115,6 +155,15 @@ describe("ReadAloudFab", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
     expect(onPause).toHaveBeenCalledTimes(1);
+
+    const prevParagraph = screen.getByRole("button", { name: "Previous paragraph" });
+    const nextParagraph = screen.getByRole("button", { name: "Next paragraph" });
+    expect(prevParagraph).toBeEnabled();
+    expect(nextParagraph).toBeEnabled();
+    fireEvent.click(prevParagraph);
+    expect(onPrevParagraph).toHaveBeenCalledTimes(1);
+    fireEvent.click(nextParagraph);
+    expect(onNextParagraph).toHaveBeenCalledTimes(1);
 
     // Speed wraps from 2.0× back to 0.75×
     fireEvent.click(screen.getByRole("button", { name: /Read-Aloud playback speed/i }));
@@ -136,6 +185,8 @@ describe("ReadAloudFab", () => {
         onStop={vi.fn()}
         onPrev={vi.fn()}
         onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
         onSpeedChange={vi.fn()}
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
@@ -181,6 +232,8 @@ describe("ReadAloudFab", () => {
         onStop={vi.fn()}
         onPrev={vi.fn()}
         onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
         onSpeedChange={vi.fn()}
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
@@ -204,6 +257,8 @@ describe("ReadAloudFab", () => {
         onStop={vi.fn()}
         onPrev={vi.fn()}
         onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
         onSpeedChange={vi.fn()}
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
@@ -211,6 +266,8 @@ describe("ReadAloudFab", () => {
       />,
     );
 
+    expect(screen.getByRole("button", { name: "Previous paragraph" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next paragraph" })).toBeDisabled();
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(UNSUPPORTED_LANGUAGE_MESSAGE);
     fireEvent.click(screen.getByRole("button", { name: /Open Settings/i }));

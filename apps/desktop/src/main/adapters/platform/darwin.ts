@@ -1,17 +1,232 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import type { PermissionStatus } from "@tranquility/shared";
 import type {
   HotkeyAction,
   HotkeyAdapter,
   HotkeyBinding,
   HotkeyRegistrationReason,
   HotkeyRegistrationResult,
+  PermissionAdapter,
+  PermissionCheckResult,
 } from "../interfaces.js";
+
+export const ACCESSIBILITY_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+export const INPUT_MONITORING_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+
+export interface DarwinSystemPreferencesPort {
+  getMediaAccessStatus(mediaType: "microphone"): string;
+  askForMediaAccess(mediaType: "microphone"): Promise<boolean>;
+  isTrustedAccessibilityClient(prompt: boolean): boolean;
+}
+
+export interface DarwinShellPort {
+  openExternal(url: string): Promise<void> | void;
+}
+
+export interface DarwinPermissionAdapterOptions {
+  helperPath: string;
+  systemPreferences: DarwinSystemPreferencesPort;
+  shell: DarwinShellPort;
+  spawnFn?: typeof spawn;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+interface HelperPermissionCheck {
+  accessibility: boolean;
+  inputMonitoring: boolean;
+  postEvent: boolean;
+}
+
+function mapMediaAccessStatus(status: string): PermissionStatus {
+  if (status === "granted") {
+    return "granted";
+  }
+  if (status === "denied" || status === "restricted") {
+    return "denied";
+  }
+  return "prompt";
+}
+
+function parseHelperPermissionCheck(raw: string): HelperPermissionCheck | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const payload = parsed as Record<string, unknown>;
+  if (
+    typeof payload.accessibility !== "boolean" ||
+    typeof payload.inputMonitoring !== "boolean" ||
+    typeof payload.postEvent !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    accessibility: payload.accessibility,
+    inputMonitoring: payload.inputMonitoring,
+    postEvent: payload.postEvent,
+  };
+}
+
+export class DarwinPermissionAdapter implements PermissionAdapter {
+  private readonly helperPath: string;
+  private readonly systemPreferences: DarwinSystemPreferencesPort;
+  private readonly shell: DarwinShellPort;
+  private readonly spawnFn: typeof spawn;
+  private readonly timeoutMs: number;
+  private readonly env?: NodeJS.ProcessEnv;
+
+  constructor(options: DarwinPermissionAdapterOptions) {
+    this.helperPath = options.helperPath;
+    this.systemPreferences = options.systemPreferences;
+    this.shell = options.shell;
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.timeoutMs = options.timeoutMs ?? 1000;
+    this.env = options.env;
+  }
+
+  private readAccessibility(): PermissionStatus {
+    return this.systemPreferences.isTrustedAccessibilityClient(false) ? "granted" : "prompt";
+  }
+
+  private checkHelper(): Promise<HelperPermissionCheck | null> {
+    return new Promise((resolve) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.helperPath, ["check"], {
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: this.env ?? process.env,
+        });
+      } catch {
+        resolve(null);
+        return;
+      }
+
+      let settled = false;
+      let buffer = "";
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (value: HelperPermissionCheck | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(value);
+      };
+
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore already-exited helpers.
+        }
+        finish(null);
+      }, this.timeoutMs);
+
+      const consume = (line: string): boolean => {
+        const parsed = parseHelperPermissionCheck(line.trim());
+        if (!parsed) {
+          return false;
+        }
+        finish(parsed);
+        return true;
+      };
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (settled) {
+          return;
+        }
+        buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        let newlineIndex = buffer.indexOf("\n");
+        while (newlineIndex !== -1) {
+          const line = buffer.slice(0, newlineIndex).replace(/\r$/, "");
+          buffer = buffer.slice(newlineIndex + 1);
+          if (line.trim().length > 0 && consume(line)) {
+            return;
+          }
+          newlineIndex = buffer.indexOf("\n");
+        }
+      });
+
+      child.once("error", () => {
+        finish(null);
+      });
+
+      child.once("close", () => {
+        if (!settled) {
+          consume(buffer);
+          finish(null);
+        }
+      });
+    });
+  }
+
+  private async openSettings(url: string): Promise<void> {
+    try {
+      await this.shell.openExternal(url);
+    } catch {
+      // Ignore deep-link failures; the user can still open System Settings manually.
+    }
+  }
+
+  async checkPermissions(): Promise<PermissionCheckResult> {
+    const helper = await this.checkHelper();
+    const microphone = mapMediaAccessStatus(
+      this.systemPreferences.getMediaAccessStatus("microphone"),
+    );
+    const accessibility = this.readAccessibility();
+    return {
+      microphone,
+      accessibility,
+      inputMonitoring: helper?.inputMonitoring ? "granted" : "prompt",
+      postEvent: helper?.postEvent ? "granted" : "prompt",
+    };
+  }
+
+  async requestMicrophonePermission(): Promise<PermissionStatus> {
+    const current = mapMediaAccessStatus(this.systemPreferences.getMediaAccessStatus("microphone"));
+    if (current === "granted" || current === "denied") {
+      return current;
+    }
+    const allowed = await this.systemPreferences.askForMediaAccess("microphone");
+    return allowed ? "granted" : "denied";
+  }
+
+  async requestAccessibilityPermission(): Promise<PermissionStatus> {
+    const current = this.readAccessibility();
+    if (current === "granted") {
+      await this.openSettings(ACCESSIBILITY_SETTINGS_URL);
+      return "granted";
+    }
+    this.systemPreferences.isTrustedAccessibilityClient(true);
+    return this.readAccessibility();
+  }
+
+  async requestInputMonitoringPermission(): Promise<PermissionStatus> {
+    const helper = await this.checkHelper();
+    const current: PermissionStatus = helper?.inputMonitoring ? "granted" : "prompt";
+    if (current !== "granted") {
+      await this.openSettings(INPUT_MONITORING_SETTINGS_URL);
+    }
+    return current;
+  }
+}
 
 export interface GlobalShortcutPort {
   register(accelerator: string, callback: () => void): boolean;
   unregister(accelerator: string): void;
-  isRegistered?(accelerator: string): boolean;
 }
 
 export interface DarwinHotkeyAdapterOptions {
@@ -75,6 +290,14 @@ function mapHelperErrorReason(raw: unknown): HotkeyRegistrationReason {
   return "helper-unavailable";
 }
 
+function isReleaseDependentAction(action: HotkeyAction): boolean {
+  return action === "dictate";
+}
+
+function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
+  return isReleaseDependentAction(binding.action);
+}
+
 export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private readonly helperPath: string;
   private readonly globalShortcut?: GlobalShortcutPort;
@@ -86,11 +309,15 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
   private ownedAccelerators: string[] = [];
   private registeredFnBindings: HotkeyBinding[] = [];
+  private registeredReleaseBindings: HotkeyBinding[] = [];
   private results: HotkeyRegistrationResult[] = [];
   private helperChild: ChildProcess | null = null;
   private helperBuffer = "";
-  private helperActions = new Set<HotkeyAction>();
+  private helperDownActions = new Set<HotkeyAction>();
+  private helperUpActions = new Set<HotkeyAction>();
+  private readonly heldReleaseActions = new Set<HotkeyAction>();
   private helperFailureReason: HotkeyRegistrationReason | null = null;
+  private registrationGeneration = 0;
 
   constructor(options: DarwinHotkeyAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -101,8 +328,26 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   private emitDown(action: HotkeyAction): void {
+    if (isReleaseDependentAction(action)) {
+      this.heldReleaseActions.add(action);
+    }
     for (const listener of this.downListeners) {
       listener(action);
+    }
+  }
+
+  private emitUp(action: HotkeyAction): void {
+    this.heldReleaseActions.delete(action);
+    for (const listener of this.upListeners) {
+      listener(action);
+    }
+  }
+
+  private releaseHeldReleaseActions(): void {
+    const held = [...this.heldReleaseActions];
+    this.heldReleaseActions.clear();
+    for (const action of held) {
+      this.emitUp(action);
     }
   }
 
@@ -110,7 +355,8 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     const child = this.helperChild;
     this.helperChild = null;
     this.helperBuffer = "";
-    this.helperActions.clear();
+    this.helperDownActions.clear();
+    this.helperUpActions.clear();
     if (!child) {
       return;
     }
@@ -127,6 +373,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   private releaseRegistrations(): void {
+    this.registrationGeneration += 1;
     const accelerators = this.ownedAccelerators;
     this.ownedAccelerators = [];
     for (const accelerator of accelerators) {
@@ -138,8 +385,35 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
     this.stopHelper();
     this.registeredFnBindings = [];
+    this.registeredReleaseBindings = [];
+    this.heldReleaseActions.clear();
     this.helperFailureReason = null;
     this.results = [];
+  }
+
+  private unregisterAccelerator(accelerator: string): void {
+    if (!this.ownedAccelerators.includes(accelerator)) {
+      return;
+    }
+    this.ownedAccelerators = this.ownedAccelerators.filter((owned) => owned !== accelerator);
+    try {
+      this.globalShortcut?.unregister(accelerator);
+    } catch {
+      // Ignore unregister failures during teardown.
+    }
+  }
+
+  private unregisterReleaseDependentBindings(): void {
+    const retained: HotkeyBinding[] = [];
+    for (const binding of this.registeredReleaseBindings) {
+      if (isReleaseDependentBinding(binding)) {
+        this.unregisterAccelerator(binding.accelerator);
+      } else {
+        retained.push(binding);
+      }
+    }
+    this.registeredReleaseBindings = retained;
+    this.releaseHeldReleaseActions();
   }
 
   private registerOrdinary(binding: HotkeyBinding): HotkeyRegistrationResult {
@@ -160,7 +434,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
   }
 
-  private markFnBindingsUnavailable(reason: HotkeyRegistrationReason): void {
+  private markHelperDependentBindingsUnavailable(reason: HotkeyRegistrationReason): void {
     this.results = this.results.map((result) => {
       const isFnBinding = this.registeredFnBindings.some(
         (binding) =>
@@ -168,19 +442,40 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
           binding.accelerator === result.accelerator &&
           binding.action === result.action,
       );
-      return isFnBinding ? { ...result, status: "unavailable", reason } : result;
+      const isReleaseDependent = this.registeredReleaseBindings.some(
+        (binding) =>
+          isReleaseDependentBinding(binding) &&
+          binding.id === result.id &&
+          binding.accelerator === result.accelerator &&
+          binding.action === result.action,
+      );
+      return isFnBinding || isReleaseDependent
+        ? { ...result, status: "unavailable", reason }
+        : result;
     });
+    this.unregisterReleaseDependentBindings();
   }
 
-  private async registerFnBindings(fnBindings: HotkeyBinding[]): Promise<HelperOutcome> {
+  private async registerHelperBindings(
+    fnBindings: HotkeyBinding[],
+    releaseBindings: HotkeyBinding[],
+  ): Promise<HelperOutcome> {
     this.registeredFnBindings = [...fnBindings];
-    this.helperActions = new Set(fnBindings.map((binding) => binding.action));
+    this.registeredReleaseBindings = [...releaseBindings];
+    this.helperDownActions = new Set(fnBindings.map((binding) => binding.action));
+    this.helperUpActions = new Set(
+      [...fnBindings, ...releaseBindings].map((binding) => binding.action),
+    );
     this.helperBuffer = "";
     this.helperFailureReason = null;
 
     const args = [
       "hotkeys",
       ...fnBindings.flatMap((binding) => ["--binding", `${binding.action}=${binding.accelerator}`]),
+      ...releaseBindings.flatMap((binding) => [
+        "--release-binding",
+        `${binding.action}=${binding.accelerator}`,
+      ]),
     ];
 
     let child: ChildProcess;
@@ -243,7 +538,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
             this.stopHelper();
             finish({ status: "unavailable", reason });
           } else {
-            this.markFnBindingsUnavailable(reason);
+            this.markHelperDependentBindingsUnavailable(reason);
             this.stopHelper();
           }
           return;
@@ -251,9 +546,17 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         if (
           message.type === "hotkey" &&
           typeof message.action === "string" &&
-          this.helperActions.has(message.action as HotkeyAction)
+          this.helperDownActions.has(message.action as HotkeyAction)
         ) {
           this.emitDown(message.action as HotkeyAction);
+          return;
+        }
+        if (
+          message.type === "hotkey-up" &&
+          typeof message.action === "string" &&
+          this.helperUpActions.has(message.action as HotkeyAction)
+        ) {
+          this.emitUp(message.action as HotkeyAction);
         }
       };
 
@@ -275,10 +578,17 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       });
 
       child.once("error", () => {
-        if (this.helperChild === child) {
-          this.stopHelper();
+        if (this.helperChild !== child) {
+          return;
         }
-        finish({ status: "unavailable", reason: "helper-unavailable" });
+        this.stopHelper();
+        if (!settled) {
+          finish({ status: "unavailable", reason: "helper-unavailable" });
+        } else {
+          this.markHelperDependentBindingsUnavailable(
+            this.helperFailureReason ?? "helper-unavailable",
+          );
+        }
       });
 
       child.once("exit", () => {
@@ -287,12 +597,13 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         }
         this.helperChild = null;
         this.helperBuffer = "";
-        this.helperActions.clear();
+        this.helperDownActions.clear();
+        this.helperUpActions.clear();
         const reason = this.helperFailureReason ?? "helper-unavailable";
         if (!settled) {
           finish({ status: "unavailable", reason });
         } else {
-          this.markFnBindingsUnavailable(reason);
+          this.markHelperDependentBindingsUnavailable(reason);
         }
       });
     });
@@ -300,9 +611,11 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
   async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
     this.releaseRegistrations();
+    const generation = this.registrationGeneration;
 
     const slots: Array<HotkeyRegistrationResult | null> = new Array(bindings.length).fill(null);
     const fnBindings: HotkeyBinding[] = [];
+    const releaseBindings: HotkeyBinding[] = [];
     bindings.forEach((binding, index) => {
       if (isFnAccelerator(binding.accelerator)) {
         if (isSupportedFnAccelerator(binding.accelerator)) {
@@ -312,18 +625,35 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         }
         return;
       }
-      slots[index] = this.registerOrdinary(binding);
+      const result = this.registerOrdinary(binding);
+      slots[index] = result;
+      if (result.status === "registered") {
+        releaseBindings.push(binding);
+      }
     });
 
-    if (fnBindings.length > 0) {
-      const outcome = await this.registerFnBindings(fnBindings);
+    if (fnBindings.length > 0 || releaseBindings.length > 0) {
+      const outcome = await this.registerHelperBindings(fnBindings, releaseBindings);
+      const isCurrentRegistration = this.registrationGeneration === generation;
+      const needsHelper = fnBindings.length > 0 || releaseBindings.some(isReleaseDependentBinding);
       const effectiveOutcome: HelperOutcome =
-        outcome.status === "registered" && this.helperChild === null
+        outcome.status === "registered" && needsHelper && this.helperChild === null
           ? {
               status: "unavailable",
               reason: this.helperFailureReason ?? "helper-unavailable",
             }
           : outcome;
+      if (effectiveOutcome.status === "unavailable") {
+        if (isCurrentRegistration) {
+          this.unregisterReleaseDependentBindings();
+        }
+        bindings.forEach((binding, index) => {
+          const slot = slots[index];
+          if (slot && slot.status === "registered" && isReleaseDependentBinding(binding)) {
+            slots[index] = unavailable(binding, effectiveOutcome.reason);
+          }
+        });
+      }
       bindings.forEach((binding, index) => {
         if (slots[index] !== null) {
           return;
@@ -335,7 +665,11 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       });
     }
 
-    this.results = slots.filter((result): result is HotkeyRegistrationResult => result !== null);
+    const results = slots.filter((result): result is HotkeyRegistrationResult => result !== null);
+    if (this.registrationGeneration !== generation) {
+      return results.map((result) => ({ ...result }));
+    }
+    this.results = results;
     return this.getRegistrationResults();
   }
 
@@ -404,7 +738,9 @@ export class DarwinSelectionCaptureAdapter {
   constructor(options: DarwinSelectionCaptureAdapterOptions) {
     this.helperPath = options.helperPath;
     this.spawnFn = options.spawnFn ?? spawn;
-    this.timeoutMs = options.timeoutMs ?? 500;
+    // Helper capture worst-case internal budget is ~330ms (release wait + AX retries + pasteboard
+    // wait), so leave ample headroom before SIGTERM to let pasteboard restoration finish.
+    this.timeoutMs = options.timeoutMs ?? 2000;
     this.env = options.env;
   }
 

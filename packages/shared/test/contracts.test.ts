@@ -18,6 +18,8 @@ import {
   ModelStateResponseSchema,
   PartialAppSettingsSchema,
   ProvidersResponseSchema,
+  ReadAloudCommandMessageSchema,
+  ReadAloudCommandSchema,
   STTTranscribeRequestSchema,
   STTTranscribeResponseSchema,
   TTSControlRequestSchema,
@@ -143,6 +145,29 @@ describe("@tranquility/shared contracts and fixtures", () => {
       "cancelled",
       "error",
     ]);
+  });
+
+  it("validates all six Read-Aloud commands and command messages with expectedSessionId", () => {
+    expect(ReadAloudCommandSchema.options).toEqual([
+      "toggle_play_pause",
+      "stop",
+      "previous_sentence",
+      "next_sentence",
+      "previous_paragraph",
+      "next_paragraph",
+    ]);
+    for (const command of ReadAloudCommandSchema.options) {
+      expect(ReadAloudCommandSchema.parse(command)).toBe(command);
+      expect(ReadAloudCommandMessageSchema.parse({ command, expectedSessionId: "sess-1" })).toEqual(
+        { command, expectedSessionId: "sess-1" },
+      );
+    }
+    expect(() => ReadAloudCommandSchema.parse("pause")).toThrow();
+    expect(() =>
+      ReadAloudCommandMessageSchema.parse({ command: "stop", expectedSessionId: "" }),
+    ).toThrow();
+    expect(() => ReadAloudCommandMessageSchema.parse({ command: "stop" })).toThrow();
+    expect(DirectIpcChannels.READ_ALOUD_COMMAND).toBe("tranquility:read-aloud:command");
   });
 
   it("validates settings fixture and default settings", () => {

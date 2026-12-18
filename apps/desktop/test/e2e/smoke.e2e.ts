@@ -158,7 +158,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(readerFooter).toHaveCSS("opacity", "1");
     await expect(readerFooter.getByRole("button")).toHaveCount(0);
     await expect(readerFooter.getByText("1", { exact: true })).toBeVisible();
-    await expect(readerFooter.getByText("0%", { exact: true })).toBeVisible();
+    await expect(readerFooter.getByText(/%/)).toHaveCount(0);
     await captureScreenshotIfEnabled(readerPage, "reading-room-hover.png");
 
     await readingRoom.getByTestId("reader-next-zone").hover();
@@ -168,7 +168,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
 
     await readingRoom.getByTestId("reader-footer-zone").hover();
     await expect(readerFooter.getByText("2", { exact: true })).toBeVisible();
-    await expect(readerFooter.getByText("67%", { exact: true })).toBeVisible();
+    await expect(readerFooter.getByText(/%/)).toHaveCount(0);
 
     const continueReading = mainPage.getByRole("region", { name: "Continue Reading" });
     await expect(continueReading).toBeVisible({ timeout: 15_000 });
@@ -347,7 +347,7 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
     await expect(readerFooter.getByRole("button")).toHaveCount(0);
-    await expect(readerFooter.getByText(/Page 1 of \d+/)).toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByText(/^1 of \d+$/)).toBeVisible({ timeout: 15_000 });
 
     // Verify strict renderer CSP meta tag and non-collapsed foliate-view column geometry
     const readerChecks = await readerPage.evaluate(() => {
@@ -382,7 +382,17 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
       )
       .toBe(1);
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/^(5\d|[6-9]\d|100)%$/)).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(
+        async () => {
+          const label = ((await readerFooter.textContent()) ?? "").trim();
+          const match = /^(\d+) of (\d+)$/.exec(label);
+          return match ? Number(match[1]) : -1;
+        },
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(1);
+    await expect(readerFooter.getByText(/^\d+ of \d+$/)).toBeVisible();
 
     // Open Formatting (Aa), switch to Obsidian surface, and toggle Bookmark
     await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();

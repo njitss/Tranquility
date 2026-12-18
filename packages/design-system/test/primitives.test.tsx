@@ -12,6 +12,8 @@ import {
   FabPill,
   Icon,
   Modal,
+  PilcrowLeft,
+  PilcrowRight,
   Popover,
   ProgressBar,
   SegmentedControl,
@@ -46,6 +48,24 @@ describe("@tranquility/design-system primitives", () => {
     const labeled = screen.getByLabelText("Reading Room");
     expect(labeled).toHaveAttribute("width", "16");
     expect(labeled).not.toHaveAttribute("aria-hidden");
+  });
+
+  it("exports PilcrowLeft and PilcrowRight icons for Paragraph Read-Aloud controls", () => {
+    const { container } = render(
+      <div>
+        <Icon icon={PilcrowLeft} data-testid="pilcrow-left" />
+        <Icon icon={PilcrowRight} data-testid="pilcrow-right" />
+      </div>,
+    );
+
+    expect(container.querySelector('[data-testid="pilcrow-left"]')).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(container.querySelector('[data-testid="pilcrow-right"]')).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
   });
 
   it("renders Badge status, count, and NEW pill variants with semantic tones", () => {

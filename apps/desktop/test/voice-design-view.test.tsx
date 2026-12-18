@@ -56,7 +56,18 @@ function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
       activeWord: null,
       errorMessage: null,
     },
-    permissions: { microphone: "granted", accessibility: "granted" },
+    permissions: {
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
+    },
     modelDownloads: {},
     ...overrides,
   };

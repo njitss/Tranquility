@@ -4,6 +4,8 @@ import {
   Headphones,
   Icon,
   Pause,
+  PilcrowLeft,
+  PilcrowRight,
   Play,
   Settings,
   Square,
@@ -48,6 +50,8 @@ export interface ReadAloudFabProps {
   onStop: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onPrevParagraph: () => void;
+  onNextParagraph: () => void;
   onSpeedChange: (nextSpeed: number) => void;
   onReturnToAudio: () => void;
   onOpenSettings: () => void;
@@ -70,6 +74,8 @@ export function ReadAloudFab({
   onStop,
   onPrev,
   onNext,
+  onPrevParagraph,
+  onNextParagraph,
   onSpeedChange,
   onReturnToAudio,
   onOpenSettings,
@@ -217,7 +223,19 @@ export function ReadAloudFab({
       >
         <button
           type="button"
+          disabled={!isActive}
+          aria-label="Previous paragraph"
+          title="Previous paragraph"
+          onClick={onPrevParagraph}
+          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <Icon icon={PilcrowLeft} size="sm" />
+        </button>
+
+        <button
+          type="button"
           aria-label="Previous sentence"
+          title="Previous sentence"
           onClick={onPrev}
           className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
@@ -255,6 +273,7 @@ export function ReadAloudFab({
         <button
           type="button"
           aria-label="Next sentence"
+          title="Next sentence"
           onClick={onNext}
           className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
@@ -271,6 +290,17 @@ export function ReadAloudFab({
             <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
             <path d="M21 3v5h-5" />
           </svg>
+        </button>
+
+        <button
+          type="button"
+          disabled={!isActive}
+          aria-label="Next paragraph"
+          title="Next paragraph"
+          onClick={onNextParagraph}
+          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <Icon icon={PilcrowRight} size="sm" />
         </button>
 
         <button

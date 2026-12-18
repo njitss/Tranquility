@@ -1,4 +1,10 @@
 declare module "*/vendor/foliate-js/view.js" {}
+declare module "*/vendor/foliate-js/paginator.js" {}
+declare module "*/vendor/foliate-js/epubcfi.js" {
+  export const isCFI: RegExp;
+  export function parse(cfi: string): unknown;
+  export function collapse(cfi: string, toEnd?: boolean): string;
+}
 declare module "*/vendor/foliate-js/overlayer.js" {
   export interface OverlayerHighlightOptions {
     color?: string;

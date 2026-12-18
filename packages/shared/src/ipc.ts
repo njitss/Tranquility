@@ -8,6 +8,7 @@ import {
   type LoadModelRequest,
   ModelDownloadProgressEventSchema,
   type ModelStateResponse,
+  type ReadAloudCommandMessage,
   type TTSControlRequest,
   type TTSControlResponse,
   type TTSPlaybackProgress,
@@ -18,6 +19,7 @@ import {
   type UnloadModelRequest,
 } from "./api.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
+import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
@@ -35,6 +37,29 @@ export type AppRoute = z.infer<typeof AppRouteSchema>;
 
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
+
+export const ReadAloudShortcutStateSchema = z.object({
+  active: z.enum(["Option+Fn", "Option+S", "unavailable"]),
+  optionFnAvailable: z.boolean(),
+  fallbackAvailable: z.boolean(),
+  optionFnReason: z
+    .enum([
+      "conflict",
+      "invalid-accelerator",
+      "input-monitoring",
+      "helper-unavailable",
+      "unsupported-fn",
+    ])
+    .nullable(),
+});
+export type ReadAloudShortcutState = z.infer<typeof ReadAloudShortcutStateSchema>;
+
+export const DEFAULT_READ_ALOUD_SHORTCUT_STATE: ReadAloudShortcutState = {
+  active: "Option+Fn",
+  optionFnAvailable: true,
+  fallbackAvailable: true,
+  optionFnReason: null,
+};
 
 export const ActiveWordHighlightSchema = z.object({
   sessionId: z.string(),
@@ -66,7 +91,10 @@ export const DesktopAppStateSchema = z.object({
   permissions: z.object({
     microphone: PermissionStatusSchema,
     accessibility: PermissionStatusSchema,
+    inputMonitoring: PermissionStatusSchema.default("prompt"),
+    postEvent: PermissionStatusSchema.default("prompt"),
   }),
+  readAloudShortcut: ReadAloudShortcutStateSchema.default(DEFAULT_READ_ALOUD_SHORTCUT_STATE),
   modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
@@ -96,6 +124,7 @@ export interface TranquilityBridge {
   openSettings?(): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
+  onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
@@ -106,4 +135,11 @@ export interface TranquilityBridge {
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;
+  requestAccessibilityPermission?(): Promise<PermissionStatus>;
+  requestInputMonitoringPermission?(): Promise<PermissionStatus>;
+  refreshPermissions?(): Promise<DesktopAppState>;
+  getMcpServerStatus?(): Promise<McpServerStatus>;
+  retryMcpServer?(): Promise<McpServerStatus>;
+  regenerateMcpServerToken?(): Promise<McpServerStatus>;
+  onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
 }

@@ -2,34 +2,72 @@ import {
   Accessibility,
   AlertCircle,
   AppWindow,
+  Button,
   Card,
   CircleCheck,
   Clock,
   CollapsibleSection,
+  Globe,
   Icon,
   Mic,
+  Modal,
+  Network,
   Select,
   ShieldCheck,
   SlidersHorizontal,
   Switch,
+  Text,
 } from "@tranquility/design-system";
-import type {
-  AppSettings,
-  DesktopAppState,
-  DockMode,
-  PartialAppSettings,
-  PermissionStatus,
+import {
+  type AppSettings,
+  type DesktopAppState,
+  type DockMode,
+  type McpServerStatus,
+  type PartialAppSettings,
+  type PermissionStatus,
+  STOPPED_MCP_SERVER_STATUS,
 } from "@tranquility/shared";
+import { useState } from "react";
+import { copyTextToClipboard } from "../../components/TextSelectionPopover.js";
+import { MCP_TRANSPORT_GUIDANCE, McpConnectHelp } from "./McpConnectHelp.js";
 import { shouldShowRow } from "./search.js";
+
+export const GLOBE_FN_GUIDANCE =
+  "Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.";
+export const READ_ALOUD_SHORTCUT_FALLBACK_WARNING =
+  "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.";
+export const MCP_SERVER_SECURITY_WARNING =
+  "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.";
 
 export interface GeneralSectionProps {
   settings: AppSettings;
   permissions: DesktopAppState["permissions"];
+  readAloudShortcut: DesktopAppState["readAloudShortcut"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  onRequestAccessibilityPermission?: () => void;
+  onRequestInputMonitoringPermission?: () => void;
+  mcpServerStatus?: McpServerStatus;
+  mcpServerRetrying?: boolean;
+  onRetryMcpServer?: () => void;
+  mcpServerRegenerating?: boolean;
+  onRegenerateMcpServerToken?: () => Promise<void> | void;
+}
+
+function formatMcpServerStatus(status: McpServerStatus): string {
+  switch (status.status) {
+    case "starting":
+      return "Starting…";
+    case "running":
+      return `Running at ${status.url ?? ""}`;
+    case "error":
+      return `Error: ${status.error ?? "Unknown error"}`;
+    default:
+      return "Stopped";
+  }
 }
 
 function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
@@ -49,17 +87,56 @@ function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
 }
 
 /**
- * Collapsible General section with Window & Startup preferences and System Permissions.
+ * Collapsible General section with Window & Startup, Read-Aloud Shortcut, and System Permissions.
  */
 export function GeneralSection({
   settings,
   permissions,
+  readAloudShortcut,
   open,
   onOpenChange,
   searchQuery,
   sectionMatches,
   onUpdateSettings,
+  onRequestAccessibilityPermission,
+  onRequestInputMonitoringPermission,
+  mcpServerStatus = STOPPED_MCP_SERVER_STATUS,
+  mcpServerRetrying = false,
+  onRetryMcpServer,
+  mcpServerRegenerating = false,
+  onRegenerateMcpServerToken,
 }: GeneralSectionProps) {
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [tokenCopyFeedback, setTokenCopyFeedback] = useState<{
+    token: string;
+    message: string;
+  } | null>(null);
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
+  const mcpToken = mcpServerStatus.token ?? null;
+  const mcpRunning = mcpServerStatus.status === "running";
+  const tokenRevealed = Boolean(mcpToken && revealedToken === mcpToken);
+  const copyFeedback =
+    tokenCopyFeedback && tokenCopyFeedback.token === mcpToken ? tokenCopyFeedback.message : null;
+
+  const handleCopyToken = async (): Promise<void> => {
+    if (!mcpToken) {
+      return;
+    }
+    const copied = await copyTextToClipboard(mcpToken);
+    setTokenCopyFeedback({
+      token: mcpToken,
+      message: copied ? "Token copied." : "Clipboard unavailable.",
+    });
+  };
+
+  const handleConfirmRegenerate = async (): Promise<void> => {
+    if (!onRegenerateMcpServerToken || mcpServerRegenerating) {
+      return;
+    }
+    await onRegenerateMcpServerToken();
+    setConfirmingRegenerate(false);
+  };
+
   const showDock = shouldShowRow(
     searchQuery,
     sectionMatches,
@@ -89,15 +166,45 @@ export function GeneralSection({
     "Overlay Pill",
   );
   const showWindowStartup = showDock || showLaunch || showStartMinimized || showOverlay;
-
-  const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
-  const showAccessibility = shouldShowRow(
+  const showMcpServer = shouldShowRow(
     searchQuery,
     sectionMatches,
-    "System Permissions",
-    "Accessibility",
+    "Built-in MCP server",
+    "MCP",
+    "server",
+    "Claude Code",
+    "Cursor",
+    "VS Code",
+    "Copilot",
+    "Codex",
+    "Gemini",
+    "Connect an AI client",
+    "Streamable HTTP",
+    "stdio",
+    "tranquility-mcp",
+    "token",
   );
-  const showPermissions = showMic || showAccessibility;
+
+  const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
+  const showPermissions = showMic;
+
+  const showShortcutCard = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Read-Aloud Shortcut",
+    "Read Aloud Shortcut",
+    "Option+Fn",
+    "Option+S",
+    "Option S",
+    "Globe/Fn",
+    "Globe",
+    "Fn",
+    "Input Monitoring",
+    "Accessibility",
+    "PostEvent",
+    "Shortcut",
+    "Capture",
+  );
 
   return (
     <Card variant="shell" data-testid="general-section">
@@ -188,6 +295,285 @@ export function GeneralSection({
             </Card>
           ) : null}
 
+          {showShortcutCard ? (
+            <Card
+              as="div"
+              variant="nested"
+              data-testid="read-aloud-shortcut-card"
+              className="flex flex-col gap-2.5"
+            >
+              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+                <Icon icon={Globe} size="xs" className="text-on-surface-variant" />
+                <span>Read-Aloud Shortcut</span>
+              </div>
+
+              <div
+                data-testid="read-aloud-shortcut-status"
+                data-shortcut-active={readAloudShortcut.active}
+              >
+                {readAloudShortcut.active === "Option+Fn" ? (
+                  <output
+                    aria-label="Active Read-Aloud shortcut: Option+Fn"
+                    data-shortcut-status="option-fn"
+                    className="inline-flex items-center gap-1.5 font-ui text-ui-md text-on-surface"
+                  >
+                    <Icon
+                      icon={CircleCheck}
+                      size="xs"
+                      className="text-primary [&_circle]:fill-primary [&_path]:stroke-on-primary"
+                    />
+                    <span>Option+Fn is active.</span>
+                  </output>
+                ) : readAloudShortcut.active === "Option+S" ? (
+                  <div
+                    role="alert"
+                    data-testid="read-aloud-shortcut-fallback-warning"
+                    className="flex items-start gap-1.5"
+                  >
+                    <Icon
+                      icon={AlertCircle}
+                      size="xs"
+                      className="mt-0.5 shrink-0 text-status-warn"
+                    />
+                    <Text variant="ui-md" className="text-status-warn">
+                      {READ_ALOUD_SHORTCUT_FALLBACK_WARNING}
+                    </Text>
+                  </div>
+                ) : (
+                  <div role="alert" className="flex items-start gap-1.5">
+                    <Icon
+                      icon={AlertCircle}
+                      size="xs"
+                      className="mt-0.5 shrink-0 text-status-err"
+                    />
+                    <Text variant="ui-md" className="text-status-err">
+                      Option+Fn is unavailable. No Read-Aloud shortcut is active.
+                    </Text>
+                  </div>
+                )}
+              </div>
+
+              <Text variant="ui-md" tone="muted" data-testid="read-aloud-shortcut-guidance">
+                {GLOBE_FN_GUIDANCE}
+              </Text>
+
+              <div className="flex flex-col divide-y divide-outline-variant/60 border-t border-outline-variant/60">
+                <div
+                  className="flex items-center justify-between gap-2 py-2"
+                  data-testid="accessibility-permission-row"
+                >
+                  <span
+                    className="inline-flex items-center gap-1.5 font-ui text-label-md text-on-surface-variant"
+                    title={`Accessibility: ${permissions.accessibility}`}
+                    aria-label={`Accessibility: ${permissions.accessibility}`}
+                    data-permission-status={permissions.accessibility}
+                  >
+                    <Icon icon={Accessibility} size="xs" />
+                    <span>Accessibility</span>
+                    <PermissionStatusIcon status={permissions.accessibility} />
+                  </span>
+                  {permissions.accessibility !== "granted" ||
+                  permissions.postEvent !== "granted" ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!onRequestAccessibilityPermission}
+                      onClick={onRequestAccessibilityPermission}
+                    >
+                      {permissions.accessibility === "granted"
+                        ? "Open Accessibility Settings"
+                        : "Allow Accessibility"}
+                    </Button>
+                  ) : null}
+                </div>
+
+                <div
+                  className="flex items-center justify-between gap-2 py-2"
+                  data-testid="input-monitoring-permission-row"
+                >
+                  <span
+                    className="inline-flex items-center gap-1.5 font-ui text-label-md text-on-surface-variant"
+                    title={`Input Monitoring: ${permissions.inputMonitoring}`}
+                    aria-label={`Input Monitoring: ${permissions.inputMonitoring}`}
+                    data-permission-status={permissions.inputMonitoring}
+                  >
+                    <Icon icon={ShieldCheck} size="xs" />
+                    <span>Input Monitoring</span>
+                    <PermissionStatusIcon status={permissions.inputMonitoring} />
+                  </span>
+                  {permissions.inputMonitoring !== "granted" ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!onRequestInputMonitoringPermission}
+                      onClick={onRequestInputMonitoringPermission}
+                    >
+                      Allow Input Monitoring
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
+              <Text variant="ui-md" tone="muted" data-testid="post-event-capture-guidance">
+                Option+S works without Input Monitoring, while selection capture requires
+                Accessibility. The pasteboard copy fallback also requires PostEvent, which macOS
+                grants under Accessibility.
+              </Text>
+              {permissions.postEvent !== "granted" ? (
+                <Text variant="ui-md" tone="muted" data-testid="post-event-missing-guidance">
+                  PostEvent access is not granted yet. Enable Tranquility under System Settings →
+                  Privacy &amp; Security → Accessibility.
+                </Text>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {showMcpServer ? (
+            <Card
+              as="div"
+              variant="nested"
+              data-testid="mcp-server-card"
+              className="flex flex-col gap-2.5"
+            >
+              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+                <Icon icon={Network} size="xs" className="text-on-surface-variant" />
+                <span>Built-in MCP server</span>
+              </div>
+              <Switch
+                id="general-mcp-server"
+                data-testid="general-mcp-server"
+                checked={settings.general.mcpServerEnabled}
+                onCheckedChange={(checked) =>
+                  void onUpdateSettings({ general: { mcpServerEnabled: checked } })
+                }
+                label="Built-in MCP server"
+                description="Let local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI send text to Read-Aloud. Listens only on 127.0.0.1 and requires a bearer token. Tranquility must stay running."
+              />
+              <div className="flex items-center justify-between gap-2 font-ui text-label-md text-on-surface-variant">
+                <output data-testid="mcp-server-status" className="font-ui text-label-md">
+                  {formatMcpServerStatus(mcpServerStatus)}
+                </output>
+                {mcpServerStatus.status === "error" ? (
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    disabled={mcpServerRetrying}
+                    onClick={onRetryMcpServer}
+                  >
+                    {mcpServerRetrying ? "Retrying…" : "Retry"}
+                  </Button>
+                ) : null}
+              </div>
+
+              {mcpRunning ? (
+                <div
+                  data-testid="mcp-server-security-warning"
+                  role="note"
+                  className="flex items-start gap-1.5 rounded-control border border-status-warn/40 bg-status-warn/10 px-2.5 py-2 font-ui text-label-md text-on-surface"
+                >
+                  <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0 text-status-warn" />
+                  <span>{MCP_SERVER_SECURITY_WARNING}</span>
+                </div>
+              ) : null}
+
+              {mcpRunning && mcpToken ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-on-surface">Access token</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code
+                      data-testid="mcp-server-token"
+                      className="min-w-0 flex-1 truncate rounded-control border border-outline-variant bg-surface-container-low px-2.5 py-1.5 font-mono text-mono-sm text-on-surface"
+                    >
+                      {tokenRevealed ? mcpToken : "•".repeat(24)}
+                    </code>
+                    <Button
+                      variant="utility"
+                      size="sm"
+                      data-testid="mcp-token-reveal"
+                      aria-pressed={tokenRevealed}
+                      onClick={() => setRevealedToken(tokenRevealed ? null : mcpToken)}
+                    >
+                      {tokenRevealed ? "Hide" : "Reveal"}
+                    </Button>
+                    <Button
+                      variant="utility"
+                      size="sm"
+                      data-testid="mcp-token-copy"
+                      onClick={() => void handleCopyToken()}
+                    >
+                      Copy
+                    </Button>
+                  </div>
+                  {copyFeedback ? (
+                    <output className="font-ui text-label-md text-on-surface-variant">
+                      {copyFeedback}
+                    </output>
+                  ) : null}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="utility"
+                      size="sm"
+                      data-testid="mcp-token-regenerate"
+                      disabled={mcpServerRegenerating}
+                      onClick={() => setConfirmingRegenerate(true)}
+                    >
+                      Regenerate token
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              <Text data-testid="mcp-server-guidance" variant="ui-md" tone="muted">
+                {MCP_TRANSPORT_GUIDANCE}
+              </Text>
+
+              <McpConnectHelp
+                url={mcpServerStatus.url}
+                token={mcpToken}
+                status={mcpServerStatus.status}
+              />
+
+              <Modal
+                open={confirmingRegenerate}
+                onOpenChange={(nextOpen) => {
+                  if (!nextOpen && !mcpServerRegenerating) {
+                    setConfirmingRegenerate(false);
+                  }
+                }}
+                role="alertdialog"
+                aria-labelledby="mcp-regenerate-title"
+                className="max-w-md"
+              >
+                <div className="flex flex-col gap-gutter-xs">
+                  <Text as="h2" id="mcp-regenerate-title" variant="title-md">
+                    Regenerate token?
+                  </Text>
+                  <Text variant="ui-md" tone="muted">
+                    This restarts the Built-in MCP server and immediately invalidates existing
+                    client tokens. Update your AI clients with the new token.
+                  </Text>
+                </div>
+                <div className="flex items-center justify-end gap-gutter-sm">
+                  <Button
+                    variant="tertiary"
+                    disabled={mcpServerRegenerating}
+                    onClick={() => setConfirmingRegenerate(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    data-testid="mcp-token-regenerate-confirm"
+                    disabled={mcpServerRegenerating}
+                    onClick={() => void handleConfirmRegenerate()}
+                  >
+                    {mcpServerRegenerating ? "Regenerating…" : "Confirm regenerate"}
+                  </Button>
+                </div>
+              </Modal>
+            </Card>
+          ) : null}
+
           {showPermissions ? (
             <Card
               as="div"
@@ -209,18 +595,6 @@ export function GeneralSection({
                     <Icon icon={Mic} size="xs" />
                     <span>Microphone</span>
                     <PermissionStatusIcon status={permissions.microphone} />
-                  </span>
-                ) : null}
-                {showAccessibility ? (
-                  <span
-                    className="inline-flex items-center gap-1.5"
-                    title={`Accessibility: ${permissions.accessibility}`}
-                    aria-label={`Accessibility: ${permissions.accessibility}`}
-                    data-permission-status={permissions.accessibility}
-                  >
-                    <Icon icon={Accessibility} size="xs" />
-                    <span>Accessibility</span>
-                    <PermissionStatusIcon status={permissions.accessibility} />
                   </span>
                 ) : null}
               </div>
