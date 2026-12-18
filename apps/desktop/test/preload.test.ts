@@ -90,5 +90,25 @@ describe("preload bridge", () => {
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.PERMISSIONS_REQUEST_MIC,
     );
+
+    await bridge?.getMcpServerStatus?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_GET,
+    );
+
+    await bridge?.retryMcpServer?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.MCP_SERVER_RETRY);
+
+    const statusListener = vi.fn();
+    const unsubscribe = bridge?.onMcpServerStatusChanged?.(statusListener);
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
   });
 });

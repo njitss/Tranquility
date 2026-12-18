@@ -11,6 +11,19 @@ import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfa
 import type { SettingsStore } from "./settings-store.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
+type TerminalStreamEvent = Extract<TTSStreamEvent, { type: "completed" | "cancelled" | "error" }>;
+
+export interface SpeechTerminalOutcome {
+  status: "completed" | "cancelled" | "error";
+  sentenceCount: number;
+  errorMessage?: string;
+}
+
+export interface SpeechWaitResult {
+  response: TTSSpeakResponse;
+  terminal: SpeechTerminalOutcome;
+}
+
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
   workerClient: InferenceWorkerClientPort;
@@ -48,6 +61,10 @@ export class TTSQueueCoordinator {
 
   getActiveOwnerBookId(): string | null {
     return this.activeOwnerBookId;
+  }
+
+  getActiveSessionId(): string | null {
+    return this.activeSessionId;
   }
 
   private clearSessionCache(): void {
@@ -371,6 +388,131 @@ export class TTSQueueCoordinator {
       });
     }
     return response;
+  }
+
+  async speakTextAndWait(
+    request: TTSSpeakRequest,
+    ownerBookId?: string | null,
+    timeoutMs = 30_000,
+    onSessionCreated?: (sessionId: string) => void,
+  ): Promise<SpeechWaitResult> {
+    this.start();
+    const earlyTerminalEvents = new Map<string, TerminalStreamEvent>();
+    const earlySentenceCounts = new Map<string, number>();
+    let targetSessionId: string | null = null;
+    let targetSentenceCount = 0;
+    let unsubscribe: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let resolveWait: ((outcome: SpeechTerminalOutcome) => void) | null = null;
+    let rejectWait: ((err: Error) => void) | null = null;
+
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const cleanup = (): void => {
+      clearTimer();
+      unsubscribe?.();
+      unsubscribe = null;
+    };
+
+    const outcomeFromEvent = (
+      event: TerminalStreamEvent,
+      fallbackSentenceCount: number,
+      sessionId: string | null,
+    ): SpeechTerminalOutcome => {
+      const sentenceCount =
+        event.type === "completed"
+          ? Math.max(fallbackSentenceCount, event.total_sentences)
+          : fallbackSentenceCount;
+      return {
+        status: event.type,
+        sentenceCount,
+        ...(event.type === "error" ? { errorMessage: event.message } : {}),
+      };
+    };
+
+    const resetTimer = (): void => {
+      clearTimer();
+      timer = setTimeout(() => {
+        cleanup();
+        rejectWait?.(
+          new Error(
+            `Timed out waiting for speech session ${targetSessionId ?? ""} after ${timeoutMs}ms.`,
+          ),
+        );
+      }, timeoutMs);
+    };
+
+    unsubscribe = this.deps.workerClient.subscribeToTtsStream((event) => {
+      if (targetSessionId === null) {
+        if (event.type === "started" || event.type === "sentence") {
+          earlySentenceCounts.set(
+            event.session_id,
+            Math.max(earlySentenceCounts.get(event.session_id) ?? 0, event.total_sentences),
+          );
+        }
+        if (event.type === "completed" || event.type === "cancelled" || event.type === "error") {
+          earlyTerminalEvents.set(event.session_id, event);
+        }
+        return;
+      }
+      if (event.session_id !== targetSessionId) {
+        return;
+      }
+      if (event.type === "started" || event.type === "sentence") {
+        targetSentenceCount = Math.max(targetSentenceCount, event.total_sentences);
+      } else if (event.type === "completed") {
+        targetSentenceCount = Math.max(targetSentenceCount, event.total_sentences);
+      }
+      resetTimer();
+      if (event.type === "completed" || event.type === "cancelled" || event.type === "error") {
+        const outcome = outcomeFromEvent(event, targetSentenceCount, targetSessionId);
+        cleanup();
+        resolveWait?.(outcome);
+      }
+    });
+
+    let response: TTSSpeakResponse;
+    try {
+      response = await this.speakText(request, ownerBookId);
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+
+    if (response.session_id === "cancelled") {
+      cleanup();
+      return {
+        response,
+        terminal: { status: "cancelled", sentenceCount: 0 },
+      };
+    }
+
+    targetSessionId = response.session_id;
+    targetSentenceCount = Math.max(
+      response.sentence_count,
+      earlySentenceCounts.get(targetSessionId) ?? 0,
+    );
+    onSessionCreated?.(targetSessionId);
+    const early = earlyTerminalEvents.get(targetSessionId);
+    if (early) {
+      cleanup();
+      return {
+        response,
+        terminal: outcomeFromEvent(early, targetSentenceCount, targetSessionId),
+      };
+    }
+
+    const terminal = await new Promise<SpeechTerminalOutcome>((resolve, reject) => {
+      resolveWait = resolve;
+      rejectWait = reject;
+      resetTimer();
+    });
+    return { response, terminal };
   }
 
   async stopIfOwnedByBook(bookId: string): Promise<boolean> {

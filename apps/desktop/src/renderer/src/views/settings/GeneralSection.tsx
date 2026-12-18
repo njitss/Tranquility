@@ -2,23 +2,27 @@ import {
   Accessibility,
   AlertCircle,
   AppWindow,
+  Button,
   Card,
   CircleCheck,
   Clock,
   CollapsibleSection,
   Icon,
   Mic,
+  Network,
   Select,
   ShieldCheck,
   SlidersHorizontal,
   Switch,
 } from "@tranquility/design-system";
-import type {
-  AppSettings,
-  DesktopAppState,
-  DockMode,
-  PartialAppSettings,
-  PermissionStatus,
+import {
+  type AppSettings,
+  type DesktopAppState,
+  type DockMode,
+  type McpServerStatus,
+  type PartialAppSettings,
+  type PermissionStatus,
+  STOPPED_MCP_SERVER_STATUS,
 } from "@tranquility/shared";
 import { shouldShowRow } from "./search.js";
 
@@ -30,6 +34,22 @@ export interface GeneralSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  mcpServerStatus?: McpServerStatus;
+  mcpServerRetrying?: boolean;
+  onRetryMcpServer?: () => void;
+}
+
+function formatMcpServerStatus(status: McpServerStatus): string {
+  switch (status.status) {
+    case "starting":
+      return "Starting…";
+    case "running":
+      return `Running at ${status.url ?? ""}`;
+    case "error":
+      return `Error: ${status.error ?? "Unknown error"}`;
+    default:
+      return "Stopped";
+  }
 }
 
 function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
@@ -59,6 +79,9 @@ export function GeneralSection({
   searchQuery,
   sectionMatches,
   onUpdateSettings,
+  mcpServerStatus = STOPPED_MCP_SERVER_STATUS,
+  mcpServerRetrying = false,
+  onRetryMcpServer,
 }: GeneralSectionProps) {
   const showDock = shouldShowRow(
     searchQuery,
@@ -89,6 +112,17 @@ export function GeneralSection({
     "Overlay Pill",
   );
   const showWindowStartup = showDock || showLaunch || showStartMinimized || showOverlay;
+  const showMcpServer = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Built-in MCP server",
+    "MCP",
+    "server",
+    "Claude Code",
+    "Cursor",
+    "Codex",
+    "Gemini",
+  );
 
   const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
   const showAccessibility = shouldShowRow(
@@ -185,6 +219,45 @@ export function GeneralSection({
                   ) : null}
                 </div>
               ) : null}
+            </Card>
+          ) : null}
+
+          {showMcpServer ? (
+            <Card
+              as="div"
+              variant="nested"
+              data-testid="mcp-server-card"
+              className="flex flex-col gap-2.5"
+            >
+              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+                <Icon icon={Network} size="xs" className="text-on-surface-variant" />
+                <span>Built-in MCP server</span>
+              </div>
+              <Switch
+                id="general-mcp-server"
+                data-testid="general-mcp-server"
+                checked={settings.general.mcpServerEnabled}
+                onCheckedChange={(checked) =>
+                  void onUpdateSettings({ general: { mcpServerEnabled: checked } })
+                }
+                label="Built-in MCP server"
+                description="Let local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI send text to Read-Aloud. Listens only on 127.0.0.1 and requires a bearer token. Tranquility must stay running."
+              />
+              <div className="flex items-center justify-between gap-2 font-ui text-label-md text-on-surface-variant">
+                <output data-testid="mcp-server-status" className="font-ui text-label-md">
+                  {formatMcpServerStatus(mcpServerStatus)}
+                </output>
+                {mcpServerStatus.status === "error" ? (
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    disabled={mcpServerRetrying}
+                    onClick={onRetryMcpServer}
+                  >
+                    {mcpServerRetrying ? "Retrying…" : "Retry"}
+                  </Button>
+                ) : null}
+              </div>
             </Card>
           ) : null}
 

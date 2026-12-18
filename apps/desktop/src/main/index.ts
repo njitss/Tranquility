@@ -7,6 +7,8 @@ import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
+import { McpHttpServerController } from "./core/mcp-http-server.js";
+import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
@@ -130,6 +132,7 @@ async function bootstrapApplication(): Promise<void> {
     settingsWindow?.destroy();
   });
 
+  let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({
     settingsStore,
     customVoiceStore,
@@ -144,8 +147,20 @@ async function bootstrapApplication(): Promise<void> {
     onThemeChange: (theme) => {
       nativeTheme.themeSource = theme;
     },
+    onMcpServerEnabledChange: async (enabled) => {
+      await mcpServer?.setEnabled(enabled);
+    },
   });
   cleanupSteps.push(() => appController.dispose());
+
+  const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
+  const mcpServerController = new McpHttpServerController({
+    userDataDir: runtime.userDataDir,
+    speechPort: mcpSpeechAdapter,
+  });
+  mcpServer = mcpServerController;
+  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
+
   const unsubOverlayState = appController.onStateChanged((state) => {
     overlayController.setOverlayState(state.overlay);
   });
@@ -231,11 +246,16 @@ async function bootstrapApplication(): Promise<void> {
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
+      mcpServer: mcpServerController,
     },
   );
   cleanupSteps.push(() => unregisterIpc());
 
   await appController.initialize();
+  if (isQuitting) {
+    return;
+  }
+  await mcpServerController.setEnabled(initialSettings.general.mcpServerEnabled);
   if (isQuitting) {
     return;
   }
