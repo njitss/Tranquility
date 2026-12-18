@@ -14,7 +14,7 @@ function formatChapterProgress(book: Book): string {
 }
 
 /**
- * Compact tinted spotlight banner highlighting the most recently read book with direct resume action.
+ * Compact Continue Reading shell Card highlighting the most recently read book with direct resume action.
  */
 export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];

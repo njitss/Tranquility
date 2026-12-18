@@ -86,6 +86,9 @@ describe("AppShell", () => {
 
       const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
       expect(sidebar).toHaveClass("h-full", "w-64", "pt-10", "bg-surface-low");
+      expect(
+        sidebar.querySelector('[class*="absolute"][class*="-webkit-app-region:drag"]'),
+      ).not.toBeNull();
       expect(within(sidebar).getByText("Tranquility")).toBeInTheDocument();
       expect(within(sidebar).getByText("Reading Room")).toBeInTheDocument();
       expect(within(sidebar).queryByText("E-Books")).not.toBeInTheDocument();

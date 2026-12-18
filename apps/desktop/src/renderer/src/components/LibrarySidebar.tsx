@@ -65,7 +65,7 @@ export function LibrarySidebar({
   onCycleTheme,
   onOpenSettings,
 }: LibrarySidebarProps) {
-  const [ebooksOpen, setEbooksOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [collectionName, setCollectionName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -103,6 +103,7 @@ export function LibrarySidebar({
         collapsed ? "w-16" : "w-64",
       )}
     >
+      <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 [-webkit-app-region:drag]" />
       <div
         className={cn(
           "shrink-0 border-b border-outline-variant/80 flex items-center gap-gutter-sm [-webkit-app-region:drag]",
@@ -149,8 +150,8 @@ export function LibrarySidebar({
           <div className="flex flex-col gap-gutter-xs">
             <button
               type="button"
-              onClick={() => setEbooksOpen((prev) => !prev)}
-              aria-expanded={ebooksOpen}
+              onClick={() => setLibraryOpen((prev) => !prev)}
+              aria-expanded={libraryOpen}
               className={cn(
                 "w-full px-gutter-sm py-2 rounded-default flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                 activeRoute === "library"
@@ -162,10 +163,10 @@ export function LibrarySidebar({
                 <Icon icon={Library} size="md" />
                 <span className="font-label text-label-lg truncate">Library</span>
               </span>
-              <Icon icon={ebooksOpen ? ChevronDown : ChevronRight} size="md" />
+              <Icon icon={libraryOpen ? ChevronDown : ChevronRight} size="md" />
             </button>
 
-            {ebooksOpen ? (
+            {libraryOpen ? (
               <div className="pl-gutter-xs pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
                 <button
                   type="button"
