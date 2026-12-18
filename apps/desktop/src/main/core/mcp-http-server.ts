@@ -180,8 +180,6 @@ export class McpHttpServerController {
   private readonly activeTransports = new Set<StreamableHTTPServerTransport>();
   private status: McpServerStatus = { ...STOPPED_MCP_SERVER_STATUS };
   private server: Server | null = null;
-  private token: string | null = null;
-  private url: string | null = null;
   private operationChain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly options: McpHttpServerControllerOptions) {
@@ -330,8 +328,6 @@ export class McpHttpServerController {
 
       const url = `http://${MCP_SERVER_HOST}:${listening.port}${MCP_SERVER_PATH}`;
       this.server = listening.server;
-      this.token = boundToken;
-      this.url = url;
       listening.server.on("error", (error) => {
         this.handleRuntimeServerError(error, boundToken);
       });
@@ -350,8 +346,6 @@ export class McpHttpServerController {
       const message = sanitizeError(error, token);
       const server = this.server;
       this.server = null;
-      this.token = null;
-      this.url = null;
       this.removeDiscoveryFile();
       if (server) {
         await closeHttpServer(server, this.closeTimeoutMs).catch(() => undefined);
@@ -367,8 +361,6 @@ export class McpHttpServerController {
     }
     const server = this.server;
     this.server = null;
-    this.token = null;
-    this.url = null;
     this.removeDiscoveryFile();
     const transports = [...this.activeTransports];
     this.activeTransports.clear();
@@ -392,8 +384,6 @@ export class McpHttpServerController {
 
     const server = this.server;
     this.server = null;
-    this.token = null;
-    this.url = null;
     if (server) {
       await closeHttpServer(server, this.closeTimeoutMs).catch(() => undefined);
     }

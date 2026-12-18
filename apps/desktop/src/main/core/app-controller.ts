@@ -385,8 +385,9 @@ export class AppController {
   async speakAndWait(
     request: TTSSpeakRequest,
     timeoutMs?: number,
+    onSessionCreated?: (sessionId: string) => void,
   ): Promise<Awaited<ReturnType<TTSQueueCoordinator["speakTextAndWait"]>>> {
-    return this.tts.speakTextAndWait(request, undefined, timeoutMs);
+    return this.tts.speakTextAndWait(request, undefined, timeoutMs, onSessionCreated);
   }
 
   getActiveOwnerBookId(): string | null {

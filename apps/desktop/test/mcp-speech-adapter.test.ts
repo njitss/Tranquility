@@ -15,6 +15,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
+import { McpHttpServerController } from "../src/main/core/mcp-http-server.js";
 import { AppControllerSpeechAdapter } from "../src/main/core/mcp-speech-adapter.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
@@ -416,6 +417,125 @@ describe("AppControllerSpeechAdapter", () => {
     await expect(
       adapter.speak({ text: "Never ends.", policy: "interrupt" }, { wait: true }),
     ).rejects.toThrow(/Timed out waiting for speech session sess-timeout/);
+
+    // The timed-out session is still owned by MCP, so disabling must cancel it.
+    expect(controller.getActiveSpeechSessionId()).toBe("sess-timeout");
+    await adapter.cancelOwnedSessions();
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-timeout",
+    });
+
+    await controller.dispose();
+  });
+
+  it("cancels pending MCP speak and speak_streaming sessions that resolve after disable", async () => {
+    const { controller, workerClient, adapter } = await createHarness();
+    await controller.updateSettings({
+      tts: { providerId: "mock-tts", modelId: "mock-tts-qwen-warm" },
+    });
+    workerClient.activeState = "ready";
+
+    const serverDir = mkdtempSync(join(tmpdir(), "tranquility-mcp-speech-server-"));
+    dirs.push(serverDir);
+    const server = new McpHttpServerController({
+      userDataDir: serverDir,
+      speechPort: adapter,
+      preferredPort: 0,
+      closeTimeoutMs: 10,
+    });
+    await server.setEnabled(true);
+
+    let releaseSpeak!: (response: TTSSpeakResponse) => void;
+    let markSpeakStarted!: () => void;
+    const speakStarted = new Promise<void>((resolve) => {
+      markSpeakStarted = resolve;
+    });
+    workerClient.speakHook = () => {
+      markSpeakStarted();
+      return new Promise<TTSSpeakResponse>((resolve) => {
+        releaseSpeak = resolve;
+      });
+    };
+    const pendingSpeak = adapter.speak({ text: "Late speech.", policy: "interrupt" });
+    await speakStarted;
+    await server.setEnabled(false);
+    expect(workerClient.controlCalls).toHaveLength(0);
+    releaseSpeak({ session_id: "sess-late", sentence_count: 1, status: "started" });
+    await pendingSpeak;
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-late",
+    });
+
+    await server.setEnabled(true);
+    let releaseStreaming!: (response: TTSSpeakResponse) => void;
+    let markStreamingStarted!: () => void;
+    const streamingStarted = new Promise<void>((resolve) => {
+      markStreamingStarted = resolve;
+    });
+    workerClient.controlCalls.length = 0;
+    workerClient.speakHook = () => {
+      markStreamingStarted();
+      return new Promise<TTSSpeakResponse>((resolve) => {
+        releaseStreaming = resolve;
+      });
+    };
+    const pendingStreaming = adapter.speakStreaming({ text: "Late streaming chunk." });
+    await streamingStarted;
+    await server.setEnabled(false);
+    releaseStreaming({ session_id: "sess-stream-late", sentence_count: 1, status: "started" });
+    await pendingStreaming;
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-stream-late",
+    });
+
+    await server.setEnabled(true);
+    workerClient.controlCalls.length = 0;
+    workerClient.speakHook = async () => ({
+      session_id: "sess-wait-pending",
+      sentence_count: 2,
+      status: "started",
+    });
+    const pendingWait = adapter.speak(
+      { text: "Waiting speech.", policy: "interrupt" },
+      { wait: true },
+    );
+    await vi.waitFor(() => {
+      expect(controller.getActiveSpeechSessionId()).toBe("sess-wait-pending");
+    });
+    await server.setEnabled(false);
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-wait-pending",
+    });
+    await expect(pendingWait).rejects.toThrow(
+      /Timed out waiting for speech session sess-wait-pending/,
+    );
+
+    await controller.dispose();
+  });
+
+  it("does not acquire ownership of a foreign session appended through speak_streaming", async () => {
+    const { controller, workerClient, adapter } = await createHarness();
+    await controller.updateSettings({
+      tts: { providerId: "mock-tts", modelId: "mock-tts-qwen-warm" },
+    });
+    workerClient.activeState = "ready";
+
+    const reading = await controller.speak({ text: "Reading Room speech." }, "book-1");
+    expect(controller.getActiveSpeechSessionId()).toBe(reading.session_id);
+
+    const appended = await adapter.speakStreaming({
+      text: "Appended chunk.",
+      session_id: reading.session_id,
+    });
+    expect(appended.sessionId).toBe(reading.session_id);
+
+    await adapter.cancelOwnedSessions();
+    expect(workerClient.controlCalls).toHaveLength(0);
+    expect(controller.getActiveSpeechSessionId()).toBe(reading.session_id);
 
     await controller.dispose();
   });

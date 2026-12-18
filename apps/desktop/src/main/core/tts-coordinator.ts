@@ -394,6 +394,7 @@ export class TTSQueueCoordinator {
     request: TTSSpeakRequest,
     ownerBookId?: string | null,
     timeoutMs = 30_000,
+    onSessionCreated?: (sessionId: string) => void,
   ): Promise<SpeechWaitResult> {
     this.start();
     const earlyTerminalEvents = new Map<string, TerminalStreamEvent>();
@@ -496,6 +497,7 @@ export class TTSQueueCoordinator {
       response.sentence_count,
       earlySentenceCounts.get(targetSessionId) ?? 0,
     );
+    onSessionCreated?.(targetSessionId);
     const early = earlyTerminalEvents.get(targetSessionId);
     if (early) {
       cleanup();

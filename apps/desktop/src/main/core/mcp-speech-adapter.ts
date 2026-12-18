@@ -17,6 +17,7 @@ export interface AppControllerSpeechAdapterOptions {
 export class AppControllerSpeechAdapter implements SpeechServicePort {
   private readonly waitTimeoutMs: number;
   private readonly ownedSessionIds = new Set<string>();
+  private cancelGeneration = 0;
 
   constructor(
     private readonly controller: AppController,
@@ -38,10 +39,38 @@ export class AppControllerSpeechAdapter implements SpeechServicePort {
     }
   }
 
+  private async cancelSession(sessionId: string): Promise<void> {
+    if (!sessionId || sessionId === "cancelled") {
+      return;
+    }
+    try {
+      const response = await this.controller.controlSpeech({
+        action: "cancel",
+        session_id: sessionId,
+      });
+      if (response.status === "cancelled" || response.status === "idle") {
+        this.ownedSessionIds.delete(sessionId);
+      }
+    } catch {
+      // Keep ownership recorded so later cleanup can retry best-effort cancellation.
+    }
+  }
+
+  private async adoptSession(sessionId: string, generation: number): Promise<void> {
+    if (!sessionId || sessionId === "cancelled") {
+      return;
+    }
+    this.recordOwnedSession(sessionId);
+    if (generation !== this.cancelGeneration) {
+      await this.cancelSession(sessionId);
+    }
+  }
+
   async speak(request: TTSSpeakRequest, options: SpeakOptions = {}): Promise<SpeechResult> {
+    const generation = this.cancelGeneration;
     if (!options.wait) {
       const response = await this.controller.speak(request);
-      this.recordOwnedSession(response.session_id);
+      await this.adoptSession(response.session_id, generation);
       return {
         sessionId: response.session_id,
         status: response.status,
@@ -49,17 +78,34 @@ export class AppControllerSpeechAdapter implements SpeechServicePort {
       };
     }
 
-    const { response, terminal } = await this.controller.speakAndWait(request, this.waitTimeoutMs);
-    this.recordOwnedSession(response.session_id);
-    return {
-      sessionId: response.session_id,
-      status: terminal.status,
-      sentenceCount: terminal.sentenceCount,
-      ...(terminal.errorMessage !== undefined ? { errorMessage: terminal.errorMessage } : {}),
-    };
+    let staleCancellation: Promise<void> | null = null;
+    try {
+      const { response, terminal } = await this.controller.speakAndWait(
+        request,
+        this.waitTimeoutMs,
+        (sessionId) => {
+          this.recordOwnedSession(sessionId);
+          if (generation !== this.cancelGeneration) {
+            staleCancellation = this.cancelSession(sessionId);
+          }
+        },
+      );
+      await staleCancellation;
+      return {
+        sessionId: response.session_id,
+        status: terminal.status,
+        sentenceCount: terminal.sentenceCount,
+        ...(terminal.errorMessage !== undefined ? { errorMessage: terminal.errorMessage } : {}),
+      };
+    } catch (error) {
+      await staleCancellation;
+      throw error;
+    }
   }
 
   async speakStreaming(request: SpeakStreamingRequest): Promise<SpeechResult> {
+    const generation = this.cancelGeneration;
+    const ownsTargetSession = !request.session_id || this.ownedSessionIds.has(request.session_id);
     const speakRequest: TTSSpeakRequest = {
       text: request.text,
       policy: request.session_id ? "append" : "interrupt",
@@ -70,7 +116,9 @@ export class AppControllerSpeechAdapter implements SpeechServicePort {
       ...(request.instruct !== undefined ? { instruct: request.instruct } : {}),
     };
     const response = await this.controller.speak(speakRequest);
-    this.recordOwnedSession(response.session_id);
+    if (ownsTargetSession) {
+      await this.adoptSession(response.session_id, generation);
+    }
     return {
       sessionId: response.session_id,
       status: response.status,
@@ -145,6 +193,7 @@ export class AppControllerSpeechAdapter implements SpeechServicePort {
   }
 
   async cancelOwnedSessions(): Promise<void> {
+    this.cancelGeneration += 1;
     const activeSessionId = this.controller.getActiveSpeechSessionId();
     const ownedActiveSessionId =
       activeSessionId && this.ownedSessionIds.has(activeSessionId) ? activeSessionId : null;
