@@ -1,11 +1,12 @@
-import { InMemoryLibraryRepository, type LibraryRpcRequest } from "@tranquility/shared";
+import type { LibraryRpcRequest } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("createIpcLibraryRepository", () => {
   it("forwards all LibraryRepository operations over bridge.libraryCall with end-to-end RPC dispatch", async () => {
-    const hostRepo = new InMemoryLibraryRepository();
+    const hostRepo = createTestLibraryRepository();
     const emittedEvents: unknown[] = [];
     const libraryCall = vi.fn((request: LibraryRpcRequest) =>
       dispatchLibraryRpc(hostRepo, request, (event) => {
@@ -17,7 +18,7 @@ describe("createIpcLibraryRepository", () => {
 
     const books = await repo.listBooks({ sortBy: "recent" });
     expect(books.length).toBeGreaterThanOrEqual(4);
-    const firstBookId = books[0]?.id ?? "book-poetics-of-space";
+    const firstBookId = books[0]?.id ?? "book-sample-1";
     expect((await repo.getBook(firstBookId))?.id).toBe(firstBookId);
 
     const collection = await repo.createCollection({ name: "Architecture" });
@@ -40,7 +41,7 @@ describe("createIpcLibraryRepository", () => {
       color: "botanical-sage",
       anchor: {
         cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
-        chapterId: "poetics-ch-01",
+        chapterId: "sample-1-ch-01",
         pageNumber: 25,
         quote: "space",
       },
@@ -58,7 +59,7 @@ describe("createIpcLibraryRepository", () => {
       bookId: firstBookId,
       anchor: {
         cfi: "epubcfi(/6/4!/4/10/1:0)",
-        chapterId: "poetics-ch-01",
+        chapterId: "sample-1-ch-01",
         pageNumber: 25,
       },
       label: "Page 25",
@@ -76,9 +77,11 @@ describe("createIpcLibraryRepository", () => {
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
     expect((await repo.lookupDefinition("haven")).term).toBe("haven");
+    await repo.removeBook(firstBookId);
+    expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(21);
-    expect(emittedEvents.length).toBe(14);
+    expect(libraryCall).toHaveBeenCalledTimes(23);
+    expect(emittedEvents.length).toBe(15);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {

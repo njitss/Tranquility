@@ -1,11 +1,13 @@
 import {
   BookOpen,
+  Button,
   Check,
   Folder,
   Icon,
   MoreHorizontal,
   Popover,
   Text,
+  Trash2,
 } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { useRef, useState } from "react";
@@ -15,19 +17,23 @@ export interface BookOptionsMenuProps {
   collections: readonly Collection[];
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
+  onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
 /**
- * Popover action menu for opening a book in Reading Room or assigning it to a Collection.
+ * Popover action menu for opening a book in Reading Room, assigning it to a Collection, or removing it.
  */
 export function BookOptionsMenu({
   book,
   collections,
   onOpenBook,
   onAssignCollection,
+  onRemoveBook,
 }: BookOptionsMenuProps) {
   const [open, setOpen] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
   const handleAssign = async (collectionId: string) => {
@@ -40,6 +46,21 @@ export function BookOptionsMenu({
       setOpen(false);
     } finally {
       setPendingCollectionId(null);
+    }
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!onRemoveBook || removing) {
+      return;
+    }
+    setRemoving(true);
+    try {
+      await onRemoveBook(book.id);
+    } catch {
+      // Caller surfaces non-blocking error feedback.
+    } finally {
+      setRemoving(false);
+      setConfirmingRemove(false);
     }
   };
 
@@ -105,7 +126,60 @@ export function BookOptionsMenu({
             })
           )}
         </div>
+
+        {onRemoveBook ? (
+          <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setConfirmingRemove(true);
+              }}
+              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon icon={Trash2} size="xs" />
+              <span>Remove Book</span>
+            </button>
+          </div>
+        ) : null}
       </Popover>
+
+      {confirmingRemove ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-gutter-lg">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Remove Book"
+            className="w-full max-w-sm rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant p-panel-padding shadow-lg flex flex-col gap-gutter-md"
+          >
+            <div className="flex flex-col gap-gutter-xs">
+              <Text as="h3" variant="title-md">
+                Remove &ldquo;{book.title}&rdquo;?
+              </Text>
+              <Text variant="ui-md" tone="muted">
+                This removes the book and its annotations from your Library. You can re-import the
+                EPUB file later.
+              </Text>
+            </div>
+            <div className="flex items-center justify-end gap-gutter-sm">
+              <Button
+                variant="tertiary"
+                disabled={removing}
+                onClick={() => setConfirmingRemove(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={removing}
+                onClick={() => void handleConfirmRemove()}
+              >
+                Remove
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

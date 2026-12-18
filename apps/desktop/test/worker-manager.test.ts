@@ -1,6 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkerManager, resolvePythonInvocation } from "../src/main/core/worker-manager.js";
 
 class FakeChildProcess extends EventEmitter {
@@ -186,5 +189,128 @@ describe("WorkerManager", () => {
     await manager.stop();
     expect(fakeChild.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
     expect(manager.getInfo()).toBeNull();
+  });
+
+  describe("models directory and discovery file lifecycle", () => {
+    const tempDirs: string[] = [];
+
+    afterEach(() => {
+      for (const dir of tempDirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      Reflect.deleteProperty(process.env, "TRANQUILITY_DISCOVERY_FILE");
+    });
+
+    it("passes TRANQUILITY_MODELS_DIR, writes 0o600 discovery file after /health passes, and removes it on stop", async () => {
+      const userDataDir = mkdtempSync(join(tmpdir(), "tranquility-wm-"));
+      tempDirs.push(userDataDir);
+      const discoveryPath = join(userDataDir, "inference-worker.json");
+
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      let discoveryExistedDuringHealthCheck = false;
+      const fetchFn = vi.fn(async () => {
+        discoveryExistedDuringHealthCheck = existsSync(discoveryPath);
+        return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+      });
+
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/nonexistent-inference",
+        userDataDir,
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19130,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      const info = await manager.start();
+      expect(discoveryExistedDuringHealthCheck).toBe(false);
+
+      const [, , opts] = spawnFn.mock.calls[0] as unknown as [
+        string,
+        string[],
+        { env: Record<string, string> },
+      ];
+      expect(opts.env.TRANQUILITY_MODELS_DIR).toBe(join(userDataDir, "models", "hf-cache"));
+      expect(opts.env.TRANQUILITY_VOICES_DIR).toBe(join(userDataDir, "voices"));
+
+      expect(existsSync(discoveryPath)).toBe(true);
+      if (process.platform !== "win32") {
+        expect(statSync(discoveryPath).mode & 0o777).toBe(0o600);
+      }
+
+      const payload = JSON.parse(readFileSync(discoveryPath, "utf-8")) as {
+        url: string;
+        token: string;
+        pid: number | null;
+        started_at: string;
+      };
+      expect(payload.url).toBe("http://127.0.0.1:19130");
+      expect(payload.token).toBe(info.token);
+      expect(payload.pid).toBe(98765);
+      expect(Number.isNaN(Date.parse(payload.started_at))).toBe(false);
+
+      await manager.stop();
+      expect(existsSync(discoveryPath)).toBe(false);
+    });
+
+    it("overrides discovery file location via TRANQUILITY_DISCOVERY_FILE", async () => {
+      const userDataDir = mkdtempSync(join(tmpdir(), "tranquility-wm-env-"));
+      tempDirs.push(userDataDir);
+      const customPath = join(userDataDir, "nested", "custom-worker.json");
+      process.env.TRANQUILITY_DISCOVERY_FILE = customPath;
+
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(
+        async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+      );
+
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/nonexistent-inference",
+        userDataDir,
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19131,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      expect(existsSync(customPath)).toBe(true);
+      expect(existsSync(join(userDataDir, "inference-worker.json"))).toBe(false);
+
+      await manager.stop();
+      expect(existsSync(customPath)).toBe(false);
+    });
+
+    it("removes the discovery file if the managed worker exits unexpectedly", async () => {
+      const userDataDir = mkdtempSync(join(tmpdir(), "tranquility-wm-crash-"));
+      tempDirs.push(userDataDir);
+      const discoveryPath = join(userDataDir, "inference-worker.json");
+
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(
+        async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+      );
+
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/nonexistent-inference",
+        userDataDir,
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19132,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      expect(existsSync(discoveryPath)).toBe(true);
+
+      fakeChild.emit("exit", 1, null);
+      expect(existsSync(discoveryPath)).toBe(false);
+    });
   });
 });

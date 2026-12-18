@@ -1,25 +1,65 @@
 import { z } from "zod";
 import {
+  type CancelModelDownloadRequest,
+  type CancelModelDownloadResponse,
+  type DeleteModelCacheRequest,
+  type DeleteModelCacheResponse,
   HealthResponseSchema,
   type LoadModelRequest,
+  ModelDownloadProgressEventSchema,
   type ModelStateResponse,
+  type ReadAloudCommandMessage,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
+  type TTSStreamAck,
+  type TTSStreamEvent,
   type UnloadModelRequest,
 } from "./api.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
+import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
+import type {
+  CreateCustomVoiceRequest,
+  CustomVoice,
+  UpdateCustomVoiceRequest,
+  VoiceDesignPreviewRequest,
+  VoiceDesignPreviewResponse,
+} from "./voices.js";
 
 export { IPC_CHANNELS } from "./ipc-channels.js";
 
-export const AppRouteSchema = z.enum(["library", "settings"]);
+export const AppRouteSchema = z.enum(["library", "voice-design", "settings"]);
 export type AppRoute = z.infer<typeof AppRouteSchema>;
 
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
+
+export const ReadAloudShortcutStateSchema = z.object({
+  active: z.enum(["Option+Fn", "Option+S", "unavailable"]),
+  optionFnAvailable: z.boolean(),
+  fallbackAvailable: z.boolean(),
+  optionFnReason: z
+    .enum([
+      "conflict",
+      "invalid-accelerator",
+      "input-monitoring",
+      "helper-unavailable",
+      "unsupported-fn",
+    ])
+    .nullable(),
+});
+export type ReadAloudShortcutState = z.infer<typeof ReadAloudShortcutStateSchema>;
+
+export const DEFAULT_READ_ALOUD_SHORTCUT_STATE: ReadAloudShortcutState = {
+  active: "Option+Fn",
+  optionFnAvailable: true,
+  fallbackAvailable: true,
+  optionFnReason: null,
+};
 
 export const ActiveWordHighlightSchema = z.object({
   sessionId: z.string(),
@@ -35,6 +75,7 @@ export const OverlayViewStateSchema = z.object({
   phase: OverlayPhaseSchema,
   subtitle: z.string().nullable(),
   sessionId: z.string().nullable(),
+  ownerBookId: z.string().nullable().optional(),
   sentenceIndex: z.number().int().nonnegative().nullable(),
   totalSentences: z.number().int().nonnegative().nullable(),
   activeWord: ActiveWordHighlightSchema.nullable().default(null),
@@ -50,9 +91,18 @@ export const DesktopAppStateSchema = z.object({
   permissions: z.object({
     microphone: PermissionStatusSchema,
     accessibility: PermissionStatusSchema,
+    inputMonitoring: PermissionStatusSchema.default("prompt"),
+    postEvent: PermissionStatusSchema.default("prompt"),
   }),
+  readAloudShortcut: ReadAloudShortcutStateSchema.default(DEFAULT_READ_ALOUD_SHORTCUT_STATE),
+  modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
+
+export interface TTSAudioStreamFrame {
+  event: TTSStreamEvent;
+  pcmBytes?: Uint8Array;
+}
 
 export interface TranquilityBridge {
   getSettings(): Promise<AppSettings>;
@@ -62,6 +112,8 @@ export interface TranquilityBridge {
   listProviders(): Promise<ProvidersResponse>;
   loadModel(request: LoadModelRequest): Promise<ModelStateResponse>;
   unloadModel(request: UnloadModelRequest): Promise<ModelStateResponse>;
+  cancelModelDownload?(request: CancelModelDownloadRequest): Promise<CancelModelDownloadResponse>;
+  deleteModelCache?(request: DeleteModelCacheRequest): Promise<DeleteModelCacheResponse>;
   speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse>;
   controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse>;
   toggleOverlay(visible?: boolean): Promise<boolean>;
@@ -69,6 +121,25 @@ export interface TranquilityBridge {
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
   openBookWindow?(bookId: string): Promise<void>;
+  openSettings?(): Promise<void>;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
+  onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
+  onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
+  ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
+  reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
+  listCustomVoices?(): Promise<CustomVoice[]>;
+  createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
+  updateCustomVoice?(request: UpdateCustomVoiceRequest): Promise<CustomVoice>;
+  deleteCustomVoice?(voiceId: string): Promise<boolean>;
+  previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
+  getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
+  requestMicrophonePermission?(): Promise<PermissionStatus>;
+  requestAccessibilityPermission?(): Promise<PermissionStatus>;
+  requestInputMonitoringPermission?(): Promise<PermissionStatus>;
+  refreshPermissions?(): Promise<DesktopAppState>;
+  getMcpServerStatus?(): Promise<McpServerStatus>;
+  retryMcpServer?(): Promise<McpServerStatus>;
+  regenerateMcpServerToken?(): Promise<McpServerStatus>;
+  onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
 }

@@ -48,10 +48,19 @@
   /* Continuous Squircle & Stadium Pill Radii */
   --tq-radius-sm: 8px;
   --tq-radius-default: 12px;
+  --tq-radius-control: 12px;
   --tq-radius-md: 16px;
+  --tq-radius-card: 16px;
   --tq-radius-lg: 22px;
+  --tq-radius-shell: 22px;
   --tq-radius-xl: 28px;
   --tq-radius-full: 9999px;
+  --tq-radius-pill: 9999px;
+
+  /* Shared FAB Pill Geometry */
+  --tq-fab-rest-size: 46px;
+  --tq-fab-open-width: 304px;
+  --tq-fab-open-height: 50px;
 
   /* Damped Motion Timings */
   --tq-duration-state-change: 120ms;

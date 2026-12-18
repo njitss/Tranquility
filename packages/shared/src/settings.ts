@@ -21,8 +21,10 @@ export type OverlayPhase = z.infer<typeof OverlayPhaseSchema>;
 
 export const GeneralSettingsSchema = z.object({
   launchAtLogin: z.boolean().default(false),
+  mcpServerEnabled: z.boolean().default(false),
   showOverlay: z.boolean().default(true),
   startMinimizedToTray: z.boolean().default(false),
+  preloadReadAloudModel: z.boolean().default(false),
   dockMode: DockModeSchema.default("menu-bar-only"),
   theme: AppThemeSchema.default("system"),
 });
@@ -42,6 +44,7 @@ export const TTSSettingsSchema = z.object({
   speed: z.number().min(0.25).max(4.0).default(1.0),
   pitch: z.number().min(0.5).max(2.0).default(1.0),
   volume: z.number().min(0.0).max(1.5).default(1.0),
+  expressiveness: z.number().min(0.0).max(1.0).default(0.35),
   sentencePauseMs: z.number().int().min(0).max(5000).default(200),
   providerConfig: z.record(z.record(z.unknown())).default({}),
 });

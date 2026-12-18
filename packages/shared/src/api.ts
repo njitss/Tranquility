@@ -52,6 +52,60 @@ export const ModelStateResponseSchema = z.object({
 });
 export type ModelStateResponse = z.infer<typeof ModelStateResponseSchema>;
 
+export const CancelModelDownloadRequestSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+});
+export type CancelModelDownloadRequest = z.infer<typeof CancelModelDownloadRequestSchema>;
+
+export const CancelModelDownloadResponseSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  cancelled: z.boolean(),
+});
+export type CancelModelDownloadResponse = z.infer<typeof CancelModelDownloadResponseSchema>;
+
+export const DeleteModelCacheRequestSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+});
+export type DeleteModelCacheRequest = z.infer<typeof DeleteModelCacheRequestSchema>;
+
+export const DeleteModelCacheResponseSchema = z.object({
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  deleted: z.boolean(),
+  freed_bytes: z.number().int().nonnegative(),
+});
+export type DeleteModelCacheResponse = z.infer<typeof DeleteModelCacheResponseSchema>;
+
+export const ModelStateEventSchema = z.object({
+  type: z.literal("model_state"),
+  kind: ProviderKindSchema,
+  provider_id: z.string().nullable(),
+  model_id: z.string().nullable(),
+  state: ModelLifecycleStateSchema,
+  error_message: z.string().nullable().default(null),
+});
+export type ModelStateEvent = z.infer<typeof ModelStateEventSchema>;
+
+export const ModelDownloadProgressEventSchema = z.object({
+  type: z.literal("model_download_progress"),
+  provider_id: z.string().min(1),
+  model_id: z.string().min(1),
+  downloaded_bytes: z.number().int().nonnegative(),
+  total_bytes: z.number().int().nonnegative().nullable(),
+  percent: z.number().min(0).max(100),
+  state: ModelLifecycleStateSchema,
+});
+export type ModelDownloadProgressEvent = z.infer<typeof ModelDownloadProgressEventSchema>;
+
+export const ModelEventSchema = z.discriminatedUnion("type", [
+  ModelStateEventSchema,
+  ModelDownloadProgressEventSchema,
+]);
+export type ModelEvent = z.infer<typeof ModelEventSchema>;
+
 export const STTTranscribeRequestSchema = z.object({
   audio_base64: z.string().min(1),
   sample_rate: z.number().int().positive().default(16000),
@@ -69,16 +123,30 @@ export const STTTranscribeResponseSchema = z.object({
 });
 export type STTTranscribeResponse = z.infer<typeof STTTranscribeResponseSchema>;
 
-export const TTSSpeakRequestSchema = z.object({
-  text: z.string().trim().min(1, "Text to speak cannot be empty"),
-  voice_id: z.string().min(1).optional(),
-  speed: z.number().min(0.25).max(4.0).optional(),
-  pitch: z.number().min(0.5).max(2.0).optional(),
-  volume: z.number().min(0.0).max(1.5).optional(),
-  sentence_pause_ms: z.number().int().min(0).max(5000).optional(),
-  prefetch_sentences: z.number().int().min(0).max(10).optional(),
-  options: z.record(z.unknown()).optional(),
-});
+export const TTSPolicySchema = z.enum(["interrupt", "append"]);
+export type TTSPolicy = z.infer<typeof TTSPolicySchema>;
+
+export const TTSSpeakRequestSchema = z
+  .object({
+    text: z.string().trim().min(1, "Text to speak cannot be empty"),
+    voice_id: z.string().min(1).optional(),
+    speed: z.number().min(0.25).max(4.0).optional(),
+    pitch: z.number().min(0.5).max(2.0).optional(),
+    volume: z.number().min(0.0).max(1.5).optional(),
+    sentence_pause_ms: z.number().int().min(0).max(5000).optional(),
+    policy: TTSPolicySchema.optional(),
+    session_id: z.string().min(1).optional(),
+    language: z
+      .string()
+      .regex(/^[a-z]{2}$/, "language must be an ISO 639-1 code")
+      .optional(),
+    instruct: z.string().min(1).optional(),
+    options: z.record(z.unknown()).optional(),
+  })
+  .refine((value) => value.policy !== "append" || value.session_id !== undefined, {
+    message: "session_id is required when policy is append",
+    path: ["session_id"],
+  });
 export type TTSSpeakRequest = z.infer<typeof TTSSpeakRequestSchema>;
 
 export const TTSSpeakResponseSchema = z.object({
@@ -97,11 +165,16 @@ export const TTSControlActionSchema = z.enum([
 ]);
 export type TTSControlAction = z.infer<typeof TTSControlActionSchema>;
 
-export const TTSControlRequestSchema = z.object({
-  session_id: z.string().min(1).optional(),
-  action: TTSControlActionSchema,
-  sentence_index: z.number().int().nonnegative().optional(),
-});
+export const TTSControlRequestSchema = z
+  .object({
+    session_id: z.string().min(1).optional(),
+    action: TTSControlActionSchema,
+    sentence_index: z.number().int().nonnegative().optional(),
+  })
+  .refine((value) => value.action !== "seek_sentence" || value.sentence_index !== undefined, {
+    message: "sentence_index is required for seek_sentence",
+    path: ["sentence_index"],
+  });
 export type TTSControlRequest = z.infer<typeof TTSControlRequestSchema>;
 
 export const TTSControlResponseSchema = z.object({
@@ -110,6 +183,37 @@ export const TTSControlResponseSchema = z.object({
   sentence_index: z.number().int().nonnegative(),
 });
 export type TTSControlResponse = z.infer<typeof TTSControlResponseSchema>;
+
+export const ReadAloudCommandSchema = z.enum([
+  "toggle_play_pause",
+  "stop",
+  "previous_sentence",
+  "next_sentence",
+  "previous_paragraph",
+  "next_paragraph",
+]);
+export type ReadAloudCommand = z.infer<typeof ReadAloudCommandSchema>;
+
+export const ReadAloudCommandMessageSchema = z.object({
+  command: ReadAloudCommandSchema,
+  expectedSessionId: z.string().min(1),
+});
+export type ReadAloudCommandMessage = z.infer<typeof ReadAloudCommandMessageSchema>;
+
+export const TTSStreamAckSchema = z.object({
+  type: z.literal("ack"),
+  session_id: z.string().min(1),
+  sentence_index: z.number().int().nonnegative(),
+});
+export type TTSStreamAck = z.infer<typeof TTSStreamAckSchema>;
+
+export const TTSPlaybackProgressSchema = z.object({
+  session_id: z.string().min(1),
+  sentence_index: z.number().int().nonnegative(),
+  text: z.string(),
+  total_sentences: z.number().int().nonnegative(),
+});
+export type TTSPlaybackProgress = z.infer<typeof TTSPlaybackProgressSchema>;
 
 export const TTSStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -124,19 +228,13 @@ export const TTSStreamEventSchema = z.discriminatedUnion("type", [
     sentence_index: z.number().int().nonnegative(),
     total_sentences: z.number().int().positive(),
     text: z.string(),
-    audio_base64: z.string().nullish(),
-    sample_rate: z.number().int().positive().nullish(),
+    sample_rate: z.number().int().positive(),
+    channels: z.literal(1),
+    sample_format: z.literal("f32le"),
+    byte_length: z.number().int().nonnegative(),
     timestamp_ms: z.number().int().nonnegative(),
-  }),
-  z.object({
-    type: z.literal("word"),
-    session_id: z.string(),
-    sentence_index: z.number().int().nonnegative(),
-    word_index: z.number().int().nonnegative(),
-    word: z.string(),
-    char_start: z.number().int().nonnegative(),
-    char_end: z.number().int().nonnegative(),
-    timestamp_ms: z.number().int().nonnegative(),
+    chunk_index: z.number().int().nonnegative().optional(),
+    is_final_chunk: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("paused"),

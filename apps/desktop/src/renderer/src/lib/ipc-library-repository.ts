@@ -44,6 +44,7 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<Collection>({ method: "createCollection", input }),
     assignBookToCollection: (bookId: string, collectionId: string) =>
       call<Book>({ method: "assignBookToCollection", bookId, collectionId }),
+    removeBook: (bookId: string) => call<void>({ method: "removeBook", bookId }),
     updateReadingProgress: (bookId: string, progress: UpdateReadingProgressInput) =>
       call<Book>({ method: "updateReadingProgress", bookId, progress }),
     getReaderFormatting: () => call<ReaderFormatting>({ method: "getReaderFormatting" }),

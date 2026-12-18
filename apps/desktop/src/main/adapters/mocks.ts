@@ -3,10 +3,11 @@ import type {
   AudioCaptureAdapter,
   AudioCaptureResult,
   AutostartAdapter,
-  ClipboardAdapter,
   HotkeyAction,
   HotkeyAdapter,
   HotkeyBinding,
+  HotkeyRegistrationReason,
+  HotkeyRegistrationResult,
   PermissionAdapter,
   PermissionCheckResult,
   PlatformAdapterSet,
@@ -16,15 +17,46 @@ import type {
 
 export class FakeHotkeyAdapter implements HotkeyAdapter {
   public registeredBindings: HotkeyBinding[] = [];
+  public nextRegistrationResults: HotkeyRegistrationResult[] | null = null;
+  public unavailableReasons: Record<string, HotkeyRegistrationReason> = {};
+  private results: HotkeyRegistrationResult[] = [];
   private readonly downListeners = new Set<(action: HotkeyAction) => void>();
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
 
-  async register(bindings: HotkeyBinding[]): Promise<void> {
+  async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
     this.registeredBindings = [...bindings];
+    if (this.nextRegistrationResults) {
+      this.results = this.nextRegistrationResults.map((result) => ({ ...result }));
+      this.nextRegistrationResults = null;
+      return this.results.map((result) => ({ ...result }));
+    }
+    this.results = bindings.map((binding) => {
+      const reason =
+        this.unavailableReasons[binding.id] ?? this.unavailableReasons[binding.accelerator];
+      return reason
+        ? {
+            id: binding.id,
+            accelerator: binding.accelerator,
+            action: binding.action,
+            status: "unavailable" as const,
+            reason,
+          }
+        : {
+            id: binding.id,
+            accelerator: binding.accelerator,
+            action: binding.action,
+            status: "registered" as const,
+          };
+    });
+    return this.results.map((result) => ({ ...result }));
   }
 
-  async unregisterAll(): Promise<void> {
-    this.registeredBindings = [];
+  getRegistrationResults(): HotkeyRegistrationResult[] {
+    return this.results.map((result) => ({ ...result }));
+  }
+
+  setRegistrationResults(results: HotkeyRegistrationResult[]): void {
+    this.results = results.map((result) => ({ ...result }));
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -51,6 +83,7 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
 
   async dispose(): Promise<void> {
     this.registeredBindings = [];
+    this.results = [];
     this.downListeners.clear();
     this.upListeners.clear();
   }
@@ -61,18 +94,6 @@ export class RecordingTextInjectorAdapter implements TextInjectorAdapter {
 
   async injectText(text: string): Promise<void> {
     this.injectedTexts.push(text);
-  }
-}
-
-export class InMemoryClipboardAdapter implements ClipboardAdapter {
-  private content = "";
-
-  async readText(): Promise<string> {
-    return this.content;
-  }
-
-  async writeText(text: string): Promise<void> {
-    this.content = text;
   }
 }
 
@@ -105,10 +126,6 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
     };
   }
 
-  async cancelCapture(): Promise<void> {
-    this.capturing = false;
-  }
-
   isCapturing(): boolean {
     return this.capturing;
   }
@@ -117,12 +134,43 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
 export class MockPermissionAdapter implements PermissionAdapter {
   public microphone: PermissionStatus = "granted";
   public accessibility: PermissionStatus = "granted";
+  public inputMonitoring: PermissionStatus = "granted";
+  public postEvent: PermissionStatus = "granted";
+  public nextRequestedMicrophone?: PermissionStatus;
+  public nextRequestedAccessibility?: PermissionStatus;
+  public nextRequestedInputMonitoring?: PermissionStatus;
 
   async checkPermissions(): Promise<PermissionCheckResult> {
     return {
       microphone: this.microphone,
       accessibility: this.accessibility,
+      inputMonitoring: this.inputMonitoring,
+      postEvent: this.postEvent,
     };
+  }
+
+  async requestMicrophonePermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedMicrophone !== undefined) {
+      this.microphone = this.nextRequestedMicrophone;
+      this.nextRequestedMicrophone = undefined;
+    }
+    return this.microphone;
+  }
+
+  async requestAccessibilityPermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedAccessibility !== undefined) {
+      this.accessibility = this.nextRequestedAccessibility;
+      this.nextRequestedAccessibility = undefined;
+    }
+    return this.accessibility;
+  }
+
+  async requestInputMonitoringPermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedInputMonitoring !== undefined) {
+      this.inputMonitoring = this.nextRequestedInputMonitoring;
+      this.nextRequestedInputMonitoring = undefined;
+    }
+    return this.inputMonitoring;
   }
 }
 
@@ -142,7 +190,6 @@ export interface MockAdapterSet extends PlatformAdapterSet {
   hotkeys: FakeHotkeyAdapter;
   textInjector: RecordingTextInjectorAdapter;
   selectionCapture: FakeSelectionCaptureAdapter;
-  clipboard: InMemoryClipboardAdapter;
   audioCapture: SyntheticAudioCaptureAdapter;
   permissions: MockPermissionAdapter;
   autostart: MockAutostartAdapter;
@@ -153,7 +200,6 @@ export function createMockAdapters(): MockAdapterSet {
     hotkeys: new FakeHotkeyAdapter(),
     textInjector: new RecordingTextInjectorAdapter(),
     selectionCapture: new FakeSelectionCaptureAdapter(),
-    clipboard: new InMemoryClipboardAdapter(),
     audioCapture: new SyntheticAudioCaptureAdapter(),
     permissions: new MockPermissionAdapter(),
     autostart: new MockAutostartAdapter(),

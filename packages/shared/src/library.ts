@@ -87,6 +87,9 @@ export type ReaderFontWeight = z.infer<typeof ReaderFontWeightSchema>;
 export const ReaderMarginsSchema = z.enum(["tight", "standard", "wide"]);
 export type ReaderMargins = z.infer<typeof ReaderMarginsSchema>;
 
+export const ReaderAlignmentSchema = z.enum(["left", "center", "right"]);
+export type ReaderAlignment = z.infer<typeof ReaderAlignmentSchema>;
+
 export const ReaderFormattingSchema = z.object({
   brightness: z.number().int().min(40).max(100).default(100),
   fontSizePx: z.number().int().min(12).max(32).default(18),
@@ -102,6 +105,8 @@ export const ReaderFormattingSchema = z.object({
   publisherFont: z.boolean().default(false),
   showPageNumbers: z.boolean().default(true),
   matchSystemTheme: z.boolean().default(false),
+  alignment: ReaderAlignmentSchema.default("left"),
+  zenMode: z.boolean().default(false),
 });
 export type ReaderFormatting = z.infer<typeof ReaderFormattingSchema>;
 
@@ -142,12 +147,25 @@ export type Chapter = z.infer<typeof ChapterSchema>;
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
 export type BookCoverTone = z.infer<typeof BookCoverToneSchema>;
 
+/**
+ * Cycles through BookCoverTone values deterministically without repeating the previous book's tone.
+ */
+export function nextCoverTone(existingBooks: readonly Pick<Book, "coverTone">[]): BookCoverTone {
+  const tones = BookCoverToneSchema.options;
+  const lastTone = existingBooks.at(-1)?.coverTone;
+  const lastIndex = lastTone ? tones.indexOf(lastTone) : -1;
+  return tones[(lastIndex + 1) % tones.length] ?? "sage";
+}
+
 export const BookSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   author: z.string().min(1),
   category: z.string().min(1),
   coverTone: BookCoverToneSchema.default("sage"),
+  epubSha256: z.string().nullable().default(null),
+  coverSha256: z.string().nullable().default(null),
+  coverExt: z.string().nullable().default(null),
   collectionIds: z.array(z.string().min(1)).default([]),
   totalPages: z.number().int().positive(),
   currentPage: z.number().int().positive().default(1),
@@ -178,6 +196,8 @@ export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
 export const UpdateReadingProgressInputSchema = z.object({
   currentPage: z.number().int().positive(),
+  totalPages: z.number().int().positive().optional(),
+  progressPercent: z.number().min(0).max(100).optional(),
   currentChapterId: z.string().min(1).nullable().optional(),
   currentCfi: EpubCfiSchema.nullable().optional(),
 });
@@ -220,12 +240,41 @@ export const UpdateBookmarkInputSchema = z.object({
 });
 export type UpdateBookmarkInput = z.infer<typeof UpdateBookmarkInputSchema>;
 
-export const ImportEpubResultSchema = z.object({
-  status: z.literal("stub"),
-  supportedInSprint: z.literal(2),
+const ImportEpubBookResultFields = {
+  book: BookSchema,
   filePath: z.string().optional(),
   message: z.string().min(1),
-});
+};
+
+export const ImportEpubResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("imported"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("duplicate"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("restored"),
+    ...ImportEpubBookResultFields,
+  }),
+  z.object({
+    status: z.literal("cancelled"),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("error"),
+    filePath: z.string().optional(),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("stub"),
+    supportedInSprint: z.literal(2),
+    filePath: z.string().optional(),
+    message: z.string().min(1),
+  }),
+]);
 export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
 
 export const DefinitionLookupResultSchema = z.object({
@@ -242,6 +291,7 @@ export interface LibraryRepository {
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
+  removeBook(bookId: string): Promise<void>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
   getReaderFormatting(): Promise<ReaderFormatting>;
   updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
@@ -272,6 +322,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     bookId: NonEmptyIdSchema,
     collectionId: NonEmptyIdSchema,
   }),
+  z.object({ method: z.literal("removeBook"), bookId: NonEmptyIdSchema }),
   z.object({
     method: z.literal("updateReadingProgress"),
     bookId: NonEmptyIdSchema,
@@ -313,7 +364,7 @@ export const LibraryChangeEventSchema = z.object({
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
 
-const compareByRecent = (a: Book, b: Book): number =>
+export const compareByRecent = (a: Book, b: Book): number =>
   (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? "") || b.addedAt.localeCompare(a.addedAt);
 
 const requireById = <T extends { id: string }>(
@@ -336,19 +387,39 @@ const deleteById = <T extends { id: string }>(items: T[], id: string, label: str
   items.splice(index, 1);
 };
 
+export interface LibrarySeedData {
+  books?: readonly Book[];
+  collections?: readonly Collection[];
+  highlights?: readonly Highlight[];
+  notes?: readonly Note[];
+  bookmarks?: readonly Bookmark[];
+}
+
 export class InMemoryLibraryRepository implements LibraryRepository {
-  private books: Book[] = SEED_BOOKS.map((book) => structuredClone(book));
-  private collections: Collection[] = SEED_COLLECTIONS.map((col) => structuredClone(col));
-  private highlights: Highlight[] = SEED_HIGHLIGHTS.map((hl) => structuredClone(hl));
-  private notes: Note[] = SEED_NOTES.map((note) => structuredClone(note));
-  private bookmarks: Bookmark[] = SEED_BOOKMARKS.map((bm) => structuredClone(bm));
+  private books: Book[];
+  private collections: Collection[];
+  private highlights: Highlight[];
+  private notes: Note[];
+  private bookmarks: Bookmark[];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
-  private createId(prefix: string): string {
-    const id = `${prefix}-${this.nextId}`;
+  constructor(seed: LibrarySeedData = {}) {
+    this.books = (seed.books ?? SEED_BOOKS).map((book) => structuredClone(book));
+    this.collections = (seed.collections ?? SEED_COLLECTIONS).map((col) => structuredClone(col));
+    this.highlights = (seed.highlights ?? SEED_HIGHLIGHTS).map((hl) => structuredClone(hl));
+    this.notes = (seed.notes ?? SEED_NOTES).map((note) => structuredClone(note));
+    this.bookmarks = (seed.bookmarks ?? SEED_BOOKMARKS).map((bm) => structuredClone(bm));
+  }
+
+  private createId(prefix: string, existing: ReadonlyArray<{ id: string }>): string {
+    let id = `${prefix}-${this.nextId}`;
     this.nextId += 1;
+    while (existing.some((item) => item.id === id)) {
+      id = `${prefix}-${this.nextId}`;
+      this.nextId += 1;
+    }
     return id;
   }
 
@@ -401,7 +472,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   async createCollection(input: CreateCollectionInput): Promise<Collection> {
     const parsed = CreateCollectionInputSchema.parse(input);
     const collection: Collection = CollectionSchema.parse({
-      id: this.createId("col"),
+      id: this.createId("col", this.collections),
       name: parsed.name,
       createdAt: this.nowIso(),
     });
@@ -421,13 +492,18 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   async updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book> {
     const parsed = UpdateReadingProgressInputSchema.parse(progress);
     const book = requireById(this.books, bookId, "Book");
+    if (parsed.totalPages !== undefined) {
+      book.totalPages = parsed.totalPages;
+    }
     if (parsed.currentPage > book.totalPages) {
       throw new Error(
         `Page ${parsed.currentPage} exceeds totalPages (${book.totalPages}) for book ${bookId}`,
       );
     }
     book.currentPage = parsed.currentPage;
-    book.progressPercent = Math.min(100, Math.round((parsed.currentPage / book.totalPages) * 100));
+    book.progressPercent =
+      parsed.progressPercent ??
+      Math.min(100, Math.round((parsed.currentPage / book.totalPages) * 100));
     if (parsed.currentChapterId !== undefined) {
       book.currentChapterId = parsed.currentChapterId;
     }
@@ -471,7 +547,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     requireById(this.books, parsed.bookId, "Book");
     const timestamp = this.nowIso();
     const highlight: Highlight = HighlightSchema.parse({
-      id: this.createId("hl"),
+      id: this.createId("hl", this.highlights),
       type: "highlight",
       bookId: parsed.bookId,
       color: parsed.color,
@@ -512,7 +588,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     }
     const timestamp = this.nowIso();
     const note: Note = NoteSchema.parse({
-      id: this.createId("note"),
+      id: this.createId("note", this.notes),
       type: "note",
       bookId: parsed.bookId,
       highlightId: parsed.highlightId,
@@ -540,7 +616,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const parsed = CreateBookmarkInputSchema.parse(input);
     requireById(this.books, parsed.bookId, "Book");
     const bookmark: Bookmark = BookmarkSchema.parse({
-      id: this.createId("bm"),
+      id: this.createId("bm", this.bookmarks),
       type: "bookmark",
       bookId: parsed.bookId,
       anchor: parsed.anchor,
@@ -562,6 +638,13 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async deleteBookmark(bookmarkId: string): Promise<void> {
     deleteById(this.bookmarks, bookmarkId, "Bookmark");
+  }
+
+  async removeBook(bookId: string): Promise<void> {
+    deleteById(this.books, bookId, "Book");
+    this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
+    this.notes = this.notes.filter((item) => item.bookId !== bookId);
+    this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

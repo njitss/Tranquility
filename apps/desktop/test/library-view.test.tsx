@@ -1,22 +1,25 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import {
-  InMemoryLibraryRepository,
-  type LibraryChangeEvent,
-  type LibraryRepository,
-  type ListBooksQuery,
-} from "@tranquility/shared";
+import type { LibraryChangeEvent, LibraryRepository, ListBooksQuery } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
+import {
+  BOOK_SPINE_SHADOW_CLASS,
+  COVER_TONE_STYLES,
+} from "../src/renderer/src/views/library/coverTones.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 function createFakeRepository() {
-  const inner = new InMemoryLibraryRepository();
+  const inner = createTestLibraryRepository();
   const listBooks = vi.fn((query?: ListBooksQuery) => inner.listBooks(query));
   const listCollections = vi.fn(() => inner.listCollections());
   const assignBookToCollection = vi.fn((bookId: string, collectionId: string) =>
     inner.assignBookToCollection(bookId, collectionId),
   );
+  const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
 
   const repository: LibraryRepository = {
@@ -25,6 +28,7 @@ function createFakeRepository() {
     listCollections,
     createCollection: (input) => inner.createCollection(input),
     assignBookToCollection,
+    removeBook,
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
     updateReaderFormatting: (patch) => inner.updateReaderFormatting(patch),
@@ -49,6 +53,7 @@ function createFakeRepository() {
       listBooks,
       listCollections,
       assignBookToCollection,
+      removeBook,
       importEpub,
     },
   };
@@ -59,7 +64,7 @@ describe("LibraryView", () => {
     cleanup();
   });
 
-  it("renders Continue Reading hero for the most recently read book and opens it on Resume", async () => {
+  it("renders compact Continue Reading shell Card for the most recently read book and opens it on Resume", async () => {
     const { repository } = createFakeRepository();
     const onOpenBook = vi.fn();
 
@@ -68,21 +73,29 @@ describe("LibraryView", () => {
     );
 
     const hero = await screen.findByRole("region", { name: /Continue Reading/i });
-    expect(within(hero).getByText("The Poetics of Space — Gaston Bachelard")).toBeInTheDocument();
-    expect(within(hero).getByText(/IV\. Corners · p\. 142 of 210/)).toBeInTheDocument();
-    expect(
-      within(hero).getByText(/Every corner in a house, every angle in a room/i),
-    ).toBeInTheDocument();
-    expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "68");
-    expect(within(hero).getByText("68%")).toBeInTheDocument();
-    expect(within(hero).queryByText("TP")).not.toBeInTheDocument();
+    expect(hero).toHaveClass(
+      "rounded-shell",
+      "bg-surface-card",
+      "shadow-card",
+      "flex",
+      "items-center",
+    );
+    expect(within(hero).getByText("CONTINUE READING")).toBeInTheDocument();
+    expect(within(hero).getByText("Lanterns at Dusk — Clara Vance")).toBeInTheDocument();
+    const progressReadout = within(hero).getByText(/II\. Quiet Corners · p\. 12 of 60/);
+    expect(progressReadout).toBeInTheDocument();
+    expect(progressReadout).toHaveClass("font-mono", "tabular-nums");
+    expect(within(hero).queryByText(/A quiet desk by a north window/i)).not.toBeInTheDocument();
+    expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+    expect(within(hero).getByText("20%")).toBeInTheDocument();
+    expect(within(hero).queryByText("LD")).not.toBeInTheDocument();
 
-    fireEvent.click(within(hero).getByRole("button", { name: "Resume The Poetics of Space" }));
+    fireEvent.click(within(hero).getByRole("button", { name: "Resume Lanterns at Dusk" }));
     expect(onOpenBook).toHaveBeenCalledTimes(1);
-    expect(onOpenBook).toHaveBeenCalledWith("book-poetics-of-space");
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-1");
   });
 
-  it("displays dynamic All Books / Collection heading, volume count, and switches sort order", async () => {
+  it("displays dynamic All Books / Collection heading without volume count and switches sort order", async () => {
     const { repository, spies } = createFakeRepository();
     const onOpenBook = vi.fn();
 
@@ -91,51 +104,55 @@ describe("LibraryView", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
-    expect(screen.getByText("7 volumes")).toBeInTheDocument();
+    expect(screen.queryByText(/volumes?/i)).not.toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenCalledWith({ sortBy: "recent" });
 
     const grid = screen.getByRole("region", { name: "Book covers" });
-    expect(grid).toHaveClass("lg:grid-cols-5");
+    expect(grid).toHaveClass("grid-cols-2", "sm:grid-cols-3", "md:grid-cols-4", "lg:grid-cols-6");
 
+    const hero = await screen.findByRole("region", { name: /Continue Reading/i });
     const sortSelect = screen.getByLabelText(/Sort books/i);
+    const toolbar = sortSelect.parentElement;
+    expect(toolbar).toHaveClass("justify-end");
+    expect(toolbar).toContainElement(screen.getByRole("radiogroup", { name: "Library view mode" }));
+    expect(toolbar).toContainElement(screen.getByRole("button", { name: /Import EPUB/i }));
+    expect(hero.compareDocumentPosition(sortSelect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sortSelect).toHaveClass("border-0", "bg-transparent");
+    const importButton = screen.getByRole("button", { name: /Import EPUB/i });
+    expect(importButton).toHaveClass("bg-transparent", "border-0", "rounded-full");
+    expect(importButton).toHaveTextContent(/Import/i);
+
     fireEvent.change(sortSelect, { target: { value: "title" } });
 
-    await screen.findByText("In Praise of Shadows");
+    await screen.findByText("Paper and Ink");
     expect(spies.listBooks).toHaveBeenLastCalledWith({ sortBy: "title" });
 
     const cardsByTitle = screen.getAllByRole("article").map((el) => el.getAttribute("aria-label"));
     expect(cardsByTitle).toEqual([
-      "How to Think Like a Roman Emperor",
-      "In Praise of Shadows",
-      "Invisible Cities",
-      "Letters to a Young Poet",
-      "On Photography",
-      "The Architecture of Happiness",
-      "The Poetics of Space",
+      "Harbor Sketches",
+      "Lanterns at Dusk",
+      "Paper and Ink",
+      "Quiet Workshops",
     ]);
 
     fireEvent.change(sortSelect, { target: { value: "progress" } });
-    await screen.findByText("Invisible Cities");
+    await screen.findByText("Harbor Sketches");
     expect(spies.listBooks).toHaveBeenLastCalledWith({ sortBy: "progress" });
 
     const cardsByProgress = screen
       .getAllByRole("article")
       .map((el) => el.getAttribute("aria-label"));
-    expect(cardsByProgress[0]).toBe("Invisible Cities");
+    expect(cardsByProgress[0]).toBe("Harbor Sketches");
 
     rerender(
-      <LibraryView
-        repository={repository}
-        activeCollectionId="col-fiction"
-        onOpenBook={onOpenBook}
-      />,
+      <LibraryView repository={repository} activeCollectionId="col-beta" onOpenBook={onOpenBook} />,
     );
 
-    expect(await screen.findByRole("heading", { name: "Fiction & Classics" })).toBeInTheDocument();
-    expect(screen.getByText("2 volumes")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Craft & Design" })).toBeInTheDocument();
+    expect(screen.queryByText(/volumes?/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /Continue Reading/i })).not.toBeInTheDocument();
     expect(spies.listBooks).toHaveBeenLastCalledWith({
-      collectionId: "col-fiction",
+      collectionId: "col-beta",
       sortBy: "progress",
     });
   });
@@ -148,51 +165,49 @@ describe("LibraryView", () => {
       <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
     );
 
-    const poeticsCard = await screen.findByRole("article", { name: "The Poetics of Space" });
-    expect(within(poeticsCard).getByText("Philosophy")).toBeInTheDocument();
-    expect(within(poeticsCard).getByText("Gaston Bachelard")).toBeInTheDocument();
-    expect(within(poeticsCard).getByText("68%")).toBeInTheDocument();
-    expect(within(poeticsCard).getByLabelText("5 Annotations")).toBeInTheDocument();
+    const sample1Card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    expect(sample1Card).toHaveClass("max-w-[152px]");
+    expect(within(sample1Card).getByText("Essays")).toBeInTheDocument();
+    expect(within(sample1Card).getByText("Clara Vance")).toBeInTheDocument();
+    expect(within(sample1Card).getByText("20%")).toBeInTheDocument();
+    expect(within(sample1Card).getByLabelText("5 Annotations")).toBeInTheDocument();
 
-    const rilkeCard = screen.getByRole("article", { name: "Letters to a Young Poet" });
-    expect(within(rilkeCard).getByText("Essays")).toBeInTheDocument();
-    expect(within(rilkeCard).getByText("Rainer Maria Rilke")).toBeInTheDocument();
-    expect(within(rilkeCard).getByText("NEW")).toBeInTheDocument();
-    expect(within(rilkeCard).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
-    expect(within(rilkeCard).queryByText("LT")).not.toBeInTheDocument();
+    const sample3Card = screen.getByRole("article", { name: "Quiet Workshops" });
+    expect(within(sample3Card).getByText("Design")).toBeInTheDocument();
+    expect(within(sample3Card).getByText("Nora Lind")).toBeInTheDocument();
+    expect(within(sample3Card).getByText("NEW")).toBeInTheDocument();
+    expect(within(sample3Card).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
+    expect(within(sample3Card).queryByText("QW")).not.toBeInTheDocument();
 
-    const coverButton = within(rilkeCard).getByRole("button", {
-      name: "Letters to a Young Poet by Rainer Maria Rilke",
+    const coverButton = within(sample3Card).getByRole("button", {
+      name: "Quiet Workshops by Nora Lind",
     });
     expect(coverButton).toHaveClass("aspect-[2/3]");
 
     const grid = screen.getByRole("region", { name: "Book covers" });
     expect(within(grid).queryByRole("progressbar")).not.toBeInTheDocument();
 
-    const calvinoCard = screen.getByRole("article", { name: "Invisible Cities" });
-    expect(within(calvinoCard).getByText("Fiction")).toBeInTheDocument();
-    expect(within(calvinoCard).getByText("100%")).toBeInTheDocument();
-    expect(within(calvinoCard).getByText(/Completed/i)).toBeInTheDocument();
+    const sample2Card = screen.getByRole("article", { name: "Harbor Sketches" });
+    expect(within(sample2Card).getByText("Fiction")).toBeInTheDocument();
+    expect(within(sample2Card).getByText("100%")).toBeInTheDocument();
+    expect(within(sample2Card).getByText(/Completed/i)).toBeInTheDocument();
 
-    const bottonCard = screen.getByRole("article", { name: "The Architecture of Happiness" });
-    expect(within(bottonCard).getByText("Architecture")).toBeInTheDocument();
-    expect(within(bottonCard).getByText("35%")).toBeInTheDocument();
+    const sample4Card = screen.getByRole("article", { name: "Paper and Ink" });
+    expect(within(sample4Card).getByText("Criticism")).toBeInTheDocument();
+    expect(within(sample4Card).getByText("34%")).toBeInTheDocument();
 
     // Open Book options Popover and assign to a Collection
-    fireEvent.click(within(rilkeCard).getByRole("button", { name: /Book options/i }));
+    fireEvent.click(within(sample3Card).getByRole("button", { name: /Book options/i }));
     const menu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(menu).getByRole("button", { name: /Philosophy & Space/i }));
+    fireEvent.click(within(menu).getByRole("button", { name: /Field Notes/i }));
 
     await vi.waitFor(() => {
-      expect(spies.assignBookToCollection).toHaveBeenCalledWith(
-        "book-letters-to-a-young-poet",
-        "col-philosophy",
-      );
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-3", "col-alpha");
     });
 
     // Clicking a card opens that book in Reading Room
-    fireEvent.click(within(calvinoCard).getByRole("button", { name: /Invisible Cities/i }));
-    expect(onOpenBook).toHaveBeenCalledWith("book-invisible-cities");
+    fireEvent.click(within(sample2Card).getByRole("button", { name: /Harbor Sketches/i }));
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-2");
   });
 
   it("toggles between Cover Grid and Editorial List view and opens a book on row click", async () => {
@@ -203,28 +218,28 @@ describe("LibraryView", () => {
       <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
     );
 
-    await screen.findByRole("article", { name: "Invisible Cities" });
+    await screen.findByRole("article", { name: "Harbor Sketches" });
 
     const listToggle = screen.getByRole("radio", { name: "Editorial list view" });
     fireEvent.click(listToggle);
     expect(listToggle).toBeChecked();
 
     const list = screen.getByRole("list", { name: /Editorial list/i });
-    const poeticsRow = within(list).getByRole("listitem", { name: "The Poetics of Space" });
-    expect(within(poeticsRow).getByLabelText("5 Annotations")).toBeInTheDocument();
+    const sample1Row = within(list).getByRole("listitem", { name: "Lanterns at Dusk" });
+    expect(within(sample1Row).getByLabelText("5 Annotations")).toBeInTheDocument();
 
-    const shadowsRow = within(list).getByRole("listitem", { name: "In Praise of Shadows" });
-    expect(within(shadowsRow).getByText("Jun'ichiro Tanizaki · Essays")).toBeInTheDocument();
-    expect(within(shadowsRow).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
-    expect(within(shadowsRow).getByText("39%")).toBeInTheDocument();
+    const sample4Row = within(list).getByRole("listitem", { name: "Paper and Ink" });
+    expect(within(sample4Row).getByText("Soren Holt · Criticism")).toBeInTheDocument();
+    expect(within(sample4Row).queryByLabelText("0 Annotations")).not.toBeInTheDocument();
+    expect(within(sample4Row).getByText("34%")).toBeInTheDocument();
 
-    fireEvent.click(within(shadowsRow).getByRole("button", { name: /In Praise of Shadows/i }));
-    expect(onOpenBook).toHaveBeenCalledWith("book-in-praise-of-shadows");
+    fireEvent.click(within(sample4Row).getByRole("button", { name: /Paper and Ink/i }));
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-4");
 
     const gridToggle = screen.getByRole("radio", { name: "Cover grid view" });
     fireEvent.click(gridToggle);
     expect(gridToggle).toBeChecked();
-    expect(screen.getByRole("article", { name: "In Praise of Shadows" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
   });
 
   it("triggers Import EPUB stub via + button and shows non-blocking dismissible feedback", async () => {
@@ -236,7 +251,7 @@ describe("LibraryView", () => {
     );
 
     const importBtn = await screen.findByRole("button", { name: /Import EPUB/i });
-    expect(importBtn).toHaveClass("w-8", "h-8", "rounded-full");
+    expect(importBtn).toHaveClass("bg-transparent", "border-0", "rounded-full");
     fireEvent.click(importBtn);
 
     expect(spies.importEpub).toHaveBeenCalledTimes(1);
@@ -245,7 +260,7 @@ describe("LibraryView", () => {
     expect(statusBanner).toHaveTextContent(/Sprint 2/i);
 
     // Library remains usable and non-blocked while feedback is visible
-    expect(screen.getByRole("article", { name: "Invisible Cities" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Harbor Sketches" })).toBeInTheDocument();
 
     fireEvent.click(within(statusBanner).getByRole("button", { name: /Dismiss/i }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -272,31 +287,31 @@ describe("LibraryView", () => {
         <LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />,
       );
 
-      const poeticsCard = await screen.findByRole("article", { name: "The Poetics of Space" });
-      expect(within(poeticsCard).getByLabelText("5 Annotations")).toBeInTheDocument();
+      const sample1Card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+      expect(within(sample1Card).getByLabelText("5 Annotations")).toBeInTheDocument();
 
-      await repository.updateReadingProgress("book-letters-to-a-young-poet", {
+      await repository.updateReadingProgress("book-sample-3", {
         currentPage: 50,
       });
       await repository.createBookmark({
-        bookId: "book-poetics-of-space",
+        bookId: "book-sample-1",
         anchor: {
-          cfi: "epubcfi(/6/8!/4/2/1:0)",
-          chapterId: "poetics-ch-04",
-          pageNumber: 142,
+          cfi: "epubcfi(/6/4!/4/2/1:0)",
+          chapterId: "sample-1-ch-02",
+          pageNumber: 12,
         },
         label: "Corner note",
       });
 
       await act(async () => {
-        libraryListener?.({ kind: "annotations", bookId: "book-poetics-of-space" });
+        libraryListener?.({ kind: "annotations", bookId: "book-sample-1" });
       });
 
       await vi.waitFor(() => {
-        const updatedPoetics = screen.getByRole("article", { name: "The Poetics of Space" });
-        expect(within(updatedPoetics).getByLabelText("6 Annotations")).toBeInTheDocument();
-        const updatedRilke = screen.getByRole("article", { name: "Letters to a Young Poet" });
-        expect(within(updatedRilke).getByText("52%")).toBeInTheDocument();
+        const updatedSample1 = screen.getByRole("article", { name: "Lanterns at Dusk" });
+        expect(within(updatedSample1).getByLabelText("6 Annotations")).toBeInTheDocument();
+        const updatedSample3 = screen.getByRole("article", { name: "Quiet Workshops" });
+        expect(within(updatedSample3).getByText("50%")).toBeInTheDocument();
       });
 
       unmount();
@@ -307,5 +322,127 @@ describe("LibraryView", () => {
         value: original,
       });
     }
+  });
+
+  it("renders tranquility-blob://covers/... when coverSha256 is set and handles import error/duplicate/cancelled", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected at least one book");
+    }
+    const withCover = {
+      ...first,
+      coverSha256: "a".repeat(64),
+      coverExt: "png",
+    };
+    spies.listBooks.mockResolvedValue([withCover, ...baseBooks.slice(1)]);
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: withCover.title });
+    const img = within(card).getByRole("img", { name: new RegExp(withCover.title, "i") });
+    expect(img).toHaveAttribute("src", `tranquility-blob://covers/${"a".repeat(64)}.png`);
+
+    const hero = screen.getByRole("region", { name: /Continue Reading/i });
+    const heroImg = within(hero).getByRole("img", { name: new RegExp(withCover.title, "i") });
+    expect(heroImg).toHaveAttribute("src", `tranquility-blob://covers/${"a".repeat(64)}.png`);
+
+    // Error -> alert banner
+    spies.importEpub.mockResolvedValueOnce({
+      status: "error",
+      filePath: "/tmp/corrupt.epub",
+      message: "Corrupt EPUB archive",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Corrupt EPUB archive");
+
+    // Duplicate -> opens existing book
+    spies.importEpub.mockResolvedValueOnce({
+      status: "duplicate",
+      book: withCover,
+      message: `"${withCover.title}" is already in your Library.`,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    await vi.waitFor(() => {
+      expect(onOpenBook).toHaveBeenCalledWith(withCover.id);
+    });
+
+    // Cancelled -> no alert/status banner
+    spies.importEpub.mockResolvedValueOnce({
+      status: "cancelled",
+      message: "EPUB import cancelled.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    await vi.waitFor(() => {
+      expect(spies.importEpub).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("maps cover tones and Library surfaces onto --tq-* design tokens without hardcoded hex or rgba", () => {
+    expect(BOOK_SPINE_SHADOW_CLASS).not.toMatch(/#[0-9a-f]{3,8}|rgba?\(|shadow-\[/i);
+    for (const tone of Object.values(COVER_TONE_STYLES)) {
+      expect(tone.background).toContain("var(--tq-");
+      expect(tone.foreground).toContain("var(--tq-");
+      expect(tone.accent).toContain("var(--tq-");
+    }
+
+    const libraryFiles = [
+      "LibraryView.tsx",
+      "library/ContinueReadingCard.tsx",
+      "library/BookGridCard.tsx",
+      "library/BookListRow.tsx",
+      "library/coverTones.ts",
+    ];
+    for (const relativePath of libraryFiles) {
+      const source = readFileSync(
+        resolve(__dirname, "../src/renderer/src/views", relativePath),
+        "utf-8",
+      );
+      expect(source, relativePath).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+      expect(source, relativePath).not.toMatch(/rgba?\(/i);
+    }
+  });
+
+  it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {
+    const { repository, spies } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+
+    const removeMenuBtn = await screen.findByRole("button", { name: /Remove Book/i });
+    fireEvent.click(removeMenuBtn);
+
+    const confirmDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: /^Remove$/i }));
+
+    await vi.waitFor(() => {
+      expect(spies.removeBook).toHaveBeenCalledWith("book-sample-2");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
+    });
+
+    // Failed removeBook -> closes dialog and shows non-blocking error banner
+    spies.removeBook.mockRejectedValueOnce(new Error("Disk write failed"));
+    const secondCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(secondCard).getByRole("button", { name: "Book options" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Remove Book/i }));
+    const secondDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
+    fireEvent.click(within(secondDialog).getByRole("button", { name: /^Remove$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Unable to remove book/i);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

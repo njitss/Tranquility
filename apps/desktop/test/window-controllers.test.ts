@@ -101,19 +101,220 @@ describe("Window Controllers", () => {
     }
   });
 
-  it("OverlayController.create(true) does not call showInactive() if setVisible(false) happened while loadFile was awaiting", async () => {
+  it("OverlayController.create(true) stays hidden while idle and shows when active Read-Aloud starts", async () => {
+    const overlayController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+
+    await overlayController.create(true);
+    const win = electronMocks.instances[0];
+    const opts = electronMocks.browserWindowCalls[0];
+
+    expect(opts?.focusable).toBe(false);
+    expect(overlayController.isVisible()).toBe(false);
+    expect(win?.showInactive).not.toHaveBeenCalled();
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Hello from MCP",
+      sessionId: "sess-1",
+      ownerBookId: null,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
+    });
+
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    overlayController.setOverlayState({
+      phase: "idle",
+      subtitle: null,
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: null,
+    });
+
+    expect(overlayController.isVisible()).toBe(false);
+    expect(win?.hide).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+  });
+
+  it("OverlayController suppresses visibility while the owning Reading Room is focused and appears when backgrounded", async () => {
+    const overlayController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+
+    await overlayController.create(true);
+    const win = electronMocks.instances[0];
+
+    overlayController.setFocusedReaderBookId("book-1");
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Reading chapter one.",
+      sessionId: "sess-rr",
+      ownerBookId: "book-1",
+      sentenceIndex: 0,
+      totalSentences: 4,
+      activeWord: null,
+      errorMessage: null,
+    });
+
+    expect(overlayController.isVisible()).toBe(false);
+    expect(win?.showInactive).not.toHaveBeenCalled();
+
+    // User switches to another app or window
+    overlayController.setFocusedReaderBookId(null);
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    // User switches to a different Reading Room window (does not own playback)
+    overlayController.setFocusedReaderBookId("book-2");
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.hide).not.toHaveBeenCalled();
+
+    // User returns to the owning Reading Room window
+    overlayController.setFocusedReaderBookId("book-1");
+    expect(overlayController.isVisible()).toBe(false);
+    expect(win?.hide).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+  });
+
+  it("OverlayController respects showOverlay toggle and keeps Dictation click-through", async () => {
+    const overlayController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+
+    await overlayController.create(true);
+    const win = electronMocks.instances[0];
+
+    // Dictation stays visible but click-through
+    overlayController.setOverlayState({
+      phase: "recording",
+      subtitle: "Listening...",
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: null,
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    // Preparing Read-Aloud without a session yet stays click-through
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Preparing speech…",
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: null,
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(1);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    // Paused and error Read-Aloud states accept clicks
+    overlayController.setOverlayState({
+      phase: "paused",
+      subtitle: "Paused sentence.",
+      sessionId: "sess-2",
+      ownerBookId: null,
+      sentenceIndex: 1,
+      totalSentences: 3,
+      activeWord: null,
+      errorMessage: null,
+    });
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    overlayController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: "sess-2",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Read-Aloud failed",
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    // Dictation error (sessionId: null) stays click-through
+    overlayController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Dictation failed",
+    });
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    // Restore Read-Aloud error before testing showOverlay toggle
+    overlayController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: "sess-2",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Read-Aloud failed",
+    });
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    // Disabling showOverlay hides immediately; re-enabling restores visibility
+    overlayController.setEnabled(false);
+    expect(overlayController.isVisible()).toBe(false);
+    expect(win?.hide).toHaveBeenCalledTimes(1);
+
+    overlayController.setEnabled(true);
+    expect(overlayController.isVisible()).toBe(true);
+    expect(win?.showInactive).toHaveBeenCalledTimes(2);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+  });
+
+  it("OverlayController.create(true) does not call showInactive() if setEnabled(false) happened while loadFile was awaiting", async () => {
     const resolveLoadFile = createDeferredLoadFile();
 
     const overlayController = new OverlayController({
       preloadPath: "/tmp/preload.cjs",
       overlayHtmlPath: "/tmp/overlay.html",
     });
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Speaking",
+      sessionId: "sess-1",
+      ownerBookId: null,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
+    });
 
     const createPromise = overlayController.create(true);
     expect(electronMocks.instances).toHaveLength(1);
     const win = electronMocks.instances[0];
 
-    overlayController.setVisible(false);
+    overlayController.setEnabled(false);
     resolveLoadFile();
     await createPromise;
 
@@ -126,6 +327,16 @@ describe("Window Controllers", () => {
     const overlayController = new OverlayController({
       preloadPath: "/tmp/preload.cjs",
       overlayHtmlPath: "/tmp/overlay.html",
+    });
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Speaking",
+      sessionId: "sess-1",
+      ownerBookId: null,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
     });
 
     const createPromise = overlayController.create(true);
@@ -159,10 +370,20 @@ describe("Window Controllers", () => {
     expect(win?.show).not.toHaveBeenCalled();
   });
 
-  it("OverlayController.create syncs visibility on repeat calls for an existing window", async () => {
+  it("OverlayController.create syncs enabled state on repeat calls for an existing window", async () => {
     const overlayController = new OverlayController({
       preloadPath: "/tmp/preload.cjs",
       overlayHtmlPath: "/tmp/overlay.html",
+    });
+    overlayController.setOverlayState({
+      phase: "speaking",
+      subtitle: "Speaking",
+      sessionId: "sess-1",
+      ownerBookId: null,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
     });
 
     await overlayController.create(true);

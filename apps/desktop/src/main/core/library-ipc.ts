@@ -9,7 +9,7 @@ type RequestOf<M extends LibraryRpcRequest["method"]> = Extract<LibraryRpcReques
 
 interface DispatchEntry<M extends LibraryRpcRequest["method"]> {
   execute: (repo: LibraryRepository, req: RequestOf<M>) => Promise<unknown>;
-  changeEvent?: (req: RequestOf<M>, result: unknown) => LibraryChangeEvent;
+  changeEvent?: (req: RequestOf<M>, result: unknown) => LibraryChangeEvent | null;
 }
 
 const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } = {
@@ -22,6 +22,10 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
   },
   assignBookToCollection: {
     execute: (repo, req) => repo.assignBookToCollection(req.bookId, req.collectionId),
+    changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
+  },
+  removeBook: {
+    execute: (repo, req) => repo.removeBook(req.bookId),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
   },
   updateReadingProgress: {
@@ -83,7 +87,16 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.deleteBookmark(req.bookmarkId),
     changeEvent: () => ({ kind: "annotations" }),
   },
-  importEpub: { execute: (repo, req) => repo.importEpub(req.filePath) },
+  importEpub: {
+    execute: (repo, req) => repo.importEpub(req.filePath),
+    changeEvent: (_req, result) => {
+      const res = result as { status?: string; book?: { id: string } };
+      if ((res.status === "imported" || res.status === "restored") && res.book) {
+        return { kind: "library", bookId: res.book.id };
+      }
+      return null;
+    },
+  },
   lookupDefinition: { execute: (repo, req) => repo.lookupDefinition(req.term) },
 };
 
@@ -94,8 +107,9 @@ async function executeLibraryRpc<M extends LibraryRpcRequest["method"]>(
 ): Promise<unknown> {
   const entry = DISPATCH_TABLE[request.method];
   const result = await entry.execute(repository, request);
-  if (entry.changeEvent) {
-    onChanged(entry.changeEvent(request, result));
+  const event = entry.changeEvent?.(request, result);
+  if (event) {
+    onChanged(event);
   }
   return result;
 }

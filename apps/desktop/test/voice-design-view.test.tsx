@@ -1,0 +1,484 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  type AppSettings,
+  type CustomVoice,
+  DEFAULT_APP_SETTINGS,
+  type DesktopAppState,
+  type TranquilityBridge,
+} from "@tranquility/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { encodeFloat32To24kMonoWav } from "../src/renderer/src/lib/wav-encoder.js";
+import { VoiceDesignView } from "../src/renderer/src/views/VoiceDesignView.js";
+
+function makeBaseState(overrides?: Partial<DesktopAppState>): DesktopAppState {
+  return {
+    workerConnected: true,
+    workerHealth: {
+      status: "ok",
+      version: "0.1.0",
+      pid: 1,
+      mock_mode: false,
+      active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+      active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+      playback_state: "idle",
+    },
+    providers: {
+      stt: [],
+      tts: [
+        {
+          id: "qwen3-tts-base",
+          name: "Custom Voices",
+          kind: "tts",
+          installed: true,
+          capabilities: {
+            streaming_input: false,
+            streaming_output: true,
+            native_speed: false,
+            native_pitch: false,
+            expressiveness: true,
+            voice_cloning: true,
+            offline: true,
+          },
+          supported_languages: ["en", "de"],
+          voices: [],
+          models: [],
+        },
+      ],
+    },
+    overlay: {
+      phase: "idle",
+      subtitle: null,
+      sessionId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: null,
+    },
+    permissions: {
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
+    },
+    modelDownloads: {},
+    ...overrides,
+  };
+}
+
+function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
+  return {
+    id: "voice-1",
+    name: "Calm Clara",
+    language: "en",
+    source: "designed",
+    description: "Warm British studio voice",
+    refText: "Good evening.",
+    orbPalette: "sage",
+    orbSeed: 4.2,
+    durationSec: 7.0,
+    createdAt: "2026-12-17T10:00:00.000Z",
+    updatedAt: "2026-12-17T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
+    const voice = makeSampleVoice();
+    const listCustomVoices = vi.fn().mockResolvedValue([voice]);
+    const updateCustomVoice = vi
+      .fn()
+      .mockResolvedValue({ ...voice, name: "Clara Updated", orbPalette: "terra" });
+    const deleteCustomVoice = vi.fn().mockResolvedValue(true);
+    const getCustomVoiceAudio = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
+
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices,
+      updateCustomVoice,
+      deleteCustomVoice,
+      getCustomVoiceAudio,
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const savedSection = screen.getByTestId("saved-voices-section");
+    expect(within(savedSection).getByRole("button", { name: "SAVED VOICES" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    expect(within(card).getByText("English")).toBeInTheDocument();
+    expect(card.querySelector("canvas[data-voice-orb='sage']")).not.toBeNull();
+    fireEvent.click(card);
+
+    // View mode matches Stitch Voice Design — B compact dialog
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Designed · English · 24 kHz · 00:07/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("Warm British studio voice")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Name")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        voiceId: "voice-1",
+      },
+    });
+
+    // Switch into Edit mode via pencil icon button
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit voice" }));
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "Clara Updated" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Orb palette terra" }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+    });
+    expect(updateCustomVoice).toHaveBeenCalledWith({
+      id: "voice-1",
+      name: "Clara Updated",
+      language: "en",
+      description: "Warm British studio voice",
+      refText: "Good evening.",
+      orbPalette: "terra",
+    });
+
+    // Reopen and Discard with confirmation
+    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    const discardDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(discardDialog).getByRole("button", { name: /^Discard$/i }));
+    await act(async () => {
+      fireEvent.click(within(discardDialog).getByRole("button", { name: /Confirm Discard/i }));
+    });
+    expect(deleteCustomVoice).toHaveBeenCalledWith("voice-1");
+  });
+
+  it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {
+    const voice = makeSampleVoice({ id: "voice-mock" });
+    const mockOnlyState = makeBaseState({
+      workerHealth: {
+        status: "ok",
+        version: "0.1.0",
+        pid: 1,
+        mock_mode: true,
+        active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+        active_tts: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+        playback_state: "idle",
+      },
+      providers: { stt: [], tts: [] },
+    });
+    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
+    const activeSettings: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      tts: {
+        ...DEFAULT_APP_SETTINGS.tts,
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "voice-mock",
+      },
+    };
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(mockOnlyState),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi.fn().mockResolvedValue([voice]),
+    } as unknown as TranquilityBridge;
+
+    const { rerender } = render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    fireEvent.click(card);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "voice-mock",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Close voice details/i }));
+    rerender(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={activeSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(await screen.findByLabelText("Active in Read-Aloud")).toBeInTheDocument();
+
+    // Preserves 0.6B base model when user already selected qwen3-tts-base 0.6B
+    onUpdateSettings.mockClear();
+    rerender(
+      <VoiceDesignView
+        bridge={
+          {
+            getState: vi.fn().mockResolvedValue(makeBaseState()),
+            onStateChanged: vi.fn().mockReturnValue(() => {}),
+            listCustomVoices: vi.fn().mockResolvedValue([voice]),
+          } as unknown as TranquilityBridge
+        }
+        settings={{
+          ...DEFAULT_APP_SETTINGS,
+          tts: {
+            ...DEFAULT_APP_SETTINGS.tts,
+            providerId: "qwen3-tts-base",
+            modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+            voiceId: "other-voice",
+          },
+        }}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    // Allow async getState to resolve before clicking
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Calm Clara/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+        voiceId: "voice-mock",
+      },
+    });
+  });
+
+  it("supports Clone from Audio into Preview & Save and surfaces mic permission denial", async () => {
+    const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
+    const decodeAudioMock = vi.fn().mockResolvedValue({
+      sampleRate: 24_000,
+      numberOfChannels: 1,
+      length: 24_000 * 4,
+      getChannelData: () => new Float32Array(24_000 * 4).fill(0.1),
+    });
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn().mockImplementation(() => ({
+        decodeAudioData: decodeAudioMock,
+        close: vi.fn().mockResolvedValue(undefined),
+      })),
+    );
+
+    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice({ source: "cloned" }));
+    const requestMicrophonePermission = vi.fn().mockResolvedValue("denied");
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi.fn().mockResolvedValue([]),
+      createCustomVoice,
+      requestMicrophonePermission,
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(/No saved Custom Voices yet/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Record$/i }));
+    });
+    expect(requestMicrophonePermission).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Microphone access is required/i)).toBeInTheDocument();
+
+    // Upload WAV in Card 1; name populates & Preview & Save Card 3 handles saving
+    const cloneSection = screen.getByTestId("clone-from-audio-section");
+    const previewSaveSection = screen.getByTestId("preview-save-section");
+    const fileInput = within(cloneSection).getByLabelText("Upload audio clip") as HTMLInputElement;
+    const file = new File([wavBytes], "sample.wav", { type: "audio/wav" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => wavBytes.buffer.slice(0),
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+
+    expect(within(cloneSection).getByText("sample.wav")).toBeInTheDocument();
+    expect(within(previewSaveSection).getByText("00:04")).toBeInTheDocument();
+    expect(
+      (within(previewSaveSection).getByLabelText("Voice Name") as HTMLInputElement).value,
+    ).toBe("sample");
+
+    fireEvent.change(within(previewSaveSection).getByLabelText("Voice Name"), {
+      target: { value: "German Reader" },
+    });
+    fireEvent.change(screen.getByLabelText("Language"), {
+      target: { value: "de" },
+    });
+
+    await act(async () => {
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Save$/i }));
+    });
+    expect(createCustomVoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "German Reader",
+        language: "de",
+        source: "cloned",
+      }),
+    );
+    expect(createCustomVoice.mock.calls[0]?.[0]?.refText).toBeUndefined();
+  });
+
+  it("hides in-box suggestion pills on input, runs Design -> Generate Preview -> Save, and guards short previews", async () => {
+    const { wavBytes } = encodeFloat32To24kMonoWav(new Float32Array(24_000 * 4).fill(0.1), 24_000);
+    const previewB64 = Buffer.from(wavBytes).toString("base64");
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+
+    const previewVoiceDesign = vi
+      .fn()
+      .mockResolvedValueOnce({
+        audio_base64: previewB64,
+        sample_rate: 24_000,
+        channels: 1,
+        duration_sec: 1.5,
+      })
+      .mockResolvedValueOnce({
+        audio_base64: previewB64,
+        sample_rate: 24_000,
+        channels: 1,
+        duration_sec: 4.0,
+      });
+    const cancelModelDownload = vi.fn().mockResolvedValue({
+      provider_id: "qwen3-tts-voice-design",
+      model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      cancelled: true,
+    });
+    const createCustomVoice = vi.fn().mockResolvedValue(makeSampleVoice());
+
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(makeBaseState()),
+      onStateChanged: vi.fn().mockImplementation((listener) => {
+        stateListener = listener;
+        return () => {};
+      }),
+      listCustomVoices: vi.fn().mockResolvedValue([]),
+      previewVoiceDesign,
+      cancelModelDownload,
+      createCustomVoice,
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const presetBtn = screen.getByRole("button", { name: "Warm Literary Baritone" });
+    expect(presetBtn).toBeInTheDocument();
+    fireEvent.click(presetBtn);
+
+    // Suggestion pills disappear once description has content; Voice Name auto-populates
+    expect(screen.queryByRole("button", { name: "Warm Literary Baritone" })).toBeNull();
+    const previewSaveSection = screen.getByTestId("preview-save-section");
+    expect(
+      (within(previewSaveSection).getByLabelText("Voice Name") as HTMLInputElement).value,
+    ).toBe("Warm Literary Baritone");
+
+    fireEvent.change(screen.getByLabelText("Preview Sentence"), {
+      target: { value: "Hello from Voice Design." },
+    });
+
+    // Simulate inline VoiceDesign download progress + Cancel button
+    act(() => {
+      stateListener?.(
+        makeBaseState({
+          modelDownloads: {
+            "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": {
+              type: "model_download_progress",
+              kind: "tts",
+              provider_id: "qwen3-tts-voice-design",
+              model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+              state: "downloading",
+              downloaded_bytes: 500,
+              total_bytes: 1000,
+              percent: 50,
+            },
+          },
+        }),
+      );
+    });
+    expect(
+      screen.getByRole("progressbar", { name: /Voice Design model download/i }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Cancel$/i }));
+    });
+    expect(cancelModelDownload).toHaveBeenCalledTimes(1);
+
+    // First preview is < 3 s: Save stays disabled and warning surfaces
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/1\.5 s/i);
+    expect(within(previewSaveSection).getByRole("button", { name: /^Save$/i })).toBeDisabled();
+
+    // Second preview is 4.0 s: Save succeeds with auto-filled refText
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Generate Preview/i }));
+    });
+    expect(previewVoiceDesign).toHaveBeenCalledWith({
+      text: "Hello from Voice Design.",
+      instruct: expect.stringContaining("Calm, articulate British narrator"),
+      language: "en",
+      expressiveness: DEFAULT_APP_SETTINGS.tts.expressiveness,
+    });
+
+    fireEvent.change(within(previewSaveSection).getByLabelText("Voice Name"), {
+      target: { value: "Arthur" },
+    });
+    await act(async () => {
+      fireEvent.click(within(previewSaveSection).getByRole("button", { name: /^Save$/i }));
+    });
+    expect(createCustomVoice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Arthur",
+        source: "designed",
+        description: expect.stringContaining("Calm, articulate British narrator"),
+        refText: "Hello from Voice Design.",
+      }),
+    );
+  });
+});

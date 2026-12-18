@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReaderFormattingPopover", () => {
   afterEach(() => {
@@ -11,12 +11,12 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("opens Themes and Settings dialog from Aa button and dismisses via toggle, Escape, outside click, and other header popovers", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const aaButton = within(region).getByRole("button", { name: /Aa/i });
     expect(aaButton).toHaveAttribute("aria-expanded", "false");
@@ -26,6 +26,13 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(aaButton);
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
     expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveClass("tq-glass");
+    expect(dialog).toHaveClass("overflow-y-auto");
+    expect(dialog).toHaveClass("overscroll-contain");
+    expect(dialog).toHaveClass("max-h-[min(32rem,calc(100vh-5rem))]");
+    const nestedCard = dialog.querySelector(".tq-nested-card");
+    expect(nestedCard).toBeInTheDocument();
+    expect(nestedCard).toHaveClass("shrink-0");
     expect(aaButton).toHaveAttribute("aria-expanded", "true");
 
     // Toggle closed via Aa button
@@ -54,14 +61,14 @@ describe("ReaderFormattingPopover", () => {
     expect(await screen.findByRole("dialog", { name: /Table of Contents/i })).toBeInTheDocument();
   });
 
-  it("updates page brightness slider and font size A-/A+ stepper live on Reading Room canvas and repository", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("updates page brightness slider and text size A-/A+ controls live on Reading Room canvas and repository", async () => {
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -79,7 +86,7 @@ describe("ReaderFormattingPopover", () => {
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(0.75)");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ brightness: 75 });
 
-    // Font size Stepper: A- / A+ with px readout
+    // Text Size A- / A+ with inline px readout
     expect(within(dialog).getByText("18 px")).toBeInTheDocument();
     const increaseFont = within(dialog).getByRole("button", { name: /A\+/i });
     const decreaseFont = within(dialog).getByRole("button", { name: /A-/i });
@@ -89,7 +96,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontSizePx: 19 });
 
     const paragraph = within(screen.getByTestId("reader-canvas")).getByText(
-      /Every corner in a house/i,
+      /A quiet desk by a north window/i,
     );
     expect((paragraph.parentElement as HTMLElement).style.fontSize).toBe("1.188rem");
 
@@ -99,13 +106,13 @@ describe("ReaderFormattingPopover", () => {
   });
 
   it("switches surface theme swatches (Paper, Warm, Obsidian) independently unless Match macOS is enabled", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
@@ -137,7 +144,7 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(matchMacSwitch);
     expect(matchMacSwitch).toHaveAttribute("aria-checked", "true");
     expect(region).toHaveAttribute("data-reader-surface", "system");
-    expect(region).not.toHaveAttribute("data-theme");
+    expect(region).toHaveAttribute("data-theme", "light");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ matchSystemTheme: true });
 
     // Changing surface swatch while Match macOS is enabled updates repo preference without overriding system canvas
@@ -152,101 +159,83 @@ describe("ReaderFormattingPopover", () => {
     expect(region).toHaveAttribute("data-theme", "light");
   });
 
-  it("changes font family selector, font weight toggle, and Publisher Font override live", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("cycles Font through Gelasio, Commissioner, and Red Hat Mono and updates Reading Room typography", async () => {
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
-    const fontSelect = within(dialog).getByLabelText(/Font Family/i);
-    expect(fontSelect).toHaveValue("gelasio");
-
-    fireEvent.change(fontSelect, { target: { value: "commissioner" } });
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ fontFamily: "commissioner" });
     const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
+      within(screen.getByTestId("reader-canvas")).getByText(/A quiet desk by a north window/i)
         .parentElement as HTMLElement;
+
+    const fontButton = within(dialog).getByRole("button", { name: /Font: Gelasio/i });
+    expect(fontButton).toHaveTextContent("Gelasio");
+    expect(getProseContainer().style.fontFamily).toContain("Gelasio");
+
+    fireEvent.click(fontButton);
+    const commissionerButton = within(dialog).getByRole("button", {
+      name: /Font: Commissioner/i,
+    });
+    expect(commissionerButton).toHaveTextContent("Commissioner");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ fontFamily: "commissioner" });
     expect(getProseContainer().style.fontFamily).toContain("Commissioner");
 
-    fireEvent.change(fontSelect, { target: { value: "open-dyslexic" } });
-    expect(getProseContainer().style.fontFamily).toContain("OpenDyslexic");
-
-    fireEvent.change(fontSelect, { target: { value: "red-hat-mono" } });
+    fireEvent.click(commissionerButton);
+    const monoButton = within(dialog).getByRole("button", { name: /Font: Red Hat Mono/i });
+    expect(monoButton).toHaveTextContent("Red Hat Mono");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ fontFamily: "red-hat-mono" });
     expect(getProseContainer().style.fontFamily).toContain("Red Hat Mono");
 
-    // Font Weight toggle (Regular, Medium)
-    const regularWeight = within(dialog).getByRole("radio", { name: "Regular" });
-    const mediumWeight = within(dialog).getByRole("radio", { name: "Medium" });
-    expect(regularWeight).toHaveAttribute("aria-checked", "true");
-    expect(getProseContainer().style.fontWeight).toBe("400");
-
-    fireEvent.click(mediumWeight);
-    expect(mediumWeight).toHaveAttribute("aria-checked", "true");
-    expect(getProseContainer().style.fontWeight).toBe("500");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ fontWeight: "medium" });
-
-    // Publisher Font overrides selected font family to publisher serif (Gelasio)
-    const publisherSwitch = within(dialog).getByRole("switch", { name: /Publisher Font/i });
-    expect(publisherSwitch).toHaveAttribute("aria-checked", "false");
-
-    fireEvent.click(publisherSwitch);
-    expect(publisherSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(monoButton);
+    expect(within(dialog).getByRole("button", { name: /Font: Gelasio/i })).toHaveTextContent(
+      "Gelasio",
+    );
     expect(getProseContainer().style.fontFamily).toContain("Gelasio");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ publisherFont: true });
   });
 
-  it("updates line spacing, paragraph spacing, margins segmented control, and column gap live", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("updates line spacing within its contained slider, icon-only margins, and icon-only alignment", async () => {
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
-    // Line Spacing slider (1.35 - 2.10, step 0.05)
+    const getProseContainer = () =>
+      within(screen.getByTestId("reader-canvas")).getByText(/A quiet desk by a north window/i)
+        .parentElement as HTMLElement;
+
+    // Line Spacing slider (1.35 - 2.10, step 0.05) contained to max-w-[144px]
     const lineSpacingSlider = within(dialog).getByRole("slider", { name: /Line Spacing/i });
     expect(lineSpacingSlider).toHaveAttribute("min", "1.35");
     expect(lineSpacingSlider).toHaveAttribute("max", "2.1");
     expect(lineSpacingSlider).toHaveAttribute("step", "0.05");
     expect(within(dialog).getByText("1.65")).toBeInTheDocument();
+    expect(lineSpacingSlider.closest(".max-w-\\[144px\\]")).not.toBeNull();
 
     fireEvent.change(lineSpacingSlider, { target: { value: "1.9" } });
     expect(within(dialog).getByText("1.90")).toBeInTheDocument();
-    const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
-        .parentElement as HTMLElement;
     expect(getProseContainer().style.lineHeight).toBe("1.9");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ lineHeight: 1.9 });
 
-    // Paragraph Spacing slider (8 - 36 px)
-    const paragraphSpacingSlider = within(dialog).getByRole("slider", {
-      name: /Paragraph Spacing/i,
-    });
-    expect(paragraphSpacingSlider).toHaveAttribute("min", "8");
-    expect(paragraphSpacingSlider).toHaveAttribute("max", "36");
-    expect(within(dialog).getByText("16 px")).toBeInTheDocument();
-
-    fireEvent.change(paragraphSpacingSlider, { target: { value: "28" } });
-    expect(within(dialog).getByText("28 px")).toBeInTheDocument();
-    expect(getProseContainer().style.rowGap).toBe("1.75rem");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ paragraphSpacingPx: 28 });
-
-    // Margins SegmentedControl (Tight, Std, Wide)
+    // Icon-only 3-way Margins selector (tight / standard / wide)
     const marginsGroup = within(dialog).getByRole("radiogroup", { name: /Margins/i });
     const tightRadio = within(marginsGroup).getByRole("radio", { name: "Tight" });
-    const stdRadio = within(marginsGroup).getByRole("radio", { name: "Std" });
+    const standardRadio = within(marginsGroup).getByRole("radio", { name: "Standard" });
     const wideRadio = within(marginsGroup).getByRole("radio", { name: "Wide" });
-    expect(stdRadio).toHaveAttribute("aria-checked", "true");
+    expect(standardRadio).toHaveAttribute("aria-checked", "true");
+    expect(within(marginsGroup).queryByText("Tight")).not.toBeInTheDocument();
 
     fireEvent.click(tightRadio);
     expect(tightRadio).toHaveAttribute("aria-checked", "true");
@@ -258,91 +247,97 @@ describe("ReaderFormattingPopover", () => {
     expect(screen.getByTestId("reader-canvas")).toHaveAttribute("data-reader-margins", "wide");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ margins: "wide" });
 
-    // Column Gap slider (32 - 96 px, step 8)
-    const columnGapSlider = within(dialog).getByRole("slider", { name: /Column Gap/i });
-    expect(columnGapSlider).toHaveAttribute("min", "32");
-    expect(columnGapSlider).toHaveAttribute("max", "96");
-    expect(columnGapSlider).toHaveAttribute("step", "8");
-    expect(within(dialog).getByText("56 px")).toBeInTheDocument();
+    // Icon-only 3-way Alignment selector (Left / Center / Right)
+    const alignmentGroup = within(dialog).getByRole("radiogroup", { name: /Alignment/i });
+    const leftRadio = within(alignmentGroup).getByRole("radio", { name: "Left" });
+    const centerRadio = within(alignmentGroup).getByRole("radio", { name: "Center" });
+    const rightRadio = within(alignmentGroup).getByRole("radio", { name: "Right" });
+    expect(leftRadio).toHaveAttribute("aria-checked", "true");
+    expect(within(alignmentGroup).queryByText("Center")).not.toBeInTheDocument();
 
-    fireEvent.change(columnGapSlider, { target: { value: "80" } });
-    expect(within(dialog).getByText("80 px")).toBeInTheDocument();
-    expect(screen.getByTestId("reader-spread-grid").style.columnGap).toBe("5em");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ columnGapPx: 80 });
+    fireEvent.click(centerRadio);
+    expect(centerRadio).toHaveAttribute("aria-checked", "true");
+    expect(getProseContainer().style.textAlign).toBe("center");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ alignment: "center" });
+
+    fireEvent.click(rightRadio);
+    expect(rightRadio).toHaveAttribute("aria-checked", "true");
+    expect(getProseContainer().style.textAlign).toBe("right");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ alignment: "right" });
+
+    fireEvent.click(leftRadio);
+    expect(leftRadio).toHaveAttribute("aria-checked", "true");
+    expect(getProseContainer().style.textAlign).toBe("left");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ alignment: "left" });
   });
 
-  it("toggles Justify Text, Auto-Hyphenation, Page Numbers, and Reset to Defaults without Zen Mode", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("toggles Page Numbers and Zen Mode switches, and resets to defaults with borderless utility Reset button", async () => {
+    const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
     const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-
-    const getProseContainer = () =>
-      within(screen.getByTestId("reader-canvas")).getByText(/Every corner in a house/i)
-        .parentElement as HTMLElement;
-
-    // Justify Text
-    const justifySwitch = within(dialog).getByRole("switch", { name: /Justify Text/i });
-    expect(justifySwitch).toHaveAttribute("aria-checked", "true");
-    expect(getProseContainer().style.textAlign).toBe("justify");
-
-    fireEvent.click(justifySwitch);
-    expect(justifySwitch).toHaveAttribute("aria-checked", "false");
-    expect(getProseContainer().style.textAlign).toBe("left");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ justifyText: false });
-
-    // Auto-Hyphenation
-    const hyphenSwitch = within(dialog).getByRole("switch", { name: /Auto-Hyphenation/i });
-    expect(hyphenSwitch).toHaveAttribute("aria-checked", "true");
-    expect(getProseContainer().style.hyphens).toBe("auto");
-
-    fireEvent.click(hyphenSwitch);
-    expect(hyphenSwitch).toHaveAttribute("aria-checked", "false");
-    expect(getProseContainer().style.hyphens).toBe("none");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ autoHyphenation: false });
 
     // Page Numbers (rendered exclusively in #reader-footer)
     const footer = region.querySelector("#reader-footer") as HTMLElement;
     const pageNumbersSwitch = within(dialog).getByRole("switch", { name: /Page Numbers/i });
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "true");
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
-    expect(within(screen.getByTestId("reader-canvas")).queryByText("142")).not.toBeInTheDocument();
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("reader-canvas")).queryByText("12")).not.toBeInTheDocument();
 
     fireEvent.click(pageNumbersSwitch);
     expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(footer).queryByText(/142\s*\/\s*143/)).not.toBeInTheDocument();
+    expect(within(footer).queryByText(/12\s*\/\s*13/)).not.toBeInTheDocument();
     expect(updateFormattingSpy).toHaveBeenCalledWith({ showPageNumbers: false });
 
+    // Zen Mode switch hides header/popover/footer and exposes Show UI restore control
+    const zenModeSwitch = within(dialog).getByRole("switch", { name: /Zen Mode/i });
+    expect(zenModeSwitch).toHaveAttribute("aria-checked", "false");
+    expect(region).not.toHaveAttribute("data-zen-mode");
+    fireEvent.click(zenModeSwitch);
+    expect(region).toHaveAttribute("data-zen-mode", "true");
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ zenMode: true });
+    expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
+    expect(region.querySelector("#reader-footer")).not.toBeInTheDocument();
+    // Exit Zen Mode via Escape so reset test can interact with Aa again
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(region).not.toHaveAttribute("data-zen-mode");
+    expect(region.querySelector("#reader-header")).toBeInTheDocument();
+
     // Change surface & brightness too, then Reset to Defaults
-    fireEvent.click(within(dialog).getByRole("button", { name: /Obsidian/i }));
-    fireEvent.change(within(dialog).getByRole("slider", { name: /Page Brightness/i }), {
+    fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    fireEvent.click(within(reopenedDialog).getByRole("button", { name: /Obsidian/i }));
+    fireEvent.change(within(reopenedDialog).getByRole("slider", { name: /Page Brightness/i }), {
       target: { value: "60" },
     });
     expect(region).toHaveAttribute("data-reader-surface", "obsidian");
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(0.6)");
 
-    const resetButton = within(dialog).getByRole("button", { name: /Reset to Defaults/i });
+    const resetButton = within(reopenedDialog).getByRole("button", {
+      name: /Reset to Defaults/i,
+    });
+    expect(resetButton).toHaveClass("bg-transparent");
     fireEvent.click(resetButton);
 
     expect(resetFormattingSpy).toHaveBeenCalledTimes(1);
     expect(region).toHaveAttribute("data-reader-surface", "paper");
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(1)");
-    expect(getProseContainer().style.textAlign).toBe("justify");
-    expect(getProseContainer().style.hyphens).toBe("auto");
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
-    expect(justifySwitch).toHaveAttribute("aria-checked", "true");
-    expect(hyphenSwitch).toHaveAttribute("aria-checked", "true");
-    expect(pageNumbersSwitch).toHaveAttribute("aria-checked", "true");
-
-    expect(
-      within(dialog).queryByRole("switch", { name: /Zen Mode \(Hide UI\)/i }),
-    ).not.toBeInTheDocument();
+    const footerAfterReset = region.querySelector("#reader-footer") as HTMLElement;
+    expect(within(footerAfterReset).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    expect(within(reopenedDialog).getByRole("switch", { name: /Page Numbers/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(within(reopenedDialog).getByRole("switch", { name: /Zen Mode/i })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
   });
 });

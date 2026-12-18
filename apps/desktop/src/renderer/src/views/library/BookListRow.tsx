@@ -2,13 +2,14 @@ import { Book as BookIcon, Icon, PenLine } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
-import { COVER_TONE_STYLES, formatAnnotationCount } from "./coverTones.js";
+import { COVER_TONE_STYLES, formatAnnotationCount, getBookCoverUrl } from "./coverTones.js";
 
 export interface BookListRowProps {
   book: Book;
   collections: readonly Collection[];
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
+  onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
 /**
@@ -19,8 +20,10 @@ export function BookListRow({
   collections,
   onOpenBook,
   onAssignCollection,
+  onRemoveBook,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
+  const coverUrl = getBookCoverUrl(book);
   const annotationLabel = formatAnnotationCount(book.annotationCount);
 
   return (
@@ -35,11 +38,21 @@ export function BookListRow({
       >
         <div className="flex items-center gap-gutter-md min-w-0">
           <div
-            aria-hidden="true"
-            className="h-10 w-8 rounded-sm flex items-center justify-center shrink-0 border border-outline-variant/40"
-            style={{ backgroundColor: tone.background, color: tone.foreground }}
+            aria-hidden={!coverUrl}
+            className="h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border border-outline-variant/40"
+            style={
+              coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }
+            }
           >
-            <Icon icon={BookIcon} size="sm" />
+            {coverUrl ? (
+              <img
+                src={coverUrl}
+                alt={`${book.title} cover`}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Icon icon={BookIcon} size="sm" />
+            )}
           </div>
           <div className="flex flex-col min-w-0">
             <h2 className="m-0 font-headline text-title-md text-on-surface truncate">
@@ -70,6 +83,7 @@ export function BookListRow({
         collections={collections}
         onOpenBook={onOpenBook}
         onAssignCollection={onAssignCollection}
+        onRemoveBook={onRemoveBook}
       />
     </li>
   );

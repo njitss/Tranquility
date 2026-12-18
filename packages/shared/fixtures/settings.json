@@ -3,6 +3,7 @@
     "launchAtLogin": false,
     "showOverlay": true,
     "startMinimizedToTray": false,
+    "preloadReadAloudModel": false,
     "dockMode": "menu-bar-only",
     "theme": "system"
   },
@@ -20,6 +21,7 @@
     "speed": 1.0,
     "pitch": 1.0,
     "volume": 1.0,
+    "expressiveness": 0.35,
     "sentencePauseMs": 200,
     "providerConfig": {}
   }

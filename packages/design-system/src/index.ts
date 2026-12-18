@@ -26,6 +26,7 @@ export {
   CollapsibleSection,
   type CollapsibleSectionProps,
 } from "./components/CollapsibleSection.js";
+export { FabPill, type FabPillProps } from "./components/FabPill.js";
 export {
   Checkbox,
   type CheckboxProps,
@@ -34,10 +35,18 @@ export {
   type FieldLabelProps,
   Input,
   Select,
+  Textarea,
 } from "./components/FormControls.js";
 export {
+  Accessibility,
+  AlertCircle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  AppWindow,
   ArrowLeft,
   ArrowRight,
+  AudioLines,
   Book,
   BookOpen,
   Bookmark,
@@ -46,15 +55,23 @@ export {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleCheck,
+  Clock,
+  Columns2,
   Copy,
   Cpu,
   Download,
+  Eye,
+  FileAudio,
   FileText,
+  Film,
   Folder,
   FolderOpen,
+  Globe,
   Headphones,
   Highlighter,
   Icon,
+  Info,
   type IconProps,
   type IconSize,
   iconSizes,
@@ -67,28 +84,38 @@ export {
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Minus,
   Moon,
   MoreHorizontal,
+  Network,
   Palette,
   Pause,
   PenLine,
+  PilcrowLeft,
+  PilcrowRight,
   Play,
   Plus,
+  Power,
+  Save,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
   StickyNote,
   Sun,
+  Tag,
   Trash2,
   Type,
   Upload,
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from "./components/Icon.js";
+export { Modal, type ModalProps } from "./components/Modal.js";
 export { Popover, type PopoverProps } from "./components/Popover.js";
 export { ProgressBar, type ProgressBarProps } from "./components/ProgressBar.js";
 export {
@@ -121,6 +148,13 @@ export {
   type TextVariantProps,
   textVariants,
 } from "./components/Typography.js";
+export {
+  VOICE_ORB_PALETTES,
+  VoiceOrb,
+  type VoiceOrbPaletteName,
+  type VoiceOrbProps,
+  type VoiceOrbResolution,
+} from "./components/VoiceOrb.js";
 export { tokens, type TranquilityTokens } from "./generated/tokens.js";
 export { applyDocumentTheme, type ThemePreference, useSyncTheme } from "./theme/apply-theme.js";
 export { cn } from "./utils/cn.js";

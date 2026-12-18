@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,10 +9,15 @@ import {
   Badge,
   BookOpen,
   CollapsibleSection,
+  FabPill,
   Icon,
+  Modal,
+  PilcrowLeft,
+  PilcrowRight,
   Popover,
   ProgressBar,
   SegmentedControl,
+  Sparkles,
   Stepper,
   Switch,
   Tab,
@@ -41,6 +48,24 @@ describe("@tranquility/design-system primitives", () => {
     const labeled = screen.getByLabelText("Reading Room");
     expect(labeled).toHaveAttribute("width", "16");
     expect(labeled).not.toHaveAttribute("aria-hidden");
+  });
+
+  it("exports PilcrowLeft and PilcrowRight icons for Paragraph Read-Aloud controls", () => {
+    const { container } = render(
+      <div>
+        <Icon icon={PilcrowLeft} data-testid="pilcrow-left" />
+        <Icon icon={PilcrowRight} data-testid="pilcrow-right" />
+      </div>,
+    );
+
+    expect(container.querySelector('[data-testid="pilcrow-left"]')).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(container.querySelector('[data-testid="pilcrow-right"]')).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
   });
 
   it("renders Badge status, count, and NEW pill variants with semantic tones", () => {
@@ -105,6 +130,15 @@ describe("@tranquility/design-system primitives", () => {
 
     const spreadSwitch = screen.getByRole("switch", { name: "Two-page spread" });
     expect(spreadSwitch).toHaveAttribute("aria-checked", "false");
+    expect(spreadSwitch).toHaveAttribute("data-checked", "false");
+    expect(spreadSwitch).toHaveClass("tq-switch", "w-[32px]", "h-[18px]", "bg-switch-off");
+    expect(spreadSwitch.firstElementChild).toHaveClass(
+      "tq-switch-knob",
+      "w-[14px]",
+      "h-[14px]",
+      "bg-white",
+      "translate-x-[2px]",
+    );
     expect(spreadSwitch).toHaveAccessibleDescription("Show facing pages in wide windows");
 
     fireEvent.click(spreadSwitch);
@@ -112,9 +146,16 @@ describe("@tranquility/design-system primitives", () => {
 
     const lockedSwitch = screen.getByRole("switch", { name: "Locked option" });
     expect(lockedSwitch).toHaveAttribute("aria-checked", "true");
+    expect(lockedSwitch).toHaveAttribute("data-checked", "true");
+    expect(lockedSwitch).toHaveClass("bg-primary");
+    expect(lockedSwitch.firstElementChild).toHaveClass("translate-x-[16px]");
     expect(lockedSwitch).toBeDisabled();
     fireEvent.click(lockedSwitch);
     expect(onCheckedChange).toHaveBeenCalledTimes(1);
+
+    const utilitiesCss = readFileSync(resolve(__dirname, "../src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).not.toMatch(/\.tq-switch\b/);
+    expect(utilitiesCss).not.toMatch(/\.tq-switch-knob\b/);
   });
 
   it("renders Stepper with decrease/increase buttons, formatted readout, and min/max/step clamping", () => {
@@ -273,6 +314,22 @@ describe("@tranquility/design-system primitives", () => {
     expect(screen.getByText("Architecture & Space")).toBeVisible();
   });
 
+  it("renders CollapsibleSection header icon inline without a bordered tile wrapper", () => {
+    render(
+      <CollapsibleSection title="Voice Design" icon={Sparkles}>
+        <p>Controls</p>
+      </CollapsibleSection>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Voice Design" });
+    const icons = trigger.querySelectorAll("svg");
+    expect(icons).toHaveLength(2);
+    const sectionIcon = icons[1];
+    expect(sectionIcon).toHaveAttribute("aria-hidden", "true");
+    expect(sectionIcon?.parentElement?.tagName).toBe("SPAN");
+    expect(sectionIcon?.parentElement).not.toHaveClass("border", "bg-surface-container");
+  });
+
   it("renders Popover dialog and dismisses on Escape and outside click only", () => {
     const onOpenChange = vi.fn();
 
@@ -354,5 +411,164 @@ describe("@tranquility/design-system primitives", () => {
 
     fireEvent.click(outside);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("renders Modal dialog when open and dismisses on backdrop click or Escape only", () => {
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <Modal open={false} onOpenChange={onOpenChange} aria-label="Voice Details">
+        <button type="button">Inside button</button>
+      </Modal>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    rerender(
+      <Modal open={true} onOpenChange={onOpenChange} aria-label="Voice Details">
+        <button type="button">Inside button</button>
+      </Modal>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Voice Details" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveClass(
+      "rounded-shell",
+      "bg-surface-card",
+      "shadow-card",
+      "focus-visible:outline-2",
+      "focus-visible:outline-primary",
+    );
+    expect(dialog).not.toHaveClass("focus:outline-none");
+
+    fireEvent.click(screen.getByRole("button", { name: "Inside button" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    const backdrop = dialog.parentElement;
+    expect(backdrop).not.toBeNull();
+    if (backdrop) {
+      // Dragging from inside the dialog onto the backdrop must not dismiss
+      fireEvent.mouseDown(screen.getByRole("button", { name: "Inside button" }));
+      fireEvent.click(backdrop);
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      fireEvent.mouseDown(backdrop);
+      fireEvent.click(backdrop);
+    }
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    onOpenChange.mockClear();
+    const preventedEscape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    preventedEscape.preventDefault();
+    document.dispatchEvent(preventedEscape);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("moves initial focus into Modal, traps Tab/Shift+Tab, and restores focus on close or unmount", () => {
+    const onOpenChange = vi.fn();
+
+    function ModalHarness({ open }: { open: boolean }) {
+      return (
+        <div>
+          <button type="button">Trigger</button>
+          <Modal open={open} onOpenChange={onOpenChange} aria-label="Manage Voices">
+            <button type="button">First action</button>
+            <button type="button">Second action</button>
+          </Modal>
+        </div>
+      );
+    }
+
+    const { rerender, unmount } = render(<ModalHarness open={false} />);
+    const trigger = screen.getByRole("button", { name: "Trigger" });
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+
+    rerender(<ModalHarness open={true} />);
+    const first = screen.getByRole("button", { name: "First action" });
+    const second = screen.getByRole("button", { name: "Second action" });
+    expect(first).toHaveFocus();
+
+    // Shift+Tab on first element wraps to last element
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(second).toHaveFocus();
+
+    // Tab on last element wraps to first element
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(first).toHaveFocus();
+
+    // Closing restores focus to trigger
+    rerender(<ModalHarness open={false} />);
+    expect(trigger).toHaveFocus();
+
+    // Unmounting while open also restores focus to trigger
+    rerender(<ModalHarness open={true} />);
+    expect(screen.getByRole("button", { name: "First action" })).toHaveFocus();
+    unmount();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("restores focus to a surviving trigger when an open Modal unmounts and falls back to dialog focus", () => {
+    const { unmount } = render(
+      <div>
+        <button type="button">Outside trigger</button>
+      </div>,
+    );
+    const trigger = screen.getByRole("button", { name: "Outside trigger" });
+    trigger.focus();
+
+    const modalMount = render(
+      <Modal open={true} onOpenChange={() => {}} aria-label="Empty notice">
+        <p>Read-only message</p>
+      </Modal>,
+    );
+    expect(screen.getByRole("dialog", { name: "Empty notice" })).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(screen.getByRole("dialog", { name: "Empty notice" })).toHaveFocus();
+
+    modalMount.unmount();
+    expect(trigger).toHaveFocus();
+    unmount();
+  });
+
+  it("renders FabPill morphing glass capsule with rest icon and expanded bar", () => {
+    render(
+      <FabPill aria-label="Read-Aloud playback controls" rest={<span>Rest Icon</span>}>
+        <button type="button">Play</button>
+      </FabPill>,
+    );
+
+    const region = screen.getByRole("region", { name: "Read-Aloud playback controls" });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toHaveClass(
+      "tq-fab-pill",
+      "tq-glass",
+      "rounded-pill",
+      "focus-visible:outline-2",
+      "focus-visible:outline-offset-2",
+      "focus-visible:outline-primary",
+    );
+    const restIcon = region.querySelector(".tq-fab-rest-icon");
+    expect(restIcon).toHaveTextContent("Rest Icon");
+    expect(restIcon).toHaveAttribute("aria-hidden", "true");
+    expect(region.querySelector(".tq-fab-expanded-bar")).toContainElement(
+      screen.getByRole("button", { name: "Play" }),
+    );
+
+    const utilitiesCss = readFileSync(resolve(__dirname, "../src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).toContain("@layer components");
+    expect(utilitiesCss).toContain(".tq-fab-pill");
+    expect(utilitiesCss).toContain("visibility: hidden");
+    expect(utilitiesCss).toContain("visibility: visible");
+    expect(utilitiesCss).toContain("var(--tq-fab-rest-size)");
+    expect(utilitiesCss).toContain("var(--tq-fab-open-width)");
+    expect(utilitiesCss).toContain("var(--tq-fab-open-height)");
+    expect(utilitiesCss).toContain("cubic-bezier(0.16, 1, 0.3, 1)");
   });
 });

@@ -8,9 +8,26 @@ export interface HotkeyBinding {
   action: HotkeyAction;
 }
 
+export type HotkeyRegistrationStatus = "registered" | "unavailable";
+
+export type HotkeyRegistrationReason =
+  | "conflict"
+  | "invalid-accelerator"
+  | "input-monitoring"
+  | "helper-unavailable"
+  | "unsupported-fn";
+
+export interface HotkeyRegistrationResult {
+  id: string;
+  accelerator: string;
+  action: HotkeyAction;
+  status: HotkeyRegistrationStatus;
+  reason?: HotkeyRegistrationReason;
+}
+
 export interface HotkeyAdapter {
-  register(bindings: HotkeyBinding[]): Promise<void>;
-  unregisterAll(): Promise<void>;
+  register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]>;
+  getRegistrationResults?(): HotkeyRegistrationResult[];
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void;
   onHotkeyUp(listener: (action: HotkeyAction) => void): () => void;
   dispose(): Promise<void>;
@@ -24,11 +41,6 @@ export interface SelectionCaptureAdapter {
   captureSelectedText(): Promise<string | null>;
 }
 
-export interface ClipboardAdapter {
-  readText(): Promise<string>;
-  writeText(text: string): Promise<void>;
-}
-
 export interface AudioCaptureResult {
   pcmBytes: Uint8Array;
   sampleRate: number;
@@ -38,17 +50,21 @@ export interface AudioCaptureResult {
 export interface AudioCaptureAdapter {
   startCapture(): Promise<void>;
   stopCapture(): Promise<AudioCaptureResult>;
-  cancelCapture(): Promise<void>;
   isCapturing(): boolean;
 }
 
 export interface PermissionCheckResult {
   microphone: PermissionStatus;
   accessibility: PermissionStatus;
+  inputMonitoring: PermissionStatus;
+  postEvent: PermissionStatus;
 }
 
 export interface PermissionAdapter {
   checkPermissions(): Promise<PermissionCheckResult>;
+  requestMicrophonePermission(): Promise<PermissionStatus>;
+  requestAccessibilityPermission(): Promise<PermissionStatus>;
+  requestInputMonitoringPermission(): Promise<PermissionStatus>;
 }
 
 export interface AutostartAdapter {
@@ -60,7 +76,6 @@ export interface PlatformAdapterSet {
   hotkeys: HotkeyAdapter;
   textInjector: TextInjectorAdapter;
   selectionCapture: SelectionCaptureAdapter;
-  clipboard: ClipboardAdapter;
   audioCapture: AudioCaptureAdapter;
   permissions: PermissionAdapter;
   autostart: AutostartAdapter;

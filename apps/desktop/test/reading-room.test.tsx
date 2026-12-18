@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { DEFAULT_READER_FORMATTING, InMemoryLibraryRepository } from "@tranquility/shared";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
+import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReadingRoomView", () => {
   afterEach(() => {
@@ -11,14 +12,12 @@ describe("ReadingRoomView", () => {
   });
 
   it("renders full-bleed Reading Room surface, two-page spread prose, and minimal header/footer without obsolete chrome", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    expect(
-      await within(region).findByText(/Every corner in a house, every angle in a room/i),
-    ).toBeInTheDocument();
+    expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
 
     expect(region).toHaveClass("h-screen", "w-screen", "overflow-hidden");
     expect(region).not.toHaveClass("max-w-6xl", "rounded-lg", "border");
@@ -42,24 +41,26 @@ describe("ReadingRoomView", () => {
     expect(within(region).queryByRole("button", { name: /Library/i })).not.toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: /Focus/i })).not.toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
-    expect(within(header).queryByText("The Poetics of Space")).not.toBeInTheDocument();
+    expect(within(header).queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
     const titlebar = screen.getByTestId("window-titlebar");
     expect(titlebar).toHaveClass("bg-transparent", "z-10");
-    expect(within(titlebar).getByText("The Poetics of Space")).toBeInTheDocument();
-    expect(within(canvas).queryByText("142")).not.toBeInTheDocument();
-    expect(within(canvas).queryByText("143")).not.toBeInTheDocument();
+    expect(within(titlebar).getByText("Lanterns at Dusk")).toBeInTheDocument();
+    expect(within(canvas).queryByText("12")).not.toBeInTheDocument();
+    expect(within(canvas).queryByText("13")).not.toBeInTheDocument();
 
-    expect(screen.getByText(/First of all, a corner is a negation/i)).toBeInTheDocument();
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
+    expect(screen.getByText(/Two steady pages side by side/i)).toBeInTheDocument();
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    // Quiet per-column page numbers render one cell per open-book column.
+    expect(within(footer).getAllByText(/^(12|13)$/)).toHaveLength(2);
   });
 
   it("hides #reader-header at rest and reveals it on top zone hover, open popover, or descendant keyboard focus", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const headerZone = screen.getByTestId("reader-header-zone");
     const header = region.querySelector("#reader-header") as HTMLElement;
@@ -122,13 +123,13 @@ describe("ReadingRoomView", () => {
     expect(header).toHaveAttribute("data-visible", "false");
   });
 
-  it("hides #reader-footer at rest, reveals it independently on bottom zone hover or focus, and gates page numbers by showPageNumbers", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("hides #reader-footer at rest, reveals it independently on bottom zone hover without spread buttons, and gates page numbers by showPageNumbers", async () => {
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const headerZone = screen.getByTestId("reader-header-zone");
     const footerZone = screen.getByTestId("reader-footer-zone");
@@ -136,9 +137,16 @@ describe("ReadingRoomView", () => {
     const footer = region.querySelector("#reader-footer") as HTMLElement;
 
     expect(footerZone).toHaveClass("absolute", "bottom-0", "inset-x-0", "h-14");
-    expect(footer).toHaveClass("bg-transparent");
+    expect(footer).toHaveClass("bg-transparent", "justify-center");
+    expect(footer).not.toHaveClass("justify-between");
     expect(footer).toHaveAttribute("data-visible", "false");
     expect(footer).toHaveClass("opacity-0", "pointer-events-none");
+
+    // Redundant Previous/Next spread buttons are absent from #reader-footer
+    expect(
+      within(footer).queryByRole("button", { name: /Previous spread/i }),
+    ).not.toBeInTheDocument();
+    expect(within(footer).queryByRole("button", { name: /Next spread/i })).not.toBeInTheDocument();
 
     // Hovering header leaves footer hidden
     fireEvent.mouseEnter(headerZone);
@@ -155,117 +163,87 @@ describe("ReadingRoomView", () => {
     fireEvent.mouseLeave(footerZone);
     expect(footer).toHaveAttribute("data-visible", "false");
 
-    // Keyboard focus inside footer pins it visible until focus leaves footer zone
-    const prevButton = within(footer).getByRole("button", { name: /Previous spread/i });
-    const nextButton = within(footer).getByRole("button", { name: /Next spread/i });
-    fireEvent.focus(prevButton);
-    expect(footer).toHaveAttribute("data-visible", "true");
-
-    fireEvent.blur(prevButton, { relatedTarget: nextButton });
-    fireEvent.focus(nextButton);
-    expect(footer).toHaveAttribute("data-visible", "true");
-
-    fireEvent.blur(nextButton, { relatedTarget: region });
-    expect(footer).toHaveAttribute("data-visible", "false");
-
-    // Page numbers and progress % live exclusively inside #reader-footer
-    expect(within(footer).getByText(/142\s*\/\s*143/)).toBeInTheDocument();
-    expect(within(footer).getByText("68%")).toBeInTheDocument();
-    expect(within(screen.getByTestId("reader-canvas")).queryByText("142")).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("reader-canvas")).queryByText("68%")).not.toBeInTheDocument();
+    // Stored seed page numbering stays in #reader-footer; footer progress % is removed.
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+    expect(within(footer).queryByText("20%")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("reader-canvas")).queryByText("12")).not.toBeInTheDocument();
   });
 
-  it("navigates spreads via buttons and arrow keys, ignores arrows inside inputs, and updates progress", async () => {
-    const repository = new InMemoryLibraryRepository();
+  it("navigates spreads via side-edge buttons and arrow keys, ignores arrows inside inputs, and updates progress", async () => {
+    const repository = createTestLibraryRepository();
     const updateProgressSpy = vi.spyOn(repository, "updateReadingProgress");
 
     render(
       <div>
         <input aria-label="Search note" />
-        <ReadingRoomView repository={repository} bookId="book-poetics-of-space" />
+        <ReadingRoomView repository={repository} bookId="book-sample-1" />
       </div>,
     );
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
-    const prevButton = within(region).getByRole("button", { name: /Previous spread/i });
-    const nextButton = within(region).getByRole("button", { name: /Next spread/i });
+    const prevZone = screen.getByTestId("reader-prev-zone");
+    const nextZone = screen.getByTestId("reader-next-zone");
+    const prevButton = within(prevZone).getByRole("button", { name: /Previous page/i });
+    const nextButton = within(nextZone).getByRole("button", { name: /Next page/i });
     expect(prevButton).toBeEnabled();
     expect(nextButton).toBeEnabled();
 
-    // Next spread -> Chapter VIII (p. 183)
+    // Floating Apple Books-style edge zones stay hidden at rest and reveal on border hover
+    expect(prevButton).toHaveAttribute("data-visible", "false");
+    expect(nextButton).toHaveAttribute("data-visible", "false");
+    fireEvent.mouseEnter(nextZone);
+    expect(nextButton).toHaveAttribute("data-visible", "true");
+    expect(prevButton).toHaveAttribute("data-visible", "false");
+    fireEvent.mouseLeave(nextZone);
+    expect(nextButton).toHaveAttribute("data-visible", "false");
+
+    // Next page -> Chapter III (p. 24)
     fireEvent.click(nextButton);
-    expect(await within(region).findByText(/Immensity is within ourselves/i)).toBeInTheDocument();
+    expect(await within(region).findByText(/Closing a book at dusk/i)).toBeInTheDocument();
     expect(nextButton).toBeDisabled();
-    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-poetics-of-space", {
-      currentPage: 183,
-      currentChapterId: "poetics-ch-08",
-      currentCfi: "epubcfi(/6/12!/4/2/1:0)",
+    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-sample-1", {
+      currentPage: 24,
+      currentChapterId: "sample-1-ch-03",
+      currentCfi: "epubcfi(/6/6!/4/2/1:0)",
     });
 
     // Ignored when typing inside an input
     const input = screen.getByLabelText("Search note");
     input.focus();
     fireEvent.keyDown(input, { key: "ArrowLeft" });
-    expect(within(region).getByText(/Immensity is within ourselves/i)).toBeInTheDocument();
+    expect(within(region).getByText(/Closing a book at dusk/i)).toBeInTheDocument();
 
-    // ArrowLeft outside input returns to spread 142 / 143
+    // ArrowLeft outside input returns to spread 12 / 13
     input.blur();
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(
-      await within(region).findByText(/Every corner in a house, every angle in a room/i),
-    ).toBeInTheDocument();
-    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-poetics-of-space", {
-      currentPage: 142,
-      currentChapterId: "poetics-ch-04",
-      currentCfi: "epubcfi(/6/8!/4/2/1:0)",
+    expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
+    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-sample-1", {
+      currentPage: 12,
+      currentChapterId: "sample-1-ch-02",
+      currentCfi: "epubcfi(/6/4!/4/2/1:0)",
     });
 
-    // Previous button goes back to ch-01-sub (p. 17)
+    // Previous page button goes back to ch-01-sub (p. 3)
     fireEvent.click(prevButton);
     expect(
-      await within(region).findByText(/Verticality is ensured by the polarity/i),
-    ).toBeInTheDocument();
-
-    // Floating Apple Books-style edge zones stay hidden at rest and reveal on border hover
-    const prevZone = screen.getByTestId("reader-prev-zone");
-    const nextZone = screen.getByTestId("reader-next-zone");
-    const floatingNext = within(nextZone).getByRole("button", { name: /Next page/i });
-    const floatingPrev = within(prevZone).getByRole("button", { name: /Previous page/i });
-    expect(floatingPrev).toHaveAttribute("data-visible", "false");
-    expect(floatingNext).toHaveAttribute("data-visible", "false");
-
-    fireEvent.mouseEnter(nextZone);
-    expect(floatingNext).toHaveAttribute("data-visible", "true");
-    expect(floatingPrev).toHaveAttribute("data-visible", "false");
-    fireEvent.mouseLeave(nextZone);
-    expect(floatingNext).toHaveAttribute("data-visible", "false");
-
-    fireEvent.click(floatingNext);
-    expect(
-      await within(region).findByText(/Every corner in a house, every angle in a room/i),
-    ).toBeInTheDocument();
-    fireEvent.click(floatingPrev);
-    expect(
-      await within(region).findByText(/Verticality is ensured by the polarity/i),
+      await within(region).findByText(/Indirect daylight avoids harsh glare/i),
     ).toBeInTheDocument();
 
     // ArrowRight moves forward again
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(
-      await within(region).findByText(/Every corner in a house, every angle in a room/i),
-    ).toBeInTheDocument();
+    expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
   });
 
   it("opens TocPopover with nested chapters, active indicator, jump-and-close, and dismissal behaviors", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const updateProgressSpy = vi.spyOn(repository, "updateReadingProgress");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const tocButton = within(region).getByRole("button", { name: /TOC/i });
     fireEvent.click(tocButton);
@@ -273,28 +251,28 @@ describe("ReadingRoomView", () => {
     const tocDialog = await screen.findByRole("dialog", { name: /Table of Contents/i });
     expect(tocButton).toHaveAttribute("aria-expanded", "true");
 
-    // Active chapter indicator on IV. Corners
-    const activeChapterBtn = within(tocDialog).getByRole("button", { name: /IV\. Corners/i });
+    // Active chapter indicator on II. Quiet Corners
+    const activeChapterBtn = within(tocDialog).getByRole("button", { name: /II\. Quiet Corners/i });
     expect(activeChapterBtn).toHaveAttribute("aria-current", "location");
-    expect(within(activeChapterBtn).getByText("136")).toHaveClass("tabular-nums");
+    expect(within(activeChapterBtn).getByText("12")).toHaveClass("tabular-nums");
 
     // Nested level 2 sub-section
     const subSectionBtn = within(tocDialog).getByRole("button", {
-      name: /The Verticality of Dwelling/i,
+      name: /The North Window/i,
     });
     expect(subSectionBtn).toHaveAttribute("data-toc-level", "2");
-    expect(within(subSectionBtn).getByText("17")).toHaveClass("tabular-nums");
+    expect(within(subSectionBtn).getByText("3")).toHaveClass("tabular-nums");
 
     // Clicking sub-section jumps immediately and closes popover
     fireEvent.click(subSectionBtn);
     expect(screen.queryByRole("dialog", { name: /Table of Contents/i })).not.toBeInTheDocument();
     expect(
-      await within(region).findByText(/Verticality is ensured by the polarity/i),
+      await within(region).findByText(/Indirect daylight avoids harsh glare/i),
     ).toBeInTheDocument();
-    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-poetics-of-space", {
-      currentPage: 17,
-      currentChapterId: "poetics-ch-01-sub",
-      currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+    expect(updateProgressSpy).toHaveBeenLastCalledWith("book-sample-1", {
+      currentPage: 3,
+      currentChapterId: "sample-1-ch-01-sub",
+      currentCfi: "epubcfi(/6/3!/4/2/1:0)",
     });
 
     // Reopen and dismiss via Escape
@@ -327,45 +305,45 @@ describe("ReadingRoomView", () => {
   });
 
   it("shows a quiet single-section fallback in TocPopover for single-chapter books", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
 
-    render(<ReadingRoomView repository={repository} bookId="book-in-praise-of-shadows" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-2" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/We find beauty not in the thing itself/i);
+    await within(region).findByText(/Fog lifts from the timber pier/i);
 
     fireEvent.click(within(region).getByRole("button", { name: /TOC/i }));
     const tocDialog = await screen.findByRole("dialog", { name: /Table of Contents/i });
-    expect(within(tocDialog).getByText(/I\. Light, Paper, and Lacquer/i)).toBeInTheDocument();
+    expect(within(tocDialog).getByText(/I\. Low Tide/i)).toBeInTheDocument();
     expect(within(tocDialog).getByText(/Single-section edition/i)).toBeInTheDocument();
   });
 
   it("toggles Bookmark state and persists creation/deletion via LibraryRepository", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     const createBookmarkSpy = vi.spyOn(repository, "createBookmark");
     const deleteBookmarkSpy = vi.spyOn(repository, "deleteBookmark");
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     const bookmarkButton = within(region).getByRole("button", { name: /Bookmark/i });
     expect(bookmarkButton).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(bookmarkButton);
-    expect(deleteBookmarkSpy).toHaveBeenCalledWith("bm-poetics-1");
+    expect(deleteBookmarkSpy).toHaveBeenCalledWith("bm-sample-1");
     expect(bookmarkButton).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(bookmarkButton);
     expect(createBookmarkSpy).toHaveBeenCalledWith({
-      bookId: "book-poetics-of-space",
+      bookId: "book-sample-1",
       anchor: {
-        cfi: "epubcfi(/6/8!/4/2/1:0)",
-        chapterId: "poetics-ch-04",
-        pageNumber: 142,
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
       },
-      label: "IV. Corners · p. 142",
+      label: "II. Quiet Corners · p. 12",
     });
     expect(await within(region).findByRole("button", { name: /Bookmark/i })).toHaveAttribute(
       "aria-pressed",
@@ -374,7 +352,7 @@ describe("ReadingRoomView", () => {
   });
 
   it("applies ReaderFormatting surface, typography, layout, and page number visibility to the canvas", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({
       surfaceTheme: "warm",
       brightness: 80,
@@ -392,10 +370,10 @@ describe("ReadingRoomView", () => {
       matchSystemTheme: false,
     });
 
-    render(<ReadingRoomView repository={repository} bookId="book-poetics-of-space" />);
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
 
     expect(region).toHaveAttribute("data-reader-surface", "warm");
     const canvas = screen.getByTestId("reader-canvas");
@@ -409,7 +387,7 @@ describe("ReadingRoomView", () => {
     expect(spreadGrid.style.columnGap).toBe("4.5em");
     expect(spreadGrid).toHaveClass("my-auto");
 
-    const paragraph = within(canvas).getByText(/Every corner in a house/i);
+    const paragraph = within(canvas).getByText(/A quiet desk by a north window/i);
     const proseContainer = paragraph.parentElement as HTMLElement;
     expect(proseContainer.style.rowGap).toBe("1.5rem");
     expect(proseContainer.style.fontFamily).toContain("Commissioner");
@@ -420,14 +398,14 @@ describe("ReadingRoomView", () => {
     expect(proseContainer.style.hyphens).toBe("none");
 
     // Page numbers hidden when showPageNumbers is false
-    expect(within(canvas).queryByText("142")).not.toBeInTheDocument();
-    expect(within(canvas).queryByText("143")).not.toBeInTheDocument();
+    expect(within(canvas).queryByText("12")).not.toBeInTheDocument();
+    expect(within(canvas).queryByText("13")).not.toBeInTheDocument();
     const footer = region.querySelector("#reader-footer") as HTMLElement;
-    expect(within(footer).queryByText(/142\s*\/\s*143/)).not.toBeInTheDocument();
+    expect(within(footer).queryByText(/12\s*\/\s*13/)).not.toBeInTheDocument();
   });
 
   it("overrides font with publisherFont, respects matchSystemTheme, and handles missing books", async () => {
-    const repository = new InMemoryLibraryRepository();
+    const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({
       surfaceTheme: "obsidian",
       fontFamily: "red-hat-mono",
@@ -435,16 +413,14 @@ describe("ReadingRoomView", () => {
       matchSystemTheme: true,
     });
 
-    const { unmount } = render(
-      <ReadingRoomView repository={repository} bookId="book-poetics-of-space" />,
-    );
+    const { unmount } = render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
 
     const region = await screen.findByRole("region", { name: /Reading Room/i });
-    await within(region).findByText(/Every corner in a house/i);
+    await within(region).findByText(/A quiet desk by a north window/i);
     expect(region).toHaveAttribute("data-reader-surface", "system");
-    expect(region).not.toHaveAttribute("data-theme");
+    expect(region).toHaveAttribute("data-theme", "light");
 
-    const paragraph = within(region).getByText(/Every corner in a house/i);
+    const paragraph = within(region).getByText(/A quiet desk by a north window/i);
     expect((paragraph.parentElement as HTMLElement).style.fontFamily).toContain("Gelasio");
 
     unmount();
@@ -452,6 +428,70 @@ describe("ReadingRoomView", () => {
     render(<ReadingRoomView repository={repository} bookId="book-does-not-exist" />);
 
     expect(await screen.findByText("Book not found.")).toBeInTheDocument();
+  });
+
+  it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
+    const repository = createTestLibraryRepository();
+    await repository.updateReaderFormatting({ matchSystemTheme: true });
+
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    try {
+      const { unmount } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" />,
+      );
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+      expect(region).toHaveAttribute("data-reader-surface", "system");
+      expect(region).toHaveAttribute("data-theme", "light");
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(region).toHaveAttribute("data-theme", "dark");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(region).toHaveAttribute("data-theme", "light");
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it("paginates dense chapters to fit viewport height and collapses to single-page spreads on small viewports", () => {
@@ -524,5 +564,109 @@ describe("ReadingRoomView", () => {
     expect(flowedSpreads[0]?.pages[0]?.paragraphs).toEqual([
       "Another invasion could mean the end of the northern frontier.",
     ]);
+  });
+
+  it("enters Zen Mode from persisted formatting, hides chrome and idle Read-Aloud FAB, and restores via Show UI", async () => {
+    const repository = createTestLibraryRepository();
+    await repository.updateReaderFormatting({ zenMode: true });
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    expect(region).toHaveAttribute("data-zen-mode", "true");
+    expect(region.querySelector("#reader-header")).not.toBeInTheDocument();
+    expect(region.querySelector("#reader-footer")).not.toBeInTheDocument();
+
+    const showUiButton = within(region).getByRole("button", { name: /Show UI/i });
+    const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
+    fireEvent.click(showUiButton);
+
+    expect(updateFormattingSpy).toHaveBeenCalledWith({ zenMode: false });
+    expect(region).not.toHaveAttribute("data-zen-mode");
+    const restoredHeader = region.querySelector("#reader-header") as HTMLElement;
+    expect(restoredHeader).toBeInTheDocument();
+    expect(restoredHeader).toHaveAttribute("data-visible", "false");
+    expect(region.querySelector("#reader-footer")).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: /Show UI/i })).not.toBeInTheDocument();
+  });
+
+  it("hides the idle Read-Aloud FAB in Zen Mode for EPUB books while keeping Show UI restoration", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const epubBook = {
+      ...seedBook,
+      id: "book-zen-epub",
+      title: "Zen Mode EPUB",
+      epubSha256: "d".repeat(64),
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
+
+    render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await screen.findByTestId("foliate-host");
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+    fireEvent.click(within(dialog).getByRole("switch", { name: /Zen Mode/i }));
+
+    expect(region).toHaveAttribute("data-zen-mode", "true");
+    expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
+    fireEvent.click(within(region).getByRole("button", { name: /Show UI/i }));
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+  });
+
+  it("mounts FoliateReaderCanvas instead of seed spread grid when book.epubSha256 is set", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const epubBook = {
+      ...seedBook,
+      id: "book-imported-epub",
+      title: "Dopamine Nation",
+      epubSha256: "b".repeat(64),
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    repo.getBook = async (id: string) => (id === epubBook.id ? epubBook : origGetBook(id));
+
+    render(<ReadingRoomView repository={repo} bookId={epubBook.id} />);
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    expect(foliateHost).toBeInTheDocument();
+    expect(screen.queryByTestId("reader-spread-grid")).not.toBeInTheDocument();
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveClass("overflow-hidden");
+    expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
+    expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
+    expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+  });
+
+  it("hides Read-Aloud FAB on non-EPUB legacy fixtures and reserves Space for next-page navigation", async () => {
+    const repo = createTestLibraryRepository();
+    render(<ReadingRoomView repository={repo} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
+
+    const footer = region.querySelector("#reader-footer") as HTMLElement;
+    expect(within(footer).getByText(/12\s*\/\s*13/)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: " " });
+    const singlePageNumber = within(footer).getByText("24");
+    expect(singlePageNumber).toBeInTheDocument();
+    expect(singlePageNumber.closest('[aria-hidden="true"]')).toBeNull();
   });
 });

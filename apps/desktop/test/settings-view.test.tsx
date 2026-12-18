@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
@@ -53,6 +53,14 @@ function createTestState(overrides?: Partial<DesktopAppState>): DesktopAppState 
     permissions: {
       microphone: "granted",
       accessibility: "prompt",
+      inputMonitoring: "granted",
+      postEvent: "granted",
+    },
+    readAloudShortcut: {
+      active: "Option+Fn",
+      optionFnAvailable: true,
+      fallbackAvailable: true,
+      optionFnReason: null,
     },
     ...overrides,
   };
@@ -98,6 +106,9 @@ function createBridgeMock(
       sentence_index: 0,
     }),
     toggleOverlay: vi.fn().mockResolvedValue(true),
+    requestAccessibilityPermission: vi.fn().mockResolvedValue("granted"),
+    requestInputMonitoringPermission: vi.fn().mockResolvedValue("granted"),
+    refreshPermissions: vi.fn().mockResolvedValue(structuredClone(initialState)),
     onSettingsChanged: vi.fn().mockReturnValue(() => {}),
     onStateChanged: vi.fn().mockImplementation((listener) => {
       stateListener = listener;
@@ -121,124 +132,46 @@ describe("SettingsView", () => {
     cleanup();
   });
 
-  it("renders category sidebar with live permissions summary and filters visible sections", async () => {
-    const { bridge } = createBridgeMock(
+  it("renders 660px single-column General, Read-Aloud, and Dictation cards without WorkerStatusSection or category sidebar, showing inline banner only when unreachable", async () => {
+    const { bridge, emitState } = createBridgeMock(
       createTestState({
-        permissions: { microphone: "granted", accessibility: "denied" },
+        permissions: {
+          microphone: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+          postEvent: "granted",
+        },
       }),
     );
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
 
     render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
 
-    const sidebar = screen.getByRole("navigation", { name: /Settings categories/i });
-    expect(within(sidebar).getByPlaceholderText("Search settings…")).toBeInTheDocument();
+    const root = screen.getByRole("region", { name: /^Settings$/i });
+    expect(root).toHaveClass("max-w-[660px]");
 
-    expect(within(sidebar).getByRole("button", { name: /All Settings/i })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: /Worker & Status/i })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: /^General$/i })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: /Dictation \(STT\)/i })).toBeInTheDocument();
+    // No category sidebar, no WorkerStatusSection card, and no offline banner when connected.
     expect(
-      within(sidebar).getByRole("button", { name: /Read-Aloud \(TTS\)/i }),
-    ).toBeInTheDocument();
-
-    const permissionsBox = within(sidebar).getByRole("region", { name: /Permissions/i });
-    expect(await within(permissionsBox).findByText("granted")).toBeInTheDocument();
-    expect(within(permissionsBox).getByText("denied")).toBeInTheDocument();
-
-    expect(screen.getByRole("button", { name: /Inference Worker & System Status/i })).toBeVisible();
-    expect(screen.getByTestId("general-section")).toBeVisible();
-    expect(screen.getByRole("button", { name: /Dictation \(Speech-to-Text\)/i })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Read-Aloud \(Text-to-Speech\)/i })).toBeVisible();
-
-    fireEvent.click(within(sidebar).getByRole("button", { name: /^General$/i }));
-    expect(screen.getByTestId("general-section")).toBeVisible();
+      screen.queryByRole("navigation", { name: /Settings categories/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Inference Worker & System Status/i }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Dictation \(Speech-to-Text\)/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Read-Aloud \(Text-to-Speech\)/i }),
-    ).not.toBeInTheDocument();
+    expect(await screen.findByTestId("general-section")).toBeVisible();
+    expect(screen.queryByTestId("worker-offline-banner")).not.toBeInTheDocument();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: /All Settings/i }));
-    expect(screen.getByRole("button", { name: /Inference Worker & System Status/i })).toBeVisible();
-    expect(screen.getByTestId("general-section")).toBeVisible();
-    expect(screen.getByRole("button", { name: /Dictation \(Speech-to-Text\)/i })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Read-Aloud \(Text-to-Speech\)/i })).toBeVisible();
-  });
-
-  it("filters visible sections and rows via Search settings input and shows empty state on no match", async () => {
-    const { bridge } = createBridgeMock();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
-
-    render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
-    const searchInput = screen.getByPlaceholderText("Search settings…");
-
-    fireEvent.change(searchInput, { target: { value: "Dock" } });
-    expect(screen.getByTestId("general-section")).toBeVisible();
-    expect(screen.getByTestId("general-dock-mode")).toBeVisible();
-    expect(screen.queryByTestId("general-theme-select")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Inference Worker & System Status/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Dictation \(Speech-to-Text\)/i }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.change(searchInput, { target: { value: "nonexistent-setting-xyz" } });
-    expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
-    expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
-
-    fireEvent.change(searchInput, { target: { value: "" } });
-    expect(screen.getByTestId("general-theme-select")).toBeVisible();
-    expect(screen.getByRole("button", { name: /Inference Worker & System Status/i })).toBeVisible();
-  });
-
-  it("displays worker telemetry, updates on onStateChanged, refreshes worker, and unsubscribes on unmount", async () => {
-    const initial = createTestState();
-    const refreshed = createTestState({
-      workerConnected: true,
-      workerHealth: {
-        status: "ok",
-        version: "0.1.0",
-        pid: 9876,
-        mock_mode: false,
-        active_stt: {
-          provider_id: "mock-stt",
-          model_id: "mock-stt-base",
-          state: "ready",
-          error_message: null,
-        },
-        active_tts: {
-          provider_id: "mock-tts",
-          model_id: "mock-tts-qwen-warm",
-          state: "ready",
-          error_message: null,
-        },
-        playback_state: "idle",
-      },
-      permissions: { microphone: "granted", accessibility: "granted" },
-    });
-
-    const { bridge, emitState, unsubState } = createBridgeMock(initial, {
-      refreshWorker: vi.fn().mockResolvedValue(refreshed),
-    });
-
-    const { unmount } = render(
-      <SettingsView
-        bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
-        onUpdateSettings={vi.fn()}
-      />,
+    // Order: General, Read-Aloud, Dictation
+    const generalTrigger = screen.getByRole("button", { name: /^General$/i });
+    const readAloudTrigger = screen.getByRole("button", { name: /^Read-Aloud$/i });
+    const dictationTrigger = screen.getByRole("button", { name: /^Dictation$/i });
+    expect(generalTrigger.compareDocumentPosition(readAloudTrigger)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(readAloudTrigger.compareDocumentPosition(dictationTrigger)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
     );
 
-    expect(await screen.findByText("4242")).toBeInTheDocument();
-    expect(screen.getByText("Connected")).toBeInTheDocument();
-    expect(screen.getByText("Mock")).toBeInTheDocument();
-
+    // Worker offline state surfaces only via subtle inline banner
     act(() => {
       emitState(
         createTestState({
@@ -247,22 +180,26 @@ describe("SettingsView", () => {
         }),
       );
     });
-    expect(screen.getByText("Disconnected")).toBeInTheDocument();
-
+    expect(screen.getByTestId("worker-offline-banner")).toHaveTextContent(
+      /Inference worker is unreachable/i,
+    );
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Refresh Worker/i }));
+      fireEvent.click(within(screen.getByTestId("worker-offline-banner")).getByRole("button"));
     });
     expect(bridge.refreshWorker).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("9876")).toBeInTheDocument();
-    expect(screen.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByText("Connected")).toBeInTheDocument();
-
-    unmount();
-    expect(unsubState).toHaveBeenCalledTimes(1);
   });
 
-  it("updates General Preferences via Dock selector, Theme selector, and Switch controls", () => {
-    const { bridge } = createBridgeMock();
+  it("renders General Window & Startup switches, icon-based System Permissions without Granted badges, and search filtering", async () => {
+    const { bridge } = createBridgeMock(
+      createTestState({
+        permissions: {
+          microphone: "granted",
+          accessibility: "denied",
+          inputMonitoring: "prompt",
+          postEvent: "granted",
+        },
+      }),
+    );
     const onUpdateSettings = vi.fn();
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
 
@@ -270,144 +207,610 @@ describe("SettingsView", () => {
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
 
+    const generalSection = screen.getByTestId("general-section");
+    expect(within(generalSection).getByText("Window & Startup")).toBeInTheDocument();
+    expect(within(generalSection).getByText("System Permissions")).toBeInTheDocument();
+
+    // No "Granted" / "granted" / "denied" badge text in System Permissions; uses accessible status icons
+    expect(within(generalSection).queryByText(/^granted$/i)).not.toBeInTheDocument();
+    expect(within(generalSection).queryByText(/^denied$/i)).not.toBeInTheDocument();
+    const micStatus = await within(generalSection).findByLabelText("Microphone: granted");
+    const accStatus = within(generalSection).getByLabelText("Accessibility: denied");
+    expect(micStatus).toHaveAttribute("data-permission-status", "granted");
+    expect(accStatus).toHaveAttribute("data-permission-status", "denied");
+
     fireEvent.change(screen.getByTestId("general-dock-mode"), { target: { value: "always" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({ general: { dockMode: "always" } });
 
-    fireEvent.change(screen.getByTestId("general-theme-select"), { target: { value: "dark" } });
-    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { theme: "dark" } });
+    const launchSwitch = screen.getByRole("switch", { name: /Launch at login/i });
+    expect(launchSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(launchSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { launchAtLogin: true } });
 
     const startMinSwitch = screen.getByRole("switch", { name: /Start minimized to menu bar/i });
     expect(startMinSwitch).toHaveAttribute("aria-checked", "false");
     fireEvent.click(startMinSwitch);
     expect(onUpdateSettings).toHaveBeenCalledWith({ general: { startMinimizedToTray: true } });
 
-    const overlaySwitch = screen.getByRole("switch", { name: /Show floating status overlay/i });
+    const overlaySwitch = screen.getByRole("switch", { name: /Floating status overlay/i });
     expect(overlaySwitch).toHaveAttribute("aria-checked", "true");
     fireEvent.click(overlaySwitch);
     expect(onUpdateSettings).toHaveBeenCalledWith({ general: { showOverlay: false } });
 
-    const launchSwitch = screen.getByRole("switch", { name: /Launch at login/i });
-    expect(launchSwitch).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(launchSwitch);
-    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { launchAtLogin: true } });
+    // Search filters rows & shows empty state on no match
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    fireEvent.change(searchInput, { target: { value: "Dock" } });
+    expect(screen.getByTestId("general-dock-mode")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: /Launch at login/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "nonexistent-setting-xyz" } });
+    expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByTestId("dictation-section")).toBeVisible();
   });
 
-  it("wires Dictation (STT) model lifecycle, provider/activation controls, dynamic settings_schema, and mock transcript override", async () => {
-    const { bridge } = createBridgeMock(createTestState());
-    const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
-    settings.stt.providerConfig["mock-stt"] = {
-      temperature: 0.2,
-      beam_size: 5,
-      vad_filter: true,
-    };
+  it("renders the searchable Read-Aloud Shortcut card with active Option+Fn status and guidance folded into a tooltip", async () => {
+    const { bridge } = createBridgeMock(
+      createTestState({
+        permissions: {
+          microphone: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+          postEvent: "granted",
+        },
+        readAloudShortcut: {
+          active: "Option+Fn",
+          optionFnAvailable: true,
+          fallbackAvailable: true,
+          optionFnReason: null,
+        },
+      }),
+    );
 
     render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId("read-aloud-shortcut-card");
+    expect(within(card).getByText("Read-Aloud Shortcut")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Active Read-Aloud shortcut: Option+Fn")).toHaveTextContent(
+      "Option+Fn is active.",
+    );
+    expect(
+      within(card).queryByTestId("read-aloud-shortcut-fallback-warning"),
+    ).not.toBeInTheDocument();
+    expect(within(card).getByLabelText("Accessibility: granted")).toHaveAttribute(
+      "data-permission-status",
+      "granted",
+    );
+    expect(within(card).getByLabelText("Input Monitoring: granted")).toHaveAttribute(
+      "data-permission-status",
+      "granted",
+    );
+    expect(
+      within(card).queryByRole("button", { name: "Allow Accessibility" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Allow Input Monitoring" }),
+    ).not.toBeInTheDocument();
+
+    // Explanatory copy stays hidden until the tooltip is opened
+    expect(within(card).queryByTestId("read-aloud-shortcut-guidance")).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("post-event-capture-guidance")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "About Read-Aloud Shortcut" }));
+    const tooltip = screen.getByRole("tooltip");
+    expect(within(tooltip).getByTestId("read-aloud-shortcut-guidance")).toHaveTextContent(
+      "Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.",
+    );
+    expect(within(tooltip).getByTestId("post-event-capture-guidance")).toHaveTextContent(
+      /PostEvent.*Accessibility/,
+    );
+    expect(within(tooltip).queryByTestId("post-event-missing-guidance")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    const shortcutInfoButton = within(card).getByRole("button", {
+      name: "About Read-Aloud Shortcut",
+    });
+    fireEvent.click(shortcutInfoButton);
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+    fireEvent.click(shortcutInfoButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => {
+      shortcutInfoButton.focus();
+    });
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+    fireEvent.click(shortcutInfoButton);
+    fireEvent.click(shortcutInfoButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(shortcutInfoButton);
+    const shortcutInfo = within(card).getByTestId("info-tooltip");
+    fireEvent.mouseEnter(shortcutInfo);
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+    fireEvent.mouseLeave(shortcutInfo);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const query of ["shortcut", "Option+Fn", "Globe", "Input Monitoring", "PostEvent"]) {
+      fireEvent.change(searchInput, { target: { value: query } });
+      expect(screen.getByTestId("read-aloud-shortcut-card")).toBeVisible();
+    }
+    fireEvent.change(searchInput, { target: { value: "Dock" } });
+    expect(screen.queryByTestId("read-aloud-shortcut-card")).not.toBeInTheDocument();
+  });
+
+  it("shows the exact Option+S fallback warning and invokes permission actions only when clicked", async () => {
+    const requestAccessibilityPermission = vi.fn().mockResolvedValue("granted");
+    const requestInputMonitoringPermission = vi.fn().mockResolvedValue("granted");
+    const { bridge } = createBridgeMock(
+      createTestState({
+        permissions: {
+          microphone: "granted",
+          accessibility: "prompt",
+          inputMonitoring: "prompt",
+          postEvent: "prompt",
+        },
+        readAloudShortcut: {
+          active: "Option+S",
+          optionFnAvailable: false,
+          fallbackAvailable: true,
+          optionFnReason: "input-monitoring",
+        },
+      }),
+      { requestAccessibilityPermission, requestInputMonitoringPermission },
+    );
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId("read-aloud-shortcut-card");
+    expect(within(card).getByTestId("read-aloud-shortcut-fallback-warning")).toHaveTextContent(
+      "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.",
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "About Read-Aloud Shortcut" }));
+    const tooltip = screen.getByRole("tooltip");
+    expect(within(tooltip).getByTestId("read-aloud-shortcut-guidance")).toHaveTextContent(
+      "Set System Settings → Keyboard → Press 🌐/fn key to → Do Nothing.",
+    );
+    expect(within(card).getByLabelText("Accessibility: prompt")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Input Monitoring: prompt")).toBeInTheDocument();
+    expect(within(tooltip).getByTestId("post-event-missing-guidance")).toHaveTextContent(
+      /PostEvent/i,
+    );
+
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Allow Accessibility" }));
+    });
+    expect(requestAccessibilityPermission).toHaveBeenCalledTimes(1);
+    expect(within(card).getByLabelText("Accessibility: granted")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Allow Input Monitoring" }));
+    });
+    expect(requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
+    expect(within(card).getByLabelText("Input Monitoring: granted")).toBeInTheDocument();
+  });
+
+  it("refreshes permission and shortcut outcomes silently when the Settings window regains focus", async () => {
+    const refreshedState = createTestState({
+      permissions: {
+        microphone: "granted",
+        accessibility: "prompt",
+        inputMonitoring: "prompt",
+        postEvent: "granted",
+      },
+      readAloudShortcut: {
+        active: "Option+S",
+        optionFnAvailable: false,
+        fallbackAvailable: true,
+        optionFnReason: "helper-unavailable",
+      },
+    });
+    const refreshPermissions = vi.fn().mockResolvedValue(structuredClone(refreshedState));
+    const requestAccessibilityPermission = vi.fn().mockResolvedValue("prompt");
+    const requestInputMonitoringPermission = vi.fn().mockResolvedValue("prompt");
+    const { bridge } = createBridgeMock(createTestState(), {
+      refreshPermissions,
+      requestAccessibilityPermission,
+      requestInputMonitoringPermission,
+    });
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await screen.findByTestId("read-aloud-shortcut-card");
+    expect(refreshPermissions).not.toHaveBeenCalled();
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await vi.waitFor(() => expect(refreshPermissions).toHaveBeenCalledTimes(1));
+    expect(requestAccessibilityPermission).not.toHaveBeenCalled();
+    expect(requestInputMonitoringPermission).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("read-aloud-shortcut-fallback-warning")).toHaveTextContent(
+      "Option+Fn is unavailable. Using Option+S.",
+    );
+    expect(screen.getByLabelText("Input Monitoring: prompt")).toBeInTheDocument();
+  });
+
+  it("renders the nested Built-in MCP server card with switch, help copy, search terms, status states, and Retry", async () => {
+    let statusListener:
+      | ((status: {
+          status: "stopped" | "starting" | "running" | "error";
+          url: string | null;
+          token: string | null;
+          error: string | null;
+        }) => void)
+      | null = null;
+    const getMcpServerStatus = vi.fn().mockResolvedValue({
+      status: "stopped",
+      url: null,
+      token: null,
+      error: null,
+    });
+    const retryMcpServer = vi.fn().mockResolvedValue({
+      status: "running",
+      url: "http://127.0.0.1:38471/mcp",
+      token: null,
+      error: null,
+    });
+    const onMcpServerStatusChanged = vi.fn().mockImplementation((listener) => {
+      statusListener = listener;
+      return () => {
+        statusListener = null;
+      };
+    });
+    const { bridge } = createBridgeMock(createTestState(), {
+      getMcpServerStatus,
+      retryMcpServer,
+      onMcpServerStatusChanged,
+    });
+    const onUpdateSettings = vi.fn();
+
+    const { rerender } = render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const card = await screen.findByTestId("mcp-server-card");
+    expect(within(card).getAllByText("Built-in MCP server").length).toBeGreaterThan(0);
+    expect(
+      within(card).queryByText(
+        /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
+      ),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "About Built-in MCP server" }));
+    const tooltip = screen.getByRole("tooltip");
+    expect(
+      within(tooltip).getByText(
+        /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(tooltip).getByText(/Listens only on 127\.0\.0\.1 and requires a bearer token/i),
+    ).toBeInTheDocument();
+    expect(within(tooltip).getByText(/Tranquility must stay running/i)).toBeInTheDocument();
+
+    const mcpSwitch = within(card).getByRole("switch", { name: /Built-in MCP server/i });
+    expect(mcpSwitch).toHaveAttribute("aria-checked", "false");
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
+    expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+    expect(within(card).getByText(/Turn on Built-in MCP server/i)).toBeInTheDocument();
+
+    fireEvent.click(mcpSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ general: { mcpServerEnabled: true } });
+
+    // Status transitions via settings status broadcast
+    act(() => {
+      statusListener?.({ status: "starting", url: null, token: null, error: null });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Starting…");
+    expect(within(card).getByText(/Starting Built-in MCP server/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
+
+    act(() => {
+      statusListener?.({
+        status: "running",
+        url: "http://127.0.0.1:38471/mcp",
+        token: null,
+        error: null,
+      });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Running at http://127.0.0.1:38471/mcp",
+    );
+
+    act(() => {
+      statusListener?.({ status: "error", url: null, token: null, error: "Port unavailable" });
+    });
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Error: Port unavailable",
+    );
+    expect(within(card).getByText(/failed to start/i)).toBeInTheDocument();
+    expect(within(card).getByText(/Retry it above/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
+    const retryButton = within(card).getByRole("button", { name: /^Retry$/i });
+    await act(async () => {
+      fireEvent.click(retryButton);
+    });
+    expect(retryMcpServer).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+        "Running at http://127.0.0.1:38471/mcp",
+      );
+    });
+
+    // Search terms reveal the card from General search
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(screen.getByTestId("mcp-server-card")).toBeVisible();
+      expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
+    }
+    fireEvent.change(searchInput, { target: { value: "" } });
+
+    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    enabledSettings.general.mcpServerEnabled = true;
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={enabledSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(
+      within(screen.getByTestId("mcp-server-card")).getByRole("switch", {
+        name: /Built-in MCP server/i,
+      }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("masks the MCP token by default, supports Reveal/Copy and confirmed Regenerate, and shows copyable client snippets with setup guidance", async () => {
+    const token = "a".repeat(64);
+    const rotatedToken = "b".repeat(64);
+    const url = "http://127.0.0.1:38471/mcp";
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const getMcpServerStatus = vi.fn().mockResolvedValue({
+      status: "running",
+      url,
+      token,
+      error: null,
+    });
+    const regenerateMcpServerToken = vi.fn().mockResolvedValue({
+      status: "running",
+      url,
+      token: rotatedToken,
+      error: null,
+    });
+    const { bridge } = createBridgeMock(createTestState(), {
+      getMcpServerStatus,
+      regenerateMcpServerToken,
+    });
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.general.mcpServerEnabled = true;
+
+    render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
+
+    const card = await screen.findByTestId("mcp-server-card");
+    const tokenField = await within(card).findByTestId("mcp-server-token");
+    expect(within(card).getByTestId("mcp-server-security-warning")).toHaveTextContent(
+      "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.",
+    );
+    expect(tokenField).not.toHaveTextContent(token);
+    expect(tokenField.textContent).toMatch(/^•+$/);
+    expect(card.textContent).not.toContain(token);
+
+    // Reveal toggles the token visibility and Hide restores masking
+    const revealButton = within(card).getByRole("button", { name: /^Reveal$/i });
+    fireEvent.click(revealButton);
+    expect(tokenField).toHaveTextContent(token);
+    expect(within(card).getByRole("button", { name: /^Hide$/i })).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /^Hide$/i }));
+    expect(tokenField).not.toHaveTextContent(token);
+
+    // Copy copies the real token, not the mask
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /^Copy$/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith(token);
+    expect(within(card).getByText("Token copied.")).toBeInTheDocument();
+
+    // Regenerate requires explicit confirmation and can be cancelled
+    fireEvent.click(within(card).getByRole("button", { name: /^Regenerate token$/i }));
+    expect(regenerateMcpServerToken).not.toHaveBeenCalled();
+    let dialog = screen.getByRole("alertdialog", { name: /Regenerate token/i });
+    expect(dialog).toHaveTextContent(/immediately invalidates existing client tokens/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Cancel$/i }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: /^Regenerate token$/i }));
+    dialog = screen.getByRole("alertdialog", { name: /Regenerate token/i });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Confirm regenerate$/i }));
+    });
+    expect(regenerateMcpServerToken).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(tokenField).not.toHaveTextContent(rotatedToken);
+    expect(tokenField.textContent).toMatch(/^•+$/);
+    expect(card.textContent).not.toContain(rotatedToken);
+
+    // Guidance positions built-in HTTP primary, stdio alternative, cloud loopback limit, and OS caveats
+    expect(within(card).queryByTestId("mcp-server-guidance")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "About Built-in MCP server" }));
+    const guidance = within(screen.getByRole("tooltip")).getByTestId("mcp-server-guidance");
+    expect(guidance).toHaveTextContent(/Built-in Streamable HTTP is the primary option/i);
+    expect(guidance).toHaveTextContent(/stdio-only clients/i);
+    expect(guidance).toHaveTextContent(/tranquility-mcp bridge/i);
+    expect(guidance).toHaveTextContent(/one or the other/i);
+    expect(guidance).toHaveTextContent(/Claude Desktop/i);
+    expect(guidance).toHaveTextContent(
+      /claude\.ai cloud custom connectors cannot reach 127\.0\.0\.1/i,
+    );
+    expect(guidance).toHaveTextContent(/0600/i);
+    expect(guidance).toHaveTextContent(/Windows/i);
+    expect(guidance).toHaveTextContent(/ACLs/i);
+
+    // Collapsible Connect an AI client section reveals snippets using the current URL/token
+    expect(within(card).queryByTestId("mcp-snippet-claude-code-cli")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+
+    const snippetIds = [
+      "claude-code-cli",
+      "claude-code-json",
+      "cursor-vscode-copilot-json",
+      "codex-toml",
+      "gemini-cli",
+      "generic-http",
+    ];
+    for (const id of snippetIds) {
+      const snippet = within(card).getByTestId(`mcp-snippet-${id}`);
+      expect(snippet.textContent).toContain(url);
+      expect(snippet.textContent).toContain(rotatedToken);
+      expect(snippet.textContent).not.toContain(token);
+    }
+    expect(within(card).getByTestId("mcp-snippet-claude-code-cli")).toHaveTextContent(
+      "claude mcp add --transport http tranquility",
+    );
+    expect(within(card).getByTestId("mcp-snippet-claude-code-json")).toHaveTextContent(
+      '"mcpServers"',
+    );
+    expect(within(card).getByTestId("mcp-snippet-cursor-vscode-copilot-json")).toHaveTextContent(
+      '"servers"',
+    );
+    expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent(
+      "bearer_token_env_var",
+    );
+    expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent("http_headers");
+    expect(within(card).getByTestId("mcp-snippet-gemini-cli")).toHaveTextContent(
+      "gemini mcp add --transport http",
+    );
+    expect(within(card).getByTestId("mcp-snippet-generic-http")).toHaveTextContent(
+      "Authorization: Bearer <token>",
+    );
+    expect(within(card).getByTestId("mcp-connect-security-note")).toHaveTextContent(
+      /Do not paste the token into shared or committed configuration files/i,
+    );
+
+    // Snippet Copy action copies the exact snippet including the current URL/token
+    const claudeCode = within(card).getByTestId("mcp-snippet-code-claude-code-cli-0").textContent;
+    await act(async () => {
+      fireEvent.click(within(card).getByTestId("mcp-snippet-copy-claude-code-cli-0"));
+    });
+    expect(writeText).toHaveBeenLastCalledWith(claudeCode);
+  });
+
+  it("renders the Preload Read-Aloud Model General switch with tooltip copy, toggle states, and search terms", () => {
+    const { bridge } = createBridgeMock();
+    const onUpdateSettings = vi.fn();
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+
+    const { rerender } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
 
-    expect(await screen.findByLabelText("Temperature")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "nl" } });
-    expect(onUpdateSettings).toHaveBeenCalledWith({ stt: { language: "nl" } });
-
-    fireEvent.click(screen.getByRole("radio", { name: /Toggle/i }));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ stt: { activationMode: "toggle" } });
-
-    fireEvent.change(screen.getByLabelText("Temperature"), { target: { value: "0.7" } });
+    const preloadSwitch = screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i });
+    expect(preloadSwitch).toHaveAttribute("aria-checked", "false");
+    const preloadCopy =
+      "Start loading the selected Speech Engine and Model when Tranquility opens so Read-Aloud starts faster. Uses extra memory; Models not yet downloaded begin downloading.";
+    expect(screen.queryByText(preloadCopy)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "About Preload Read-Aloud Model" }));
+    expect(within(screen.getByRole("tooltip")).getByText(preloadCopy)).toBeInTheDocument();
+    fireEvent.click(preloadSwitch);
     expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: {
-        providerConfig: {
-          "mock-stt": { temperature: 0.7, beam_size: 5, vad_filter: true },
-        },
-      },
+      general: { preloadReadAloudModel: true },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Increase Beam Size/i }));
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: {
-        providerConfig: {
-          "mock-stt": { temperature: 0.2, beam_size: 6, vad_filter: true },
-        },
-      },
-    });
+    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    enabledSettings.general.preloadReadAloudModel = true;
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={enabledSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
 
-    fireEvent.click(screen.getByRole("switch", { name: /VAD Filter/i }));
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: {
-        providerConfig: {
-          "mock-stt": { temperature: 0.2, beam_size: 5, vad_filter: false },
-        },
-      },
-    });
-
-    fireEvent.change(screen.getByLabelText("Mock Transcript Override"), {
-      target: { value: "Custom dictation phrase." },
-    });
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: {
-        providerConfig: {
-          "mock-stt": {
-            temperature: 0.2,
-            beam_size: 5,
-            vad_filter: true,
-            mock_transcript: "Custom dictation phrase.",
-          },
-        },
-      },
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Load STT Model/i }));
-    });
-    expect(bridge.loadModel).toHaveBeenCalledWith({
-      kind: "stt",
-      provider_id: "mock-stt",
-      model_id: "mock-stt-base",
-      config: { temperature: 0.2, beam_size: 5, vad_filter: true },
-    });
-
-    const sttCard = screen
-      .getByRole("button", { name: /Dictation \(Speech-to-Text\)/i })
-      .closest("section");
-    expect(sttCard).not.toBeNull();
-    expect(within(sttCard as HTMLElement).getByText("ready")).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(within(sttCard as HTMLElement).getByRole("button", { name: /^Unload$/i }));
-    });
-    expect(bridge.unloadModel).toHaveBeenCalledWith({ kind: "stt" });
-    expect(within(sttCard as HTMLElement).getByText("unloaded")).toBeInTheDocument();
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    for (const term of ["preload", "Model", "memory", "Read-Aloud", "Speech Engine"]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(
+        screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i }),
+      ).toBeInTheDocument();
+    }
   });
 
-  it("wires Read-Aloud (TTS) controls, dynamic Expressiveness schema, and Test Streaming Playback Queue", async () => {
+  it("renders Dictation collapsible card with Coming soon badge and development copy", () => {
+    const { bridge } = createBridgeMock();
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const dictationSection = screen.getByTestId("dictation-section");
+    expect(within(dictationSection).getByText("Coming soon")).toBeInTheDocument();
+    expect(
+      within(dictationSection).getByText("On-device Dictation in development."),
+    ).toBeInTheDocument();
+    expect(within(dictationSection).queryByLabelText("Provider")).not.toBeInTheDocument();
+    expect(
+      within(dictationSection).queryByRole("button", { name: /Load STT Model/i }),
+    ).not.toBeInTheDocument();
+
+    const trigger = within(dictationSection).getByRole("button", { name: /^Dictation$/i });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("renders unified Speech Engine & Voice card with borderless Load/Unload, Apple-percentage & seconds Prosody grid, and Test Playback with Play/Stop only", async () => {
     const speakMock = vi.fn().mockResolvedValue({
       session_id: "tts-session-9",
       sentence_count: 2,
       status: "started",
     });
-    const controlSpeechMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        session_id: "tts-session-9",
-        status: "paused",
-        sentence_index: 0,
-      })
-      .mockResolvedValueOnce({
-        session_id: "tts-session-9",
-        status: "speaking",
-        sentence_index: 0,
-      })
-      .mockResolvedValueOnce({
-        session_id: "tts-session-9",
-        status: "speaking",
-        sentence_index: 1,
-      })
-      .mockResolvedValueOnce({
-        session_id: null,
-        status: "cancelled",
-        sentence_index: 1,
-      });
+    const controlSpeechMock = vi.fn().mockResolvedValue({
+      session_id: null,
+      status: "cancelled",
+      sentence_index: 0,
+    });
 
     const { bridge } = createBridgeMock(createTestState(), {
       loadModel: vi.fn().mockResolvedValue({
@@ -430,40 +833,60 @@ describe("SettingsView", () => {
 
     const onUpdateSettings = vi.fn();
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
-    settings.tts.providerConfig["mock-tts"] = { expressiveness: 0.5 };
+    settings.tts.expressiveness = 0.5;
 
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
 
-    expect(await screen.findByLabelText("Expressiveness")).toBeInTheDocument();
+    const ttsSection = await screen.findByTestId("read-aloud-section");
 
-    fireEvent.change(screen.getByLabelText("Voice"), { target: { value: "stijn-nl" } });
+    // No unloaded/ready/Idle status badges, no separate Model dropdown
+    expect(within(ttsSection).queryByText("unloaded")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByText("Idle")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText(/^Model$/i)).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByText(/Keep model warm/i)).not.toBeInTheDocument();
+
+    // Unified Speech Engine + Voice dropdowns
+    expect(within(ttsSection).getByLabelText("Speech Engine")).toHaveValue(
+      "mock-tts::mock-tts-qwen-warm",
+    );
+    fireEvent.change(within(ttsSection).getByLabelText("Voice"), {
+      target: { value: "stijn-nl" },
+    });
     expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { voiceId: "stijn-nl" } });
 
-    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "1.25" } });
+    // Prosody & Pacing 2-column grid with Apple % and tenths of a second readouts
+    expect(within(ttsSection).getAllByText("100%")).toHaveLength(3);
+    expect(within(ttsSection).getByText("50%")).toBeInTheDocument();
+    expect(within(ttsSection).getByText("0.2 s")).toBeInTheDocument();
+
+    fireEvent.change(within(ttsSection).getByLabelText("Speed"), { target: { value: "1.25" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { speed: 1.25 } });
 
-    fireEvent.change(screen.getByLabelText("Pitch"), { target: { value: "1.1" } });
+    fireEvent.change(within(ttsSection).getByLabelText("Pitch"), { target: { value: "1.1" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { pitch: 1.1 } });
 
-    fireEvent.change(screen.getByLabelText("Volume"), { target: { value: "0.8" } });
+    fireEvent.change(within(ttsSection).getByLabelText("Volume"), { target: { value: "0.8" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { volume: 0.8 } });
 
-    fireEvent.click(screen.getByRole("button", { name: /Increase Sentence Pause/i }));
-    expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { sentencePauseMs: 250 } });
-
-    fireEvent.change(screen.getByLabelText("Expressiveness"), { target: { value: "0.9" } });
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      tts: {
-        providerConfig: {
-          "mock-tts": { expressiveness: 0.9 },
-        },
-      },
+    fireEvent.change(within(ttsSection).getByLabelText("Expressiveness"), {
+      target: { value: "0.75" },
     });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { expressiveness: 0.75 } });
+
+    fireEvent.change(within(ttsSection).getByLabelText("Sentence Pause"), {
+      target: { value: "300" },
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { sentencePauseMs: 300 } });
+
+    // Load & Unload borderless buttons
+    const loadBtn = within(ttsSection).getByRole("button", { name: /^Load$/i });
+    const unloadBtn = within(ttsSection).getByRole("button", { name: /^Unload$/i });
+    expect(unloadBtn).toBeDisabled();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Load TTS Model/i }));
+      fireEvent.click(loadBtn);
     });
     expect(bridge.loadModel).toHaveBeenCalledWith({
       kind: "tts",
@@ -471,15 +894,21 @@ describe("SettingsView", () => {
       model_id: "mock-tts-qwen-warm",
       config: { expressiveness: 0.5 },
     });
+    expect(unloadBtn).toBeEnabled();
 
-    const queueRegion = screen.getByRole("region", { name: /Test Streaming Playback Queue/i });
-    expect(within(queueRegion).getByText("Idle")).toBeInTheDocument();
+    // Test Playback: only Play and Stop buttons + input
+    const playbackRegion = within(ttsSection).getByTestId("test-playback-card");
+    expect(
+      within(playbackRegion).queryByRole("button", { name: /Pause/i }),
+    ).not.toBeInTheDocument();
+    expect(within(playbackRegion).queryByRole("button", { name: /Skip/i })).not.toBeInTheDocument();
+    expect(within(playbackRegion).queryByText("Idle")).not.toBeInTheDocument();
 
-    const textInput = within(queueRegion).getByLabelText(/Test speech text/i);
+    const textInput = within(playbackRegion).getByLabelText(/Test Playback/i);
     fireEvent.change(textInput, { target: { value: "First sentence. Second sentence." } });
 
     await act(async () => {
-      fireEvent.click(within(queueRegion).getByRole("button", { name: /^Speak$/i }));
+      fireEvent.click(within(playbackRegion).getByRole("button", { name: /^Play$/i }));
     });
     expect(speakMock).toHaveBeenCalledWith({
       text: "First sentence. Second sentence.",
@@ -490,91 +919,319 @@ describe("SettingsView", () => {
       sentence_pause_ms: 200,
       options: { expressiveness: 0.5 },
     });
-    expect(within(queueRegion).getByText("Speaking")).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(within(queueRegion).getByRole("button", { name: /^Pause$/i }));
+      fireEvent.click(within(playbackRegion).getByRole("button", { name: /^Stop$/i }));
     });
-    expect(controlSpeechMock).toHaveBeenNthCalledWith(1, {
-      action: "pause",
-      session_id: "tts-session-9",
-    });
-    expect(within(queueRegion).getByText("Paused")).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(within(queueRegion).getByRole("button", { name: /^Resume$/i }));
-    });
-    expect(controlSpeechMock).toHaveBeenNthCalledWith(2, {
-      action: "resume",
-      session_id: "tts-session-9",
-    });
-    expect(within(queueRegion).getByText("Speaking")).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(within(queueRegion).getByRole("button", { name: /^Skip$/i }));
-    });
-    expect(controlSpeechMock).toHaveBeenNthCalledWith(3, {
-      action: "skip_next",
-      session_id: "tts-session-9",
-    });
-
-    await act(async () => {
-      fireEvent.click(within(queueRegion).getByRole("button", { name: /^Cancel$/i }));
-    });
-    expect(controlSpeechMock).toHaveBeenNthCalledWith(4, {
+    expect(controlSpeechMock).toHaveBeenCalledWith({
       action: "cancel",
       session_id: "tts-session-9",
     });
-    expect(within(queueRegion).getByText("Idle")).toBeInTheDocument();
-
-    const ttsCard = screen
-      .getByRole("button", { name: /Read-Aloud \(Text-to-Speech\)/i })
-      .closest("section");
-    expect(ttsCard).not.toBeNull();
-    expect(within(ttsCard as HTMLElement).getByText("ready")).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(within(ttsCard as HTMLElement).getByRole("button", { name: /^Unload$/i }));
+      fireEvent.click(unloadBtn);
     });
     expect(bridge.unloadModel).toHaveBeenCalledWith({ kind: "tts" });
-    expect(within(ttsCard as HTMLElement).getByText("unloaded")).toBeInTheDocument();
   });
 
-  it("handles collapsible sections, live mode hiding mock transcript, provider switching, and omitted bridge", async () => {
+  it("dynamically toggles Pitch/Expressiveness and Style Instruction across Speech Engines, handles download Cancel and Delete Cache, and supports omitted bridge", async () => {
     const providers = createTestProviders();
-    providers.stt[0].settings_schema.properties.compute_type = {
-      type: "string",
-      title: "Compute Type",
-      default: "int8",
-      enum: ["int8", "float16"],
-    };
-    providers.stt[0].settings_schema.properties.mock_transcript = {
-      type: "string",
-      title: "Mock Transcript Override",
-      default: "Hello",
-    };
-    providers.stt.push({
-      ...structuredClone(providers.stt[0]),
-      id: "whisper-local",
-      name: "Whisper Local",
-      models: [
-        {
-          ...structuredClone(providers.stt[0].models[0]),
-          id: "whisper-small",
-          name: "Whisper Small",
-          provider_id: "whisper-local",
-          supported_languages: ["en"],
+    providers.tts = [
+      {
+        id: "kokoro-tts",
+        name: "Kokoro-82M",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Fast local Speech Engine.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: true,
+          voice_cloning: false,
+          offline: true,
+          native_pitch: false,
+          expressiveness: false,
         },
-      ],
-      supported_languages: ["en"],
+        supported_languages: ["en"],
+        voices: [{ id: "af_heart", name: "Heart (US English)", language: "en", gender: "female" }],
+        settings_schema: {
+          type: "object",
+          properties: {},
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "mlx-community/Kokoro-82M-bf16",
+            name: "Kokoro-82M (BF16)",
+            provider_id: "kokoro-tts",
+            kind: "tts",
+            installed: true,
+            size_bytes: 167_772_160,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [
+              { id: "af_heart", name: "Heart (US English)", language: "en", gender: "female" },
+            ],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 800,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+      {
+        id: "qwen3-tts",
+        name: "Qwen3-TTS CustomVoice",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Expressive multilingual Speech Engine.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: false,
+          voice_cloning: false,
+          offline: true,
+          native_pitch: false,
+          expressiveness: true,
+        },
+        supported_languages: ["en"],
+        voices: [{ id: "Ryan", name: "Ryan (English)", language: "en", gender: "male" }],
+        settings_schema: {
+          type: "object",
+          properties: {
+            expressiveness: {
+              type: "number",
+              title: "Expressiveness",
+              default: 0.35,
+              minimum: 0,
+              maximum: 1,
+              step: 0.05,
+            },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
+            name: "Qwen3-TTS 0.6B CustomVoice (8-bit)",
+            provider_id: "qwen3-tts",
+            kind: "tts",
+            installed: false,
+            size_bytes: null,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [{ id: "Ryan", name: "Ryan (English)", language: "en", gender: "male" }],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 3200,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+          {
+            id: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+            name: "Qwen3-TTS 1.7B CustomVoice (8-bit)",
+            provider_id: "qwen3-tts",
+            kind: "tts",
+            version: undefined,
+            description: undefined,
+            installed: false,
+            size_bytes: null,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [{ id: "Ryan", name: "Ryan (English)", language: "en", gender: "male" }],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 5500,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {
+                instruct: {
+                  type: "string",
+                  title: "Style Instruction",
+                  description: "Optional tone or pacing guidance.",
+                  default: "",
+                },
+              },
+              required: [],
+              additionalProperties: false,
+            },
+          } as never,
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+      {
+        id: "apple-tts",
+        name: "Apple System Voices",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Native macOS voices.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: true,
+          voice_cloning: false,
+          offline: true,
+          native_pitch: true,
+          expressiveness: false,
+        },
+        supported_languages: ["en"],
+        voices: [{ id: "samantha", name: "Samantha", language: "en-US", gender: "female" }],
+        settings_schema: {
+          type: "object",
+          properties: {},
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "apple-system-voices",
+            name: "Apple System Voices",
+            provider_id: "apple-tts",
+            kind: "tts",
+            installed: true,
+            size_bytes: null,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [{ id: "samantha", name: "Samantha", language: "en-US", gender: "female" }],
+            hardware: {
+              cpu: true,
+              cuda: false,
+              mps: false,
+              estimated_ram_mb: 64,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+      {
+        id: "qwen3-tts-base",
+        name: "Qwen3-TTS Custom Voice",
+        kind: "tts",
+        version: "1.0.0",
+        description: "Custom Voice Speech Engine.",
+        capabilities: {
+          streaming_input: false,
+          streaming_output: true,
+          native_speed: false,
+          voice_cloning: true,
+          offline: true,
+          native_pitch: false,
+          expressiveness: true,
+        },
+        supported_languages: ["en"],
+        voices: [{ id: "clara", name: "Clara", language: "en", gender: "female" }],
+        settings_schema: {
+          type: "object",
+          properties: {
+            expressiveness: {
+              type: "number",
+              title: "Expressiveness",
+              default: 0.35,
+              minimum: 0,
+              maximum: 1,
+              step: 0.05,
+            },
+          },
+          required: [],
+          additionalProperties: false,
+        },
+        models: [
+          {
+            id: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+            name: "Qwen3-TTS 1.7B Base (8-bit)",
+            provider_id: "qwen3-tts-base",
+            kind: "tts",
+            installed: false,
+            size_bytes: null,
+            state: "unloaded",
+            supported_languages: ["en"],
+            voices: [{ id: "clara", name: "Clara", language: "en", gender: "female" }],
+            hardware: {
+              cpu: false,
+              cuda: false,
+              mps: true,
+              estimated_ram_mb: 5500,
+              compatible: true,
+              reason: null,
+            },
+            settings_schema: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+        active_model_id: null,
+        state: "unloaded",
+        error_message: null,
+      },
+    ];
+
+    const cancelModelDownload = vi.fn().mockResolvedValue({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      cancelled: true,
+    });
+    const deleteModelCache = vi.fn().mockResolvedValue({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      deleted: true,
+      freed_bytes: 167_772_160,
+    });
+    const speakMock = vi.fn().mockResolvedValue({
+      session_id: "sess-qwen",
+      sentence_count: 1,
+      status: "started",
     });
 
-    const liveState = createTestState({
+    const initialState = createTestState({
       providers,
       workerHealth: {
         status: "ok",
         version: "0.1.0",
-        pid: 1234,
+        pid: 4242,
         mock_mode: false,
         active_stt: {
           provider_id: null,
@@ -592,50 +1249,180 @@ describe("SettingsView", () => {
       },
     });
 
-    const { bridge } = createBridgeMock(liveState);
-    const onUpdateSettings = vi.fn();
+    const { bridge, emitState } = createBridgeMock(initialState, {
+      cancelModelDownload,
+      deleteModelCache,
+      speak: speakMock,
+    });
 
-    render(
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.providerId = "kokoro-tts";
+    settings.tts.modelId = "mlx-community/Kokoro-82M-bf16";
+    settings.tts.voiceId = "af_heart";
+
+    const onUpdateSettings = vi.fn();
+    const { rerender } = render(
+      <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
+    );
+
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    const engineSelect = within(ttsSection).getByLabelText("Speech Engine");
+    const optionTexts = Array.from(engineSelect.querySelectorAll("option")).map(
+      (o) => o.textContent,
+    );
+    expect(optionTexts).toEqual([
+      "Kokoro 82M",
+      "Qwen3-TTS 0.6B",
+      "Qwen3-TTS 1.7B",
+      "Apple Voices",
+      "Custom Voices (1.7B)",
+    ]);
+
+    // Kokoro 82M: neither Pitch nor Expressiveness nor Style Instruction
+    expect(within(ttsSection).queryByLabelText("Pitch")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Expressiveness")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Style Instruction")).not.toBeInTheDocument();
+
+    // Cached model shows quiet Delete Cache icon button
+    expect(within(ttsSection).getByText(/160\.0 MB/i)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(ttsSection).getByRole("button", { name: /Delete Cache/i }));
+    });
+    expect(deleteModelCache).toHaveBeenCalledWith({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+
+    // Live download progress + Cancel button
+    act(() => {
+      emitState({
+        ...initialState,
+        modelDownloads: {
+          "kokoro-tts:mlx-community/Kokoro-82M-bf16": {
+            type: "model_download_progress",
+            provider_id: "kokoro-tts",
+            model_id: "mlx-community/Kokoro-82M-bf16",
+            downloaded_bytes: 52_428_800,
+            total_bytes: 104_857_600,
+            percent: 50,
+            state: "downloading",
+          },
+        },
+      });
+    });
+
+    const progressBar = within(ttsSection).getByRole("progressbar");
+    expect(progressBar).toHaveAttribute("aria-valuenow", "50");
+    await act(async () => {
+      fireEvent.click(within(ttsSection).getByRole("button", { name: /Cancel/i }));
+    });
+    expect(cancelModelDownload).toHaveBeenCalledWith({
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+    });
+
+    // Switching unified Speech Engine updates providerId, modelId, and voiceId
+    fireEvent.change(engineSelect, {
+      target: { value: "qwen3-tts::mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit" },
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: "qwen3-tts",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+        voiceId: "Ryan",
+      },
+    });
+
+    // Qwen3-TTS 1.7B: shows Expressiveness + Style Instruction, hides Pitch
+    const qwen17Settings: AppSettings = structuredClone(settings);
+    qwen17Settings.tts.providerId = "qwen3-tts";
+    qwen17Settings.tts.modelId = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
+    qwen17Settings.tts.voiceId = "Ryan";
+    qwen17Settings.tts.expressiveness = 0.6;
+    qwen17Settings.tts.providerConfig["qwen3-tts"] = { instruct: "Warm literary narration" };
+
+    rerender(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={qwen17Settings}
         onUpdateSettings={onUpdateSettings}
       />,
     );
 
-    expect(await screen.findByLabelText("Compute Type")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Mock Transcript Override")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Pitch")).not.toBeInTheDocument();
+    expect(within(ttsSection).getAllByLabelText("Expressiveness")).toHaveLength(1);
+    const instructInput = within(ttsSection).getByLabelText("Style Instruction");
+    expect(instructInput).toHaveValue("Warm literary narration");
 
-    fireEvent.change(screen.getByLabelText("Compute Type"), { target: { value: "float16" } });
+    fireEvent.change(instructInput, { target: { value: "Calm and measured" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: { providerConfig: { "mock-stt": { compute_type: "float16" } } },
-    });
-
-    const sttCard = screen
-      .getByRole("button", { name: /Dictation \(Speech-to-Text\)/i })
-      .closest("section") as HTMLElement;
-    fireEvent.change(within(sttCard).getByLabelText("Provider"), {
-      target: { value: "whisper-local" },
-    });
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      stt: {
-        providerId: "whisper-local",
-        modelId: "whisper-small",
-        language: "en",
+      tts: {
+        providerConfig: {
+          "qwen3-tts": { instruct: "Calm and measured" },
+        },
       },
     });
 
-    const generalTrigger = screen.getByRole("button", { name: /General Preferences/i });
-    expect(generalTrigger).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(generalTrigger);
-    expect(generalTrigger).toHaveAttribute("aria-expanded", "false");
+    await act(async () => {
+      fireEvent.click(within(ttsSection).getByRole("button", { name: /^Play$/i }));
+    });
+    expect(speakMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: {
+          instruct: "Warm literary narration",
+          expressiveness: 0.6,
+        },
+      }),
+    );
 
+    // Qwen3-TTS 0.6B: keeps Expressiveness, hides Style Instruction and Pitch
+    const qwen06Settings: AppSettings = structuredClone(qwen17Settings);
+    qwen06Settings.tts.modelId = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit";
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={qwen06Settings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(within(ttsSection).queryByLabelText("Style Instruction")).not.toBeInTheDocument();
+    expect(within(ttsSection).getByLabelText("Expressiveness")).toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Pitch")).not.toBeInTheDocument();
+
+    // Apple Voices: shows Pitch, hides Expressiveness and Style Instruction
+    const appleSettings: AppSettings = structuredClone(settings);
+    appleSettings.tts.providerId = "apple-tts";
+    appleSettings.tts.modelId = "apple-system-voices";
+    appleSettings.tts.voiceId = "samantha";
+    rerender(
+      <SettingsView bridge={bridge} settings={appleSettings} onUpdateSettings={onUpdateSettings} />,
+    );
+    expect(within(ttsSection).getByLabelText("Pitch")).toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Expressiveness")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Style Instruction")).not.toBeInTheDocument();
+
+    // Custom Voices (1.7B): shows Expressiveness, hides Pitch and Style Instruction
+    const customSettings: AppSettings = structuredClone(settings);
+    customSettings.tts.providerId = "qwen3-tts-base";
+    customSettings.tts.modelId = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
+    customSettings.tts.voiceId = "clara";
+    rerender(
+      <SettingsView
+        bridge={bridge}
+        settings={customSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    expect(within(ttsSection).getByLabelText("Expressiveness")).toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Pitch")).not.toBeInTheDocument();
+    expect(within(ttsSection).queryByLabelText("Style Instruction")).not.toBeInTheDocument();
+
+    // Omitted bridge disables Play and shows offline banner
     cleanup();
-
     render(
       <SettingsView settings={structuredClone(DEFAULT_APP_SETTINGS)} onUpdateSettings={vi.fn()} />,
     );
-    expect(screen.getByText("Disconnected")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Speak$/i })).toBeDisabled();
+    expect(screen.getByTestId("worker-offline-banner")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled();
   });
 });

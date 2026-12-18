@@ -1,15 +1,25 @@
 import type {
   AppRoute,
   AppSettings,
+  CancelModelDownloadRequest,
+  CreateCustomVoiceRequest,
+  DeleteModelCacheRequest,
   DesktopAppState,
   LibraryChangeEvent,
   LibraryRpcRequest,
   LoadModelRequest,
+  McpServerStatus,
   PartialAppSettings,
+  ReadAloudCommandMessage,
+  TTSAudioStreamFrame,
   TTSControlRequest,
+  TTSPlaybackProgress,
   TTSSpeakRequest,
+  TTSStreamAck,
   TranquilityBridge,
   UnloadModelRequest,
+  UpdateCustomVoiceRequest,
+  VoiceDesignPreviewRequest,
 } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { contextBridge, ipcRenderer } from "electron";
@@ -32,6 +42,10 @@ const bridge: TranquilityBridge = {
   loadModel: (request: LoadModelRequest) => ipcRenderer.invoke(IPC_CHANNELS.MODEL_LOAD, request),
   unloadModel: (request: UnloadModelRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL_UNLOAD, request),
+  cancelModelDownload: (request: CancelModelDownloadRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, request),
+  deleteModelCache: (request: DeleteModelCacheRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODEL_CACHE_DELETE, request),
   speak: (request: TTSSpeakRequest) => ipcRenderer.invoke(IPC_CHANNELS.TTS_SPEAK, request),
   controlSpeech: (request: TTSControlRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_CONTROL, request),
@@ -43,10 +57,45 @@ const bridge: TranquilityBridge = {
   onNavigate: (listener: (route: AppRoute) => void) =>
     subscribeChannel(IPC_CHANNELS.NAVIGATE, listener),
   openBookWindow: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, bookId),
+  openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS),
   libraryCall: (request: LibraryRpcRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
     subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
+  onReadAloudCommand: (listener: (message: ReadAloudCommandMessage) => void) =>
+    subscribeChannel(IPC_CHANNELS.READ_ALOUD_COMMAND, listener),
+  onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
+    const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
+    void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);
+    return () => {
+      unsub();
+      void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE);
+    };
+  },
+  ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
+  reportTtsPlaybackProgress: (progress: TTSPlaybackProgress) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, progress),
+  listCustomVoices: () => ipcRenderer.invoke(IPC_CHANNELS.VOICES_LIST),
+  createCustomVoice: (request: CreateCustomVoiceRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_CREATE, request),
+  updateCustomVoice: (request: UpdateCustomVoiceRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_UPDATE, request),
+  deleteCustomVoice: (voiceId: string) => ipcRenderer.invoke(IPC_CHANNELS.VOICES_DELETE, voiceId),
+  previewVoiceDesign: (request: VoiceDesignPreviewRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, request),
+  getCustomVoiceAudio: (voiceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.VOICES_GET_AUDIO, voiceId),
+  requestMicrophonePermission: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC),
+  requestAccessibilityPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY),
+  requestInputMonitoringPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING),
+  refreshPermissions: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REFRESH),
+  getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
+  retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),
+  regenerateMcpServerToken: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN),
+  onMcpServerStatusChanged: (listener: (status: McpServerStatus) => void) =>
+    subscribeChannel(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, listener),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

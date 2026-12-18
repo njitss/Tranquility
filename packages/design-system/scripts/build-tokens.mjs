@@ -21,6 +21,8 @@ const TOKEN_FILES = [
   "spacing.tokens.json",
   "radii.tokens.json",
   "motion.tokens.json",
+  "fab.tokens.json",
+  "voice-orb.tokens.json",
 ];
 
 function isPlainObject(value) {
@@ -194,6 +196,11 @@ function buildPrimitivesCss(resolved) {
     lines.push(`  --tq-radius-${name}: ${token.value};`);
   }
 
+  lines.push("", "  /* Shared FAB Pill Geometry */");
+  for (const [name, token] of Object.entries(resolved.fab)) {
+    lines.push(`  --tq-fab-${name}: ${token.value};`);
+  }
+
   lines.push("", "  /* Damped Motion Timings */");
   for (const [name, motionToken] of Object.entries(resolved.motion)) {
     lines.push(`  --tq-duration-${name}: ${motionToken.duration.value};`);
@@ -230,13 +237,13 @@ function buildThemesCss(resolved) {
 
   const lines = [BANNER, ""];
 
-  lines.push(":root,", '[data-theme="light"] {', "  color-scheme: light;");
+  lines.push(":root,", '[data-theme="light"],', ".light {", "  color-scheme: light;");
   for (const [key, token] of Object.entries(resolved.semantic.light)) {
     lines.push(`  --tq-${key}: ${token.value};`);
   }
   lines.push("}", "");
 
-  lines.push('[data-theme="dark"] {', "  color-scheme: dark;");
+  lines.push('[data-theme="dark"],', ".dark {", "  color-scheme: dark;");
   for (const [key, token] of Object.entries(resolved.semantic.dark)) {
     lines.push(`  --tq-${key}: ${token.value};`);
   }
@@ -244,7 +251,7 @@ function buildThemesCss(resolved) {
 
   lines.push(
     "@media (prefers-color-scheme: dark) {",
-    '  :root:not([data-theme="light"]) {',
+    '  :root:not([data-theme="light"]):not(.light) {',
     "    color-scheme: dark;",
   );
   for (const [key, token] of Object.entries(resolved.semantic.dark)) {
@@ -274,6 +281,8 @@ function buildTailwindThemeCss(resolved) {
 
   lines.push("", "  /* Elevation Shadows */");
   lines.push("  --shadow-ambient: var(--tq-shadow-ambient);");
+  lines.push("  --shadow-glass: var(--tq-glass-shadow);");
+  lines.push("  --shadow-card: var(--tq-card-shadow);");
 
   lines.push("", "  /* Font Families */");
   lines.push("  --font-display: var(--tq-font-serif);");
@@ -322,6 +331,8 @@ function buildTokensTs(resolved) {
     spacing: unwrapValues(resolved.spacing),
     radii: unwrapValues(resolved.radii),
     motion: unwrapValues(resolved.motion),
+    fab: unwrapValues(resolved.fab),
+    voiceOrb: unwrapValues(resolved.voiceOrb),
   };
 
   return `${TS_BANNER}\n\nexport const tokens = ${JSON.stringify(payload, null, 2)} as const;\n\nexport type TranquilityTokens = typeof tokens;\n`;
@@ -340,6 +351,8 @@ function syncOutputs(checkOnly) {
     spacing: resolveGroup(tree, "spacing"),
     radii: resolveGroup(tree, "radii"),
     motion: resolveGroup(tree, "motion"),
+    fab: resolveGroup(tree, "fab"),
+    voiceOrb: resolveGroup(tree, "voiceOrb"),
   };
 
   const outputs = [

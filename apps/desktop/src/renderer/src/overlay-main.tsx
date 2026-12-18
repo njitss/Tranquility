@@ -9,13 +9,14 @@ const INITIAL_OVERLAY: OverlayViewState = {
   phase: "idle",
   subtitle: null,
   sessionId: null,
+  ownerBookId: null,
   sentenceIndex: null,
   totalSentences: null,
   activeWord: null,
   errorMessage: null,
 };
 
-function OverlayApp() {
+export function OverlayApp() {
   const [overlay, setOverlay] = useState<OverlayViewState>(INITIAL_OVERLAY);
   const [theme, setTheme] = useState<AppTheme>("system");
 
@@ -27,25 +28,63 @@ function OverlayApp() {
       return;
     }
 
-    void Promise.all([bridge.getState(), bridge.getSettings()]).then(([state, settings]) => {
-      setOverlay(state.overlay);
-      setTheme(settings.general.theme);
-    });
+    let active = true;
+    let receivedLiveState = false;
+    let receivedLiveSettings = false;
 
     const unsubState = bridge.onStateChanged((state) => {
+      receivedLiveState = true;
       setOverlay(state.overlay);
     });
     const unsubSettings = bridge.onSettingsChanged((settings) => {
+      receivedLiveSettings = true;
       setTheme(settings.general.theme);
     });
 
+    void bridge
+      .getState()
+      .then((state) => {
+        if (active && !receivedLiveState) {
+          setOverlay(state.overlay);
+        }
+      })
+      .catch(() => {});
+
+    void bridge
+      .getSettings()
+      .then((settings) => {
+        if (active && !receivedLiveSettings) {
+          setTheme(settings.general.theme);
+        }
+      })
+      .catch(() => {});
+
     return () => {
+      active = false;
       unsubState();
       unsubSettings();
     };
   }, []);
 
-  return <OverlayPill overlay={overlay} />;
+  const dispatchControl = (action: "pause" | "resume" | "cancel"): void => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+    const sessionId = overlay.sessionId ?? undefined;
+    void bridge
+      .controlSpeech(sessionId ? { action, session_id: sessionId } : { action })
+      .catch(() => {});
+  };
+
+  return (
+    <OverlayPill
+      overlay={overlay}
+      onPause={() => dispatchControl("pause")}
+      onResume={() => dispatchControl("resume")}
+      onStop={() => dispatchControl("cancel")}
+    />
+  );
 }
 
 const rootEl = document.getElementById("overlay-root");

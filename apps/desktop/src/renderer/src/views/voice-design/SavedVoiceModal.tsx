@@ -1,0 +1,475 @@
+import {
+  Button,
+  Field,
+  FieldLabel,
+  Icon,
+  Input,
+  Modal,
+  Pause,
+  PenLine,
+  Play,
+  Select,
+  Text,
+  Textarea,
+  VoiceOrb,
+  X,
+  cn,
+} from "@tranquility/design-system";
+import {
+  type CustomVoice,
+  ORB_PALETTES,
+  type OrbPalette,
+  type UpdateCustomVoiceRequest,
+} from "@tranquility/shared";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { playWavBytes } from "../../lib/wav-encoder.js";
+import {
+  VOICE_LANGUAGE_OPTIONS,
+  WaveformBars,
+  formatDurationClock,
+  getLanguageLabel,
+} from "./VoiceUiHelpers.js";
+
+export interface SavedVoiceModalProps {
+  voice: CustomVoice | null;
+  open: boolean;
+  isActive: boolean;
+  onClose: () => void;
+  onActivate: (voice: CustomVoice) => Promise<void> | void;
+  onUpdate: (patch: UpdateCustomVoiceRequest) => Promise<void>;
+  onDelete: (voiceId: string) => Promise<void>;
+  onLoadAudio: (voiceId: string) => Promise<Uint8Array>;
+}
+
+/**
+ * Compact detail and edit dialog for a saved Custom Voice matching Stitch Voice Design — B.
+ */
+export function SavedVoiceModal({
+  voice,
+  open,
+  isActive,
+  onClose,
+  onActivate,
+  onUpdate,
+  onDelete,
+  onLoadAudio,
+}: SavedVoiceModalProps) {
+  const titleId = useId();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const [language, setLanguage] = useState("en");
+  const [description, setDescription] = useState("");
+  const [refText, setRefText] = useState("");
+  const [orbPalette, setOrbPalette] = useState<OrbPalette>("sage");
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const stopAudioRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  const playSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      playSeqRef.current += 1;
+      stopAudioRef.current?.();
+      stopAudioRef.current = null;
+    };
+  }, []);
+
+  const resetDraftFields = useCallback((sourceVoice: CustomVoice) => {
+    setName(sourceVoice.name);
+    setLanguage(sourceVoice.language);
+    setDescription(sourceVoice.description ?? "");
+    setRefText(sourceVoice.refText ?? "");
+    setOrbPalette(sourceVoice.orbPalette);
+  }, []);
+
+  useEffect(() => {
+    playSeqRef.current += 1;
+    stopAudioRef.current?.();
+    stopAudioRef.current = null;
+    setPlaying(false);
+    setConfirmDelete(false);
+    setEditing(false);
+    setErrorMessage(null);
+    if (!voice || !open) {
+      return;
+    }
+    resetDraftFields(voice);
+  }, [voice, open, resetDraftFields]);
+
+  if (!voice) {
+    return null;
+  }
+
+  const handleTogglePlay = async () => {
+    if (playing) {
+      playSeqRef.current += 1;
+      stopAudioRef.current?.();
+      stopAudioRef.current = null;
+      setPlaying(false);
+      return;
+    }
+    const seq = ++playSeqRef.current;
+    setErrorMessage(null);
+    setPlaying(true);
+    try {
+      const bytes = await onLoadAudio(voice.id);
+      if (!mountedRef.current || playSeqRef.current !== seq) {
+        return;
+      }
+      const stop = await playWavBytes(bytes, () => {
+        if (playSeqRef.current === seq) {
+          stopAudioRef.current = null;
+          if (mountedRef.current) {
+            setPlaying(false);
+          }
+        }
+      });
+      if (!mountedRef.current || playSeqRef.current !== seq) {
+        stop();
+        return;
+      }
+      stopAudioRef.current = stop;
+    } catch (err) {
+      if (mountedRef.current && playSeqRef.current === seq) {
+        setPlaying(false);
+        setErrorMessage(err instanceof Error ? err.message : "Unable to play reference audio.");
+      }
+    }
+  };
+
+  const handleSave = async () => {
+    const trimmedName = name.trim();
+    if (!trimmedName || saving) {
+      return;
+    }
+    setSaving(true);
+    setErrorMessage(null);
+    try {
+      await onUpdate({
+        id: voice.id,
+        name: trimmedName,
+        language,
+        description: description.trim() || null,
+        refText: refText.trim() || null,
+        orbPalette,
+      });
+      if (!mountedRef.current) {
+        return;
+      }
+      setEditing(false);
+      onClose();
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to save Custom Voice.");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleDelete = async () => {
+    if (deleting) {
+      return;
+    }
+    setDeleting(true);
+    setErrorMessage(null);
+    try {
+      await onDelete(voice.id);
+      if (!mountedRef.current) {
+        return;
+      }
+      onClose();
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to delete Custom Voice.");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDeleting(false);
+      }
+    }
+  };
+
+  const snippet = voice.description ?? (voice.refText ? `“${voice.refText}”` : null);
+  const sourceLabel = voice.source === "designed" ? "Designed" : "Cloned";
+  const durationLabel = formatDurationClock(voice.durationSec);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      aria-labelledby={titleId}
+      className="max-w-[360px] p-gutter-md gap-gutter-sm"
+    >
+      {!editing ? (
+        <>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
+                <VoiceOrb
+                  palette={voice.orbPalette}
+                  seed={voice.orbSeed}
+                  resolution={96}
+                  animate={playing}
+                  className="w-8 h-8"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <h2
+                    id={titleId}
+                    className="font-title text-[14px] leading-snug font-semibold text-on-surface truncate m-0"
+                  >
+                    {voice.name}
+                  </h2>
+                  {isActive ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary font-label text-[11px] leading-tight font-semibold shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
+                      <span>Active</span>
+                    </span>
+                  ) : null}
+                </div>
+                <span className="font-mono text-[11px] leading-tight tabular-nums text-on-surface-variant">
+                  {sourceLabel} · {getLanguageLabel(voice.language)} · 24 kHz · {durationLabel}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close voice details"
+              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon icon={X} size="sm" />
+            </button>
+          </div>
+
+          {snippet ? (
+            <p className="font-ui text-[13px] leading-snug text-on-surface-variant text-pretty m-0">
+              {snippet}
+            </p>
+          ) : null}
+
+          <div className="rounded-control bg-transparent border border-outline-variant/80 px-2.5 py-1.5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleTogglePlay()}
+              aria-label={playing ? "Pause voice preview" : "Play voice preview"}
+              className="w-7 h-7 bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+            >
+              <Icon icon={playing ? Pause : Play} size="sm" />
+            </button>
+            <WaveformBars count={9} playing={playing} />
+            <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant shrink-0">
+              {durationLabel}
+            </span>
+          </div>
+
+          {errorMessage ? (
+            <Text role="alert" variant="ui-md" className="text-error">
+              {errorMessage}
+            </Text>
+          ) : null}
+
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/60">
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={isActive}
+                onClick={() => void onActivate(voice)}
+                className="rounded-control px-3 py-1.5 text-[12px] leading-tight font-semibold"
+              >
+                {isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}
+              </Button>
+              {confirmDelete ? (
+                <>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={deleting}
+                    onClick={() => void handleDelete()}
+                    className="rounded-control px-2.5 py-1.5 text-[12px] leading-tight"
+                  >
+                    {deleting ? "Discarding…" : "Confirm Discard"}
+                  </Button>
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="rounded-control px-2 py-1.5 text-[12px] leading-tight"
+                  >
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="px-2.5 py-1.5 rounded-control bg-transparent border border-outline-variant/80 text-error hover:bg-error/10 font-label text-[12px] leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  Discard
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Edit voice"
+              onClick={() => setEditing(true)}
+              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+            >
+              <Icon icon={PenLine} size="sm" />
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id={titleId}
+              className="font-title text-[14px] leading-snug font-semibold text-on-surface m-0"
+            >
+              Edit Voice
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close voice details"
+              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+            >
+              <Icon icon={X} size="sm" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+            <Field>
+              <FieldLabel htmlFor="modal-voice-name">Name</FieldLabel>
+              <Input
+                id="modal-voice-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="bg-surface-card dark:bg-surface-container"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="modal-voice-lang">Language</FieldLabel>
+              <Select
+                id="modal-voice-lang"
+                value={language}
+                onChange={(event) => setLanguage(event.target.value)}
+                className="bg-surface-card dark:bg-surface-container"
+              >
+                {VOICE_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          <Field>
+            <FieldLabel htmlFor="modal-voice-description">Description</FieldLabel>
+            <Textarea
+              id="modal-voice-description"
+              rows={2}
+              value={description}
+              placeholder="Optional voice notes or timbre description"
+              onChange={(event) => setDescription(event.target.value)}
+              className="bg-surface-card dark:bg-surface-container resize-none"
+            />
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="modal-voice-ref-text">Spoken Transcript</FieldLabel>
+            <Textarea
+              id="modal-voice-ref-text"
+              rows={2}
+              value={refText}
+              placeholder="Optional reference transcript for cloning"
+              onChange={(event) => setRefText(event.target.value)}
+              className="bg-surface-card dark:bg-surface-container resize-none"
+            />
+          </Field>
+
+          <div className="flex items-center justify-between gap-gutter-sm pt-1">
+            <Text as="span" variant="label-md" tone="muted">
+              Orb Palette
+            </Text>
+            <fieldset
+              className="flex items-center gap-1.5 border-0 m-0 p-0"
+              aria-label="Orb Palette"
+            >
+              {ORB_PALETTES.map((palette) => (
+                <button
+                  key={palette}
+                  type="button"
+                  aria-pressed={orbPalette === palette}
+                  aria-label={`Orb palette ${palette}`}
+                  onClick={() => setOrbPalette(palette)}
+                  className={cn(
+                    "rounded-full p-0.5 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+                    orbPalette === palette
+                      ? "ring-2 ring-primary ring-offset-1 ring-offset-surface-card"
+                      : "opacity-70 hover:opacity-100",
+                  )}
+                >
+                  <VoiceOrb
+                    palette={palette}
+                    seed={voice.orbSeed}
+                    resolution={96}
+                    animate={false}
+                    className="w-6 h-6 rounded-full"
+                  />
+                </button>
+              ))}
+            </fieldset>
+          </div>
+
+          {errorMessage ? (
+            <Text role="alert" variant="ui-md" className="text-error">
+              {errorMessage}
+            </Text>
+          ) : null}
+
+          <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-outline-variant/60">
+            <Button
+              variant="utility"
+              size="sm"
+              disabled={saving}
+              onClick={() => {
+                resetDraftFields(voice);
+                setEditing(false);
+                setErrorMessage(null);
+              }}
+              className="rounded-control"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={saving || !name.trim()}
+              onClick={() => void handleSave()}
+              className="rounded-control px-3 py-1.5 text-[12px] leading-tight font-semibold"
+            >
+              {saving ? "Saving…" : "Save Changes"}
+            </Button>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}

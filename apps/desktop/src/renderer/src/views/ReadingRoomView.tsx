@@ -3,10 +3,13 @@ import {
   Button,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Highlighter,
   Icon,
   List,
   Text,
+  type ThemePreference,
+  applyDocumentTheme,
   cn,
   tokens,
 } from "@tranquility/design-system";
@@ -17,12 +20,12 @@ import {
   type Chapter,
   type ChapterPage,
   DEFAULT_READER_FORMATTING,
+  type EpubCfi,
   type Highlight,
   type HighlightColor,
   type LibraryRepository,
   type Note,
   type PartialReaderFormatting,
-  type ReaderFontFamily,
   type ReaderFormatting,
   type ReaderMargins,
   type ReaderSurfaceTheme,
@@ -41,16 +44,24 @@ import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopov
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
+import {
+  type FoliateLocationUpdate,
+  type FoliatePageCounterUpdate,
+  FoliateReaderCanvas,
+  type FoliateReaderHandle,
+  type FoliateTextSelection,
+} from "./reading-room/FoliateReaderCanvas.js";
+import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
+import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
+import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
+import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
+import {
+  type ReadAloudSnapshot,
+  ReadingRoomReadAloudController,
+} from "./reading-room/read-aloud-controller.js";
 
 export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
-
-const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
-  gelasio: tokens.fontFamily.serif,
-  commissioner: tokens.fontFamily.sans,
-  "open-dyslexic": tokens.fontFamily.dyslexic,
-  "red-hat-mono": tokens.fontFamily.mono,
-};
 
 const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
   tight: "max(2.5rem, 4vw)",
@@ -68,9 +79,45 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
   obsidian: "dark",
 };
 
+const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
+
+const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
+
+function readSystemPrefersDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(SYSTEM_DARK_QUERY).matches;
+}
+
+function useSystemPrefersDark(): boolean {
+  const [prefersDark, setPrefersDark] = useState(readSystemPrefersDark);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia(SYSTEM_DARK_QUERY);
+    setPrefersDark(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersDark(event.matches);
+    };
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", handleChange);
+      return () => mediaQuery.removeEventListener("change", handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  return prefersDark;
+}
+
 export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
+  themePreference?: ThemePreference;
+  pageMeasurer?: FoliatePageMeasurer;
 }
 
 interface ViewportSize {
@@ -282,6 +329,7 @@ interface ActiveSelectionState {
   pageNumber: number;
   cfi: ChapterPage["cfi"];
   textOffset: number;
+  range?: Range;
 }
 
 function findParagraphHighlights(
@@ -322,7 +370,12 @@ function findParagraphHighlights(
 /**
  * Reading Room workspace rendering a full-bleed two-page spread with floating header and footer controls.
  */
-export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
+export function ReadingRoomView({
+  repository,
+  bookId,
+  themePreference,
+  pageMeasurer,
+}: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -334,12 +387,36 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const [headerHovered, setHeaderHovered] = useState(false);
   const [headerFocused, setHeaderFocused] = useState(false);
   const [footerHovered, setFooterHovered] = useState(false);
-  const [footerFocused, setFooterFocused] = useState(false);
   const [hoveredEdge, setHoveredEdge] = useState<"prev" | "next" | null>(null);
   const [focusedEdge, setFocusedEdge] = useState<"prev" | "next" | null>(null);
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
+  const [pendingAnnotationPageNumbers, setPendingAnnotationPageNumbers] = useState<
+    Readonly<Record<string, number>>
+  >({});
+  const [initialFoliateCfi, setInitialFoliateCfi] = useState<EpubCfi | null>(null);
+  const [foliateChapters, setFoliateChapters] = useState<Chapter[] | null>(null);
+  const [foliateHrefMap, setFoliateHrefMap] = useState<ReadonlyMap<string, string>>(new Map());
+  const [foliateLocation, setFoliateLocation] = useState<FoliateLocationUpdate | null>(null);
+  const [foliatePageCounter, setFoliatePageCounter] = useState<FoliatePageCounterUpdate | null>(
+    null,
+  );
+  const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
+  const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
+    status: "idle",
+    autoFollow: true,
+    errorMessage: null,
+    isUnsupportedLanguage: false,
+    activeCfi: null,
+    resumeCfi: null,
+  });
+  const foliateRef = useRef<FoliateReaderHandle | null>(null);
+  const foliateLocationRef = useRef<FoliateLocationUpdate | null>(null);
+  foliateLocationRef.current = foliateLocation;
+  const bookRef = useRef<Book | null>(null);
+  bookRef.current = book;
+  const readAloudControllerRef = useRef<ReadingRoomReadAloudController | null>(null);
   const progressSeqRef = useRef(0);
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
@@ -356,6 +433,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     setLoading(true);
     setActivePopover(null);
     setSelectionState(null);
+    setPendingAnnotationPageNumbers({});
     void Promise.all([
       repository.getBook(bookId),
       repository.listAnnotations(bookId).catch((): Annotation[] => []),
@@ -366,6 +444,11 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           return;
         }
         setBook(loaded);
+        setInitialFoliateCfi(loaded?.currentCfi ?? null);
+        setFoliateChapters(null);
+        setFoliateHrefMap(new Map());
+        setFoliateLocation(null);
+        setFoliatePageCounter(null);
         setHighlights(annotations.filter((item): item is Highlight => item.type === "highlight"));
         setNotes(annotations.filter((item): item is Note => item.type === "note"));
         setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
@@ -450,7 +533,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   }, [canvasNode]);
 
   const spreads = useMemo(
-    () => (book ? buildSpreads(book.chapters, formatting, canvasSize) : []),
+    () => (book && !book.epubSha256 ? buildSpreads(book.chapters, formatting, canvasSize) : []),
     [book, formatting, canvasSize],
   );
   useEffect(() => {
@@ -470,8 +553,150 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
 
-  const canGoPrev = spreadIndex > 0;
-  const canGoNext = spreadIndex < spreads.length - 1;
+  const isFoliateBook = Boolean(book?.epubSha256);
+  const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
+    if (!isFoliateBook) {
+      return undefined;
+    }
+    const targetPages = foliatePageCounter?.targetPages ?? EMPTY_LIVE_PAGE_NUMBERS;
+    if (Object.keys(pendingAnnotationPageNumbers).length === 0) {
+      return targetPages;
+    }
+    return { ...pendingAnnotationPageNumbers, ...targetPages };
+  }, [foliatePageCounter?.targetPages, isFoliateBook, pendingAnnotationPageNumbers]);
+
+  const rememberCreatedAnnotationPage = useCallback(
+    (cfi: string, pageNumber: number) => {
+      if (!isFoliateBook || !cfi || !Number.isFinite(pageNumber) || pageNumber < 1) {
+        return;
+      }
+      const livePage = Math.floor(pageNumber);
+      setPendingAnnotationPageNumbers((prev) =>
+        prev[cfi] === livePage ? prev : { ...prev, [cfi]: livePage },
+      );
+    },
+    [isFoliateBook],
+  );
+
+  useEffect(() => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+    let active = true;
+    void bridge
+      .getSettings()
+      .then((settings) => {
+        if (active && typeof settings?.tts?.speed === "number") {
+          setReadAloudSpeed(settings.tts.speed);
+        }
+      })
+      .catch(() => {});
+    const unsub = bridge.onSettingsChanged((settings) => {
+      if (typeof settings?.tts?.speed === "number") {
+        setReadAloudSpeed(settings.tts.speed);
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFoliateBook) {
+      readAloudControllerRef.current?.dispose();
+      readAloudControllerRef.current = null;
+      return;
+    }
+
+    const controller = new ReadingRoomReadAloudController({
+      bookId,
+      reader: {
+        getCurrentSection: () => foliateRef.current?.getCurrentSection() ?? null,
+        getSectionCount: () => foliateRef.current?.getSectionCount() ?? 0,
+        getBookLanguage: () => foliateRef.current?.getBookLanguage(),
+        getCfiForRange: (sectionIndex, range) =>
+          foliateRef.current?.getCfiForRange(sectionIndex, range) ?? null,
+        setTransientHighlight: (sectionIndex, range) => {
+          foliateRef.current?.setTransientHighlight(sectionIndex, range);
+        },
+        clearTransientHighlight: () => {
+          foliateRef.current?.clearTransientHighlight();
+        },
+        scrollToRange: async (sectionIndex, range, cfi) => {
+          await foliateRef.current?.scrollToRange(sectionIndex, range, cfi);
+        },
+        goToSection: async (sectionIndex) =>
+          (await foliateRef.current?.goToSection(sectionIndex)) ?? null,
+        loadSectionDocument: async (sectionIndex) =>
+          (await foliateRef.current?.loadSectionDocument(sectionIndex)) ?? null,
+        persistProgress: (cfi) => {
+          const currentBook = bookRef.current;
+          const loc = foliateLocationRef.current;
+          if (!currentBook) {
+            return;
+          }
+          const seq = ++progressSeqRef.current;
+          void repository
+            .updateReadingProgress(currentBook.id, {
+              currentPage: loc?.currentPage ?? currentBook.currentPage,
+              totalPages: loc?.totalPages ?? currentBook.totalPages,
+              progressPercent: loc?.progressPercent ?? currentBook.progressPercent,
+              currentChapterId: loc?.chapterId ?? currentBook.currentChapterId ?? undefined,
+              currentCfi: cfi,
+            })
+            .then((updated) => {
+              if (progressSeqRef.current === seq && updated) {
+                setBook(updated);
+              }
+            })
+            .catch(() => {});
+        },
+      },
+      tts: {
+        speak: (request) => {
+          if (!window.tranquility?.speak) {
+            return Promise.reject(new Error("Read-Aloud bridge unavailable"));
+          }
+          return window.tranquility.speak(request);
+        },
+        controlSpeech: (request) => {
+          if (!window.tranquility?.controlSpeech) {
+            return Promise.reject(new Error("Read-Aloud bridge unavailable"));
+          }
+          return window.tranquility.controlSpeech(request);
+        },
+      },
+      onChange: (snapshot) => {
+        setReadAloudState(snapshot);
+      },
+    });
+
+    readAloudControllerRef.current = controller;
+    const unsubState = window.tranquility?.onStateChanged?.((nextState) => {
+      if (nextState?.overlay) {
+        controller.handleOverlayState(nextState.overlay);
+      }
+    });
+    const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
+      void controller.handleReadAloudCommand(message).catch(() => {});
+    });
+
+    return () => {
+      unsubState?.();
+      unsubCommand?.();
+      controller.dispose();
+      if (readAloudControllerRef.current === controller) {
+        readAloudControllerRef.current = null;
+      }
+    };
+  }, [isFoliateBook, bookId, repository]);
+
+  const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
+  const canGoNext = isFoliateBook
+    ? (foliateLocation?.canGoNext ?? true)
+    : spreadIndex < spreads.length - 1;
 
   const navigateToSpread = useCallback(
     (nextIndex: number) => {
@@ -502,8 +727,25 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     [book, repository, spreadIndex, spreads],
   );
 
+  const navigateStep = useCallback(
+    (delta: -1 | 1) => {
+      if (isFoliateBook) {
+        setSelectionState(null);
+        readAloudControllerRef.current?.notifyManualNavigation();
+        if (delta < 0) {
+          void foliateRef.current?.prev();
+        } else {
+          void foliateRef.current?.next();
+        }
+        return;
+      }
+      navigateToSpread(spreadIndex + delta);
+    },
+    [isFoliateBook, navigateToSpread, spreadIndex],
+  );
+
   useEffect(() => {
-    if (!book || spreads.length === 0) {
+    if (!book || (!isFoliateBook && spreads.length === 0)) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -516,12 +758,21 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       if (event.key === "ArrowLeft") {
         if (canGoPrev) {
           event.preventDefault();
-          navigateToSpread(spreadIndex - 1);
+          navigateStep(-1);
         }
       } else if (event.key === "ArrowRight") {
         if (canGoNext) {
           event.preventDefault();
-          navigateToSpread(spreadIndex + 1);
+          navigateStep(1);
+        }
+      } else if (event.key === " ") {
+        const target = event.target;
+        const isInteractiveTarget =
+          target instanceof HTMLElement &&
+          Boolean(target.closest("button, a, [role='button'], [role='menuitem'], [role='tab']"));
+        if (!isInteractiveTarget && canGoNext) {
+          event.preventDefault();
+          navigateStep(1);
         }
       }
     };
@@ -529,13 +780,21 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [book, spreads.length, canGoPrev, canGoNext, spreadIndex, navigateToSpread]);
+  }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
-  const spreadPageLabel = leftPage
-    ? rightPage
-      ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
-      : `${leftPage.pageNumber}`
-    : "";
+  const spreadPageLabel =
+    !isFoliateBook && leftPage
+      ? rightPage
+        ? `${leftPage.pageNumber} / ${rightPage.pageNumber}`
+        : `${leftPage.pageNumber}`
+      : "";
+  const pageCounterIsMeasuring = isFoliateBook && (foliatePageCounter?.measuring ?? true);
+  const foliatePageLabel =
+    foliatePageCounter &&
+    typeof foliatePageCounter.currentPage === "number" &&
+    typeof foliatePageCounter.totalPages === "number"
+      ? formatWholeBookPageLabel(foliatePageCounter.currentPage, foliatePageCounter.totalPages)
+      : "… of …";
 
   const togglePopover = (target: Exclude<ReadingRoomPopover, null>) => {
     setSelectionState(null);
@@ -543,6 +802,14 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   };
 
   const handleSelectChapter = (chapterId: string) => {
+    if (isFoliateBook) {
+      readAloudControllerRef.current?.notifyManualNavigation();
+      const targetHref = foliateHrefMap.get(chapterId);
+      if (targetHref) {
+        void foliateRef.current?.goTo(targetHref);
+      }
+      return;
+    }
     const targetIndex = spreads.findIndex((spread) => spread.chapter.id === chapterId);
     if (targetIndex !== -1) {
       navigateToSpread(targetIndex);
@@ -552,10 +819,19 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   const handleSelectAnnotationLocation = ({
     chapterId,
     pageNumber,
+    cfi,
   }: {
     chapterId: string;
     pageNumber: number;
+    cfi?: string;
   }) => {
+    if (isFoliateBook) {
+      readAloudControllerRef.current?.notifyManualNavigation();
+      if (cfi) {
+        void foliateRef.current?.goTo(cfi);
+      }
+      return;
+    }
     const byPage = spreads.findIndex((spread) =>
       spread.pages.some((page) => page.pageNumber === pageNumber),
     );
@@ -566,7 +842,21 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     handleSelectChapter(chapterId);
   };
 
+  const currentFoliatePageNumber =
+    !foliatePageCounter?.measuring && typeof foliatePageCounter?.currentPage === "number"
+      ? foliatePageCounter.currentPage
+      : (foliateLocation?.currentPage ??
+        (typeof foliatePageCounter?.currentPage === "number"
+          ? foliatePageCounter.currentPage
+          : null));
+
   const activeBookmark = useMemo(() => {
+    if (isFoliateBook) {
+      if (!foliateLocation) {
+        return null;
+      }
+      return bookmarks.find((bm) => bm.anchor.cfi === foliateLocation.cfi) ?? null;
+    }
     if (!currentSpread) {
       return null;
     }
@@ -575,10 +865,10 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         currentSpread.pages.some((page) => page.pageNumber === bm.anchor.pageNumber),
       ) ?? null
     );
-  }, [bookmarks, currentSpread]);
+  }, [bookmarks, currentSpread, foliateLocation, isFoliateBook]);
 
   const handleToggleBookmark = () => {
-    if (!book || !currentSpread || !leftPage) {
+    if (!book) {
       return;
     }
     if (activeBookmark) {
@@ -590,13 +880,28 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       return;
     }
 
+    let anchor: Bookmark["anchor"] | null = null;
+    let label = "";
+    if (isFoliateBook && foliateLocation && currentFoliatePageNumber !== null) {
+      anchor = {
+        cfi: foliateLocation.cfi,
+        chapterId: foliateLocation.chapterId ?? "ch-1",
+        pageNumber: currentFoliatePageNumber,
+      };
+      label = `${foliateLocation.chapterTitle} · p. ${currentFoliatePageNumber}`;
+    } else if (currentSpread && leftPage) {
+      anchor = {
+        cfi: leftPage.cfi,
+        chapterId: currentSpread.chapter.id,
+        pageNumber: leftPage.pageNumber,
+      };
+      label = `${currentSpread.chapter.title} · p. ${leftPage.pageNumber}`;
+    }
+    if (!anchor) {
+      return;
+    }
+    rememberCreatedAnnotationPage(anchor.cfi, anchor.pageNumber);
     const tempId = `pending-bm-${Date.now()}-${Math.random()}`;
-    const anchor = {
-      cfi: leftPage.cfi,
-      chapterId: currentSpread.chapter.id,
-      pageNumber: leftPage.pageNumber,
-    };
-    const label = `${currentSpread.chapter.title} · p. ${leftPage.pageNumber}`;
     const optimistic: Bookmark = {
       id: tempId,
       type: "bookmark",
@@ -616,18 +921,50 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       });
   };
 
-  const handleUpdateFormatting = (patch: PartialReaderFormatting) => {
-    setFormatting((prev) => ({ ...prev, ...patch }));
-    const seq = ++formattingSeqRef.current;
-    void repository
-      .updateReaderFormatting(patch)
-      .then((updated) => {
-        if (formattingSeqRef.current === seq && updated) {
-          setFormatting(updated);
-        }
-      })
-      .catch(() => {});
-  };
+  const handleUpdateFormatting = useCallback(
+    (patch: PartialReaderFormatting) => {
+      setFormatting((prev) => ({ ...prev, ...patch }));
+      const seq = ++formattingSeqRef.current;
+      void repository
+        .updateReaderFormatting(patch)
+        .then((updated) => {
+          if (formattingSeqRef.current === seq && updated) {
+            setFormatting(updated);
+          }
+        })
+        .catch(() => {});
+    },
+    [repository],
+  );
+
+  useEffect(() => {
+    if (!formatting.zenMode) {
+      return;
+    }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      handleUpdateFormatting({ zenMode: false });
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [formatting.zenMode, handleUpdateFormatting]);
+
+  useEffect(() => {
+    if (formatting.zenMode) {
+      setActivePopover(null);
+      setSelectionState(null);
+    }
+    setHeaderHovered(false);
+    setHeaderFocused(false);
+    setFooterHovered(false);
+    setHoveredEdge(null);
+    setFocusedEdge(null);
+  }, [formatting.zenMode]);
 
   const handleResetFormatting = () => {
     setFormatting(DEFAULT_READER_FORMATTING);
@@ -642,10 +979,101 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       .catch(() => {});
   };
 
+  const handleFoliateRelocate = useCallback(
+    (loc: FoliateLocationUpdate) => {
+      setFoliateLocation(loc);
+      if (!book) {
+        return;
+      }
+      const seq = ++progressSeqRef.current;
+      void repository
+        .updateReadingProgress(book.id, {
+          currentPage: loc.currentPage,
+          totalPages: loc.totalPages,
+          progressPercent: loc.progressPercent,
+          currentChapterId: loc.chapterId ?? undefined,
+          currentCfi: loc.cfi,
+        })
+        .then((updated) => {
+          if (progressSeqRef.current === seq && updated) {
+            setBook(updated);
+          }
+        })
+        .catch(() => {});
+    },
+    [book, repository],
+  );
+
+  const handleFoliateTextSelected = useCallback((sel: FoliateTextSelection) => {
+    setActivePopover(null);
+    setSelectionState({
+      quote: sel.quote,
+      cfi: sel.cfi,
+      chapterId: sel.chapterId,
+      chapterTitle: sel.chapterTitle,
+      pageNumber: sel.pageNumber,
+      textOffset: 0,
+      highlightId: null,
+      range: sel.range,
+    });
+  }, []);
+
+  const handleFoliateSelectHighlight = useCallback(
+    (highlight: Highlight) => {
+      const chapterTitle =
+        (foliateChapters ?? book?.chapters ?? []).find((c) => c.id === highlight.anchor.chapterId)
+          ?.title ??
+        foliateLocation?.chapterTitle ??
+        book?.title ??
+        "";
+      setActivePopover(null);
+      setSelectionState({
+        quote: highlight.anchor.quote ?? "",
+        cfi: highlight.anchor.cfi,
+        chapterId: highlight.anchor.chapterId,
+        chapterTitle,
+        pageNumber: highlight.anchor.pageNumber,
+        textOffset: highlight.anchor.textOffset ?? 0,
+        highlightId: highlight.id,
+      });
+    },
+    [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
+  );
+
+  const systemPrefersDark = useSystemPrefersDark();
+  const resolvedFoliateTheme: "light" | "dark" = formatting.matchSystemTheme
+    ? systemPrefersDark
+      ? "dark"
+      : "light"
+    : formatting.surfaceTheme === "obsidian"
+      ? "dark"
+      : "light";
+
   const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
   const readerThemeOverride = formatting.matchSystemTheme
-    ? undefined
+    ? resolvedFoliateTheme
     : SURFACE_THEME_MAP[formatting.surfaceTheme];
+
+  // Keep the window document root (and anything outside the Reading Room section) in sync with
+  // the resolved OS theme when Match macOS is active, and with the app preference otherwise.
+  const shouldSyncDocumentTheme = Boolean(themePreference) || formatting.matchSystemTheme;
+  useEffect(() => {
+    if (!shouldSyncDocumentTheme) {
+      return;
+    }
+    const root = document.documentElement;
+    const previousTheme = root.dataset.theme;
+    applyDocumentTheme(
+      formatting.matchSystemTheme ? resolvedFoliateTheme : (themePreference ?? "system"),
+    );
+    return () => {
+      if (previousTheme === undefined) {
+        delete root.dataset.theme;
+      } else {
+        root.dataset.theme = previousTheme;
+      }
+    };
+  }, [shouldSyncDocumentTheme, themePreference, formatting.matchSystemTheme, resolvedFoliateTheme]);
 
   const proseStyle: CSSProperties = {
     fontFamily: formatting.publisherFont
@@ -655,7 +1083,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     fontWeight: formatting.fontWeight === "medium" ? 500 : 400,
     lineHeight: String(formatting.lineHeight),
     rowGap: pxToRel(formatting.paragraphSpacingPx, "rem"),
-    textAlign: formatting.justifyText ? "justify" : "left",
+    textAlign: resolveReaderTextAlign(formatting),
     hyphens: formatting.autoHyphenation ? "auto" : "none",
   };
 
@@ -672,6 +1100,32 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
     }
     return notes.find((item) => item.highlightId === activeSelectionHighlight.id) ?? null;
   }, [notes, activeSelectionHighlight]);
+
+  const selectionDisplayPageNumber = useMemo(() => {
+    if (!selectionState) {
+      return null;
+    }
+    if (!isFoliateBook) {
+      return selectionState.pageNumber;
+    }
+    if (selectionState.highlightId) {
+      const cfi = activeSelectionHighlight?.anchor.cfi ?? selectionState.cfi;
+      const livePages = liveAnnotationPageNumbers;
+      if (livePages && Object.hasOwn(livePages, cfi)) {
+        const livePage = livePages[cfi];
+        if (typeof livePage === "number" && Number.isFinite(livePage) && livePage >= 1) {
+          return Math.floor(livePage);
+        }
+      }
+      return null;
+    }
+    return selectionState.pageNumber;
+  }, [
+    activeSelectionHighlight?.anchor.cfi,
+    isFoliateBook,
+    liveAnnotationPageNumbers,
+    selectionState,
+  ]);
 
   const handleOpenExistingHighlight = (
     highlight: Highlight,
@@ -710,6 +1164,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
         quote: selectionState.quote,
       },
     });
+    rememberCreatedAnnotationPage(created.anchor.cfi, created.anchor.pageNumber);
     setHighlights((prev) => [...prev, created]);
     setSelectionState((prev) => (prev ? { ...prev, highlightId: created.id } : prev));
   };
@@ -731,6 +1186,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           quote: selectionState.quote,
         },
       });
+      rememberCreatedAnnotationPage(targetHighlight.anchor.cfi, targetHighlight.anchor.pageNumber);
       setHighlights((prev) => [...prev, targetHighlight as Highlight]);
       setSelectionState((prev) =>
         prev ? { ...prev, highlightId: targetHighlight?.id ?? null } : prev,
@@ -876,7 +1332,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       <article
         key={`${page.pageNumber}-${slot}`}
         data-page-number={page.pageNumber}
-        className="flex flex-col justify-between gap-gutter-lg"
+        className="flex flex-col justify-between gap-gutter-lg w-full max-w-[66ch] mx-auto"
       >
         <div lang="en" style={proseStyle} className="flex flex-col">
           {page.paragraphs.map((paragraph, pIndex) => {
@@ -924,7 +1380,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
   };
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
-  const footerVisible = footerHovered || footerFocused;
+  const footerVisible = footerHovered;
   const floatingNavButtons = [
     {
       edge: "prev" as const,
@@ -951,6 +1407,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       aria-label="Reading Room"
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
+      data-zen-mode={formatting.zenMode ? "true" : undefined}
       onMouseMove={(event) => {
         const inHeaderZone = event.clientY <= 56 && event.clientX >= window.innerWidth - 256;
         setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));
@@ -958,129 +1415,147 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
       <WindowTitlebar title={book?.title ?? "Reading Room"} />
-      <div
-        data-testid="reader-header-zone"
-        onMouseEnter={() => setHeaderHovered(true)}
-        onMouseLeave={() => setHeaderHovered(false)}
-        onFocus={() => setHeaderFocused(true)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setHeaderFocused(false);
-          }
-        }}
-        className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
-      >
-        <header
-          id="reader-header"
-          data-visible={headerVisible ? "true" : "false"}
-          className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
-            headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-          )}
+      {!formatting.zenMode ? (
+        <div
+          data-testid="reader-header-zone"
+          onMouseEnter={() => setHeaderHovered(true)}
+          onMouseLeave={() => setHeaderHovered(false)}
+          onFocus={() => setHeaderFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setHeaderFocused(false);
+            }
+          }}
+          className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
         >
-          <div
-            data-testid="reader-header-actions"
-            className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
+          <header
+            id="reader-header"
+            data-visible={headerVisible ? "true" : "false"}
+            className={cn(
+              "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
+              headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+            )}
           >
-            <div className="relative">
-              <span ref={tocAnchorRef} className="inline-flex">
-                <Button
-                  variant="icon"
-                  size="icon"
-                  aria-label="TOC"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "toc"}
-                  onClick={() => togglePopover("toc")}
-                >
-                  <Icon icon={List} size="sm" />
-                </Button>
-              </span>
-              {book ? (
-                <TocPopover
-                  open={activePopover === "toc"}
-                  onOpenChange={(open) =>
-                    setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
-                  }
-                  anchorRef={tocAnchorRef}
-                  chapters={book.chapters}
-                  activeChapterId={currentSpread?.chapter.id ?? book.currentChapterId}
-                  progressPercent={book.progressPercent}
-                  onSelectChapter={handleSelectChapter}
-                />
-              ) : null}
-            </div>
-            <div className="relative">
-              <span ref={formattingAnchorRef} className="inline-flex">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-label="Formatting (Aa)"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "formatting"}
-                  onClick={() => togglePopover("formatting")}
-                >
-                  <span>Aa</span>
-                </Button>
-              </span>
-              <ReaderFormattingPopover
-                open={activePopover === "formatting"}
-                onOpenChange={(open) =>
-                  setActivePopover((prev) =>
-                    open ? "formatting" : prev === "formatting" ? null : prev,
-                  )
-                }
-                anchorRef={formattingAnchorRef}
-                formatting={formatting}
-                onUpdateFormatting={handleUpdateFormatting}
-                onResetFormatting={handleResetFormatting}
-              />
-            </div>
-            <div className="relative">
-              <span ref={annotationsAnchorRef} className="inline-flex">
-                <Button
-                  variant="icon"
-                  size="icon"
-                  aria-label="Annotations"
-                  aria-haspopup="dialog"
-                  aria-expanded={activePopover === "annotations"}
-                  onClick={() => togglePopover("annotations")}
-                >
-                  <Icon icon={Highlighter} size="sm" />
-                </Button>
-              </span>
-              {book ? (
-                <AnnotationOverviewPopover
-                  open={activePopover === "annotations"}
+            <div
+              data-testid="reader-header-actions"
+              className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
+            >
+              <div className="relative">
+                <span ref={tocAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="TOC"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "toc"}
+                    onClick={() => togglePopover("toc")}
+                  >
+                    <Icon icon={List} size="sm" />
+                  </Button>
+                </span>
+                {book ? (
+                  <TocPopover
+                    open={activePopover === "toc"}
+                    onOpenChange={(open) =>
+                      setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+                    }
+                    anchorRef={tocAnchorRef}
+                    chapters={foliateChapters ?? book.chapters}
+                    activeChapterId={
+                      foliateLocation?.chapterId ??
+                      currentSpread?.chapter.id ??
+                      book.currentChapterId
+                    }
+                    progressPercent={book.progressPercent}
+                    onSelectChapter={handleSelectChapter}
+                    livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
+                    pageNumbersMeasuring={pageCounterIsMeasuring}
+                  />
+                ) : null}
+              </div>
+              <div className="relative">
+                <span ref={formattingAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="Formatting (Aa)"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "formatting"}
+                    onClick={() => togglePopover("formatting")}
+                  >
+                    <span className="font-label text-label-md">Aa</span>
+                  </Button>
+                </span>
+                <ReaderFormattingPopover
+                  open={activePopover === "formatting"}
                   onOpenChange={(open) =>
                     setActivePopover((prev) =>
-                      open ? "annotations" : prev === "annotations" ? null : prev,
+                      open ? "formatting" : prev === "formatting" ? null : prev,
                     )
                   }
-                  anchorRef={annotationsAnchorRef}
-                  bookTitle={book.title}
-                  chapters={book.chapters}
-                  highlights={highlights}
-                  notes={notes}
-                  bookmarks={bookmarks}
-                  onSelectLocation={handleSelectAnnotationLocation}
+                  anchorRef={formattingAnchorRef}
+                  formatting={formatting}
+                  onUpdateFormatting={handleUpdateFormatting}
+                  onResetFormatting={handleResetFormatting}
                 />
-              ) : null}
+              </div>
+              <div className="relative">
+                <span ref={annotationsAnchorRef} className="inline-flex">
+                  <Button
+                    variant="icon"
+                    size="icon"
+                    aria-label="Annotations"
+                    aria-haspopup="dialog"
+                    aria-expanded={activePopover === "annotations"}
+                    onClick={() => togglePopover("annotations")}
+                  >
+                    <Icon icon={Highlighter} size="sm" />
+                  </Button>
+                </span>
+                {book ? (
+                  <AnnotationOverviewPopover
+                    open={activePopover === "annotations"}
+                    onOpenChange={(open) =>
+                      setActivePopover((prev) =>
+                        open ? "annotations" : prev === "annotations" ? null : prev,
+                      )
+                    }
+                    anchorRef={annotationsAnchorRef}
+                    bookTitle={book.title}
+                    chapters={foliateChapters ?? book.chapters}
+                    highlights={highlights}
+                    notes={notes}
+                    bookmarks={bookmarks}
+                    livePageNumbersByCfi={liveAnnotationPageNumbers}
+                    onSelectLocation={handleSelectAnnotationLocation}
+                  />
+                ) : null}
+              </div>
+              <Button
+                variant="icon"
+                size="icon"
+                aria-label="Bookmark"
+                aria-pressed={Boolean(activeBookmark)}
+                onClick={handleToggleBookmark}
+                className={cn(
+                  activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
+                )}
+              >
+                <Icon icon={BookmarkIcon} size="sm" />
+              </Button>
             </div>
-            <Button
-              variant="icon"
-              size="icon"
-              aria-label="Bookmark"
-              aria-pressed={Boolean(activeBookmark)}
-              onClick={handleToggleBookmark}
-              className={cn(
-                activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
-              )}
-            >
-              <Icon icon={BookmarkIcon} size="sm" />
-            </Button>
-          </div>
-        </header>
-      </div>
+          </header>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => handleUpdateFormatting({ zenMode: false })}
+          className="fixed top-4 right-6 z-30 inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-surface-container-low/80 text-on-surface-variant border border-outline-variant/70 backdrop-blur-md opacity-40 hover:opacity-100 font-label text-label-md transition-opacity duration-state-change cursor-pointer [-webkit-app-region:no-drag] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <Icon icon={Eye} size="xs" />
+          <span>Show UI</span>
+        </button>
+      )}
 
       {loading ? (
         <div className="flex-1 flex items-center justify-center">
@@ -1101,26 +1576,52 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           data-reader-margins={formatting.margins}
           style={{
             filter: `brightness(${formatting.brightness / 100})`,
-            paddingInline: MARGIN_INLINE_MAP[formatting.margins],
+            paddingInline: book.epubSha256 ? 0 : MARGIN_INLINE_MAP[formatting.margins],
           }}
           className="flex-1 min-h-0 overflow-hidden flex flex-col pt-14 pb-14"
         >
-          <div
-            data-testid="reader-spread-grid"
-            onMouseUp={handleSpreadMouseUp}
-            style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
-            className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
-          >
-            {leftPage ? renderSpreadPage(leftPage, 0) : null}
-            {rightPage ? (
-              renderSpreadPage(rightPage, 1)
-            ) : (
-              <div
-                aria-hidden="true"
-                className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
-              />
-            )}
-          </div>
+          {book.epubSha256 ? (
+            <FoliateReaderCanvas
+              ref={foliateRef}
+              epubSha256={book.epubSha256}
+              bookTitle={book.title}
+              initialCfi={initialFoliateCfi}
+              formatting={formatting}
+              resolvedTheme={resolvedFoliateTheme}
+              viewportWidth={canvasSize.width}
+              highlights={highlights}
+              bookmarks={bookmarks}
+              onTocLoaded={(chapters, hrefMap) => {
+                setFoliateChapters(chapters);
+                setFoliateHrefMap(hrefMap);
+              }}
+              onRelocate={handleFoliateRelocate}
+              onTextSelected={handleFoliateTextSelected}
+              onSelectHighlight={handleFoliateSelectHighlight}
+              onManualNavigation={() => {
+                readAloudControllerRef.current?.notifyManualNavigation();
+              }}
+              pageMeasurer={pageMeasurer}
+              onPageCounterChange={setFoliatePageCounter}
+            />
+          ) : (
+            <div
+              data-testid="reader-spread-grid"
+              onMouseUp={handleSpreadMouseUp}
+              style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
+              className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
+            >
+              {leftPage ? renderSpreadPage(leftPage, 0) : null}
+              {rightPage ? (
+                renderSpreadPage(rightPage, 1)
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
+                />
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1140,7 +1641,7 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
                   aria-label={label}
                   data-visible={isVisible ? "true" : "false"}
                   disabled={!enabled}
-                  onClick={() => navigateToSpread(spreadIndex + delta)}
+                  onClick={() => navigateStep(delta as -1 | 1)}
                   onFocus={() => setFocusedEdge(edge)}
                   onBlur={() => setFocusedEdge((prev) => (prev === edge ? null : prev))}
                   className={cn(
@@ -1170,70 +1671,119 @@ export function ReadingRoomView({ repository, bookId }: ReadingRoomViewProps) {
           }}
           passageQuote={selectionState.quote}
           chapterTitle={selectionState.chapterTitle}
-          pageNumber={selectionState.pageNumber}
+          pageNumber={selectionDisplayPageNumber}
           highlight={activeSelectionHighlight}
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}
           onSaveNote={handleSaveNote}
-          onLookupDefinition={(term) => repository.lookupDefinition(term)}
           onRemoveHighlight={handleRemoveHighlight}
+          onReadAloudFromHere={
+            isFoliateBook
+              ? () => {
+                  const target = selectionState;
+                  setSelectionState(null);
+                  void readAloudControllerRef.current?.playFromPassage(
+                    target.cfi,
+                    target.quote,
+                    target.range,
+                  );
+                }
+              : undefined
+          }
         />
       ) : null}
 
-      <div
-        data-testid="reader-footer-zone"
-        onMouseEnter={() => setFooterHovered(true)}
-        onMouseLeave={() => setFooterHovered(false)}
-        onFocus={() => setFooterFocused(true)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setFooterFocused(false);
-          }
-        }}
-        className="absolute bottom-0 inset-x-0 h-14 z-20"
-      >
-        <footer
-          id="reader-footer"
-          data-visible={footerVisible ? "true" : "false"}
-          className={cn(
-            "w-full h-full px-gutter-lg flex items-center justify-between bg-transparent transition-opacity duration-state-change",
-            footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-          )}
+      {!loading && isFoliateBook && (!formatting.zenMode || readAloudState.status !== "idle") ? (
+        <ReadAloudFab
+          status={readAloudState.status}
+          autoFollow={readAloudState.autoFollow}
+          speed={readAloudSpeed}
+          errorMessage={readAloudState.errorMessage}
+          isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
+          onPlay={() => void readAloudControllerRef.current?.play()}
+          onPause={() => void readAloudControllerRef.current?.pause()}
+          onStop={() => void readAloudControllerRef.current?.stop()}
+          onPrev={() => void readAloudControllerRef.current?.prevSentence()}
+          onNext={() => void readAloudControllerRef.current?.nextSentence()}
+          onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
+          onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
+          onSpeedChange={(nextSpeed) => {
+            setReadAloudSpeed(nextSpeed);
+            void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
+          }}
+          onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
+          onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
+          onDismissError={() => readAloudControllerRef.current?.dismissError()}
+        />
+      ) : null}
+
+      {!formatting.zenMode ? (
+        <div
+          data-testid="reader-footer-zone"
+          onMouseEnter={() => setFooterHovered(true)}
+          onMouseLeave={() => setFooterHovered(false)}
+          className="absolute bottom-0 inset-x-0 h-14 z-20"
         >
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Previous spread"
-            disabled={!canGoPrev}
-            onClick={() => navigateToSpread(spreadIndex - 1)}
+          <footer
+            id="reader-footer"
+            data-visible={footerVisible ? "true" : "false"}
+            className={cn(
+              "w-full h-full px-gutter-lg flex items-center justify-center bg-transparent transition-opacity duration-state-change",
+              footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
+            )}
           >
-            <Icon icon={ChevronLeft} size="sm" />
-            <span>Previous</span>
-          </Button>
-          <div className="flex items-center gap-gutter-md">
-            {formatting.showPageNumbers && spreadPageLabel ? (
-              <Text as="span" variant="mono-md" tabularNums>
-                {spreadPageLabel}
-              </Text>
-            ) : null}
-            {book ? (
-              <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                {book.progressPercent}%
-              </Text>
-            ) : null}
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Next spread"
-            disabled={!canGoNext}
-            onClick={() => navigateToSpread(spreadIndex + 1)}
-          >
-            <span>Next</span>
-            <Icon icon={ChevronRight} size="sm" />
-          </Button>
-        </footer>
-      </div>
+            <div className="flex items-center justify-center gap-gutter-md w-full max-w-3xl">
+              {formatting.showPageNumbers && isFoliateBook ? (
+                <Text
+                  as="output"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  aria-busy={pageCounterIsMeasuring}
+                  data-testid="reader-page-counter"
+                  data-measuring={pageCounterIsMeasuring ? "true" : "false"}
+                  variant="mono-md"
+                  tabularNums
+                  className={cn(
+                    "transition-opacity duration-state-change",
+                    pageCounterIsMeasuring ? "opacity-60" : "opacity-100",
+                  )}
+                >
+                  {foliatePageLabel}
+                </Text>
+              ) : formatting.showPageNumbers && spreadPageLabel ? (
+                leftPage && rightPage ? (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="flex-1 grid grid-cols-2 gap-gutter-xl items-center"
+                    >
+                      <div className="text-center">
+                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                          {leftPage.pageNumber}
+                        </Text>
+                      </div>
+                      <div className="text-center">
+                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                          {rightPage.pageNumber}
+                        </Text>
+                      </div>
+                    </div>
+                    <span className="sr-only">
+                      {`${leftPage.pageNumber} / ${rightPage.pageNumber}`}
+                    </span>
+                  </>
+                ) : leftPage ? (
+                  <div className="flex-1 flex items-center justify-center">
+                    <Text as="span" variant="mono-sm" tone="muted" tabularNums>
+                      {leftPage.pageNumber}
+                    </Text>
+                  </div>
+                ) : null
+              ) : null}
+            </div>
+          </footer>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -1,14 +1,24 @@
 import {
+  CancelModelDownloadRequestSchema,
+  CreateCustomVoiceRequestSchema,
+  CustomVoiceIdSchema,
+  DeleteModelCacheRequestSchema,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
   type LibraryRepository,
   LoadModelRequestSchema,
+  type McpServerStatus,
   PartialAppSettingsSchema,
+  STOPPED_MCP_SERVER_STATUS,
   TTSControlRequestSchema,
+  TTSPlaybackProgressSchema,
   TTSSpeakRequestSchema,
+  TTSStreamAckSchema,
   UnloadModelRequestSchema,
+  UpdateCustomVoiceRequestSchema,
+  VoiceDesignPreviewRequestSchema,
 } from "@tranquility/shared";
-import { BrowserWindow, ipcMain } from "electron";
+import { BrowserWindow, type WebContents, ipcMain } from "electron";
 import { z } from "zod";
 import type { AppController } from "./core/app-controller.js";
 import { dispatchLibraryRpc } from "./core/library-ipc.js";
@@ -16,11 +26,25 @@ import { dispatchLibraryRpc } from "./core/library-ipc.js";
 const OverlayToggleVisibleSchema = z.boolean().optional();
 const OpenBookIdSchema = z.string().trim().min(1);
 
+export interface McpServerIpcPort {
+  getStatus(): McpServerStatus;
+  retry(): Promise<McpServerStatus>;
+  regenerateToken(): Promise<McpServerStatus>;
+  onStatusChanged(listener: (status: McpServerStatus) => void): () => void;
+}
+
+export interface IpcHandlerOptions {
+  onOpenSettings?: () => Promise<void>;
+  resolveOwnerBookId?: (webContentsId: number) => string | null;
+  mcpServer?: McpServerIpcPort;
+}
+
 export function registerIpcHandlers(
   controller: AppController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
   libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
   onOpenBookWindow?: (bookId: string) => Promise<void>,
+  options: IpcHandlerOptions = {},
 ): () => void {
   const broadcast = (channel: string, payload: unknown): void => {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -50,14 +74,71 @@ export function registerIpcHandlers(
     return controller.unloadModel(req);
   });
 
-  ipcMain.handle(IPC_CHANNELS.TTS_SPEAK, (_event, rawRequest: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.MODEL_DOWNLOAD_CANCEL, (_event, rawRequest: unknown) => {
+    const req = CancelModelDownloadRequestSchema.parse(rawRequest);
+    return controller.cancelModelDownload(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.MODEL_CACHE_DELETE, (_event, rawRequest: unknown) => {
+    const req = DeleteModelCacheRequestSchema.parse(rawRequest);
+    return controller.deleteModelCache(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_SPEAK, (event, rawRequest: unknown) => {
     const req = TTSSpeakRequestSchema.parse(rawRequest);
-    return controller.speak(req);
+    const ownerBookId =
+      typeof event?.sender?.id === "number"
+        ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
+        : undefined;
+    return ownerBookId !== undefined ? controller.speak(req, ownerBookId) : controller.speak(req);
   });
 
   ipcMain.handle(IPC_CHANNELS.TTS_CONTROL, (_event, rawRequest: unknown) => {
     const req = TTSControlRequestSchema.parse(rawRequest);
     return controller.controlSpeech(req);
+  });
+
+  let audioHostSender: WebContents | null = null;
+  let audioHostUnsub: (() => void) | null = null;
+  const detachAudioHost = (): void => {
+    const sender = audioHostSender;
+    audioHostSender = null;
+    audioHostUnsub?.();
+    audioHostUnsub = null;
+    sender?.removeListener?.("destroyed", detachAudioHost);
+    sender?.removeListener?.("render-process-gone", detachAudioHost);
+    controller.setAudioHostConnected(false);
+  };
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE, (event) => {
+    detachAudioHost();
+    audioHostSender = event.sender;
+    event.sender.once?.("destroyed", detachAudioHost);
+    event.sender.once?.("render-process-gone", detachAudioHost);
+    controller.setAudioHostConnected(true);
+    audioHostUnsub = controller.subscribeToTtsAudioStream((frame) => {
+      if (!audioHostSender || audioHostSender.isDestroyed()) {
+        detachAudioHost();
+        return;
+      }
+      audioHostSender.send(IPC_CHANNELS.TTS_AUDIO_FRAME, frame);
+    });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_UNSUBSCRIBE, (event) => {
+    if (event.sender === audioHostSender) {
+      detachAudioHost();
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_AUDIO_ACK, (_event, rawAck: unknown) => {
+    const ack = TTSStreamAckSchema.parse(rawAck);
+    controller.sendTtsAck(ack);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, (_event, rawProgress: unknown) => {
+    const progress = TTSPlaybackProgressSchema.parse(rawProgress);
+    controller.reportTtsPlaybackProgress(progress);
   });
 
   ipcMain.handle(IPC_CHANNELS.OVERLAY_TOGGLE, (_event, rawVisible?: unknown) => {
@@ -79,6 +160,62 @@ export function registerIpcHandlers(
     return onOpenBookWindow(bookId);
   });
 
+  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, () => {
+    if (!options.onOpenSettings) {
+      return Promise.reject(new Error("SettingsWindowController is unavailable"));
+    }
+    return options.onOpenSettings();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());
+  ipcMain.handle(IPC_CHANNELS.VOICES_CREATE, (_event, rawRequest: unknown) => {
+    const req = CreateCustomVoiceRequestSchema.parse(rawRequest);
+    return controller.createCustomVoice(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_UPDATE, (_event, rawRequest: unknown) => {
+    const req = UpdateCustomVoiceRequestSchema.parse(rawRequest);
+    return controller.updateCustomVoice(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_DELETE, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    return controller.deleteCustomVoice(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_GET_AUDIO, (_event, rawId: unknown) => {
+    const id = CustomVoiceIdSchema.parse(rawId);
+    return controller.getCustomVoiceAudio(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, (_event, rawRequest: unknown) => {
+    const req = VoiceDesignPreviewRequestSchema.parse(rawRequest);
+    return controller.previewVoiceDesign(req);
+  });
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_MIC, () =>
+    controller.requestMicrophonePermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY, () =>
+    controller.requestAccessibilityPermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING, () =>
+    controller.requestInputMonitoringPermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
+
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_SERVER_STATUS_GET,
+    () => options.mcpServer?.getStatus() ?? STOPPED_MCP_SERVER_STATUS,
+  );
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_RETRY, () => {
+    if (!options.mcpServer) {
+      return Promise.reject(new Error("MCP server is unavailable."));
+    }
+    return options.mcpServer.retry();
+  });
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN, () => {
+    if (!options.mcpServer) {
+      return Promise.reject(new Error("MCP server is unavailable."));
+    }
+    return options.mcpServer.regenerateToken();
+  });
+
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
@@ -87,9 +224,17 @@ export function registerIpcHandlers(
     broadcast(IPC_CHANNELS.STATE_CHANGED, state);
   });
 
+  const unsubMcpStatus = options.mcpServer
+    ? options.mcpServer.onStatusChanged((status) => {
+        broadcast(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, status);
+      })
+    : () => {};
+
   return () => {
+    detachAudioHost();
     unsubSettings();
     unsubState();
+    unsubMcpStatus();
     for (const channel of Object.values(IPC_CHANNELS)) {
       ipcMain.removeHandler(channel);
     }

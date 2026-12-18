@@ -1,11 +1,22 @@
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { InMemoryLibraryRepository } from "@tranquility/shared";
-import { app, nativeTheme } from "electron";
-import { createAdaptersForRuntime, resolveRuntimeConfig } from "./bootstrap.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ReadAloudCommand } from "@tranquility/shared";
+import { net, app, dialog, nativeTheme, protocol } from "electron";
+import {
+  createAdaptersForRuntime,
+  resolveMacHelperPath,
+  resolveRuntimeConfig,
+} from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
+import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
+import { BookBlobStore } from "./core/book-blob-store.js";
+import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
+import { McpHttpServerController } from "./core/mcp-http-server.js";
+import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
+import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
 import { SettingsStore } from "./core/settings-store.js";
+import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import { registerIpcHandlers } from "./ipc-handlers.js";
@@ -21,6 +32,18 @@ const appRootDir = resolve(__dirname, "../..");
 if (process.env.TRANQUILITY_USER_DATA_DIR) {
   app.setPath("userData", process.env.TRANQUILITY_USER_DATA_DIR);
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "tranquility-blob",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 let isQuitting = false;
 let activeSettingsWindow: SettingsWindowController | null = null;
@@ -47,14 +70,25 @@ function runCleanupSteps(): Promise<void> {
 }
 
 async function bootstrapApplication(): Promise<void> {
-  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir);
+  const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
+  const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
+  const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
-  const adapters = createAdaptersForRuntime(runtime.mockMode);
+  const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath: resolveMacHelperPath({
+      appRootDir,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+    }),
+  });
 
   const workerManager = new WorkerManager({
     inferenceDir: runtime.inferenceDir,
+    userDataDir: runtime.userDataDir,
+    voicesDir,
     mockMode: runtime.mockMode,
     attachUrl: runtime.attachWorkerUrl,
     attachToken: runtime.attachWorkerToken,
@@ -77,6 +111,7 @@ async function bootstrapApplication(): Promise<void> {
     preloadPath,
     overlayHtmlPath,
     overlayDevUrl: rendererDevUrl,
+    headlessE2e: runtime.headlessE2e,
   });
   cleanupSteps.push(() => overlayController.destroy());
 
@@ -84,7 +119,10 @@ async function bootstrapApplication(): Promise<void> {
 
   const dockPolicy = new DockPolicyController({
     platform: process.platform,
-    port: createElectronDockPlatformPort(() => settingsWindow?.getWindow() ?? null),
+    port: createElectronDockPlatformPort(
+      () => settingsWindow?.getWindow() ?? null,
+      runtime.headlessE2e,
+    ),
     initialMode: initialSettings.general.dockMode,
     startMinimizedToTray: initialSettings.general.startMinimizedToTray,
   });
@@ -94,6 +132,7 @@ async function bootstrapApplication(): Promise<void> {
     rendererHtmlPath,
     rendererDevUrl,
     skipTaskbar: dockPolicy.shouldSkipTaskbarOnCreate(),
+    headlessE2e: runtime.headlessE2e,
     onShow: () => dockPolicy.onWindowShown(),
     onHide: () => dockPolicy.onWindowHidden(),
     isQuitting: () => isQuitting,
@@ -104,12 +143,14 @@ async function bootstrapApplication(): Promise<void> {
     settingsWindow?.destroy();
   });
 
+  let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({
     settingsStore,
+    customVoiceStore,
     workerClient,
     adapters,
     onOverlayVisibilityChange: (visible) => {
-      overlayController.setVisible(visible);
+      overlayController.setEnabled(visible);
     },
     onDockModeChange: (mode) => {
       dockPolicy.setMode(mode);
@@ -117,43 +158,146 @@ async function bootstrapApplication(): Promise<void> {
     onThemeChange: (theme) => {
       nativeTheme.themeSource = theme;
     },
+    onMcpServerEnabledChange: async (enabled) => {
+      await mcpServer?.setEnabled(enabled);
+    },
   });
   cleanupSteps.push(() => appController.dispose());
 
-  const libraryRepository = new InMemoryLibraryRepository();
+  const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
+  const mcpServerController = new McpHttpServerController({
+    userDataDir: runtime.userDataDir,
+    speechPort: mcpSpeechAdapter,
+  });
+  mcpServer = mcpServerController;
+  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
+
+  const unsubOverlayState = appController.onStateChanged((state) => {
+    overlayController.setOverlayState(state.overlay);
+  });
+  cleanupSteps.push(() => unsubOverlayState());
+
+  const blobStore = new BookBlobStore(runtime.userDataDir);
+  protocol.handle("tranquility-blob", (request) => {
+    const resolved = resolveBlobProtocolRequest(request.url, blobStore);
+    if (!resolved.ok) {
+      return new Response(null, { status: resolved.status });
+    }
+    return net.fetch(pathToFileURL(resolved.filePath).toString());
+  });
+  cleanupSteps.push(() => {
+    protocol.unhandle("tranquility-blob");
+  });
+
+  const libraryRepository = new SqliteLibraryRepository({
+    userDataDir: runtime.userDataDir,
+    blobStore,
+    pickEpubFile: async () => {
+      const parent = settingsWindow?.getWindow() ?? undefined;
+      const options = {
+        title: "Import EPUB",
+        filters: [{ name: "EPUB Books", extensions: ["epub"] }],
+        properties: ["openFile" as const],
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0] ?? null;
+    },
+  });
+  cleanupSteps.push(() => libraryRepository.close());
   const readerWindowManager = new ReaderWindowManager({
     preloadPath,
     rendererHtmlPath,
     rendererDevUrl,
     libraryRepository,
+    headlessE2e: runtime.headlessE2e,
     onWindowCountChange: (count) => {
       dockPolicy.setOpenReaderWindowCount(count);
+    },
+    onBookWindowClosed: (bookId) => {
+      void appController.handleReaderWindowClosed(bookId);
+    },
+    onFocusedBookChange: (bookId) => {
+      overlayController.setFocusedReaderBookId(bookId);
     },
   });
   cleanupSteps.push(() => readerWindowManager.destroyAll());
 
-  const trayController = new TrayController({
-    onOpenLibrary: () => {
-      void settingsWindow?.openRoute("library");
-    },
-    onOpenSettings: () => {
-      void settingsWindow?.openRoute("settings");
-    },
-    onQuit: () => {
-      app.quit();
-    },
+  const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
+    getActivePlayback: () => appController.getActivePlayback(),
+    sendToReadingRoomWindow: (bookId, message) =>
+      readerWindowManager.sendReadAloudCommand(bookId, message),
+    dispatchGeneric: (command) => appController.dispatchGenericReadAloudCommand(command),
   });
+
+  if (runtime.headlessE2e) {
+    const e2eGlobal = globalThis as typeof globalThis & {
+      __tranquilityE2e?: {
+        dispatchReadAloudCommand(command: ReadAloudCommand): Promise<void>;
+      };
+    };
+    e2eGlobal.__tranquilityE2e = {
+      dispatchReadAloudCommand: (command) => readAloudCommandDispatcher.dispatch(command),
+    };
+    cleanupSteps.push(() => {
+      e2eGlobal.__tranquilityE2e = undefined;
+    });
+  }
+
+  const trayAssetDir = app.isPackaged
+    ? join(process.resourcesPath, "tray")
+    : join(appRootDir, "resources/tray");
+  const trayController = new TrayController(
+    {
+      onOpenLibrary: () => {
+        void settingsWindow?.openRoute("library");
+      },
+      onOpenSettings: () => {
+        void settingsWindow?.openRoute("settings");
+      },
+      onQuit: () => {
+        app.quit();
+      },
+      onReadAloudCommand: (command: ReadAloudCommand) => {
+        void readAloudCommandDispatcher.dispatch(command).catch((err) => {
+          process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
+        });
+      },
+    },
+    {
+      platform: process.platform,
+      assetDir: trayAssetDir,
+      stateStream: {
+        getOverlay: () => appController.getState().overlay,
+        subscribe: (listener) => appController.onStateChanged((state) => listener(state.overlay)),
+      },
+    },
+  );
+  cleanupSteps.push(() => trayController.destroy());
 
   const unregisterIpc = registerIpcHandlers(
     appController,
     async (visible) => {
-      const next = visible !== undefined ? visible : !overlayController.isVisible();
+      const next =
+        visible !== undefined ? visible : !appController.getSettings().general.showOverlay;
       await appController.updateSettings({ general: { showOverlay: next } });
       return next;
     },
     libraryRepository,
     async (bookId) => {
       await readerWindowManager.openBook(bookId);
+    },
+    {
+      onOpenSettings: async () => {
+        await settingsWindow?.openRoute("settings");
+      },
+      resolveOwnerBookId: (webContentsId) =>
+        readerWindowManager.getBookIdForWebContents(webContentsId),
+      mcpServer: mcpServerController,
     },
   );
   cleanupSteps.push(() => unregisterIpc());
@@ -162,10 +306,13 @@ async function bootstrapApplication(): Promise<void> {
   if (isQuitting) {
     return;
   }
+  await mcpServerController.setEnabled(initialSettings.general.mcpServerEnabled);
+  if (isQuitting) {
+    return;
+  }
   dockPolicy.applyStartup();
 
   trayController.create();
-  cleanupSteps.push(() => trayController.destroy());
 
   await overlayController.create(initialSettings.general.showOverlay);
   if (isQuitting) {
@@ -195,6 +342,14 @@ app.on("before-quit", (event) => {
     app.exit(0);
   });
 });
+
+if (
+  !app.isPackaged &&
+  process.env.TRANQUILITY_E2E_HEADLESS === "1" &&
+  process.platform === "darwin"
+) {
+  app.dock?.hide();
+}
 
 void app.whenReady().then(async () => {
   try {

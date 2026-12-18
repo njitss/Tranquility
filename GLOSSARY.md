@@ -48,6 +48,34 @@ _Avoid_: Voice typing, STT capture
 Text-to-speech playback of written text.
 _Avoid_: Speech synthesis, narration
 
+**Paragraph**:
+A filtered contiguous block-level speech unit produced by **Read-Aloud** sentence extraction (`p`, headings `h1`–`h6`, `li`, each block inside `blockquote`, table cells `td`/`th`, `pre`, or a direct inline run around nested blocks in a `div`) used for Previous/Next Paragraph navigation.
+_Avoid_: Text chunk, speech block
+
 **Overlay Pill**:
 The compact, non-focusable floating status capsule that displays live **Dictation** and **Read-Aloud** state over other windows.
 _Avoid_: Ambient Pill, status bar, HUD
+
+**Speech Engine**:
+A backend system that converts text into spoken audio for **Read-Aloud**, such as Kokoro, Qwen3-TTS, or Apple system voices.
+_Avoid_: TTS provider, synthesizer, audio backend
+
+**Voice**:
+A named speaker identity available within a **Speech Engine**.
+_Avoid_: Speaker, persona, voice preset
+
+**Model**:
+The downloadable weights package required by a **Speech Engine** to synthesize speech locally.
+_Avoid_: Checkpoint, weights bundle, voice pack
+
+**Voice Design**:
+The workspace where users create, audition, and manage **Custom Voices** from text descriptions or reference audio.
+_Avoid_: Voice studio, cloning lab, voice creator
+
+**Custom Voice**:
+A user-created **Voice** generated from a text description or cloned from reference audio for use in **Read-Aloud**.
+_Avoid_: Cloned voice, voice profile, saved voice preset
+
+**Zen Mode**:
+A distraction-free **Reading Room** state that hides navigation chrome, page numbers, and the idle **Read-Aloud** control until dismissed.
+_Avoid_: Focus mode, minimal mode, immersive view

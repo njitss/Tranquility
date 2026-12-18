@@ -8,6 +8,7 @@ export interface SettingsWindowOptions {
   rendererDevUrl?: string;
   isQuitting: () => boolean;
   skipTaskbar?: boolean;
+  headlessE2e?: boolean;
   onShow?: () => void;
   onHide?: () => void;
 }
@@ -34,8 +35,12 @@ export class SettingsWindowController {
         await this.loadPromise;
       }
       if (showImmediately && !existing.isDestroyed()) {
-        existing.show();
-        existing.focus();
+        if (this.options.headlessE2e) {
+          existing.showInactive();
+        } else {
+          existing.show();
+          existing.focus();
+        }
       }
       return existing;
     }
@@ -46,7 +51,8 @@ export class SettingsWindowController {
       minWidth: 760,
       minHeight: 560,
       show: false,
-      skipTaskbar: Boolean(this.options.skipTaskbar),
+      skipTaskbar: Boolean(this.options.skipTaskbar || this.options.headlessE2e),
+      ...(this.options.headlessE2e ? { opacity: 0 } : {}),
       title: "Tranquility",
       titleBarStyle: "hiddenInset",
       webPreferences: {
@@ -56,6 +62,10 @@ export class SettingsWindowController {
         sandbox: true,
       },
     });
+
+    if (this.options.headlessE2e) {
+      win.setIgnoreMouseEvents(true);
+    }
 
     let lastVisibilityState: "shown" | "hidden" | null = null;
     const notifyHiddenOnce = () => {
@@ -106,8 +116,12 @@ export class SettingsWindowController {
     await this.loadPromise;
 
     if (!win.isDestroyed() && showImmediately) {
-      win.show();
-      win.focus();
+      if (this.options.headlessE2e) {
+        win.showInactive();
+      } else {
+        win.show();
+        win.focus();
+      }
     }
     return win;
   }
