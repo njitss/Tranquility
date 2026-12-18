@@ -139,7 +139,7 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(matchMacSwitch);
     expect(matchMacSwitch).toHaveAttribute("aria-checked", "true");
     expect(region).toHaveAttribute("data-reader-surface", "system");
-    expect(region).not.toHaveAttribute("data-theme");
+    expect(region).toHaveAttribute("data-theme", "light");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ matchSystemTheme: true });
 
     // Changing surface swatch while Match macOS is enabled updates repo preference without overriding system canvas

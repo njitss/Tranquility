@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -419,7 +419,7 @@ describe("ReadingRoomView", () => {
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     await within(region).findByText(/A quiet desk by a north window/i);
     expect(region).toHaveAttribute("data-reader-surface", "system");
-    expect(region).not.toHaveAttribute("data-theme");
+    expect(region).toHaveAttribute("data-theme", "light");
 
     const paragraph = within(region).getByText(/A quiet desk by a north window/i);
     expect((paragraph.parentElement as HTMLElement).style.fontFamily).toContain("Gelasio");
@@ -429,6 +429,70 @@ describe("ReadingRoomView", () => {
     render(<ReadingRoomView repository={repository} bookId="book-does-not-exist" />);
 
     expect(await screen.findByText("Book not found.")).toBeInTheDocument();
+  });
+
+  it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
+    const repository = createTestLibraryRepository();
+    await repository.updateReaderFormatting({ matchSystemTheme: true });
+
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    try {
+      const { unmount } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" />,
+      );
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+      expect(region).toHaveAttribute("data-reader-surface", "system");
+      expect(region).toHaveAttribute("data-theme", "light");
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(region).toHaveAttribute("data-theme", "dark");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(region).toHaveAttribute("data-theme", "light");
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it("paginates dense chapters to fit viewport height and collapses to single-page spreads on small viewports", () => {

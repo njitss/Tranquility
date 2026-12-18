@@ -233,15 +233,26 @@ class StreamingPlaybackQueue:
             raise RuntimeError("Playback queue is shut down.")
         self.start()
 
-        sentences = split_sentences(request.text)
-        if not sentences:
+        raw_sentences = split_sentences(request.text)
+        if not raw_sentences:
             raise ValueError("Text to speak produced no sentences.")
 
         if request.policy == "append":
             session = self._sessions.get(request.session_id or "")
             if session is None or session.cancelled or session.completion_future.done():
                 raise UnknownSessionError(f"Unknown session '{request.session_id}'.")
-            session.sentences.extend(sentences)
+            language = session.params.get("language")
+            added_sentences = [
+                sentence for sentence in raw_sentences if sanitize_for_speech(sentence, language)
+            ]
+            if not added_sentences:
+                status = "started" if session is self._active_session else "queued"
+                return TTSSpeakResponse(
+                    session_id=session.session_id,
+                    sentence_count=len(session.sentences),
+                    status=status,
+                )
+            session.sentences.extend(added_sentences)
             if session is self._active_session:
                 self._schedule_prefetch(session, session.cursor)
                 session.ack_event.set()
@@ -254,6 +265,11 @@ class StreamingPlaybackQueue:
 
         await self.cancel_all()
 
+        sentences = [
+            sentence
+            for sentence in raw_sentences
+            if sanitize_for_speech(sentence, request.language)
+        ]
         session_id = uuid.uuid4().hex[:12]
         params: dict[str, Any] = dict(request.options or {})
         if request.speed is not None:

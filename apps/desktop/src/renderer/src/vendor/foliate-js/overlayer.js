@@ -124,11 +124,11 @@ export class Overlayer {
         return g
     }
     static highlight(rects, options = {}) {
-        const { color = 'red' } = options
+        const { color = 'red', opacity, blendMode } = options
         const g = createSVGElement('g')
         g.setAttribute('fill', color)
-        g.style.opacity = 'var(--overlayer-highlight-opacity, .3)'
-        g.style.mixBlendMode = 'var(--overlayer-highlight-blend-mode, normal)'
+        g.style.opacity = opacity ?? 'var(--overlayer-highlight-opacity, .3)'
+        g.style.mixBlendMode = blendMode ?? 'var(--overlayer-highlight-blend-mode, normal)'
         for (const { left, top, height, width } of rects) {
             const el = createSVGElement('rect')
             el.setAttribute('x', left)

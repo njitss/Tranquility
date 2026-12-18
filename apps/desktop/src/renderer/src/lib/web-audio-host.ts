@@ -404,6 +404,12 @@ export class WebAudioPlaybackHost {
       }
       this.lastSentenceIndex = next.sentenceIndex;
       if (next.samples.length === 0) {
+        this.onSentenceStart?.({
+          session_id: next.sessionId,
+          sentence_index: next.sentenceIndex,
+          text: next.text,
+          total_sentences: next.totalSentences,
+        });
         void this.onAck({
           type: "ack",
           session_id: next.sessionId,

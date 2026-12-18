@@ -340,7 +340,7 @@ export class TTSQueueCoordinator {
           .controlSpeech({ action: "cancel", session_id: response.session_id })
           .catch(() => {});
       }
-      return response;
+      return { session_id: "cancelled", sentence_count: 0, status: "queued" };
     }
 
     const resolvedOwner = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);

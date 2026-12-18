@@ -57,6 +57,25 @@ def test_strips_scripture_and_page_citations_conservatively() -> None:
     )
 
 
+def test_strips_bible_chapter_navigation_and_glued_verse_numbers() -> None:
+    assert sanitize_for_speech("Proverbs 1 (Ch. 2 3 4 5 ... 31)") == "Proverbs one"
+    assert sanitize_for_speech("The fear of the Lord. (Home)") == "The fear of the Lord."
+    assert sanitize_for_speech("1In the beginning was the word. 2The earth was formless.") == (
+        "In the beginning was the word. The earth was formless."
+    )
+    assert sanitize_for_speech("Proverbs 1 has 19th century notes (1 Cor. 13:4–7).") == (
+        "Proverbs one has nineteenth century notes."
+    )
+    # Preserve ordinary numbers, structured tokens, units, acronyms, and product names
+    assert sanitize_for_speech("I love my 3D printer and COVID-19 test.") == (
+        "I love my 3D printer and COVID-19 test."
+    )
+    assert sanitize_for_speech("Meet at 10AM with 2FA and 24FPS on 100MB files.") == (
+        "Meet at 10AM with 2FA and 24FPS on 100MB files."
+    )
+    assert sanitize_for_speech("A 100Days challenge.") == "A 100Days challenge."
+
+
 def test_pronounces_english_integers_and_preserves_structured_tokens() -> None:
     assert sanitize_for_speech("There are 0 errors and 123 warnings.") == (
         "There are zero errors and one hundred twenty-three warnings."

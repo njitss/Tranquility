@@ -6,6 +6,7 @@ import {
   buildFoliatePaginatorAttributes,
   buildFoliateStyles,
   computeViewportPageMetrics,
+  computeViewportProgressFraction,
   getHighlightColorCss,
   mapFoliateTocToChapters,
 } from "./foliate-helpers.js";
@@ -14,8 +15,17 @@ import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 
+function hexToRgba(hex: string, alpha: number): string {
+  const normalized = hex.replace("#", "");
+  const red = Number.parseInt(normalized.slice(0, 2), 16);
+  const green = Number.parseInt(normalized.slice(2, 4), 16);
+  const blue = Number.parseInt(normalized.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${Number(alpha.toFixed(2))})`;
+}
+
 export function getTransientReadAloudColor(theme: "light" | "dark"): string {
-  return theme === "dark" ? tokens.dark.primary : tokens.light.primary;
+  const primary = theme === "dark" ? tokens.dark.primary : tokens.light.primary;
+  return hexToRgba(primary, theme === "dark" ? 0.3 : 0.32);
 }
 
 export interface FoliateLocationUpdate {
@@ -79,8 +89,11 @@ interface FoliateOverlayerLike {
   add: (
     key: string,
     range: Range,
-    draw: (rects: DOMRect[], options?: { color?: string }) => SVGElement,
-    options?: { color?: string },
+    draw: (
+      rects: DOMRect[],
+      options?: { color?: string; opacity?: string; blendMode?: string },
+    ) => SVGElement,
+    options?: { color?: string; opacity?: string; blendMode?: string },
   ) => void;
   remove: (key: string) => void;
   redraw?: () => void;
@@ -97,6 +110,8 @@ interface FoliateRendererElement extends HTMLElement {
   atEnd?: boolean;
   page?: number;
   pages?: number;
+  visibleScreen?: number;
+  visibleScreenCount?: number;
   setStyles: (css: string) => void;
   getContents?: () => FoliateContentEntry[];
   scrollToAnchor?: (anchor: Range | Element | number, select?: boolean) => Promise<void>;
@@ -239,6 +254,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           try {
             target.overlayer.add(TRANSIENT_READ_ALOUD_KEY, range, drawFn, {
               color: getTransientReadAloudColor(formattingRef.current.resolvedTheme),
+              opacity: "1",
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.
@@ -302,41 +318,55 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           if (!view?.renderer) {
             return;
           }
-          const current = view.renderer.getContents?.()[0];
-          if (!current || current.index !== sectionIndex) {
+          try {
+            const current = view.renderer.getContents?.()[0];
+            if (!current || current.index !== sectionIndex) {
+              if (cfi) {
+                await view.goTo(cfi);
+                return;
+              }
+              await view.goTo(sectionIndex);
+            }
+            const activeEntry = view.renderer.getContents?.()[0];
+            const isLiveRange =
+              Boolean(activeEntry?.doc) &&
+              range.startContainer?.ownerDocument === activeEntry?.doc &&
+              Boolean(range.startContainer?.isConnected);
+            const rects = isLiveRange ? range.getClientRects?.() : undefined;
+            const hasRenderableRect = Boolean(
+              rects &&
+                rects.length > 0 &&
+                Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0),
+            );
+            if (hasRenderableRect && view.renderer.scrollToAnchor) {
+              await view.renderer.scrollToAnchor(range, false);
+              return;
+            }
             if (cfi) {
               await view.goTo(cfi);
               return;
             }
-            await view.goTo(sectionIndex);
+            await view.renderer.scrollToAnchor?.(range, false);
+          } catch {
+            if (cfi) {
+              try {
+                await view.goTo(cfi);
+              } catch {
+                // Auto-follow scroll/navigation errors are best-effort and must not escape.
+              }
+            }
           }
-          const activeEntry = view.renderer.getContents?.()[0];
-          const isLiveRange =
-            Boolean(activeEntry?.doc) &&
-            range.startContainer?.ownerDocument === activeEntry?.doc &&
-            Boolean(range.startContainer?.isConnected);
-          const rects = isLiveRange ? range.getClientRects?.() : undefined;
-          const hasRenderableRect = Boolean(
-            rects &&
-              rects.length > 0 &&
-              Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0),
-          );
-          if (hasRenderableRect && view.renderer.scrollToAnchor) {
-            await view.renderer.scrollToAnchor(range, false);
-            return;
-          }
-          if (cfi) {
-            await view.goTo(cfi);
-            return;
-          }
-          await view.renderer.scrollToAnchor?.(range, false);
         },
         goToSection: async (sectionIndex: number) => {
           const view = viewRef.current;
           if (!view) {
             return null;
           }
-          await view.goTo(sectionIndex);
+          try {
+            await view.goTo(sectionIndex);
+          } catch {
+            return null;
+          }
           const entry = view.renderer?.getContents?.().find((item) => item.index === sectionIndex);
           if (!entry?.doc) {
             return null;
@@ -387,7 +417,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             return;
           }
           const OverlayerClass = overlayerMod.Overlayer as {
-            highlight: (rects: DOMRect[], options?: { color?: string }) => SVGElement;
+            highlight: (
+              rects: DOMRect[],
+              options?: { color?: string; opacity?: string; blendMode?: string },
+            ) => SVGElement;
           };
           overlayerDrawRef.current = OverlayerClass.highlight;
 
@@ -405,6 +438,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               event as CustomEvent<{
                 cfi?: string;
                 fraction?: number;
+                startFraction?: number;
+                size?: number;
+                visibleScreen?: number;
+                visibleScreenCount?: number;
                 tocItem?: { label?: string; href?: string };
                 location?: { current?: number; total?: number };
               }>
@@ -413,22 +450,29 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               return;
             }
             const sections = view.book?.sections ?? [];
+            const sectionSizes = sections.map((section) => section.size ?? 0);
             const activeSectionIndex = view.renderer?.getContents?.()[0]?.index;
             const sectionSize =
               activeSectionIndex !== undefined ? sections[activeSectionIndex]?.size : undefined;
-            const totalBookBytes = sections.reduce((sum, section) => sum + (section.size ?? 0), 0);
-            const pageMetrics = computeViewportPageMetrics({
+            const totalBookBytes = sectionSizes.reduce((sum, size) => sum + size, 0);
+            const metricsInput = {
+              screenPage: detail.visibleScreen ?? view.renderer?.visibleScreen,
+              screenTotal: detail.visibleScreenCount ?? view.renderer?.visibleScreenCount,
               rendererPage: view.renderer?.page,
               rendererPages: view.renderer?.pages,
+              sectionIndex: activeSectionIndex,
+              sectionSizes,
               sectionSize,
               totalBookBytes,
               fraction: detail.fraction,
+              startFraction: detail.startFraction,
               locationCurrent: detail.location?.current,
               locationTotal: detail.location?.total,
-            });
+            };
+            const pageMetrics = computeViewportPageMetrics(metricsInput);
             const progressPercent = Math.min(
               100,
-              Math.max(0, Math.round((detail.fraction ?? 0) * 100)),
+              Math.max(0, Math.round(computeViewportProgressFraction(metricsInput) * 100)),
             );
             const canGoPrev = !(view.renderer?.atStart ?? false);
             const canGoNext = !(view.renderer?.atEnd ?? false);

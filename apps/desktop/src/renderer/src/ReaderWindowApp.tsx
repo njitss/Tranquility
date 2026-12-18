@@ -1,4 +1,3 @@
-import { useSyncTheme } from "@tranquility/design-system";
 import {
   type AppSettings,
   InMemoryLibraryRepository,
@@ -27,7 +26,6 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
   const activeRepository = repository ?? defaultRepository;
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  useSyncTheme(settings?.general.theme ?? "system");
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -57,7 +55,11 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
 
   return (
     <main className="h-screen w-screen overflow-hidden bg-background text-on-surface">
-      <ReadingRoomView repository={activeRepository} bookId={bookId} />
+      <ReadingRoomView
+        repository={activeRepository}
+        bookId={bookId}
+        themePreference={settings?.general.theme ?? "system"}
+      />
     </main>
   );
 }

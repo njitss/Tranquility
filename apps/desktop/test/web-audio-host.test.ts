@@ -374,14 +374,21 @@ describe("WebAudioPlaybackHost", () => {
     expect(mediaSession.handlers.get("previoustrack")).toBeNull();
   });
 
-  it("handles zero-length PCM frames and clean cancellation without throwing", () => {
+  it("reports zero-length PCM frames via onSentenceStart before acking so slot indices never gap, and cancels cleanly", () => {
     const ctx = new FakeAudioContext();
     const acks: TTSStreamAck[] = [];
+    const started: Array<{
+      session_id: string;
+      sentence_index: number;
+      text: string;
+      total_sentences: number;
+    }> = [];
     const host = new WebAudioPlaybackHost({
       createAudioContext: () => ctx,
       mediaSession: null,
       onAck: (ack) => acks.push(ack),
       onControl: () => {},
+      onSentenceStart: (progress) => started.push(progress),
     });
 
     host.handleFrame({
@@ -397,6 +404,14 @@ describe("WebAudioPlaybackHost", () => {
       }),
     );
     expect(acks).toEqual([{ type: "ack", session_id: "sess-z", sentence_index: 0 }]);
+    expect(started).toEqual([
+      {
+        session_id: "sess-z",
+        sentence_index: 0,
+        text: "",
+        total_sentences: 2,
+      },
+    ]);
 
     host.handleFrame(
       makeSentenceFrame({
@@ -408,6 +423,7 @@ describe("WebAudioPlaybackHost", () => {
       }),
     );
     expect(host.getPlaybackState()).toBe("playing");
+    expect(started.at(-1)?.sentence_index).toBe(1);
 
     host.handleFrame({
       event: { type: "cancelled", session_id: "sess-z", sentence_index: 1, timestamp_ms: 20 },
