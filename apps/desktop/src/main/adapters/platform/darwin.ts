@@ -101,6 +101,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private helperUpActions = new Set<HotkeyAction>();
   private readonly heldReleaseActions = new Set<HotkeyAction>();
   private helperFailureReason: HotkeyRegistrationReason | null = null;
+  private registrationGeneration = 0;
 
   constructor(options: DarwinHotkeyAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -156,6 +157,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   private releaseRegistrations(): void {
+    this.registrationGeneration += 1;
     const accelerators = this.ownedAccelerators;
     this.ownedAccelerators = [];
     for (const accelerator of accelerators) {
@@ -393,6 +395,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
   async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
     this.releaseRegistrations();
+    const generation = this.registrationGeneration;
 
     const slots: Array<HotkeyRegistrationResult | null> = new Array(bindings.length).fill(null);
     const fnBindings: HotkeyBinding[] = [];
@@ -415,6 +418,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
     if (fnBindings.length > 0 || releaseBindings.length > 0) {
       const outcome = await this.registerHelperBindings(fnBindings, releaseBindings);
+      const isCurrentRegistration = this.registrationGeneration === generation;
       const needsHelper = fnBindings.length > 0 || releaseBindings.some(isReleaseDependentBinding);
       const effectiveOutcome: HelperOutcome =
         outcome.status === "registered" && needsHelper && this.helperChild === null
@@ -424,7 +428,9 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
             }
           : outcome;
       if (effectiveOutcome.status === "unavailable") {
-        this.unregisterReleaseDependentBindings();
+        if (isCurrentRegistration) {
+          this.unregisterReleaseDependentBindings();
+        }
         bindings.forEach((binding, index) => {
           const slot = slots[index];
           if (slot && slot.status === "registered" && isReleaseDependentBinding(binding)) {
@@ -443,7 +449,11 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       });
     }
 
-    this.results = slots.filter((result): result is HotkeyRegistrationResult => result !== null);
+    const results = slots.filter((result): result is HotkeyRegistrationResult => result !== null);
+    if (this.registrationGeneration !== generation) {
+      return results.map((result) => ({ ...result }));
+    }
+    this.results = results;
     return this.getRegistrationResults();
   }
 

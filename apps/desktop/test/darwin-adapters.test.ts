@@ -454,6 +454,103 @@ describe("DarwinHotkeyAdapter", () => {
     await adapter.dispose();
   });
 
+  it("keeps the new live registration intact when a superseded helper times out awaiting ready", async () => {
+    vi.useFakeTimers();
+    const firstChild = new FakeChildProcess();
+    const secondChild = new FakeChildProcess();
+    const spawnFn = vi
+      .fn()
+      .mockImplementationOnce(() => firstChild as unknown as ChildProcess)
+      .mockImplementationOnce(() => secondChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const bindings = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" as const },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" as const },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection" as const,
+      },
+    ];
+    const registeredResults = [
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ];
+
+    const firstPromise = adapter.register(bindings);
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    await adapter.dispose();
+
+    const secondPromise = adapter.register(bindings);
+    secondChild.emitStdout('{"type":"ready"}\n');
+    await expect(secondPromise).resolves.toEqual(registeredResults);
+    expect(adapter.getRegistrationResults()).toEqual(registeredResults);
+
+    const up = vi.fn();
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(up).not.toHaveBeenCalled();
+    const unregisterCallsBeforeStaleTimeout = globalShortcut.unregister.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(100);
+    await firstPromise;
+
+    expect(adapter.getRegistrationResults()).toEqual(registeredResults);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(true);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    expect(globalShortcut.unregister).toHaveBeenCalledTimes(unregisterCallsBeforeStaleTimeout);
+    expect(up).not.toHaveBeenCalled();
+
+    await adapter.dispose();
+  });
+
+  it("keeps results cleared when a pending helper handshake times out after dispose", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+
+    const registerPromise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+
+    await adapter.dispose();
+    expect(adapter.getRegistrationResults()).toEqual([]);
+    expect(globalShortcut.callbacks.size).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await registerPromise;
+
+    expect(adapter.getRegistrationResults()).toEqual([]);
+    expect(globalShortcut.callbacks.size).toBe(0);
+  });
+
   it("reports helper-unavailable on spawn failure, timeout, and post-ready helper crash", async () => {
     const spawnErrorChild = new FakeChildProcess();
     const spawnErrorAdapter = new DarwinHotkeyAdapter({
