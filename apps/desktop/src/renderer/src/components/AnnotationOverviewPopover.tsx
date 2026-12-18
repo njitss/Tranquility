@@ -39,6 +39,7 @@ export interface AnnotationOverviewPopoverProps {
   highlights: readonly Highlight[];
   notes: readonly Note[];
   bookmarks: readonly Bookmark[];
+  livePageNumbersByCfi?: Readonly<Record<string, number>>;
   onSelectLocation: (location: { chapterId: string; pageNumber: number; cfi?: string }) => void;
 }
 
@@ -47,7 +48,7 @@ interface OverviewHighlightItem {
   id: string;
   chapterId: string;
   chapterTitle: string;
-  pageNumber: number;
+  pageNumber: number | null;
   createdAt: string;
   highlight: Highlight;
   note: Note | null;
@@ -58,7 +59,7 @@ interface OverviewBookmarkItem {
   id: string;
   chapterId: string;
   chapterTitle: string;
-  pageNumber: number;
+  pageNumber: number | null;
   createdAt: string;
   bookmark: Bookmark;
 }
@@ -83,6 +84,47 @@ function formatAnnotationTimestamp(iso: string): string {
   }).format(date);
 }
 
+function resolveDisplayPageNumber(
+  livePageNumbersByCfi: Readonly<Record<string, number>> | undefined,
+  cfi: string,
+  storedPageNumber: number,
+): number | null {
+  if (livePageNumbersByCfi === undefined) {
+    return storedPageNumber;
+  }
+  if (!Object.hasOwn(livePageNumbersByCfi, cfi)) {
+    return null;
+  }
+  const livePageNumber = livePageNumbersByCfi[cfi];
+  return typeof livePageNumber === "number" &&
+    Number.isFinite(livePageNumber) &&
+    livePageNumber >= 1
+    ? Math.floor(livePageNumber)
+    : null;
+}
+
+function formatDisplayPageLabel(pageNumber: number | null): string {
+  return pageNumber === null ? "…" : String(pageNumber);
+}
+
+function AnnotationPageStamp({
+  pageNumber,
+  createdAt,
+}: {
+  pageNumber: number | null;
+  createdAt: string;
+}) {
+  const unavailable = pageNumber === null;
+  return (
+    <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
+      {unavailable ? <span className="sr-only">Page unavailable</span> : null}
+      <span aria-hidden={unavailable ? "true" : undefined}>
+        p. {unavailable ? "…" : pageNumber} · {formatAnnotationTimestamp(createdAt)}
+      </span>
+    </span>
+  );
+}
+
 /**
  * Floating glass overview popover listing book Highlights, Notes, and Bookmarks grouped by chapter.
  */
@@ -95,6 +137,7 @@ export function AnnotationOverviewPopover({
   highlights,
   notes,
   bookmarks,
+  livePageNumbersByCfi,
   onSelectLocation,
 }: AnnotationOverviewPopoverProps) {
   const [activeTab, setActiveTab] = useState<AnnotationFilterTab>("all");
@@ -132,7 +175,11 @@ export function AnnotationOverviewPopover({
         id: highlight.id,
         chapterId: highlight.anchor.chapterId,
         chapterTitle: chapter?.title ?? highlight.anchor.chapterId,
-        pageNumber: highlight.anchor.pageNumber,
+        pageNumber: resolveDisplayPageNumber(
+          livePageNumbersByCfi,
+          highlight.anchor.cfi,
+          highlight.anchor.pageNumber,
+        ),
         createdAt: highlight.createdAt,
         highlight,
         note: noteByHighlightId.get(highlight.id) ?? null,
@@ -145,13 +192,17 @@ export function AnnotationOverviewPopover({
         id: bookmark.id,
         chapterId: bookmark.anchor.chapterId,
         chapterTitle: chapter?.title ?? bookmark.anchor.chapterId,
-        pageNumber: bookmark.anchor.pageNumber,
+        pageNumber: resolveDisplayPageNumber(
+          livePageNumbersByCfi,
+          bookmark.anchor.cfi,
+          bookmark.anchor.pageNumber,
+        ),
         createdAt: bookmark.createdAt,
         bookmark,
       });
     }
     return items;
-  }, [bookmarks, chapterById, highlights, noteByHighlightId]);
+  }, [bookmarks, chapterById, highlights, livePageNumbersByCfi, noteByHighlightId]);
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -171,7 +222,8 @@ export function AnnotationOverviewPopover({
         return true;
       }
       const pageMatch =
-        String(item.pageNumber).includes(query) || `p. ${item.pageNumber}`.includes(query);
+        item.pageNumber !== null &&
+        (String(item.pageNumber).includes(query) || `p. ${item.pageNumber}`.includes(query));
       const chapterMatch = item.chapterTitle.toLowerCase().includes(query);
       if (item.kind === "highlight") {
         const quoteMatch = (item.highlight.anchor.quote ?? "").toLowerCase().includes(query);
@@ -201,9 +253,15 @@ export function AnnotationOverviewPopover({
     }
     const ordered = Array.from(groups.values()).sort((a, b) => a.order - b.order);
     for (const group of ordered) {
-      group.items.sort(
-        (a, b) => a.pageNumber - b.pageNumber || a.createdAt.localeCompare(b.createdAt),
-      );
+      group.items.sort((a, b) => {
+        if (a.pageNumber === null || b.pageNumber === null) {
+          if (a.pageNumber === b.pageNumber) {
+            return a.createdAt.localeCompare(b.createdAt);
+          }
+          return a.pageNumber === null ? 1 : -1;
+        }
+        return a.pageNumber - b.pageNumber || a.createdAt.localeCompare(b.createdAt);
+      });
     }
     return ordered;
   }, [chapterById, filteredItems]);
@@ -216,15 +274,16 @@ export function AnnotationOverviewPopover({
     }
     const sections = groupedByChapter.map((group) => {
       const entries = group.items.map((item) => {
+        const pageLabel = formatDisplayPageLabel(item.pageNumber);
         if (item.kind === "highlight") {
-          const lines = [`- [p. ${item.pageNumber}] "${item.highlight.anchor.quote ?? ""}"`];
+          const lines = [`- [p. ${pageLabel}] "${item.highlight.anchor.quote ?? ""}"`];
           if (item.note) {
             lines.push(`  Note: ${item.note.body}`);
           }
           return lines.join("\n");
         }
-        const label = item.bookmark.label ?? `${item.chapterTitle} · p. ${item.pageNumber}`;
-        return `- [Bookmark · p. ${item.pageNumber}] ${label}`;
+        const label = item.bookmark.label ?? `${item.chapterTitle} · p. ${pageLabel}`;
+        return `- [Bookmark · p. ${pageLabel}] ${label}`;
       });
       return `## ${group.chapterTitle}\n${entries.join("\n")}`;
     });
@@ -259,7 +318,7 @@ export function AnnotationOverviewPopover({
                         onClick={() => {
                           onSelectLocation({
                             chapterId: item.chapterId,
-                            pageNumber: item.pageNumber,
+                            pageNumber: item.pageNumber ?? item.highlight.anchor.pageNumber,
                             cfi: item.highlight.anchor.cfi,
                           });
                           onOpenChange(false);
@@ -279,9 +338,10 @@ export function AnnotationOverviewPopover({
                             />
                             <Badge variant="status">Highlight</Badge>
                           </span>
-                          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
-                            p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
-                          </span>
+                          <AnnotationPageStamp
+                            pageNumber={item.pageNumber}
+                            createdAt={item.createdAt}
+                          />
                         </div>
                         {item.highlight.anchor.quote ? (
                           <Text
@@ -312,7 +372,7 @@ export function AnnotationOverviewPopover({
                       onClick={() => {
                         onSelectLocation({
                           chapterId: item.chapterId,
-                          pageNumber: item.pageNumber,
+                          pageNumber: item.pageNumber ?? item.bookmark.anchor.pageNumber,
                           cfi: item.bookmark.anchor.cfi,
                         });
                         onOpenChange(false);
@@ -328,12 +388,14 @@ export function AnnotationOverviewPopover({
                           <Icon icon={BookmarkIcon} size="xs" />
                           <span>Bookmark</span>
                         </Badge>
-                        <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant whitespace-nowrap tracking-tight">
-                          p. {item.pageNumber} · {formatAnnotationTimestamp(item.createdAt)}
-                        </span>
+                        <AnnotationPageStamp
+                          pageNumber={item.pageNumber}
+                          createdAt={item.createdAt}
+                        />
                       </div>
                       <Text variant="ui-md">
-                        {item.bookmark.label ?? `${item.chapterTitle} · p. ${item.pageNumber}`}
+                        {item.bookmark.label ??
+                          `${item.chapterTitle} · p. ${formatDisplayPageLabel(item.pageNumber)}`}
                       </Text>
                     </button>
                   </li>

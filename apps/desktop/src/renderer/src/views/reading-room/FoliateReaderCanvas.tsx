@@ -1,6 +1,14 @@
 import { tokens } from "@tranquility/design-system";
-import type { Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { Bookmark, Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type FoliateTocItem,
   buildFoliatePaginatorAttributes,
@@ -112,6 +120,7 @@ export interface FoliateReaderCanvasProps {
   resolvedTheme: "light" | "dark";
   viewportWidth: number;
   highlights: readonly Highlight[];
+  bookmarks?: readonly Bookmark[];
   onTocLoaded: (chapters: Chapter[], hrefByChapterId: ReadonlyMap<string, string>) => void;
   onRelocate: (location: FoliateLocationUpdate) => void;
   onTextSelected: (selection: FoliateTextSelection) => void;
@@ -216,6 +225,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       resolvedTheme,
       viewportWidth,
       highlights,
+      bookmarks = [],
       onTocLoaded,
       onRelocate,
       onTextSelected,
@@ -247,6 +257,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     const startRequestedRef = useRef(false);
     const loopRunningRef = useRef(false);
     const activeSignatureRef = useRef<string | null>(null);
+    const activeTargetSignatureRef = useRef<string | null>(null);
     const currentLayoutRef = useRef<FoliatePageLayout | null>(null);
     const publishedIndexRef = useRef<{ signature: string; index: PageIndex } | null>(null);
     const measuringRef = useRef(false);
@@ -271,6 +282,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     });
     const highlightsRef = useRef<readonly Highlight[]>(highlights);
     highlightsRef.current = highlights;
+    const bookmarksRef = useRef<readonly Bookmark[]>(bookmarks);
+    bookmarksRef.current = bookmarks;
     const syncedCfisRef = useRef<Map<string, string>>(new Map());
 
     const callbacksRef = useRef({
@@ -292,6 +305,17 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
 
     const formattingRef = useRef({ formatting, resolvedTheme, viewportWidth });
     formattingRef.current = { formatting, resolvedTheme, viewportWidth };
+
+    const annotationTargetSignature = useMemo(() => {
+      const cfis = new Set<string>();
+      for (const annotation of [...highlights, ...bookmarks]) {
+        const cfi = annotation.anchor?.cfi;
+        if (typeof cfi === "string" && cfi) {
+          cfis.add(cfi);
+        }
+      }
+      return Array.from(cfis).sort().join("|");
+    }, [highlights, bookmarks]);
 
     const emitPageCounter = useCallback((update: FoliatePageCounterUpdate): void => {
       callbacksRef.current.onPageCounterChange?.(update);
@@ -348,8 +372,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         }
       }
       const seenCfis = new Set<string>();
-      for (const highlight of highlightsRef.current) {
-        const cfi = highlight.anchor?.cfi;
+      for (const annotation of [...highlightsRef.current, ...bookmarksRef.current]) {
+        const cfi = annotation.anchor?.cfi;
         if (!cfi || seenCfis.has(cfi)) {
           continue;
         }
@@ -397,6 +421,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             measuringRef.current = false;
             lastExactCounterRef.current = counter;
             lastExactTargetPagesRef.current = result?.targetPages ?? {};
+            latestLocRef.current = {
+              ...latestLocRef.current,
+              pageNumber: counter.currentPage,
+            };
             emitPageCounter({
               currentPage: counter.currentPage,
               totalPages: counter.totalPages,
@@ -606,6 +634,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       currentLayoutRef.current = null;
       publishedIndexRef.current = null;
       measuringRef.current = false;
+      activeTargetSignatureRef.current = null;
       lastExactCounterRef.current = null;
       lastExactTargetPagesRef.current = null;
       latestLiveRef.current = null;
@@ -965,10 +994,13 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         attributes,
       };
       currentLayoutRef.current = layout;
-      if (activeSignatureRef.current === signature) {
+      const layoutChanged = activeSignatureRef.current !== signature;
+      const targetsChanged = activeTargetSignatureRef.current !== annotationTargetSignature;
+      if (!layoutChanged && !targetsChanged) {
         return;
       }
       activeSignatureRef.current = signature;
+      activeTargetSignatureRef.current = annotationTargetSignature;
       desiredLayoutRef.current = layout;
       publishedIndexRef.current = null;
       const generation = ++generationRef.current;
@@ -991,7 +1023,15 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         startRequestedRef.current = true;
         void runMeasureLoopRef.current();
       }, PAGE_MEASURE_DEBOUNCE_MS);
-    }, [ready, formatting, resolvedTheme, viewportWidth, readerBox, emitPageCounter]);
+    }, [
+      ready,
+      formatting,
+      resolvedTheme,
+      viewportWidth,
+      readerBox,
+      annotationTargetSignature,
+      emitPageCounter,
+    ]);
 
     useEffect(() => {
       disposedRef.current = false;

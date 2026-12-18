@@ -79,6 +79,8 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
   obsidian: "dark",
 };
 
+const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
+
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function readSystemPrefersDark(): boolean {
@@ -548,6 +550,9 @@ export function ReadingRoomView({
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
+  const liveAnnotationPageNumbers = isFoliateBook
+    ? (foliatePageCounter?.targetPages ?? EMPTY_LIVE_PAGE_NUMBERS)
+    : undefined;
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -809,6 +814,14 @@ export function ReadingRoomView({
     handleSelectChapter(chapterId);
   };
 
+  const currentFoliatePageNumber =
+    !foliatePageCounter?.measuring && typeof foliatePageCounter?.currentPage === "number"
+      ? foliatePageCounter.currentPage
+      : (foliateLocation?.currentPage ??
+        (typeof foliatePageCounter?.currentPage === "number"
+          ? foliatePageCounter.currentPage
+          : null));
+
   const activeBookmark = useMemo(() => {
     if (isFoliateBook) {
       if (!foliateLocation) {
@@ -841,13 +854,13 @@ export function ReadingRoomView({
 
     let anchor: Bookmark["anchor"] | null = null;
     let label = "";
-    if (isFoliateBook && foliateLocation) {
+    if (isFoliateBook && foliateLocation && currentFoliatePageNumber !== null) {
       anchor = {
         cfi: foliateLocation.cfi,
         chapterId: foliateLocation.chapterId ?? "ch-1",
-        pageNumber: foliateLocation.currentPage,
+        pageNumber: currentFoliatePageNumber,
       };
-      label = `${foliateLocation.chapterTitle} · p. ${foliateLocation.currentPage}`;
+      label = `${foliateLocation.chapterTitle} · p. ${currentFoliatePageNumber}`;
     } else if (currentSpread && leftPage) {
       anchor = {
         cfi: leftPage.cfi,
@@ -1058,6 +1071,32 @@ export function ReadingRoomView({
     }
     return notes.find((item) => item.highlightId === activeSelectionHighlight.id) ?? null;
   }, [notes, activeSelectionHighlight]);
+
+  const selectionDisplayPageNumber = useMemo(() => {
+    if (!selectionState) {
+      return null;
+    }
+    if (!isFoliateBook) {
+      return selectionState.pageNumber;
+    }
+    if (selectionState.highlightId) {
+      const cfi = activeSelectionHighlight?.anchor.cfi ?? selectionState.cfi;
+      const livePages = liveAnnotationPageNumbers;
+      if (livePages && Object.hasOwn(livePages, cfi)) {
+        const livePage = livePages[cfi];
+        if (typeof livePage === "number" && Number.isFinite(livePage) && livePage >= 1) {
+          return Math.floor(livePage);
+        }
+      }
+      return null;
+    }
+    return selectionState.pageNumber;
+  }, [
+    activeSelectionHighlight?.anchor.cfi,
+    isFoliateBook,
+    liveAnnotationPageNumbers,
+    selectionState,
+  ]);
 
   const handleOpenExistingHighlight = (
     highlight: Highlight,
@@ -1456,6 +1495,7 @@ export function ReadingRoomView({
                     highlights={highlights}
                     notes={notes}
                     bookmarks={bookmarks}
+                    livePageNumbersByCfi={liveAnnotationPageNumbers}
                     onSelectLocation={handleSelectAnnotationLocation}
                   />
                 ) : null}
@@ -1519,6 +1559,7 @@ export function ReadingRoomView({
               resolvedTheme={resolvedFoliateTheme}
               viewportWidth={canvasSize.width}
               highlights={highlights}
+              bookmarks={bookmarks}
               onTocLoaded={(chapters, hrefMap) => {
                 setFoliateChapters(chapters);
                 setFoliateHrefMap(hrefMap);
@@ -1599,7 +1640,7 @@ export function ReadingRoomView({
           }}
           passageQuote={selectionState.quote}
           chapterTitle={selectionState.chapterTitle}
-          pageNumber={selectionState.pageNumber}
+          pageNumber={selectionDisplayPageNumber}
           highlight={activeSelectionHighlight}
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}
