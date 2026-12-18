@@ -118,20 +118,26 @@ export class TTSQueueCoordinator {
     if (!this.unsubHotkey) {
       this.unsubHotkey = this.deps.hotkeys.onHotkeyDown((action) => {
         if (action === "speak_selection") {
-          void this.speakSelection().catch((err) => {
-            void this.reportSelectionError(err);
+          void this.speakSelection().catch(() => {
+            // Selection failures are reported with request-sequence guards in speakSelection.
           });
         }
       });
     }
   }
 
-  private async reportSelectionError(err: unknown): Promise<void> {
+  private async reportSelectionError(err: unknown, selectionSeq: number): Promise<void> {
+    if (selectionSeq !== this.selectionSeq) {
+      return;
+    }
     if (this.activeSessionId) {
       try {
         await this.control({ action: "cancel" });
       } catch {
         // control() resets the overlay on cancel failure; still report the capture error below.
+      }
+      if (selectionSeq !== this.selectionSeq) {
+        return;
       }
     }
     this.reportError(err);
@@ -292,13 +298,23 @@ export class TTSQueueCoordinator {
     request: TTSSpeakRequest,
     ownerBookId?: string | null,
   ): Promise<TTSSpeakResponse> {
+    return this.speakTextRequest(request, ownerBookId ?? null, null);
+  }
+
+  private async speakTextRequest(
+    request: TTSSpeakRequest,
+    ownerBookId: string | null,
+    selectionRequestSeq: number | null,
+  ): Promise<TTSSpeakResponse> {
     this.start();
     const isAppend = request.policy === "append";
     const seq = isAppend ? this.speakSeq : ++this.speakSeq;
     if (!isAppend) {
-      this.selectionSeq += 1;
+      if (selectionRequestSeq === null) {
+        this.selectionSeq += 1;
+      }
       this.clearSessionCache();
-      this.pendingOwnerBookId = ownerBookId ?? null;
+      this.pendingOwnerBookId = ownerBookId;
     }
 
     try {
@@ -427,33 +443,47 @@ export class TTSQueueCoordinator {
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
     const requestSeq = ++this.selectionSeq;
-    let selected: string | null;
     try {
-      selected = await this.deps.selectionCapture.captureSelectedText();
+      const selected = await this.deps.selectionCapture.captureSelectedText();
+      if (requestSeq !== this.selectionSeq) {
+        return null;
+      }
+      if (!selected || !selected.trim()) {
+        return null;
+      }
+      return await this.speakTextRequest({ text: selected.trim() }, null, requestSeq);
     } catch (err) {
       if (requestSeq !== this.selectionSeq) {
         return null;
       }
+      await this.reportSelectionError(err, requestSeq);
       throw err;
     }
-    if (requestSeq !== this.selectionSeq) {
-      return null;
+  }
+
+  private shouldClearCancelledState(
+    targetSessionId: string | undefined,
+    responseSessionId?: string | null,
+  ): boolean {
+    if (targetSessionId === undefined || this.activeSessionId === null) {
+      return true;
     }
-    if (!selected || !selected.trim()) {
-      return null;
+    if (this.activeSessionId !== targetSessionId) {
+      return false;
     }
-    return this.speakText({ text: selected.trim() });
+    return responseSessionId === undefined || responseSessionId === targetSessionId;
   }
 
   async control(request: TTSControlRequest): Promise<TTSControlResponse> {
+    const targetSessionId = request.session_id ?? this.activeSessionId ?? undefined;
     let res: TTSControlResponse;
     try {
       res = await this.deps.workerClient.controlSpeech({
         ...request,
-        session_id: request.session_id ?? this.activeSessionId ?? undefined,
+        session_id: targetSessionId,
       });
     } catch (err) {
-      if (request.action === "cancel") {
+      if (request.action === "cancel" && this.shouldClearCancelledState(targetSessionId)) {
         this.clearSessionCache();
         this.deps.onOverlayUpdate({
           phase: "idle",
@@ -501,17 +531,19 @@ export class TTSQueueCoordinator {
       if (res.session_id) {
         this.recordSessionState(res.session_id, "terminal");
       }
-      this.clearSessionCache();
-      this.deps.onOverlayUpdate({
-        phase: "idle",
-        subtitle: null,
-        sessionId: null,
-        ownerBookId: null,
-        sentenceIndex: null,
-        totalSentences: null,
-        activeWord: null,
-        errorMessage: null,
-      });
+      if (this.shouldClearCancelledState(targetSessionId, res.session_id)) {
+        this.clearSessionCache();
+        this.deps.onOverlayUpdate({
+          phase: "idle",
+          subtitle: null,
+          sessionId: null,
+          ownerBookId: null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+      }
     }
     return res;
   }

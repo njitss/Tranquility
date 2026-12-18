@@ -74,6 +74,10 @@ function mapHelperErrorReason(raw: unknown): HotkeyRegistrationReason {
   return "helper-unavailable";
 }
 
+function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
+  return binding.action === "dictate";
+}
+
 export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private readonly helperPath: string;
   private readonly globalShortcut?: GlobalShortcutPort;
@@ -85,6 +89,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
   private ownedAccelerators: string[] = [];
   private registeredFnBindings: HotkeyBinding[] = [];
+  private registeredReleaseBindings: HotkeyBinding[] = [];
   private results: HotkeyRegistrationResult[] = [];
   private helperChild: ChildProcess | null = null;
   private helperBuffer = "";
@@ -145,8 +150,33 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
     this.stopHelper();
     this.registeredFnBindings = [];
+    this.registeredReleaseBindings = [];
     this.helperFailureReason = null;
     this.results = [];
+  }
+
+  private unregisterAccelerator(accelerator: string): void {
+    if (!this.ownedAccelerators.includes(accelerator)) {
+      return;
+    }
+    this.ownedAccelerators = this.ownedAccelerators.filter((owned) => owned !== accelerator);
+    try {
+      this.globalShortcut?.unregister(accelerator);
+    } catch {
+      // Ignore unregister failures during teardown.
+    }
+  }
+
+  private unregisterReleaseDependentBindings(): void {
+    const retained: HotkeyBinding[] = [];
+    for (const binding of this.registeredReleaseBindings) {
+      if (isReleaseDependentBinding(binding)) {
+        this.unregisterAccelerator(binding.accelerator);
+      } else {
+        retained.push(binding);
+      }
+    }
+    this.registeredReleaseBindings = retained;
   }
 
   private registerOrdinary(binding: HotkeyBinding): HotkeyRegistrationResult {
@@ -167,7 +197,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
   }
 
-  private markFnBindingsUnavailable(reason: HotkeyRegistrationReason): void {
+  private markHelperDependentBindingsUnavailable(reason: HotkeyRegistrationReason): void {
     this.results = this.results.map((result) => {
       const isFnBinding = this.registeredFnBindings.some(
         (binding) =>
@@ -175,8 +205,18 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
           binding.accelerator === result.accelerator &&
           binding.action === result.action,
       );
-      return isFnBinding ? { ...result, status: "unavailable", reason } : result;
+      const isReleaseDependent = this.registeredReleaseBindings.some(
+        (binding) =>
+          isReleaseDependentBinding(binding) &&
+          binding.id === result.id &&
+          binding.accelerator === result.accelerator &&
+          binding.action === result.action,
+      );
+      return isFnBinding || isReleaseDependent
+        ? { ...result, status: "unavailable", reason }
+        : result;
     });
+    this.unregisterReleaseDependentBindings();
   }
 
   private async registerHelperBindings(
@@ -184,6 +224,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     releaseBindings: HotkeyBinding[],
   ): Promise<HelperOutcome> {
     this.registeredFnBindings = [...fnBindings];
+    this.registeredReleaseBindings = [...releaseBindings];
     this.helperDownActions = new Set(fnBindings.map((binding) => binding.action));
     this.helperUpActions = new Set(
       [...fnBindings, ...releaseBindings].map((binding) => binding.action),
@@ -260,7 +301,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
             this.stopHelper();
             finish({ status: "unavailable", reason });
           } else {
-            this.markFnBindingsUnavailable(reason);
+            this.markHelperDependentBindingsUnavailable(reason);
             this.stopHelper();
           }
           return;
@@ -303,7 +344,13 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         if (this.helperChild === child) {
           this.stopHelper();
         }
-        finish({ status: "unavailable", reason: "helper-unavailable" });
+        if (!settled) {
+          finish({ status: "unavailable", reason: "helper-unavailable" });
+        } else {
+          this.markHelperDependentBindingsUnavailable(
+            this.helperFailureReason ?? "helper-unavailable",
+          );
+        }
       });
 
       child.once("exit", () => {
@@ -318,7 +365,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         if (!settled) {
           finish({ status: "unavailable", reason });
         } else {
-          this.markFnBindingsUnavailable(reason);
+          this.markHelperDependentBindingsUnavailable(reason);
         }
       });
     });
@@ -348,13 +395,23 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
     if (fnBindings.length > 0 || releaseBindings.length > 0) {
       const outcome = await this.registerHelperBindings(fnBindings, releaseBindings);
+      const needsHelper = fnBindings.length > 0 || releaseBindings.some(isReleaseDependentBinding);
       const effectiveOutcome: HelperOutcome =
-        outcome.status === "registered" && fnBindings.length > 0 && this.helperChild === null
+        outcome.status === "registered" && needsHelper && this.helperChild === null
           ? {
               status: "unavailable",
               reason: this.helperFailureReason ?? "helper-unavailable",
             }
           : outcome;
+      if (effectiveOutcome.status === "unavailable") {
+        this.unregisterReleaseDependentBindings();
+        bindings.forEach((binding, index) => {
+          const slot = slots[index];
+          if (slot && slot.status === "registered" && isReleaseDependentBinding(binding)) {
+            slots[index] = unavailable(binding, effectiveOutcome.reason);
+          }
+        });
+      }
       bindings.forEach((binding, index) => {
         if (slots[index] !== null) {
           return;

@@ -167,6 +167,103 @@ describe("TTSQueueCoordinator", () => {
     coordinator.dispose();
   });
 
+  it("does not let a stale selection error cancel or overwrite a newer successful selection", async () => {
+    const { coordinator, overlays, workerClient, adapters, emitStreamEvent } =
+      createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText")
+      .mockRejectedValueOnce(new Error("Selection capture failed"))
+      .mockResolvedValueOnce("Newer selection.");
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    let cancelRequest: TTSControlRequest | null = null;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      (request) =>
+        new Promise((resolve) => {
+          cancelRequest = request;
+          resolveCancel = resolve;
+        }),
+    );
+
+    adapters.hotkeys.triggerDown("speak_selection");
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+    expect(cancelRequest).toMatchObject({ action: "cancel", session_id: "sess-1" });
+
+    await expect(coordinator.speakSelection()).resolves.toMatchObject({ session_id: "sess-2" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+    expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);
+
+    emitStreamEvent({
+      type: "sentence",
+      session_id: "sess-2",
+      sentence_index: 0,
+      total_sentences: 1,
+      text: "Newer sentence.",
+      sample_rate: 24000,
+      channels: 1,
+      sample_format: "f32le",
+      byte_length: 8,
+      timestamp_ms: 300,
+    });
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "speaking",
+      sessionId: "sess-2",
+      subtitle: "Newer sentence.",
+    });
+
+    coordinator.dispose();
+  });
+
+  it("ignores a stale cancellation response after a newer session becomes active", async () => {
+    const { coordinator, overlays, workerClient, setNextControlResult } =
+      createCoordinatorHarness();
+
+    await coordinator.speakText({ text: "Old speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-1" });
+
+    let resolveCancel!: (response: TTSControlResponse) => void;
+    vi.mocked(workerClient.controlSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCancel = resolve;
+        }),
+    );
+    const cancelPromise = coordinator.control({ action: "cancel" });
+    await vi.waitFor(() => expect(resolveCancel).toBeDefined());
+
+    vi.mocked(workerClient.speak).mockResolvedValueOnce({
+      session_id: "sess-2",
+      sentence_count: 1,
+      status: "started",
+    });
+    await coordinator.speakText({ text: "Newer speech.", policy: "interrupt" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
+    await cancelPromise;
+
+    expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
+
+    setNextControlResult({ session_id: "sess-2", status: "cancelled", sentence_index: 0 });
+    await coordinator.control({ action: "cancel" });
+    expect(overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+
+    coordinator.dispose();
+  });
+
   it("does not unpause a session paused between its started event and a delayed speak response", async () => {
     const { coordinator, overlays, workerClient, emitStreamEvent } = createCoordinatorHarness();
 

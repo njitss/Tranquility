@@ -202,7 +202,7 @@ describe("DarwinHotkeyAdapter", () => {
     await adapter.dispose();
   });
 
-  it("keeps ordinary bindings registered when the release helper is unavailable", async () => {
+  it("marks release-dependent dictate unavailable when the release helper cannot start while keeping the Option+S fallback", async () => {
     const globalShortcut = createFakeGlobalShortcut();
     const adapter = new DarwinHotkeyAdapter({
       helperPath: "/missing/helper",
@@ -213,29 +213,67 @@ describe("DarwinHotkeyAdapter", () => {
     });
 
     await expect(
-      adapter.register([{ id: "dictate", accelerator: "Alt+Space", action: "dictate" }]),
+      adapter.register([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+        { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+        { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+      ]),
     ).resolves.toEqual([
-      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
     ]);
     expect(globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
+    expect(globalShortcut.register).toHaveBeenCalledWith("Alt+S", expect.any(Function));
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
+    expect(globalShortcut.unregister).not.toHaveBeenCalledWith("Alt+S");
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
     await adapter.dispose();
   });
 
-  it("reports input-monitoring when the helper refuses to create the listen-only tap", async () => {
+  it("reports input-monitoring for helper-dependent bindings when the helper refuses the listen-only tap", async () => {
     const fakeChild = new FakeChildProcess();
     const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
     const adapter = new DarwinHotkeyAdapter({
       helperPath: "/app/helper",
-      globalShortcut: createFakeGlobalShortcut().port,
+      globalShortcut: globalShortcut.port,
       spawnFn: spawnFn as unknown as typeof spawn,
       readyTimeoutMs: 100,
     });
 
     const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);
     fakeChild.emitStdout('{"type":"error","reason":"input-monitoring"}\n');
     await expect(promise).resolves.toEqual([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "input-monitoring",
+      },
       {
         id: "speak-selection",
         accelerator: "Option+Fn",
@@ -243,7 +281,77 @@ describe("DarwinHotkeyAdapter", () => {
         status: "unavailable",
         reason: "input-monitoring",
       },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
     ]);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    await adapter.dispose();
+  });
+
+  it("marks hold-to-talk dictate unavailable when the helper crashes while keeping the Option+S fallback", async () => {
+    const crashChild = new FakeChildProcess();
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const promise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    crashChild.emitStdout('{"type":"ready"}\n');
+    await expect(promise).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+
+    crashChild.emit("exit", 1, null);
+    expect(adapter.getRegistrationResults()).toEqual([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
+    expect(globalShortcut.unregister).not.toHaveBeenCalledWith("Alt+S");
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(false);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    await adapter.dispose();
   });
 
   it("reports helper-unavailable on spawn failure, timeout, and post-ready helper crash", async () => {
