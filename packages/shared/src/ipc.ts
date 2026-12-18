@@ -19,6 +19,7 @@ import {
   type UnloadModelRequest,
 } from "./api.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
+import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
@@ -108,4 +109,8 @@ export interface TranquilityBridge {
   previewVoiceDesign?(request: VoiceDesignPreviewRequest): Promise<VoiceDesignPreviewResponse>;
   getCustomVoiceAudio?(voiceId: string): Promise<Uint8Array>;
   requestMicrophonePermission?(): Promise<PermissionStatus>;
+  getMcpServerStatus?(): Promise<McpServerStatus>;
+  retryMcpServer?(): Promise<McpServerStatus>;
+  regenerateMcpServerToken?(): Promise<McpServerStatus>;
+  onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
 }

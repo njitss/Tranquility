@@ -1,3 +1,4 @@
+import { IPC_CHANNELS } from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -216,13 +217,13 @@ describe("ReaderWindowManager", () => {
     winB?.focus.mockClear();
     winB?.restore.mockClear();
 
-    const delivered = manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+    const delivered = manager.sendReadAloudCommand("book-sample-1", {
       command: "next_paragraph",
       expectedSessionId: "sess-a",
     });
 
     expect(delivered).toBe(true);
-    expect(winA?.webContents.send).toHaveBeenCalledWith("tranquility:read-aloud:command", {
+    expect(winA?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.READ_ALOUD_COMMAND, {
       command: "next_paragraph",
       expectedSessionId: "sess-a",
     });
@@ -239,26 +240,26 @@ describe("ReaderWindowManager", () => {
       winA.minimized = true;
     }
     expect(
-      manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+      manager.sendReadAloudCommand("book-sample-1", {
         command: "stop",
         expectedSessionId: "sess-a",
       }),
     ).toBe(true);
     expect(winA?.restore).not.toHaveBeenCalled();
-    expect(winA?.webContents.send).toHaveBeenLastCalledWith("tranquility:read-aloud:command", {
+    expect(winA?.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.READ_ALOUD_COMMAND, {
       command: "stop",
       expectedSessionId: "sess-a",
     });
 
     expect(
-      manager.sendToBookWindow("missing-book", "tranquility:read-aloud:command", {
+      manager.sendReadAloudCommand("missing-book", {
         command: "stop",
         expectedSessionId: "sess-a",
       }),
     ).toBe(false);
     winA?.handlers.closed?.();
     expect(
-      manager.sendToBookWindow("book-sample-1", "tranquility:read-aloud:command", {
+      manager.sendReadAloudCommand("book-sample-1", {
         command: "stop",
         expectedSessionId: "sess-a",
       }),

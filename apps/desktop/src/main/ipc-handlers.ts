@@ -7,7 +7,9 @@ import {
   InMemoryLibraryRepository,
   type LibraryRepository,
   LoadModelRequestSchema,
+  type McpServerStatus,
   PartialAppSettingsSchema,
+  STOPPED_MCP_SERVER_STATUS,
   TTSControlRequestSchema,
   TTSPlaybackProgressSchema,
   TTSSpeakRequestSchema,
@@ -24,9 +26,17 @@ import { dispatchLibraryRpc } from "./core/library-ipc.js";
 const OverlayToggleVisibleSchema = z.boolean().optional();
 const OpenBookIdSchema = z.string().trim().min(1);
 
+export interface McpServerIpcPort {
+  getStatus(): McpServerStatus;
+  retry(): Promise<McpServerStatus>;
+  regenerateToken(): Promise<McpServerStatus>;
+  onStatusChanged(listener: (status: McpServerStatus) => void): () => void;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: () => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
+  mcpServer?: McpServerIpcPort;
 }
 
 export function registerIpcHandlers(
@@ -182,6 +192,23 @@ export function registerIpcHandlers(
     controller.requestMicrophonePermission(),
   );
 
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_SERVER_STATUS_GET,
+    () => options.mcpServer?.getStatus() ?? STOPPED_MCP_SERVER_STATUS,
+  );
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_RETRY, () => {
+    if (!options.mcpServer) {
+      return Promise.reject(new Error("MCP server is unavailable."));
+    }
+    return options.mcpServer.retry();
+  });
+  ipcMain.handle(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN, () => {
+    if (!options.mcpServer) {
+      return Promise.reject(new Error("MCP server is unavailable."));
+    }
+    return options.mcpServer.regenerateToken();
+  });
+
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
@@ -190,10 +217,17 @@ export function registerIpcHandlers(
     broadcast(IPC_CHANNELS.STATE_CHANGED, state);
   });
 
+  const unsubMcpStatus = options.mcpServer
+    ? options.mcpServer.onStatusChanged((status) => {
+        broadcast(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, status);
+      })
+    : () => {};
+
   return () => {
     detachAudioHost();
     unsubSettings();
     unsubState();
+    unsubMcpStatus();
     for (const channel of Object.values(IPC_CHANNELS)) {
       ipcMain.removeHandler(channel);
     }

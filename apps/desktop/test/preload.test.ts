@@ -100,6 +100,31 @@ describe("preload bridge", () => {
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.PERMISSIONS_REQUEST_MIC,
     );
+
+    await bridge?.getMcpServerStatus?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_GET,
+    );
+
+    await bridge?.retryMcpServer?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.MCP_SERVER_RETRY);
+
+    await bridge?.regenerateMcpServerToken?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN,
+    );
+
+    const statusListener = vi.fn();
+    const unsubscribe = bridge?.onMcpServerStatusChanged?.(statusListener);
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
+      expect.any(Function),
+    );
   });
 
   it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {

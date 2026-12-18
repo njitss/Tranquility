@@ -31,4 +31,8 @@ export const IPC_CHANNELS = {
   VOICES_GET_AUDIO: "tranquility:voices:get-audio",
   VOICE_DESIGN_PREVIEW: "tranquility:voice-design:preview",
   PERMISSIONS_REQUEST_MIC: "tranquility:permissions:request-mic",
+  MCP_SERVER_STATUS_GET: "tranquility:mcp-server:status-get",
+  MCP_SERVER_STATUS_CHANGED: "tranquility:mcp-server:status-changed",
+  MCP_SERVER_RETRY: "tranquility:mcp-server:retry",
+  MCP_SERVER_REGENERATE_TOKEN: "tranquility:mcp-server:regenerate-token",
 } as const;
