@@ -443,6 +443,8 @@ export class Paginator extends HTMLElement {
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
+    #transformTarget
+    #transformListener
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
     #scrollBounds
@@ -643,10 +645,18 @@ export class Paginator extends HTMLElement {
                 break
         }
     }
+    #detachTransformListener() {
+        this.#transformTarget?.removeEventListener('data', this.#transformListener)
+        this.#transformTarget = null
+        this.#transformListener = null
+    }
     open(book) {
         this.bookDir = book.dir
         this.sections = book.sections
-        book.transformTarget?.addEventListener('data', ({ detail }) => {
+        this.#detachTransformListener()
+        this.#transformTarget = book.transformTarget
+        if (!this.#transformTarget) return
+        this.#transformListener = ({ detail }) => {
             if (detail.type !== 'text/css') return
             const w = innerWidth
             const h = innerHeight
@@ -661,7 +671,8 @@ export class Paginator extends HTMLElement {
                     `-webkit-column-break-${x}:`)
                 .replace(/break-(after|before|inside)\s*:\s*(avoid-)?page/gi, (_, x, y) =>
                     `break-${x}: ${y ?? ''}column`))
-        })
+        }
+        this.#transformTarget.addEventListener('data', this.#transformListener)
     }
     #createView() {
         if (this.#view) {
@@ -1136,10 +1147,11 @@ export class Paginator extends HTMLElement {
         this.#view.document.defaultView.focus()
     }
     destroy() {
+        this.#detachTransformListener()
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#view?.destroy()
         this.#view = null
-        this.sections[this.#index]?.unload?.()
+        this.sections?.[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
     }
 }

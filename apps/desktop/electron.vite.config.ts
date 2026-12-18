@@ -5,7 +5,11 @@ import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ["@tranquility/shared"] })],
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: ["@tranquility/shared", "@tranquility/mcp-bridge", "@modelcontextprotocol/sdk"],
+      }),
+    ],
     build: {
       rollupOptions: {
         input: {

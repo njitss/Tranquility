@@ -605,7 +605,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/Page 1 of \d+/)).toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByText(/^1 of \d+$/)).toBeVisible({ timeout: 15_000 });
 
     // Floating Read-Aloud FAB is visible on real EPUBs.
     const fab = readerPage.getByTestId("read-aloud-fab");
@@ -656,7 +656,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .toBe(true);
 
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/Page 1 of/)).not.toBeVisible({ timeout: 15_000 });
+    await expect(readerFooter.getByText(/^1 of \d+$/)).not.toBeVisible({ timeout: 15_000 });
 
     // Verify FAB Pause, Speed adjustment, and Play resume.
     await clickFabButton(fab, "Pause Read-Aloud");
@@ -819,34 +819,27 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     await expect(foliateHost).toBeVisible({ timeout: 15_000 });
     await expect(foliateHost.locator("foliate-view")).toBeAttached({ timeout: 15_000 });
 
-    // 1. Footer shows live "Page 1 of N · ... left" and increments by exactly 1 on Next page turn.
+    // 1. Footer shows live whole-book "X of Y" and increments by exactly 1 on Next page turn.
     const readerFooter = readerPage.locator("#reader-footer");
     await readerPage.getByTestId("reader-footer-zone").hover();
-    const pageLabel = readerFooter.getByText(/^Page 1 of \d+ · \d+ pages? left$/);
+    const pageLabel = readerFooter.getByText(/^1 of \d+$/);
     await expect(pageLabel).toBeVisible({ timeout: 15_000 });
 
     const initialLabelText = (await pageLabel.textContent()) ?? "";
-    const totalMatch = /^Page 1 of (\d+) · (\d+) pages? left$/.exec(initialLabelText.trim());
+    const totalMatch = /^1 of (\d+)$/.exec(initialLabelText.trim());
     expect(totalMatch).not.toBeNull();
-    const chapterTotalPages = Number(totalMatch?.[1]);
-    expect(chapterTotalPages).toBeGreaterThanOrEqual(2);
-    expect(Number(totalMatch?.[2])).toBe(chapterTotalPages - 1);
+    const totalBookPages = Number(totalMatch?.[1]);
+    expect(totalBookPages).toBeGreaterThanOrEqual(2);
 
     const initialMetrics = await readPaginatorMetrics(readerPage);
     expect(initialMetrics?.page).toBe(1);
-    expect((initialMetrics?.pages ?? 0) - 2).toBe(chapterTotalPages);
+    expect((initialMetrics?.pages ?? 0) - 2).toBe(totalBookPages);
 
     await readerPage.getByTestId("reader-next-zone").hover();
     await readerPage.getByRole("button", { name: "Next page" }).click();
 
     await readerPage.getByTestId("reader-footer-zone").hover();
-    const expectedPage2Label =
-      chapterTotalPages === 2
-        ? "Page 2 of 2 · Last page in chapter"
-        : chapterTotalPages === 3
-          ? "Page 2 of 3 · 1 page left"
-          : `Page 2 of ${chapterTotalPages} · ${chapterTotalPages - 2} pages left`;
-    await expect(readerFooter.getByText(expectedPage2Label, { exact: true })).toBeVisible({
+    await expect(readerFooter.getByText(`2 of ${totalBookPages}`, { exact: true })).toBeVisible({
       timeout: 10_000,
     });
     await expect
@@ -874,7 +867,9 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
       .toBeGreaterThanOrEqual(2);
 
     await readerPage.getByTestId("reader-footer-zone").hover();
-    await expect(readerFooter.getByText(/^Page [2-9]\d* of \d+/)).toBeVisible({ timeout: 10_000 });
+    await expect(
+      readerFooter.getByText(new RegExp(`^(?:[2-9]|[1-9]\\d+) of ${totalBookPages}$`)),
+    ).toBeVisible({ timeout: 10_000 });
 
     // 3. Transient highlight matches the playing sentence and Previous sentence steps directly back to K - 1.
     await clickFabButton(fab, "Pause Read-Aloud");
