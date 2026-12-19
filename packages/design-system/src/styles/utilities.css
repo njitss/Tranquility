@@ -177,6 +177,47 @@
       visibility 0s linear 0s;
   }
 
+  @keyframes tq-palette-pop-up {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 6px) scale(0.94);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+  }
+
+  @keyframes tq-palette-pop-down {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -6px) scale(0.94);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+  }
+
+  .tq-annotation-color-palette {
+    position: absolute;
+    left: 50%;
+    z-index: 50;
+    transform: translateX(-50%);
+  }
+
+  .tq-annotation-color-palette[data-placement="above"] {
+    bottom: calc(100% + 8px);
+    transform-origin: bottom center;
+    animation: tq-palette-pop-up 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .tq-annotation-color-palette[data-placement="below"] {
+    top: calc(100% + 8px);
+    transform-origin: top center;
+    animation: tq-palette-pop-down 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
   .tq-voice-card {
     border-radius: var(--tq-radius-card);
     background-color: var(--tq-surface-card);

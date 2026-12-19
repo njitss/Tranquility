@@ -5,6 +5,7 @@ export interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   anchorRef?: RefObject<HTMLElement | null>;
+  extraInsideRef?: RefObject<Element | null>;
   closeOnEscape?: boolean;
   closeOnOutsideClick?: boolean;
   children: ReactNode;
@@ -17,6 +18,7 @@ export function Popover({
   open,
   onOpenChange,
   anchorRef,
+  extraInsideRef,
   closeOnEscape = true,
   closeOnOutsideClick = true,
   role = "dialog",
@@ -44,6 +46,9 @@ export function Popover({
         return true;
       }
       if (anchorRef?.current?.contains(target)) {
+        return true;
+      }
+      if (extraInsideRef?.current?.contains(target)) {
         return true;
       }
       return false;
@@ -95,7 +100,7 @@ export function Popover({
       document.removeEventListener("mousedown", handleMouseDown);
       document.removeEventListener("click", handleClick);
     };
-  }, [open, onOpenChange, anchorRef, closeOnEscape, closeOnOutsideClick]);
+  }, [open, onOpenChange, anchorRef, extraInsideRef, closeOnEscape, closeOnOutsideClick]);
 
   if (!open) {
     return null;

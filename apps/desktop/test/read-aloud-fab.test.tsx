@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 import {
@@ -276,7 +276,7 @@ describe("ReadAloudFab", () => {
     expect(onDismissError).toHaveBeenCalledTimes(1);
   });
 
-  it("renders Read from here inside TextSelectionPopover when handler is provided", () => {
+  it("renders Start dictation from here inside TextSelectionPopover when handler is provided", () => {
     const onReadAloudFromHere = vi.fn();
     render(
       <TextSelectionPopover
@@ -292,11 +292,43 @@ describe("ReadAloudFab", () => {
       />,
     );
 
-    const readAloudButton = screen.getByRole("button", { name: /^Read from here$/i });
-    expect(readAloudButton).toHaveTextContent("Read from here");
+    const readAloudButton = screen.getByRole("button", { name: /^Start dictation from here$/i });
+    expect(readAloudButton).toHaveTextContent("");
+    fireEvent.mouseEnter(readAloudButton);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Start dictation from here");
+    fireEvent.mouseLeave(readAloudButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     const copyButton = screen.getByRole("button", { name: /Copy passage/i });
-    expect(copyButton).toHaveTextContent("Copy");
+    expect(copyButton).toHaveTextContent("");
     fireEvent.click(readAloudButton);
     expect(onReadAloudFromHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the color palette from focused Annotate and supports arrow-key navigation", () => {
+    render(
+      <TextSelectionPopover
+        open={true}
+        onOpenChange={vi.fn()}
+        passageQuote="It was a quiet morning."
+        highlight={null}
+        note={null}
+        onSelectColor={vi.fn()}
+        onSaveNote={vi.fn()}
+        onRemoveHighlight={vi.fn()}
+      />,
+    );
+
+    const annotateButton = screen.getByRole("button", { name: /^Annotate with .* highlight$/i });
+    fireEvent.focus(annotateButton);
+    const palette = screen.getByRole("group", { name: "Highlight colors" });
+    fireEvent.keyDown(annotateButton, { key: "ArrowDown" });
+    const firstSwatch = within(palette).getByRole("button", { name: /Seafoam Teal/i });
+    expect(firstSwatch).toHaveFocus();
+    fireEvent.keyDown(firstSwatch, { key: "ArrowRight" });
+    const secondSwatch = within(palette).getByRole("button", { name: /Cerulean/i });
+    expect(secondSwatch).toHaveFocus();
+    fireEvent.keyDown(secondSwatch, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Highlight colors" })).not.toBeInTheDocument();
+    expect(annotateButton).toHaveFocus();
   });
 });

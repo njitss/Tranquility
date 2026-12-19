@@ -24,8 +24,9 @@ export interface ComputeAnnotationPopoverPositionArgs {
   inset?: number;
 }
 
-export const DEFAULT_ANNOTATION_POPOVER_WIDTH = 480;
-const DEFAULT_POPOVER_GAP = 8;
+export const DEFAULT_ANNOTATION_POPOVER_WIDTH = 256;
+export const DEFAULT_ANNOTATION_PALETTE_HEIGHT = 46;
+export const DEFAULT_POPOVER_GAP = 8;
 const DEFAULT_BOUNDS_INSET = 8;
 
 function clamp(value: number, min: number, max: number): number {
@@ -116,6 +117,39 @@ export function getRangeAnchorRect(range: Range | null | undefined): AnnotationP
   } catch {
     return null;
   }
+}
+
+export interface ComputeAnnotationColorPalettePlacementArgs {
+  popupTop: number;
+  popupHeight: number;
+  bounds: AnnotationPopoverRect;
+  paletteHeight?: number;
+  gap?: number;
+  inset?: number;
+}
+
+export function computeAnnotationColorPalettePlacement({
+  popupTop,
+  popupHeight,
+  bounds,
+  paletteHeight = DEFAULT_ANNOTATION_PALETTE_HEIGHT,
+  gap = DEFAULT_POPOVER_GAP,
+  inset = DEFAULT_BOUNDS_INSET,
+}: ComputeAnnotationColorPalettePlacementArgs): "above" | "below" {
+  const normalizedBounds = toAnnotationPopoverRect(bounds);
+  const minTop = normalizedBounds.top + inset;
+  const maxBottom = normalizedBounds.bottom - inset;
+  const spaceAbove = Math.max(0, popupTop - gap - minTop);
+  const popupBottom = popupTop + Math.max(0, popupHeight);
+  const spaceBelow = Math.max(0, maxBottom - (popupBottom + gap));
+
+  if (spaceAbove >= paletteHeight) {
+    return "above";
+  }
+  if (spaceBelow >= paletteHeight) {
+    return "below";
+  }
+  return spaceAbove >= spaceBelow ? "above" : "below";
 }
 
 export function computeAnnotationPopoverPosition({

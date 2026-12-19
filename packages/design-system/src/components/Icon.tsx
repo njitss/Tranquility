@@ -67,6 +67,7 @@ export {
   Download,
   Eye,
   FileAudio,
+  FilePen,
   FileText,
   Film,
   Folder,

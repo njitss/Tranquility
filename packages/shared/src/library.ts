@@ -30,6 +30,7 @@ export const HighlightColorSchema = z.enum([
 ]);
 export type HighlightColor = z.infer<typeof HighlightColorSchema>;
 export const HIGHLIGHT_COLORS = HighlightColorSchema.options;
+export const DEFAULT_HIGHLIGHT_COLOR: HighlightColor = "botanical-sage";
 
 export const HighlightSchema = z.object({
   id: z.string().min(1),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./library.js";
 
 export const DictationModeSchema = z.enum(["hold", "toggle"]);
 export type DictationMode = z.infer<typeof DictationModeSchema>;
@@ -27,6 +28,7 @@ export const GeneralSettingsSchema = z.object({
   preloadReadAloudModel: z.boolean().default(false),
   dockMode: DockModeSchema.default("menu-bar-only"),
   theme: AppThemeSchema.default("system"),
+  lastHighlightColor: HighlightColorSchema.default(DEFAULT_HIGHLIGHT_COLOR),
 });
 
 export const STTSettingsSchema = z.object({

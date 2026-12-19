@@ -6,6 +6,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
+function getAnnotateButton(popover: HTMLElement): HTMLElement {
+  return within(popover).getByRole("button", { name: /^Annotate with .* highlight$/i });
+}
+
+function openColorPalette(popover: HTMLElement): HTMLElement {
+  const annotateButton = getAnnotateButton(popover);
+  fireEvent.mouseEnter(annotateButton);
+  return screen.getByRole("group", { name: "Highlight colors" });
+}
+
 describe("Reading Room annotations popovers", () => {
   afterEach(() => {
     cleanup();
@@ -27,34 +37,69 @@ describe("Reading Room annotations popovers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
     expect(region.querySelector("#reader-footer")).toHaveAttribute("data-visible", "false");
-    expect(within(popover).getByRole("group", { name: "Highlight colors" })).toHaveClass(
-      "justify-center",
-      "gap-gutter-md",
+    expect(screen.queryByRole("group", { name: "Highlight colors" })).not.toBeInTheDocument();
+    const annotateButton = getAnnotateButton(popover);
+    expect(annotateButton).toHaveAttribute("aria-label", "Annotate with Botanical Sage highlight");
+    expect(annotateButton).toHaveTextContent("");
+    expect(within(annotateButton).getByTestId("annotate-latest-color")).toHaveAttribute(
+      "data-color",
+      "botanical-sage",
     );
     const noteAction = within(popover).getByRole("button", { name: /^Note$/i });
-    expect(noteAction.parentElement).toHaveClass("justify-between", "pt-gutter-sm");
-    expect(noteAction).toHaveClass("px-1");
-    const sageSwatch = within(popover).getByRole("button", { name: /Botanical Sage/i });
-    expect(sageSwatch).toHaveAttribute("aria-pressed", "true");
+    expect(noteAction.parentElement).toHaveClass("flex-wrap", "justify-between");
+    expect(noteAction).toHaveTextContent("");
+    expect(noteAction.querySelector("svg")).toHaveClass("lucide-file-pen");
+    fireEvent.mouseEnter(noteAction);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Note");
+    expect(screen.getByRole("tooltip")).toHaveClass("bg-on-surface");
+    fireEvent.mouseLeave(noteAction);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    const copyAction = within(popover).getByRole("button", { name: /Copy passage/i });
+    expect(copyAction).toHaveTextContent("");
+    fireEvent.mouseEnter(copyAction);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Copy");
+    fireEvent.mouseLeave(copyAction);
 
-    for (const label of ["Botanical Sage", "Seafoam Teal", "Cerulean", "Iris Plum", "Coral Rose"]) {
-      expect(
-        within(popover).getByRole("button", { name: new RegExp(label, "i") }),
-      ).toBeInTheDocument();
-    }
+    const palette = openColorPalette(popover);
+    expect(palette).toHaveClass("tq-annotation-color-palette");
+    expect(palette).toHaveAttribute("data-placement", "above");
+    const paletteLabels = within(palette)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(paletteLabels).toEqual([
+      "Seafoam Teal highlight",
+      "Cerulean highlight",
+      "Iris Plum highlight",
+      "Coral Rose highlight",
+    ]);
+    const coralSwatch = within(palette).getByRole("button", { name: /Coral Rose/i });
+    expect(coralSwatch).not.toHaveAttribute("title");
+    fireEvent.mouseEnter(coralSwatch);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Coral Rose");
+    fireEvent.mouseLeave(coralSwatch);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-    const coralSwatch = within(popover).getByRole("button", { name: /Coral Rose/i });
     fireEvent.click(coralSwatch);
 
     expect(updateHighlightSpy).toHaveBeenCalledWith("hl-sample-1", { color: "coral-rose" });
-    expect(await within(popover).findByRole("button", { name: /Coral Rose/i })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
     expect(within(region).getByText(/A quiet desk by a north window/i)).toHaveAttribute(
       "data-highlight-color",
       "coral-rose",
     );
+
+    // Reopening the recolored Highlight shows the active color on Annotate.
+    fireEvent.click(within(region).getByText(/A quiet desk by a north window/i));
+    const reopenedPopover = await screen.findByRole("dialog", { name: /Text selection/i });
+    expect(getAnnotateButton(reopenedPopover)).toHaveAttribute(
+      "aria-label",
+      "Annotate with Coral Rose highlight",
+    );
+    expect(
+      within(getAnnotateButton(reopenedPopover)).getByTestId("annotate-latest-color"),
+    ).toHaveAttribute("data-color", "coral-rose");
   });
 
   it("opens TextSelectionPopover on Passage selection and creates a new Highlight via LibraryRepository", async () => {
@@ -84,10 +129,11 @@ describe("Reading Room annotations popovers", () => {
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
     expect(within(popover).queryByText(/Quiet Corners|p\. 12/i)).not.toBeInTheDocument();
     expect(
-      within(popover).queryByRole("button", { name: /Read from here/i }),
+      within(popover).queryByRole("button", { name: /Start dictation from here/i }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
+    const palette = openColorPalette(popover);
+    fireEvent.click(within(palette).getByRole("button", { name: /Seafoam Teal/i }));
 
     expect(createHighlightSpy).toHaveBeenCalledWith({
       bookId: "book-sample-1",
@@ -104,10 +150,165 @@ describe("Reading Room annotations popovers", () => {
     const createdMark = await within(region).findByText("Warm lamplight across");
     expect(createdMark.tagName).toBe("MARK");
     expect(createdMark).toHaveAttribute("data-highlight-color", "seafoam-teal");
-    expect(within(popover).getByRole("button", { name: /Seafoam Teal/i })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it("applies the displayed latest color when clicking Annotate and swaps recency order in the hover palette", async () => {
+    const repository = createTestLibraryRepository();
+    const createHighlightSpy = vi.spyOn(repository, "createHighlight");
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const unhighlightedParagraph = await within(region).findByText(
+      /Warm lamplight across cedar shelves/i,
     );
+    const selectPassage = (selectedText: string) => {
+      const walker = document.createTreeWalker(unhighlightedParagraph, NodeFilter.SHOW_TEXT);
+      let textNode: Text | null = null;
+      while (walker.nextNode()) {
+        const candidate = walker.currentNode as Text;
+        if (candidate.textContent?.includes(selectedText)) {
+          textNode = candidate;
+          break;
+        }
+      }
+      if (!textNode) {
+        throw new Error(`Expected text node containing ${selectedText}`);
+      }
+      const start = textNode.textContent?.indexOf(selectedText) ?? 0;
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, start + selectedText.length);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      fireEvent.mouseUp(unhighlightedParagraph);
+    };
+
+    selectPassage("Warm lamplight across");
+    let popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    let palette = openColorPalette(popover);
+    fireEvent.click(within(palette).getByRole("button", { name: /Coral Rose/i }));
+    await waitFor(() =>
+      expect(createHighlightSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ color: "coral-rose" }),
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
+
+    // Reopen the created Highlight: old latest (Botanical Sage) took Coral Rose's old slot.
+    const createdHighlight = await within(region).findByText("Warm lamplight across");
+    fireEvent.click(createdHighlight);
+    popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    expect(getAnnotateButton(popover)).toHaveAttribute(
+      "aria-label",
+      "Annotate with Coral Rose highlight",
+    );
+    palette = openColorPalette(popover);
+    expect(
+      within(palette)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Seafoam Teal highlight",
+      "Cerulean highlight",
+      "Iris Plum highlight",
+      "Botanical Sage highlight",
+    ]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
+
+    // A fresh selection shows the latest color and clicking Annotate applies it immediately.
+    selectPassage("cedar shelves");
+    popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    const annotateButton = getAnnotateButton(popover);
+    expect(annotateButton).toHaveAttribute("aria-label", "Annotate with Coral Rose highlight");
+    fireEvent.click(annotateButton);
+    await waitFor(() =>
+      expect(createHighlightSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ color: "coral-rose" }),
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it("persists the latest highlight color through settings and hydrates it from settings", async () => {
+    const repository = createTestLibraryRepository();
+    const originalTranquility = window.tranquility;
+    const updateSettings = vi.fn().mockResolvedValue(undefined);
+    let settingsListener: ((settings: unknown) => void) | null = null;
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue({
+          general: { lastHighlightColor: "cerulean" },
+          tts: { speed: 1.0 },
+        }),
+        updateSettings,
+        onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
+          settingsListener = listener;
+          return () => {};
+        }),
+      },
+    });
+    try {
+      render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      const paragraph = await within(region).findByText(/Warm lamplight across cedar shelves/i);
+      const textNode = paragraph.firstChild as Text;
+      const selectedText = "reflection";
+      const start = textNode.textContent?.indexOf(selectedText) ?? 0;
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, start + selectedText.length);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      fireEvent.mouseUp(paragraph);
+
+      const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+      await waitFor(() => {
+        expect(getAnnotateButton(popover)).toHaveAttribute(
+          "aria-label",
+          "Annotate with Cerulean highlight",
+        );
+      });
+
+      // Another Reading Room window changing settings updates this window's latest color.
+      act(() => {
+        settingsListener?.({
+          general: { lastHighlightColor: "coral-rose" },
+          tts: { speed: 1.0 },
+        });
+      });
+      await waitFor(() => {
+        expect(getAnnotateButton(popover)).toHaveAttribute(
+          "aria-label",
+          "Annotate with Coral Rose highlight",
+        );
+      });
+
+      const palette = openColorPalette(popover);
+      fireEvent.click(within(palette).getByRole("button", { name: /Iris Plum/i }));
+      await waitFor(() => {
+        expect(updateSettings).toHaveBeenCalledWith({
+          general: { lastHighlightColor: "iris-plum" },
+        });
+      });
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: originalTranquility,
+      });
+    }
   });
 
   it("re-anchors the synthetic selection popup after creating a Highlight", async () => {
@@ -175,10 +376,15 @@ describe("Reading Room annotations popovers", () => {
 
       const popover = await screen.findByRole("dialog", { name: /Text selection/i });
       const wrapper = popover.parentElement as HTMLElement;
-      expect(wrapper.style.left).toBe("110px");
+      expect(wrapper.style.left).toBe("222px");
       expect(wrapper.style.top).toBe("292px");
 
-      fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
+      // Saving a Note creates a Highlight without closing the popup; markup swaps to <mark>.
+      fireEvent.click(within(popover).getByRole("button", { name: /^Note$/i }));
+      fireEvent.change(within(popover).getByRole("textbox", { name: /Note/i }), {
+        target: { value: "Anchored note" },
+      });
+      fireEvent.click(within(popover).getByRole("button", { name: /Save note/i }));
       const createdMark = await within(region).findByText(selectedText);
       expect(createdMark.tagName).toBe("MARK");
       await act(async () => {
@@ -191,9 +397,7 @@ describe("Reading Room annotations popovers", () => {
         await Promise.resolve();
       });
       expect(wrapper.style.top).toBe("92px");
-
-      fireEvent.click(within(popover).getByRole("button", { name: /^Note$/i }));
-      expect(wrapper.style.top).toBe("92px");
+      expect(screen.getByRole("dialog", { name: /Text selection/i })).toBeInTheDocument();
     } finally {
       if (originalClientRects) {
         Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
@@ -368,9 +572,13 @@ describe("Reading Room annotations popovers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
 
-    // Copy passage with visible label
+    // Copy passage shows a custom tooltip instead of visible text
     const copyButton = within(popover).getByRole("button", { name: /Copy passage/i });
-    expect(copyButton).toHaveTextContent("Copy");
+    expect(copyButton).toHaveTextContent("");
+    fireEvent.mouseEnter(copyButton);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Copy");
+    fireEvent.mouseLeave(copyButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     fireEvent.click(copyButton);
     expect(writeText).toHaveBeenCalledWith(
       "A quiet desk by a north window keeps morning thoughts steady and unhurried throughout the day.",
@@ -390,10 +598,13 @@ describe("Reading Room annotations popovers", () => {
     // Dictionary action is available from the selection popover
     expect(within(popover).getByRole("button", { name: /^Define$/i })).toBeInTheDocument();
 
-    // Labeled destructive action
+    // Destructive action with custom tooltip and error styling
     const removeButton = within(popover).getByRole("button", { name: /Remove highlight/i });
-    expect(removeButton).toHaveTextContent("Remove");
+    expect(removeButton).toHaveTextContent("");
     expect(removeButton).toHaveClass("text-error");
+    fireEvent.mouseEnter(removeButton);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Remove");
+    fireEvent.mouseLeave(removeButton);
     fireEvent.click(removeButton);
     expect(deleteHighlightSpy).toHaveBeenCalledWith("hl-sample-1");
     await waitFor(() => {
@@ -402,6 +613,22 @@ describe("Reading Room annotations popovers", () => {
     expect(await within(region).findByText(/A quiet desk by a north window/i)).not.toHaveAttribute(
       "data-highlight-id",
     );
+  });
+
+  it("dismisses the action popup when clicking outside it", async () => {
+    const repository = createTestLibraryRepository();
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const highlighted = await within(region).findByText(/A quiet desk by a north window/i);
+    fireEvent.click(highlighted);
+    expect(await screen.findByRole("dialog", { name: /Text selection/i })).toBeInTheDocument();
+
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(document.body);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
   });
 
   it("opens AnnotationOverviewPopover with summary counts, chapter-grouped cards, and jumps to page on click", async () => {

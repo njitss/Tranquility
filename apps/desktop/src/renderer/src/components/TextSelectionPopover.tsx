@@ -4,9 +4,10 @@ import {
   Card,
   Check,
   Copy,
+  FilePen,
   Icon,
+  PenLine,
   Popover,
-  StickyNote,
   Text,
   Textarea,
   Trash2,
@@ -16,16 +17,26 @@ import {
   tokens,
 } from "@tranquility/design-system";
 import {
+  DEFAULT_HIGHLIGHT_COLOR,
   type DefinitionLookupResult,
   HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
   type Note,
 } from "@tranquility/shared";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type AnnotationPopoverPosition,
   type AnnotationPopoverRect,
+  computeAnnotationColorPalettePlacement,
   computeAnnotationPopoverPosition,
   getRangeAnchorRect,
   isUsableRect,
@@ -124,6 +135,7 @@ export interface TextSelectionPopoverProps {
   note: Note | null;
   anchorRange?: Range | null;
   boundaryElement?: HTMLElement | null;
+  colorOrder?: readonly HighlightColor[];
   onSelectColor: (color: HighlightColor) => Promise<void> | void;
   onSaveNote: (body: string) => Promise<void> | void;
   onRemoveHighlight: () => Promise<void> | void;
@@ -174,6 +186,7 @@ export function TextSelectionPopover({
   note,
   anchorRange = null,
   boundaryElement = null,
+  colorOrder,
   onSelectColor,
   onSaveNote,
   onRemoveHighlight,
@@ -181,16 +194,139 @@ export function TextSelectionPopover({
   onLookupDefinition,
 }: TextSelectionPopoverProps) {
   const activeColor = highlight?.color ?? null;
+  const resolvedColorOrder = colorOrder && colorOrder.length > 0 ? colorOrder : HIGHLIGHT_COLORS;
+  const latestColor = resolvedColorOrder[0] ?? DEFAULT_HIGHLIGHT_COLOR;
+  const displayedColor = activeColor ?? latestColor;
+  const displayedColorMeta = HIGHLIGHT_COLOR_META[displayedColor];
+  const paletteColors = resolvedColorOrder.filter((color) => color !== displayedColor);
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note?.body ?? "");
   const [savingNote, setSavingNote] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [definitionLookup, setDefinitionLookup] = useState<DefinitionLookupState | null>(null);
   const [popoverPosition, setPopoverPosition] = useState<AnnotationPopoverPosition | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [palettePlacement, setPalettePlacement] = useState<"above" | "below">("above");
+  const [paletteAnchorLeft, setPaletteAnchorLeft] = useState<number | null>(null);
+  const [hoverTooltip, setHoverTooltip] = useState<{
+    label: string;
+    left: number;
+    top: number;
+    placement: "above" | "below";
+  } | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const annotateButtonRef = useRef<HTMLButtonElement | null>(null);
+  const paletteRef = useRef<HTMLFieldSetElement | null>(null);
+  const paletteSwatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingPaletteFocusRef = useRef(false);
+  const suppressAnnotateFocusOpenRef = useRef(false);
+  const paletteCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (paletteCloseTimerRef.current !== null) {
+        window.clearTimeout(paletteCloseTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const cancelPaletteClose = () => {
+    if (paletteCloseTimerRef.current !== null) {
+      window.clearTimeout(paletteCloseTimerRef.current);
+      paletteCloseTimerRef.current = null;
+    }
+  };
+
+  const openPalette = () => {
+    cancelPaletteClose();
+    setPaletteOpen(true);
+  };
+
+  const schedulePaletteClose = () => {
+    const activeElement = document.activeElement;
+    if (
+      annotateButtonRef.current?.contains(activeElement) ||
+      paletteRef.current?.contains(activeElement)
+    ) {
+      return;
+    }
+    cancelPaletteClose();
+    paletteCloseTimerRef.current = window.setTimeout(() => {
+      paletteCloseTimerRef.current = null;
+      setPaletteOpen(false);
+    }, 300);
+  };
+
+  useEffect(() => {
+    if (!paletteOpen || !pendingPaletteFocusRef.current) {
+      return;
+    }
+    pendingPaletteFocusRef.current = false;
+    paletteSwatchRefs.current[0]?.focus();
+  }, [paletteOpen]);
+
+  const hideTooltip = () => {
+    setHoverTooltip((prev) => (prev === null ? prev : null));
+  };
+
+  const showTooltip = (
+    target: HTMLElement,
+    label: string,
+    preferredPlacement: "above" | "below",
+  ) => {
+    const rect = target.getBoundingClientRect();
+    const boundaryRect = boundaryElement?.getBoundingClientRect();
+    const bounds =
+      boundaryRect && isUsableRect(boundaryRect)
+        ? toAnnotationPopoverRect(boundaryRect)
+        : getViewportBounds();
+    const tooltipHeight = 32;
+    const gap = 8;
+    const spaceAbove = rect.top - gap - (bounds.top + 8);
+    const spaceBelow = bounds.bottom - 8 - (rect.bottom + gap);
+    let placement = preferredPlacement;
+    if (placement === "above" && spaceAbove < tooltipHeight && spaceBelow >= tooltipHeight) {
+      placement = "below";
+    } else if (placement === "below" && spaceBelow < tooltipHeight && spaceAbove >= tooltipHeight) {
+      placement = "above";
+    }
+    const halfWidth = 96;
+    const minLeft = bounds.left + 8 + halfWidth;
+    const maxLeft = bounds.right - 8 - halfWidth;
+    const rawLeft = rect.left + rect.width / 2;
+    const left =
+      maxLeft < minLeft
+        ? (bounds.left + bounds.right) / 2
+        : Math.min(maxLeft, Math.max(minLeft, rawLeft));
+    setHoverTooltip({
+      label,
+      left,
+      top: placement === "above" ? rect.top - gap : rect.bottom + gap,
+      placement,
+    });
+  };
+
+  const tooltipHandlers = (label: string, preferredPlacement: "above" | "below" = "below") => ({
+    onMouseEnter: (event: ReactMouseEvent<HTMLElement>) =>
+      showTooltip(event.currentTarget, label, preferredPlacement),
+    onMouseLeave: hideTooltip,
+    onFocus: (event: ReactFocusEvent<HTMLElement>) =>
+      showTooltip(event.currentTarget, label, preferredPlacement),
+    onBlur: hideTooltip,
+    onMouseDown: hideTooltip,
+  });
 
   useLayoutEffect(() => {
     if (!open) {
+      if (paletteCloseTimerRef.current !== null) {
+        window.clearTimeout(paletteCloseTimerRef.current);
+        paletteCloseTimerRef.current = null;
+      }
+      setPaletteOpen(false);
+      setHoverTooltip(null);
+      setPaletteAnchorLeft(null);
       setPopoverPosition(null);
       return;
     }
@@ -225,6 +361,33 @@ export function TextSelectionPopover({
         popupHeight,
       });
       setPopoverPosition((prev) => (positionsEqual(prev, nextPosition) ? prev : nextPosition));
+      const renderedPopupHeight = Math.min(popupHeight, nextPosition.maxHeight);
+      const nextPalettePlacement = computeAnnotationColorPalettePlacement({
+        popupTop: nextPosition.top,
+        popupHeight: renderedPopupHeight,
+        bounds,
+      });
+      setPalettePlacement((prev) => (prev === nextPalettePlacement ? prev : nextPalettePlacement));
+      const wrapperRect = wrapperRef.current?.getBoundingClientRect();
+      const annotateRect = annotateButtonRef.current?.getBoundingClientRect();
+      if (paletteOpen && wrapperRect && isUsableRect(wrapperRect) && annotateRect) {
+        const paletteWidth = paletteRef.current?.offsetWidth || 162;
+        const annotateCenterRelative =
+          annotateRect.left + annotateRect.width / 2 - wrapperRect.left;
+        const viewportCenter = nextPosition.left + annotateCenterRelative;
+        const minCenter = bounds.left + 8 + paletteWidth / 2;
+        const maxCenter = bounds.right - 8 - paletteWidth / 2;
+        const clampedCenter =
+          maxCenter < minCenter
+            ? (bounds.left + bounds.right) / 2
+            : Math.min(maxCenter, Math.max(minCenter, viewportCenter));
+        const nextCenter = clampedCenter - nextPosition.left;
+        setPaletteAnchorLeft((prev) =>
+          prev !== null && Math.abs(prev - nextCenter) < 0.5 ? prev : nextCenter,
+        );
+      } else {
+        setPaletteAnchorLeft((prev) => (prev === null ? prev : null));
+      }
     };
 
     updatePosition();
@@ -254,11 +417,15 @@ export function TextSelectionPopover({
         anchorWindow.removeEventListener("scroll", updatePosition, true);
       }
     };
-  }, [open, anchorRange, boundaryElement]);
+  }, [open, anchorRange, boundaryElement, paletteOpen]);
 
   const handleSelectColor = async (color: HighlightColor) => {
+    cancelPaletteClose();
+    setPaletteOpen(false);
+    hideTooltip();
     try {
       await onSelectColor(color);
+      onOpenChange(false);
     } catch {
       setFeedback("Unable to update highlight.");
     }
@@ -335,6 +502,7 @@ export function TextSelectionPopover({
 
   return (
     <div
+      ref={wrapperRef}
       data-placement={popoverPosition?.placement}
       style={
         popoverPosition
@@ -347,15 +515,16 @@ export function TextSelectionPopover({
       }
       className={cn(
         "fixed z-40",
-        !popoverPosition && "left-1/2 top-24 -translate-x-1/2 w-[30rem] max-w-[calc(100vw-2rem)]",
+        !popoverPosition && "left-1/2 top-24 -translate-x-1/2 w-[16rem] max-w-[calc(100vw-2rem)]",
       )}
     >
       <Popover
         open={open}
         onOpenChange={onOpenChange}
         anchorRef={anchorRef}
+        extraInsideRef={paletteRef}
         aria-label="Text selection actions"
-        className="w-full max-w-full"
+        className="w-full max-w-full p-3"
         style={
           popoverPosition
             ? { maxHeight: popoverPosition.maxHeight, overflowY: "auto" }
@@ -363,92 +532,108 @@ export function TextSelectionPopover({
         }
       >
         <div ref={contentRef} className="flex flex-col gap-gutter-sm">
-          <fieldset
-            aria-label="Highlight colors"
-            className="m-0 p-0 border-0 flex items-center justify-center gap-gutter-md"
-          >
-            {HIGHLIGHT_COLORS.map((color) => {
-              const meta = HIGHLIGHT_COLOR_META[color];
-              const isSelected = activeColor === color;
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={`${meta.label} highlight`}
-                  aria-pressed={isSelected}
-                  title={meta.label}
-                  onClick={() => void handleSelectColor(color)}
-                  style={{ backgroundColor: meta.swatchColor }}
-                  className={cn(
-                    "h-8 w-8 rounded-full border-2 flex items-center justify-center text-white cursor-pointer",
-                    "transition-transform duration-state-change ease-state-change hover:scale-105",
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                    isSelected ? "border-on-surface ring-2 ring-primary/40" : "border-white/70",
-                  )}
-                >
-                  {isSelected ? <Check size={14} strokeWidth={2.5} aria-hidden="true" /> : null}
-                </button>
-              );
-            })}
-          </fieldset>
-
-          <div className="flex flex-wrap items-center justify-between gap-gutter-xs pt-gutter-sm border-t border-outline-variant/60">
-            <Button
-              variant="utility"
-              size="sm"
-              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1">
+            <button
+              ref={annotateButtonRef}
+              type="button"
+              aria-label={`Annotate with ${displayedColorMeta.label} highlight`}
+              aria-expanded={paletteOpen}
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              onMouseEnter={(event) => {
+                openPalette();
+                showTooltip(event.currentTarget, "Annotate", "below");
+              }}
+              onMouseLeave={() => {
+                schedulePaletteClose();
+                hideTooltip();
+              }}
+              onFocus={(event) => {
+                if (suppressAnnotateFocusOpenRef.current) {
+                  suppressAnnotateFocusOpenRef.current = false;
+                } else {
+                  openPalette();
+                }
+                showTooltip(event.currentTarget, "Annotate", "below");
+              }}
+              onBlur={(event) => {
+                if (!paletteRef.current?.contains(event.relatedTarget)) {
+                  schedulePaletteClose();
+                }
+                hideTooltip();
+              }}
+              onMouseDown={hideTooltip}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                  event.preventDefault();
+                  if (paletteOpen) {
+                    paletteSwatchRefs.current[0]?.focus();
+                  } else {
+                    pendingPaletteFocusRef.current = true;
+                    openPalette();
+                  }
+                }
+              }}
+              onClick={() => void handleSelectColor(displayedColor)}
+            >
+              <Icon icon={PenLine} size="xs" />
+              <span
+                aria-hidden="true"
+                data-testid="annotate-latest-color"
+                data-color={displayedColor}
+                className="h-2.5 w-2.5 rounded-full border border-white/70 shrink-0"
+                style={{ backgroundColor: displayedColorMeta.swatchColor }}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="Note"
               aria-expanded={noteComposerOpen}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              {...tooltipHandlers("Note")}
               onClick={handleToggleNoteComposer}
             >
-              <Icon icon={StickyNote} size="xs" />
-              <span>Note</span>
-            </Button>
-            <Button
-              variant="utility"
-              size="sm"
-              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
-              title="Look up definition"
+              <Icon icon={FilePen} size="sm" />
+            </button>
+            <button
+              type="button"
+              aria-label="Define"
               disabled={definitionLookup?.status === "loading"}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none"
+              {...tooltipHandlers("Define")}
               onClick={() => void handleLookupDefinition()}
             >
-              <Icon icon={BookOpen} size="xs" />
-              <span>Define</span>
-            </Button>
-            <Button
-              variant="utility"
-              size="sm"
-              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+              <Icon icon={BookOpen} size="sm" />
+            </button>
+            <button
+              type="button"
               aria-label="Copy passage"
-              title="Copy passage"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              {...tooltipHandlers("Copy")}
               onClick={() => void handleCopyPassage()}
             >
-              <Icon icon={Copy} size="xs" />
-              <span>Copy</span>
-            </Button>
+              <Icon icon={Copy} size="sm" />
+            </button>
             {onReadAloudFromHere ? (
-              <Button
-                variant="utility"
-                size="sm"
-                className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
-                title="Read aloud from here"
+              <button
+                type="button"
+                aria-label="Start dictation from here"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                {...tooltipHandlers("Start dictation from here")}
                 onClick={onReadAloudFromHere}
               >
-                <Icon icon={Volume2} size="xs" />
-                <span>Read from here</span>
-              </Button>
+                <Icon icon={Volume2} size="sm" />
+              </button>
             ) : null}
             {highlight ? (
-              <Button
-                variant="utility"
-                size="sm"
-                className="gap-1 px-1 py-1.5 whitespace-nowrap text-error hover:bg-error-container/40"
+              <button
+                type="button"
                 aria-label="Remove highlight"
-                title="Remove highlight"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-error hover:bg-error-container/40 cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                {...tooltipHandlers("Remove")}
                 onClick={() => void handleRemoveHighlight()}
               >
-                <Icon icon={Trash2} size="xs" />
-                <span>Remove</span>
-              </Button>
+                <Icon icon={Trash2} size="sm" />
+              </button>
             ) : null}
           </div>
 
@@ -498,7 +683,7 @@ export function TextSelectionPopover({
               className="p-0 bg-transparent flex flex-col gap-0 overflow-hidden"
             >
               <div className="flex items-center gap-1.5 px-3 py-2">
-                <Icon icon={StickyNote} size="xs" className="text-primary" />
+                <Icon icon={FilePen} size="xs" className="text-primary" />
                 <Text as="span" variant="label-md" className="font-semibold">
                   Note
                 </Text>
@@ -518,7 +703,7 @@ export function TextSelectionPopover({
                     size="sm"
                     className="w-7 h-7 px-0 py-0 rounded-sm"
                     aria-label="Cancel note"
-                    title="Cancel note"
+                    {...tooltipHandlers("Cancel note")}
                     onClick={handleCancelNote}
                   >
                     <Icon icon={X} size="sm" />
@@ -528,7 +713,7 @@ export function TextSelectionPopover({
                     size="sm"
                     className="w-7 h-7 px-0 py-0 rounded-sm"
                     aria-label="Save note"
-                    title="Save note"
+                    {...tooltipHandlers("Save note")}
                     disabled={!noteDraft.trim() || savingNote}
                     onClick={() => void handleSubmitNote()}
                   >
@@ -546,6 +731,82 @@ export function TextSelectionPopover({
           ) : null}
         </div>
       </Popover>
+
+      {open && paletteOpen ? (
+        <fieldset
+          ref={paletteRef}
+          aria-label="Highlight colors"
+          data-placement={palettePlacement}
+          style={paletteAnchorLeft !== null ? { left: paletteAnchorLeft } : undefined}
+          className="tq-annotation-color-palette tq-glass m-0 min-w-0 rounded-pill border border-outline-variant/80 px-3 py-2 flex items-center gap-gutter-sm"
+          onMouseEnter={cancelPaletteClose}
+          onMouseLeave={schedulePaletteClose}
+          onFocus={cancelPaletteClose}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget) &&
+              !annotateButtonRef.current?.contains(event.relatedTarget)
+            ) {
+              schedulePaletteClose();
+            }
+          }}
+        >
+          {paletteColors.map((color, index) => {
+            const meta = HIGHLIGHT_COLOR_META[color];
+            return (
+              <button
+                key={color}
+                ref={(node) => {
+                  paletteSwatchRefs.current[index] = node;
+                }}
+                type="button"
+                aria-label={`${meta.label} highlight`}
+                onClick={() => void handleSelectColor(color)}
+                style={{ backgroundColor: meta.swatchColor }}
+                className={cn(
+                  "h-7 w-7 rounded-full border-2 border-white/70 flex items-center justify-center cursor-pointer",
+                  "transition-transform duration-state-change ease-state-change hover:scale-110",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                )}
+                onKeyDown={(event) => {
+                  const count = paletteColors.length;
+                  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                    event.preventDefault();
+                    paletteSwatchRefs.current[(index + 1) % count]?.focus();
+                  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    paletteSwatchRefs.current[(index - 1 + count) % count]?.focus();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancelPaletteClose();
+                    setPaletteOpen(false);
+                    hideTooltip();
+                    suppressAnnotateFocusOpenRef.current = true;
+                    annotateButtonRef.current?.focus();
+                  }
+                }}
+                {...tooltipHandlers(meta.label, palettePlacement === "above" ? "above" : "below")}
+              />
+            );
+          })}
+        </fieldset>
+      ) : null}
+
+      {open && hoverTooltip ? (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-50 max-w-[12rem] whitespace-nowrap rounded-control bg-on-surface px-2 py-1 font-ui text-label-md text-background shadow-card"
+          style={{
+            left: hoverTooltip.left,
+            top: hoverTooltip.top,
+            transform:
+              hoverTooltip.placement === "above" ? "translate(-50%, -100%)" : "translate(-50%, 0)",
+          }}
+        >
+          {hoverTooltip.label}
+        </div>
+      ) : null}
     </div>
   );
 }

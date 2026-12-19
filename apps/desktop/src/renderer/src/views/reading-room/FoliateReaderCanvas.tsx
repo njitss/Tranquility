@@ -126,6 +126,7 @@ export interface FoliateReaderCanvasProps {
   onRelocate: (location: FoliateLocationUpdate) => void;
   onTextSelected: (selection: FoliateTextSelection) => void;
   onSelectHighlight: (highlight: Highlight, range?: Range) => void;
+  onOutsideInteraction?: () => void;
   onManualNavigation?: () => void;
   pageMeasurer?: FoliatePageMeasurer;
   onPageCounterChange?: (update: FoliatePageCounterUpdate) => void;
@@ -215,6 +216,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onRelocate,
       onTextSelected,
       onSelectHighlight,
+      onOutsideInteraction,
       onManualNavigation,
       pageMeasurer,
       onPageCounterChange,
@@ -276,6 +278,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onRelocate,
       onTextSelected,
       onSelectHighlight,
+      onOutsideInteraction,
       onManualNavigation,
       onPageCounterChange,
     });
@@ -284,6 +287,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onRelocate,
       onTextSelected,
       onSelectHighlight,
+      onOutsideInteraction,
       onManualNavigation,
       onPageCounterChange,
     };
@@ -810,10 +814,15 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 void view.next();
               }
             };
+            const onMouseDown = () => {
+              callbacksRef.current.onOutsideInteraction?.();
+            };
             activeDocCleanup?.();
+            doc.addEventListener("mousedown", onMouseDown);
             doc.addEventListener("mouseup", onMouseUp);
             doc.addEventListener("keydown", onKeyDown);
             const cleanup = () => {
+              doc.removeEventListener("mousedown", onMouseDown);
               doc.removeEventListener("mouseup", onMouseUp);
               doc.removeEventListener("keydown", onKeyDown);
             };
