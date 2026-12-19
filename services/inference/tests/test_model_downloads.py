@@ -418,7 +418,7 @@ def test_default_snapshot_download_filters_byte_units_and_cancels(
 def test_default_snapshot_download_tolerates_none_tqdm_updates_with_real_hf_tqdm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import huggingface_hub
+    huggingface_hub = pytest.importorskip("huggingface_hub")
 
     progress_calls: list[tuple[int, int | None]] = []
 
