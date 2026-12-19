@@ -10,6 +10,7 @@ import {
   type PartialAppSettings,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
 import { LibrarySidebar } from "./components/LibrarySidebar.js";
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
@@ -44,6 +45,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [route, setRoute] = useState<AppRoute>("library");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
   const [ttsProviderState, setTtsProviderState] = useState<{
     activeProviderId: string | null;
     providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
@@ -76,6 +78,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       setSettings(next);
     });
     const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
+      setLibraryFeedback(null);
       setRoute(nextRoute);
     });
     return () => {
@@ -175,6 +178,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       ]);
       setBooks(nextBooks);
       setCollections(nextCollections);
+      setActiveCollectionId((prev) =>
+        prev && nextCollections.some((collection) => collection.id === prev) ? prev : null,
+      );
     } catch {
       // Preserve last known Library snapshot if repository refresh fails.
     }
@@ -229,8 +235,62 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   };
 
   const handleCreateCollection = async (name: string) => {
-    const created = await activeRepository.createCollection({ name });
-    setCollections((prev) => [...prev, created]);
+    setLibraryFeedback(null);
+    try {
+      const created = await activeRepository.createCollection({ name });
+      setCollections((prev) => [...prev, created]);
+    } catch (error) {
+      setLibraryFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to create Collection.",
+      });
+      throw error;
+    }
+  };
+
+  const handleRenameCollection = async (collectionId: string, name: string) => {
+    setLibraryFeedback(null);
+    try {
+      const renamed = await activeRepository.renameCollection(collectionId, { name });
+      setCollections((prev) =>
+        prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
+      );
+    } catch (error) {
+      setLibraryFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to rename Collection.",
+      });
+      throw error;
+    }
+  };
+
+  const handleDeleteCollection = async (collectionId: string) => {
+    setLibraryFeedback(null);
+    try {
+      await activeRepository.deleteCollection(collectionId);
+      setCollections((prev) => prev.filter((collection) => collection.id !== collectionId));
+      setActiveCollectionId((prev) => (prev === collectionId ? null : prev));
+      setBooks((prev) =>
+        prev.map((book) =>
+          book.collectionIds.includes(collectionId)
+            ? {
+                ...book,
+                collectionIds: book.collectionIds.filter((id) => id !== collectionId),
+              }
+            : book,
+        ),
+      );
+      await refreshLibrary();
+    } catch (error) {
+      setLibraryFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to delete Collection.",
+      });
+      throw error;
+    }
   };
 
   const handleOpenBook = (bookId: string) => {
@@ -254,14 +314,33 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
         onSelectCollection={(collectionId) => {
           setActiveCollectionId(collectionId);
+          setLibraryFeedback(null);
           setRoute("library");
         }}
         onCreateCollection={handleCreateCollection}
-        onOpenVoiceDesign={() => setRoute("voice-design")}
+        onRenameCollection={handleRenameCollection}
+        onDeleteCollection={handleDeleteCollection}
+        onOpenVoiceDesign={() => {
+          setLibraryFeedback(null);
+          setRoute("voice-design");
+        }}
         onCycleTheme={handleCycleTheme}
-        onOpenSettings={() => setRoute("settings")}
+        onOpenSettings={() => {
+          setLibraryFeedback(null);
+          setRoute("settings");
+        }}
       />
       <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
+        {libraryFeedback ? (
+          <div className="mb-gutter-md">
+            <LibraryNoticeBanner
+              tone={libraryFeedback.tone}
+              badge={libraryFeedback.badge}
+              message={libraryFeedback.message}
+              onDismiss={() => setLibraryFeedback(null)}
+            />
+          </div>
+        ) : null}
         {route === "settings" ? (
           settings ? (
             <SettingsView
@@ -287,6 +366,8 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             repository={activeRepository}
             activeCollectionId={activeCollectionId}
             onOpenBook={handleOpenBook}
+            collections={collections}
+            onLibraryMutated={refreshLibrary}
           />
         )}
       </main>

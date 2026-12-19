@@ -1677,6 +1677,7 @@ export function ReadingRoomView({
           onSelectColor={handleSelectHighlightColor}
           onSaveNote={handleSaveNote}
           onRemoveHighlight={handleRemoveHighlight}
+          onLookupDefinition={(term) => repository.lookupDefinition(term)}
           onReadAloudFromHere={
             isFoliateBook
               ? () => {

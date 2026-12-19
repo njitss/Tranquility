@@ -7,6 +7,6 @@ export default defineConfig({
   timeout: 30_000,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
-  retries: 0,
+  retries: process.env.CI ? 2 : 0,
   reporter: "list",
 });

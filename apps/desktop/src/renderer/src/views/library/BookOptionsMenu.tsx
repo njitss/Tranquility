@@ -17,6 +17,7 @@ export interface BookOptionsMenuProps {
   collections: readonly Collection[];
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
+  onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -28,6 +29,7 @@ export function BookOptionsMenu({
   collections,
   onOpenBook,
   onAssignCollection,
+  onUnassignCollection,
   onRemoveBook,
 }: BookOptionsMenuProps) {
   const [open, setOpen] = useState(false);
@@ -36,16 +38,26 @@ export function BookOptionsMenu({
   const [removing, setRemoving] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
-  const handleAssign = async (collectionId: string) => {
+  const handleToggleCollection = async (collection: Collection) => {
     if (pendingCollectionId) {
       return;
     }
-    setPendingCollectionId(collectionId);
+    const assigned = book.collectionIds.includes(collection.id);
+    if (assigned && !onUnassignCollection) {
+      return;
+    }
+    setPendingCollectionId(collection.id);
     try {
-      await onAssignCollection(book.id, collectionId);
-      setOpen(false);
+      if (assigned) {
+        await onUnassignCollection?.(book.id, collection.id);
+      } else {
+        await onAssignCollection(book.id, collection.id);
+      }
+    } catch {
+      // Caller surfaces non-blocking error feedback.
     } finally {
       setPendingCollectionId(null);
+      setOpen(false);
     }
   };
 
@@ -99,7 +111,7 @@ export function BookOptionsMenu({
 
         <div className="border-t border-outline-variant pt-gutter-xs mt-0.5 flex flex-col gap-gutter-xs">
           <Text as="p" variant="label-sm" tone="muted" className="px-gutter-sm py-0.5">
-            Add to Collection
+            Collections
           </Text>
           {collections.length === 0 ? (
             <Text variant="ui-md" tone="muted" className="px-gutter-sm py-1">
@@ -113,7 +125,8 @@ export function BookOptionsMenu({
                   key={collection.id}
                   type="button"
                   disabled={pendingCollectionId !== null}
-                  onClick={() => void handleAssign(collection.id)}
+                  aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
+                  onClick={() => void handleToggleCollection(collection)}
                   className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <span className="inline-flex items-center gap-gutter-sm min-w-0">
