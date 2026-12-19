@@ -7,13 +7,15 @@ import {
   Icon,
   Input,
   MoreHorizontal,
+  PenLine,
   Plus,
   Popover,
   Text,
   Trash2,
 } from "@tranquility/design-system";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { BookDetailsModal } from "./BookDetailsModal.js";
 
 export interface BookOptionsMenuProps {
   book: Book;
@@ -22,6 +24,7 @@ export interface BookOptionsMenuProps {
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
   onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -35,6 +38,7 @@ export function BookOptionsMenu({
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
+  onUpdateBook,
   onRemoveBook,
 }: BookOptionsMenuProps) {
   const [open, setOpen] = useState(false);
@@ -43,6 +47,7 @@ export function BookOptionsMenu({
   const [newCollectionName, setNewCollectionName] = useState("");
   const [submittingCollection, setSubmittingCollection] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
+  const [editDetailsOpen, setEditDetailsOpen] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
@@ -186,6 +191,21 @@ export function BookOptionsMenu({
           <Icon icon={BookOpen} size="xs" />
           <span>Open in Reading Room</span>
         </button>
+
+        {onUpdateBook ? (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              resetSubmenu();
+              setEditDetailsOpen(true);
+            }}
+            className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Icon icon={PenLine} size="xs" />
+            <span>Edit Book Details</span>
+          </button>
+        ) : null}
 
         <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
           <button
@@ -333,6 +353,15 @@ export function BookOptionsMenu({
           ) : null}
         </Popover>
       </Popover>
+
+      {onUpdateBook ? (
+        <BookDetailsModal
+          book={book}
+          open={editDetailsOpen}
+          onOpenChange={setEditDetailsOpen}
+          onSave={onUpdateBook}
+        />
+      ) : null}
 
       {confirmingRemove ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-gutter-lg">

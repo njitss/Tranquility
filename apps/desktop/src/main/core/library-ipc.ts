@@ -36,6 +36,10 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.unassignBookFromCollection(req.bookId, req.collectionId),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
   },
+  updateBook: {
+    execute: (repo, req) => repo.updateBook(req.bookId, req.patch),
+    changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),
+  },
   removeBook: {
     execute: (repo, req) => repo.removeBook(req.bookId),
     changeEvent: (req) => ({ kind: "library", bookId: req.bookId }),

@@ -1,5 +1,6 @@
 import { BookOpen, Button, Card, Icon, ProgressBar, cn } from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
+import { BookCoverImage } from "./BookCoverImage.js";
 import { BOOK_SPINE_SHADOW_CLASS, COVER_TONE_STYLES, getBookCoverUrl } from "./coverTones.js";
 
 export interface ContinueReadingCardProps {
@@ -38,16 +39,10 @@ export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps
               : "border-outline-variant/40",
             BOOK_SPINE_SHADOW_CLASS,
           )}
-          style={
-            coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }
-          }
+          style={{ backgroundColor: tone.background, color: tone.foreground }}
         >
           {coverUrl ? (
-            <img
-              src={coverUrl}
-              alt={`${book.title} cover`}
-              className="w-full h-full object-cover"
-            />
+            <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
           ) : (
             <>
               <span className="w-3.5 h-0.5 rounded-full bg-current opacity-80" />

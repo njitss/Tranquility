@@ -39,6 +39,8 @@ import {
   SEED_COLLECTIONS,
   SEED_HIGHLIGHTS,
   SEED_NOTES,
+  type UpdateBookInput,
+  UpdateBookInputSchema,
   type UpdateBookmarkInput,
   UpdateBookmarkInputSchema,
   type UpdateCollectionInput,
@@ -50,6 +52,7 @@ import {
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
   compareByRecent,
+  decodeBookCoverBase64,
   nextCoverTone,
   normalizeDefinitionTerm,
 } from "@tranquility/shared";
@@ -660,6 +663,87 @@ export class SqliteLibraryRepository implements LibraryRepository {
       .run(now, now, this.deviceId, bookId, collectionId);
 
     return this.toBook(bookRow);
+  }
+
+  async updateBook(bookId: string, patch: UpdateBookInput): Promise<Book> {
+    const parsed = UpdateBookInputSchema.parse(patch);
+    const row = this.requireActiveBookRow(bookId);
+    let nextCoverSha256 = row.cover_sha256;
+    let nextCoverExt = row.cover_ext;
+    let newCoverBlob: ReturnType<BookBlobStore["putCover"]> | null = null;
+
+    if (parsed.cover !== undefined) {
+      if (parsed.cover === null) {
+        nextCoverSha256 = null;
+        nextCoverExt = null;
+      } else {
+        const bytes = decodeBookCoverBase64(parsed.cover.bytesBase64);
+        newCoverBlob = this.blobStore.putCover(bytes, parsed.cover.ext);
+        nextCoverSha256 = newCoverBlob.sha256;
+        nextCoverExt = newCoverBlob.ext;
+      }
+    }
+
+    const now = this.nowIso();
+    try {
+      this.db
+        .prepare(`
+          UPDATE books
+          SET title = ?, author = ?, category = ?, cover_sha256 = ?, cover_ext = ?,
+              updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(
+          parsed.title ?? row.title,
+          parsed.author ?? row.author,
+          parsed.category ?? row.category,
+          nextCoverSha256,
+          nextCoverExt,
+          now,
+          this.deviceId,
+          bookId,
+        );
+    } catch (error) {
+      if (newCoverBlob) {
+        try {
+          const refRow = this.db
+            .prepare(
+              "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
+            )
+            .get(newCoverBlob.sha256, newCoverBlob.ext) as { cnt: number };
+          this.blobStore.deleteIfUnreferenced(
+            "cover",
+            newCoverBlob.sha256,
+            refRow.cnt > 0,
+            newCoverBlob.ext,
+          );
+        } catch {
+          // Best-effort cleanup of the newly written cover blob after a failed update.
+        }
+      }
+      throw error;
+    }
+
+    const coverChanged = row.cover_sha256 !== nextCoverSha256 || row.cover_ext !== nextCoverExt;
+    if (row.cover_sha256 && row.cover_ext && coverChanged) {
+      try {
+        const refRow = this.db
+          .prepare(
+            "SELECT COUNT(*) AS cnt FROM books WHERE cover_sha256 = ? AND cover_ext = ? AND deleted_at IS NULL",
+          )
+          .get(row.cover_sha256, row.cover_ext) as { cnt: number };
+        this.blobStore.deleteIfUnreferenced(
+          "cover",
+          row.cover_sha256,
+          refRow.cnt > 0,
+          row.cover_ext,
+        );
+      } catch {
+        // The metadata update is already committed; leave orphan cleanup best-effort.
+      }
+    }
+
+    return this.toBook(this.requireActiveBookRow(bookId));
   }
 
   async removeBook(bookId: string): Promise<void> {

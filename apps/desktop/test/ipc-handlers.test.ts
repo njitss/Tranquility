@@ -364,6 +364,17 @@ describe("registerIpcHandlers", () => {
       bookId,
     });
 
+    const editedBook = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateBook",
+      bookId,
+      patch: { title: "Edited in handler" },
+    })) as { title: string };
+    expect(editedBook.title).toBe("Edited in handler");
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+      bookId,
+    });
+
     const createdHighlight = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "createHighlight",
       input: {

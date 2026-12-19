@@ -17,6 +17,7 @@ import type {
   PartialReaderFormatting,
   ReaderFormatting,
   TranquilityBridge,
+  UpdateBookInput,
   UpdateBookmarkInput,
   UpdateCollectionInput,
   UpdateHighlightInput,
@@ -51,6 +52,8 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<Book>({ method: "assignBookToCollection", bookId, collectionId }),
     unassignBookFromCollection: (bookId: string, collectionId: string) =>
       call<Book>({ method: "unassignBookFromCollection", bookId, collectionId }),
+    updateBook: (bookId: string, patch: UpdateBookInput) =>
+      call<Book>({ method: "updateBook", bookId, patch }),
     removeBook: (bookId: string) => call<void>({ method: "removeBook", bookId }),
     updateReadingProgress: (bookId: string, progress: UpdateReadingProgressInput) =>
       call<Book>({ method: "updateReadingProgress", bookId, progress }),

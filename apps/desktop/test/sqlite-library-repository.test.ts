@@ -457,6 +457,82 @@ describe("SqliteLibraryRepository", () => {
     expect(await repo.getBook(imported.book.id)).not.toBeNull();
   });
 
+  it("updates Book metadata and cover blobs, cleaning up unreferenced old covers", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = new SqliteLibraryRepository({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const firstCoverBase64 = Buffer.from("first-cover-bytes").toString("base64");
+    const firstUpdated = await repo.updateBook("book-sample-1", {
+      title: "  New Title  ",
+      author: "  New Author  ",
+      category: "  New Category  ",
+      cover: { bytesBase64: firstCoverBase64, ext: ".PNG" },
+    });
+    expect(firstUpdated).toMatchObject({
+      id: "book-sample-1",
+      title: "New Title",
+      author: "New Author",
+      category: "New Category",
+      coverExt: "png",
+    });
+    expect(firstUpdated.coverSha256).toMatch(/^[a-f0-9]{64}$/);
+    const firstCoverPath = blobStore.getCoverPath(firstUpdated.coverSha256 ?? "", "png");
+    expect(existsSync(firstCoverPath)).toBe(true);
+
+    // Replacing the cover writes the new blob and deletes the now-unreferenced old cover.
+    const secondCoverBase64 = Buffer.from("second-cover-bytes").toString("base64");
+    const replaced = await repo.updateBook("book-sample-1", {
+      cover: { bytesBase64: secondCoverBase64, ext: "jpg" },
+    });
+    expect(replaced.coverExt).toBe("jpg");
+    expect(replaced.coverSha256).not.toBe(firstUpdated.coverSha256);
+    expect(existsSync(firstCoverPath)).toBe(false);
+    const secondCoverPath = blobStore.getCoverPath(replaced.coverSha256 ?? "", "jpg");
+    expect(existsSync(secondCoverPath)).toBe(true);
+
+    // Invalid cover payloads do not mutate the Book row.
+    await expect(
+      repo.updateBook("book-sample-1", {
+        cover: { bytesBase64: "!!!", ext: "png" },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      repo.updateBook("book-sample-1", {
+        cover: { bytesBase64: "Y292ZXI=", ext: "exe" },
+      }),
+    ).rejects.toThrow();
+    expect(await repo.getBook("book-sample-1")).toEqual(replaced);
+
+    // Removing the cover clears metadata and removes the unreferenced blob.
+    const removed = await repo.updateBook("book-sample-1", { cover: null });
+    expect(removed.coverSha256).toBeNull();
+    expect(removed.coverExt).toBeNull();
+    expect(existsSync(secondCoverPath)).toBe(false);
+
+    // Persisted changes survive reopening the database.
+    repo.close();
+    openRepos.splice(openRepos.indexOf(repo), 1);
+    const reopened = new SqliteLibraryRepository({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(reopened);
+    expect(await reopened.getBook("book-sample-1")).toMatchObject({
+      title: "New Title",
+      author: "New Author",
+      category: "New Category",
+      coverSha256: null,
+      coverExt: null,
+    });
+  });
+
   it("looks up definitions offline via the bundled WordNet dictionary and returns clean not-found results", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
