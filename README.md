@@ -39,6 +39,18 @@ TRANQUILITY_WORKER_TOKEN=your-dev-token \
 pnpm dev
 ```
 
+## macOS Distribution Packaging (Bundled Inference Runtime)
+
+Build a distributable macOS Apple Silicon `.app` bundle:
+
+```bash
+pnpm --filter @tranquility/desktop dist:mac
+```
+
+This runs `electron-vite build` and `electron-builder --mac`. The `beforePack` hook (`apps/desktop/scripts/before-pack.cjs`) compiles the Swift macOS helper and runs `apps/desktop/scripts/bundle-inference-runtime.cjs`, which stages a relocatable inference runtime at `apps/desktop/build/inference/` containing a uv-managed standalone CPython (`python/`), the `tranquility-inference` package and dependencies including the `mlx` extra in `site-packages/`, and `runtime.json` launch metadata. The packaging prerequisite is `uv` on the build machine; installed apps need neither `uv` nor a system Python. Electron-builder ships the staged directory via `mac.extraResources` at `Tranquility.app/Contents/Resources/inference`.
+
+Packaged macOS builds resolve `Contents/Resources/inference` and launch `python/bin/python3` with an isolated environment (`PYTHONPATH=site-packages`, `PYTHONNOUSERSITE=1`, and no inherited `PYTHONHOME`). Development mode continues to use `services/inference` with its `.venv` or `uv` fallback, and `TRANQUILITY_INFERENCE_DIR` / `TRANQUILITY_PYTHON_BIN` still override both modes. Bundling supports macOS arm64 only; other platforms log a skip and clear any stale `build/inference` output. The staged helper and inference runtime still require the normal Developer ID signing and notarization steps described below.
+
 ## macOS Read-Aloud Shortcut (Option+Fn / Option+S)
 
 Selected-text Read-Aloud on macOS uses a directly spawned Swift helper (`apps/desktop/native/macos/tranquility-macos-helper.swift`) for the primary `Option+Fn` shortcut and keeps `Option+S` (`Alt+S`) registered through Electron `globalShortcut` as the fallback. The helper is compiled with `pnpm --filter @tranquility/desktop build:macos-helper`; see `apps/desktop/native/macos/README.md` for helper modes and manual verification.

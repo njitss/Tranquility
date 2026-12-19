@@ -108,16 +108,39 @@ function registerMicrophonePermissionHandler(permissions: PermissionAdapter): vo
   });
 }
 
+export interface RuntimePathOptions {
+  platform?: NodeJS.Platform;
+  resourcesPath?: string;
+}
+
 export function resolveRuntimeConfig(
   defaultUserDataDir: string,
   appRootDir: string,
   isPackaged = false,
+  {
+    platform = process.platform,
+    resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+  }: RuntimePathOptions = {},
 ): RuntimeConfig {
   const mockMode = process.env.TRANQUILITY_MOCK_MODE === "1";
   const headlessE2e = !isPackaged && process.env.TRANQUILITY_E2E_HEADLESS === "1";
   const userDataDir = process.env.TRANQUILITY_USER_DATA_DIR || defaultUserDataDir;
+  const bundledInferenceDir =
+    isPackaged && platform === "darwin"
+      ? (() => {
+          if (!resourcesPath) {
+            throw new Error("resourcesPath is required to resolve the packaged inference runtime.");
+          }
+          return resolve(resourcesPath, "inference");
+        })()
+      : undefined;
   const inferenceDir =
-    process.env.TRANQUILITY_INFERENCE_DIR || resolve(appRootDir, "../../services/inference");
+    process.env.TRANQUILITY_INFERENCE_DIR ||
+    bundledInferenceDir ||
+    resolve(appRootDir, "../../services/inference");
+  const bundledPythonBin = bundledInferenceDir
+    ? resolve(bundledInferenceDir, "python/bin/python3")
+    : undefined;
 
   return {
     mockMode,
@@ -126,7 +149,7 @@ export function resolveRuntimeConfig(
     inferenceDir,
     attachWorkerUrl: process.env.TRANQUILITY_WORKER_URL || undefined,
     attachWorkerToken: process.env.TRANQUILITY_WORKER_TOKEN || undefined,
-    pythonBin: process.env.TRANQUILITY_PYTHON_BIN || undefined,
+    pythonBin: process.env.TRANQUILITY_PYTHON_BIN || bundledPythonBin,
   };
 }
 

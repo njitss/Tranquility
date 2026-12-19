@@ -13,6 +13,8 @@ mac:
   extraResources:
     - from: native/macos/build/tranquility-macos-helper
       to: native/macos/tranquility-macos-helper
+    - from: build/inference
+      to: inference
   binaries:
     - Contents/Resources/native/macos/tranquility-macos-helper
   extendInfo:

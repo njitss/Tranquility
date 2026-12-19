@@ -1,6 +1,14 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -71,6 +79,72 @@ describe("WorkerManager", () => {
     expect(manager.getInfo()).toBeNull();
   });
 
+  it("spawns a bundled runtime worker with isolated PYTHONPATH and environment", async () => {
+    const bundledDir = mkdtempSync(join(tmpdir(), "tranquility-wm-bundled-spawn-"));
+    const previousPythonPath = process.env.PYTHONPATH;
+    const previousPythonHome = process.env.PYTHONHOME;
+    process.env.PYTHONPATH = "/host/pythonpath";
+    process.env.PYTHONHOME = "/host/pythonhome";
+
+    try {
+      mkdirSync(join(bundledDir, "python", "bin"), { recursive: true });
+      mkdirSync(join(bundledDir, "site-packages"), { recursive: true });
+      writeFileSync(join(bundledDir, "python", "bin", "python3"), "");
+      writeFileSync(join(bundledDir, "runtime.json"), "{}");
+
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(
+        async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 }),
+      );
+
+      const manager = new WorkerManager({
+        inferenceDir: bundledDir,
+        mockMode: true,
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19127,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+
+      expect(spawnFn).toHaveBeenCalledTimes(1);
+      const [cmd, args, opts] = spawnFn.mock.calls[0] as unknown as [
+        string,
+        string[],
+        { cwd: string; env: Record<string, string | undefined> },
+      ];
+      expect(cmd).toBe(join(bundledDir, "python", "bin", "python3"));
+      expect(args).toEqual([
+        "-m",
+        "tranquility_inference",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "19127",
+        "--mock-mode",
+      ]);
+      expect(opts.cwd).toBe(bundledDir);
+      expect(opts.env.PYTHONPATH).toBe(join(bundledDir, "site-packages"));
+      expect(opts.env.PYTHONNOUSERSITE).toBe("1");
+      expect(opts.env.PYTHONHOME).toBeUndefined();
+
+      await manager.stop();
+    } finally {
+      if (previousPythonPath === undefined) {
+        Reflect.deleteProperty(process.env, "PYTHONPATH");
+      } else {
+        process.env.PYTHONPATH = previousPythonPath;
+      }
+      if (previousPythonHome === undefined) {
+        Reflect.deleteProperty(process.env, "PYTHONHOME");
+      } else {
+        process.env.PYTHONHOME = previousPythonHome;
+      }
+      rmSync(bundledDir, { recursive: true, force: true });
+    }
+  });
+
   it("supports attaching to an existing worker without spawning", async () => {
     const spawnFn = vi.fn();
     const fetchFn = vi.fn(
@@ -108,6 +182,22 @@ describe("WorkerManager", () => {
       "/tmp/definitely-no-venv-here",
       "python",
     ]);
+  });
+
+  it("resolves the bundled runtime interpreter before falling back to uv", () => {
+    const bundledDir = mkdtempSync(join(tmpdir(), "tranquility-wm-bundled-python-"));
+    try {
+      mkdirSync(join(bundledDir, "python", "bin"), { recursive: true });
+      writeFileSync(join(bundledDir, "python", "bin", "python3"), "");
+      writeFileSync(join(bundledDir, "runtime.json"), "{}");
+
+      const resolved = resolvePythonInvocation(bundledDir);
+
+      expect(resolved.command).toBe(join(bundledDir, "python", "bin", "python3"));
+      expect(resolved.prefixArgs).toEqual([]);
+    } finally {
+      rmSync(bundledDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects start cleanly when child emits a spawn error", async () => {
