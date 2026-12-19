@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Button,
   Card,
   Check,
@@ -15,6 +16,7 @@ import {
   tokens,
 } from "@tranquility/design-system";
 import {
+  type DefinitionLookupResult,
   HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
@@ -118,7 +120,14 @@ export interface TextSelectionPopoverProps {
   onSaveNote: (body: string) => Promise<void> | void;
   onRemoveHighlight: () => Promise<void> | void;
   onReadAloudFromHere?: () => void;
+  onLookupDefinition?: (term: string) => Promise<DefinitionLookupResult> | DefinitionLookupResult;
 }
+
+type DefinitionLookupState =
+  | { status: "loading"; term: string }
+  | { status: "found"; term: string; definition: string }
+  | { status: "not-found"; term: string }
+  | { status: "error" };
 
 /**
  * Floating glass popover for creating, recoloring, and annotating a Passage or Highlight.
@@ -136,12 +145,14 @@ export function TextSelectionPopover({
   onSaveNote,
   onRemoveHighlight,
   onReadAloudFromHere,
+  onLookupDefinition,
 }: TextSelectionPopoverProps) {
   const activeColor = highlight?.color ?? null;
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note?.body ?? "");
   const [savingNote, setSavingNote] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [definitionLookup, setDefinitionLookup] = useState<DefinitionLookupState | null>(null);
 
   const handleSelectColor = async (color: HighlightColor) => {
     try {
@@ -181,6 +192,32 @@ export function TextSelectionPopover({
   const handleCopyPassage = async () => {
     const copied = await copyTextToClipboard(passageQuote);
     setFeedback(copied ? "Passage copied." : "Clipboard unavailable.");
+  };
+
+  const handleLookupDefinition = async () => {
+    if (definitionLookup?.status === "loading") {
+      return;
+    }
+    if (!onLookupDefinition) {
+      setDefinitionLookup({ status: "error" });
+      return;
+    }
+    setFeedback(null);
+    setDefinitionLookup({ status: "loading", term: passageQuote.trim() });
+    try {
+      const result = await onLookupDefinition(passageQuote);
+      if (result.status === "found") {
+        setDefinitionLookup({
+          status: "found",
+          term: result.term,
+          definition: result.definition,
+        });
+      } else {
+        setDefinitionLookup({ status: "not-found", term: result.term });
+      }
+    } catch {
+      setDefinitionLookup({ status: "error" });
+    }
   };
 
   const handleRemoveHighlight = async () => {
@@ -246,16 +283,30 @@ export function TextSelectionPopover({
       </fieldset>
 
       <div className="flex items-center justify-between gap-gutter-xs pt-gutter-xs border-t border-outline-variant/60">
-        <Button
-          variant="utility"
-          size="sm"
-          className="text-primary hover:text-primary"
-          aria-expanded={noteComposerOpen}
-          onClick={handleToggleNoteComposer}
-        >
-          <Icon icon={StickyNote} size="xs" />
-          <span>Note</span>
-        </Button>
+        <div className="flex items-center gap-gutter-xs">
+          <Button
+            variant="utility"
+            size="sm"
+            className="text-primary hover:text-primary"
+            aria-expanded={noteComposerOpen}
+            onClick={handleToggleNoteComposer}
+          >
+            <Icon icon={StickyNote} size="xs" />
+            <span>Note</span>
+          </Button>
+          <Button
+            variant="utility"
+            size="sm"
+            className="text-primary hover:text-primary"
+            aria-label="Look up definition"
+            title="Look up definition"
+            disabled={definitionLookup?.status === "loading"}
+            onClick={() => void handleLookupDefinition()}
+          >
+            <Icon icon={BookOpen} size="xs" />
+            <span>Define</span>
+          </Button>
+        </div>
         <div className="flex items-center gap-0.5">
           <Button
             variant="utility"
@@ -293,6 +344,45 @@ export function TextSelectionPopover({
           ) : null}
         </div>
       </div>
+
+      {definitionLookup ? (
+        <div aria-live="polite">
+          {definitionLookup.status === "loading" ? (
+            <Text as="output" variant="label-md" tone="muted">
+              Looking up definition…
+            </Text>
+          ) : null}
+          {definitionLookup.status === "found" ? (
+            <Card
+              as="div"
+              variant="nested"
+              className="p-0 bg-transparent flex flex-col gap-0 overflow-hidden"
+            >
+              <div className="flex items-center gap-1.5 px-3 py-2">
+                <Icon icon={BookOpen} size="xs" className="text-primary" />
+                <Text as="span" variant="label-md" className="font-semibold">
+                  {definitionLookup.term}
+                </Text>
+              </div>
+              <div className="p-2.5 bg-surface-container-low/70 border-t border-outline-variant/60">
+                <Text as="p" variant="ui-md">
+                  {definitionLookup.definition}
+                </Text>
+              </div>
+            </Card>
+          ) : null}
+          {definitionLookup.status === "not-found" ? (
+            <Text as="output" variant="label-md" tone="muted">
+              No definition found for “{definitionLookup.term}”.
+            </Text>
+          ) : null}
+          {definitionLookup.status === "error" ? (
+            <Text as="output" variant="label-md" tone="error">
+              Unable to look up definition.
+            </Text>
+          ) : null}
+        </div>
+      ) : null}
 
       {noteComposerOpen ? (
         <Card

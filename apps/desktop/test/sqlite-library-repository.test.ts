@@ -310,6 +310,25 @@ describe("SqliteLibraryRepository", () => {
     expect(restored.book.id).toBe(imported.book.id);
     expect(await repo.getBook(imported.book.id)).not.toBeNull();
   });
+
+  it("looks up definitions offline via the bundled WordNet dictionary and returns clean not-found results", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = new SqliteLibraryRepository({ userDataDir, blobStore });
+    openRepos.push(repo);
+
+    expect(await repo.lookupDefinition("  Reflection, ")).toEqual({
+      status: "found",
+      term: "reflection",
+      definition: expect.stringMatching(/calm, lengthy, intent consideration/i),
+    });
+    expect(await repo.lookupDefinition("Zxyzzyblarg")).toEqual({
+      status: "not-found",
+      term: "zxyzzyblarg",
+      definition: null,
+    });
+    await expect(repo.lookupDefinition("   ")).rejects.toThrow();
+  });
 });
 
 function createMinimalEpubBuffer(title: string, author: string, subject: string): Buffer {

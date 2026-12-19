@@ -6,6 +6,7 @@ import {
   BookmarkSchema,
   CollectionSchema,
   DEFAULT_READER_FORMATTING,
+  type DefinitionDictionary,
   DefinitionLookupResultSchema,
   EpubCfiSchema,
   HIGHLIGHT_COLORS,
@@ -417,7 +418,7 @@ describe("Library domain schemas", () => {
     await expect(repo.deleteBookmark("missing-bm")).rejects.toThrow();
   });
 
-  it("returns explicit Sprint 1 stub results for importEpub and lookupDefinition", async () => {
+  it("returns explicit Sprint 1 stub results for importEpub and delegated dictionary results for lookupDefinition", async () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository();
 
     const importWithoutPath = ImportEpubResultSchema.parse(await repo.importEpub());
@@ -433,12 +434,43 @@ describe("Library domain schemas", () => {
     expect(importWithPath.filePath).toBe("/Users/stijn/Books/sample.epub");
 
     const lookup = DefinitionLookupResultSchema.parse(
-      await repo.lookupDefinition("  immobility  "),
+      await repo.lookupDefinition("  Immobility,  "),
     );
-    expect(lookup.status).toBe("stub");
-    expect(lookup.term).toBe("immobility");
-    expect(lookup.definition).toBeNull();
-    expect(lookup.message).toContain("Sprint 1");
+    expect(lookup).toEqual({
+      status: "not-found",
+      term: "immobility",
+      definition: null,
+    });
+
+    const dictionary: DefinitionDictionary = {
+      lookup: (term) =>
+        DefinitionLookupResultSchema.parse({
+          status: "found",
+          term,
+          definition: "remaining in place",
+        }),
+    };
+    const repoWithDictionary: LibraryRepository = new InMemoryLibraryRepository({}, { dictionary });
+    expect(await repoWithDictionary.lookupDefinition("  Immobility's  ")).toEqual({
+      status: "found",
+      term: "immobility",
+      definition: "remaining in place",
+    });
+
+    expect(() =>
+      DefinitionLookupResultSchema.parse({
+        status: "found",
+        term: "immobility",
+        definition: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      DefinitionLookupResultSchema.parse({
+        status: "not-found",
+        term: "immobility",
+        definition: "remaining in place",
+      }),
+    ).toThrow();
 
     await expect(repo.lookupDefinition("   ")).rejects.toThrow();
   });
