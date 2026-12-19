@@ -29,6 +29,9 @@ jobs:
       - name: Sync inference dependencies
         run: uv sync --directory services/inference
 
+      - name: Rebuild native dependencies for Electron
+        run: pnpm --filter @tranquility/desktop rebuild:native
+
       - name: Typecheck
         run: pnpm typecheck
 
