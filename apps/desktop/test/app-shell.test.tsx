@@ -406,14 +406,7 @@ describe("AppShell", () => {
         "Field Notes",
       );
       expect(renameSpy).toHaveBeenCalledWith("col-alpha", { name: "Garden Notes" });
-
-      // Failure notice does not persist across route changes
-      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
-      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      fireEvent.click(within(nav).getByRole("button", { name: /All Books/i }));
-      expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(/Unable to rename Collection/i);
 
       // Successful retry clears the stale failure state and completes the rename
       fireEvent.submit(
@@ -426,6 +419,31 @@ describe("AppShell", () => {
       expect((await repository.listCollections()).find((c) => c.id === "col-alpha")?.name).toBe(
         "Garden Notes",
       );
+    } finally {
+      restore();
+    }
+  });
+
+  it("clears LibrarySidebar failure feedback when navigating to another route", async () => {
+    const repository = createTestLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      vi.spyOn(repository, "renameCollection").mockRejectedValueOnce(
+        new Error("Disk write failed"),
+      );
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(within(row).getByRole("button", { name: "Rename Collection Field Notes" }));
+      const input = within(row).getByLabelText("Collection name");
+      fireEvent.change(input, { target: { value: "Garden Notes" } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to rename Collection/i);
+
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     } finally {
       restore();
     }

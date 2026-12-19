@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Icon, Text, X, useSyncTheme } from "@tranquility/design-system";
+import { Card, Text, useSyncTheme } from "@tranquility/design-system";
 import {
   type AppRoute,
   type AppSettings,
@@ -10,6 +10,7 @@ import {
   type PartialAppSettings,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
 import { LibrarySidebar } from "./components/LibrarySidebar.js";
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
@@ -19,12 +20,6 @@ import { SettingsView } from "./views/SettingsView.js";
 import { VoiceDesignView } from "./views/VoiceDesignView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
-
-interface ShellFeedback {
-  tone: "error" | "info";
-  badge: string;
-  message: string;
-}
 
 export interface AppShellProps {
   repository?: LibraryRepository;
@@ -50,7 +45,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [route, setRoute] = useState<AppRoute>("library");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [libraryFeedback, setLibraryFeedback] = useState<ShellFeedback | null>(null);
+  const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
   const [ttsProviderState, setTtsProviderState] = useState<{
     activeProviderId: string | null;
     providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
@@ -240,10 +235,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   };
 
   const handleCreateCollection = async (name: string) => {
+    setLibraryFeedback(null);
     try {
       const created = await activeRepository.createCollection({ name });
       setCollections((prev) => [...prev, created]);
-      setLibraryFeedback(null);
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
@@ -255,12 +250,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   };
 
   const handleRenameCollection = async (collectionId: string, name: string) => {
+    setLibraryFeedback(null);
     try {
       const renamed = await activeRepository.renameCollection(collectionId, { name });
       setCollections((prev) =>
         prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
       );
-      setLibraryFeedback(null);
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
@@ -272,10 +267,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   };
 
   const handleDeleteCollection = async (collectionId: string) => {
+    setLibraryFeedback(null);
     try {
       await activeRepository.deleteCollection(collectionId);
       setCollections((prev) => prev.filter((collection) => collection.id !== collectionId));
-      setLibraryFeedback(null);
       setActiveCollectionId((prev) => (prev === collectionId ? null : prev));
       setBooks((prev) =>
         prev.map((book) =>
@@ -337,30 +332,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       />
       <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
         {libraryFeedback ? (
-          <Card
-            as="div"
-            role={libraryFeedback.tone === "error" ? "alert" : "status"}
-            aria-live="polite"
-            className="mb-gutter-md py-gutter-sm px-panel-padding flex items-center justify-between gap-gutter-md bg-surface-container"
-          >
-            <div className="flex items-center gap-gutter-sm min-w-0">
-              <Badge variant="status" tone={libraryFeedback.tone === "error" ? "err" : "warn"}>
-                {libraryFeedback.badge}
-              </Badge>
-              <Text variant="ui-md" tone={libraryFeedback.tone === "error" ? "error" : "default"}>
-                {libraryFeedback.message}
-              </Text>
-            </div>
-            <Button
-              variant="tertiary"
-              size="icon"
-              aria-label="Dismiss Library notice"
-              onClick={() => setLibraryFeedback(null)}
-              className="h-8 w-8 shrink-0"
-            >
-              <Icon icon={X} size="sm" />
-            </Button>
-          </Card>
+          <div className="mb-gutter-md">
+            <LibraryNoticeBanner
+              tone={libraryFeedback.tone}
+              badge={libraryFeedback.badge}
+              message={libraryFeedback.message}
+              onDismiss={() => setLibraryFeedback(null)}
+            />
+          </div>
         ) : null}
         {route === "settings" ? (
           settings ? (

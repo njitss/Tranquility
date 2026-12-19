@@ -125,7 +125,6 @@ export function BookOptionsMenu({
                   key={collection.id}
                   type="button"
                   disabled={pendingCollectionId !== null}
-                  aria-pressed={assigned}
                   aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
                   onClick={() => void handleToggleCollection(collection)}
                   className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"

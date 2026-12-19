@@ -3,7 +3,12 @@ import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { LibraryChangeEvent, LibraryRepository, ListBooksQuery } from "@tranquility/shared";
+import type {
+  Book,
+  LibraryChangeEvent,
+  LibraryRepository,
+  ListBooksQuery,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
 import {
@@ -441,11 +446,7 @@ describe("LibraryView", () => {
     const removeFromCollection = within(menu).getByRole("button", {
       name: "Remove from Field Notes",
     });
-    expect(removeFromCollection).toHaveAttribute("aria-pressed", "true");
-    expect(within(menu).getByRole("button", { name: "Add to Craft & Design" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    expect(within(menu).getByRole("button", { name: "Add to Craft & Design" })).toBeInTheDocument();
 
     fireEvent.click(removeFromCollection);
 
@@ -478,13 +479,56 @@ describe("LibraryView", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Unable to remove book from Collection/i);
 
-    // Successful retry clears the stale failure notice
+    // Starting a retry clears the stale failure notice before it resolves
+    const retryBook = await failure.repository.getBook("book-sample-1");
+    if (!retryBook) {
+      throw new Error("Expected fixture book-sample-1");
+    }
+    let resolveRetry: ((value: Book) => void) | undefined;
+    failure.spies.unassignBookFromCollection.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = resolve;
+        }),
+    );
     fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
     const retryMenu = await screen.findByRole("dialog", { name: /Book options/i });
     fireEvent.click(within(retryMenu).getByRole("button", { name: "Remove from Field Notes" }));
     await vi.waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
+    await act(async () => {
+      resolveRetry?.({ ...retryBook, collectionIds: [] });
+    });
+  });
+
+  it("clears LibraryView failure feedback when switching Collections", async () => {
+    const { repository, spies } = createFakeRepository();
+    spies.unassignBookFromCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    const onOpenBook = vi.fn();
+    const { rerender } = render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-alpha"
+        onOpenBook={onOpenBook}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: /Book options/i });
+    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Unable to remove book from Collection/i,
+    );
+
+    rerender(
+      <LibraryView repository={repository} activeCollectionId="col-beta" onOpenBook={onOpenBook} />,
+    );
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("article", { name: "Harbor Sketches" })).toBeInTheDocument();
   });
 
   it("toggles a Collection assignment off and back on from the book options menu", async () => {
@@ -506,7 +550,6 @@ describe("LibraryView", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
     menu = await screen.findByRole("dialog", { name: /Book options/i });
     const addButton = within(menu).getByRole("button", { name: "Add to Field Notes" });
-    expect(addButton).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(addButton);
     await vi.waitFor(() => {
       expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");

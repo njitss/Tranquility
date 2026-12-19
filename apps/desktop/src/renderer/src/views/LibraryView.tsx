@@ -1,17 +1,7 @@
-import {
-  Badge,
-  Button,
-  Card,
-  Icon,
-  Library,
-  List,
-  Plus,
-  Text,
-  X,
-  cn,
-} from "@tranquility/design-system";
+import { Button, Card, Icon, Library, List, Plus, Text, cn } from "@tranquility/design-system";
 import type { Book, BookSortBy, Collection, LibraryRepository } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookGridCard } from "./library/BookGridCard.js";
 import { BookListRow } from "./library/BookListRow.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
@@ -25,12 +15,6 @@ export interface LibraryViewProps {
 }
 
 type ViewMode = "grid" | "list";
-
-interface LibraryFeedback {
-  tone: "info" | "error";
-  badge: string;
-  message: string;
-}
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSortBy; label: string }> = [
   { value: "recent", label: "Recent" },
@@ -78,11 +62,12 @@ export function LibraryView({
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
-  const [feedback, setFeedback] = useState<LibraryFeedback | null>(null);
+  const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
   const activeCollectionIdRef = useRef(activeCollectionId);
   activeCollectionIdRef.current = activeCollectionId;
+  const previousActiveCollectionIdRef = useRef(activeCollectionId);
 
   const loadCollections = useCallback(() => {
     if (collectionsProp) {
@@ -145,6 +130,13 @@ export function LibraryView({
   }, [loadBooks]);
 
   useEffect(() => {
+    if (previousActiveCollectionIdRef.current !== activeCollectionId) {
+      previousActiveCollectionIdRef.current = activeCollectionId;
+      setFeedback(null);
+    }
+  }, [activeCollectionId]);
+
+  useEffect(() => {
     const unsub = window.tranquility?.onLibraryChanged?.((event) => {
       if (event.kind === "library" || event.kind === "annotations") {
         loadCollections();
@@ -157,9 +149,9 @@ export function LibraryView({
   }, [loadCollections, loadBooks]);
 
   const handleAssignCollection = async (bookId: string, collectionId: string) => {
+    setFeedback(null);
     try {
       const updated = await repository.assignBookToCollection(bookId, collectionId);
-      setFeedback(null);
       setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
       await onLibraryMutated?.();
     } catch {
@@ -172,9 +164,9 @@ export function LibraryView({
   };
 
   const handleUnassignCollection = async (bookId: string, collectionId: string) => {
+    setFeedback(null);
     try {
       const updated = await repository.unassignBookFromCollection(bookId, collectionId);
-      setFeedback(null);
       setBooks((prev) =>
         activeCollectionIdRef.current === collectionId
           ? prev.filter((book) => book.id !== updated.id)
@@ -191,9 +183,9 @@ export function LibraryView({
   };
 
   const handleRemoveBook = async (bookId: string) => {
+    setFeedback(null);
     try {
       await repository.removeBook(bookId);
-      setFeedback(null);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
       await onLibraryMutated?.();
     } catch {
@@ -210,6 +202,7 @@ export function LibraryView({
       return;
     }
     setImporting(true);
+    setFeedback(null);
     try {
       const result = await repository.importEpub();
       if (result.status === "cancelled") {
@@ -336,30 +329,12 @@ export function LibraryView({
 
       <div className="flex flex-col gap-gutter-lg">
         {feedback ? (
-          <Card
-            as="div"
-            role={feedback.tone === "error" ? "alert" : "status"}
-            aria-live="polite"
-            className="py-gutter-sm px-panel-padding flex items-center justify-between gap-gutter-md bg-surface-container"
-          >
-            <div className="flex items-center gap-gutter-sm min-w-0">
-              <Badge variant="status" tone={feedback.tone === "error" ? "err" : "warn"}>
-                {feedback.badge}
-              </Badge>
-              <Text variant="ui-md" tone={feedback.tone === "error" ? "error" : "default"}>
-                {feedback.message}
-              </Text>
-            </div>
-            <Button
-              variant="tertiary"
-              size="icon"
-              aria-label="Dismiss Library notice"
-              onClick={() => setFeedback(null)}
-              className="h-8 w-8 shrink-0"
-            >
-              <Icon icon={X} size="sm" />
-            </Button>
-          </Card>
+          <LibraryNoticeBanner
+            tone={feedback.tone}
+            badge={feedback.badge}
+            message={feedback.message}
+            onDismiss={() => setFeedback(null)}
+          />
         ) : null}
 
         {loading ? (
