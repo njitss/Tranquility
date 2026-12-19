@@ -49,8 +49,6 @@
     "vitest": "^3.0.0"
   },
   "build": {
-    "asarUnpack": [
-      "**/node_modules/better-sqlite3/**"
-    ]
+    "asarUnpack": ["**/node_modules/better-sqlite3/**"]
   }
 }

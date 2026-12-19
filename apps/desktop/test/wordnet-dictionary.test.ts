@@ -65,6 +65,25 @@ describe("createWordNetDictionary", () => {
     });
   });
 
+  it("keeps primary sense ordering independent of previously cached senses", async () => {
+    const cachedDictionary = createWordNetDictionary();
+    const freshDictionary = createWordNetDictionary();
+
+    expect(await cachedDictionary.lookup("abdomen")).toMatchObject({
+      status: "found",
+      term: "abdomen",
+      definition: expect.stringMatching(/region of the body/i),
+    });
+
+    const cachedStomach = await cachedDictionary.lookup("stomach");
+    expect(cachedStomach).toMatchObject({
+      status: "found",
+      term: "stomach",
+      definition: expect.stringMatching(/principal organ of digestion/i),
+    });
+    expect(cachedStomach).toEqual(await freshDictionary.lookup("stomach"));
+  });
+
   it("looks up normalized multi-word phrases using underscore lemmas", async () => {
     const dictionary = createWordNetDictionary();
 

@@ -15,11 +15,7 @@ const WORDNET_FILES = [
   { indexFile: "index.adv", dataFile: "data.adv" },
 ] as const;
 
-export interface WordNetDictionaryOptions {
-  dictDir?: string;
-}
-
-export function resolveWordNetDictDir(): string {
+function resolveWordNetDictDir(): string {
   const require = createRequire(import.meta.url);
   const wordnet = require("wordnet-db") as { path?: string };
   if (!wordnet.path) {
@@ -92,18 +88,13 @@ function candidateLemmas(normalizedTerm: string): string[] {
 }
 
 class WordNetDictionary implements DefinitionDictionary {
-  private readonly configuredDictDir?: string;
   private resolvedDictDir: string | null = null;
   private readonly indexCache = new Map<string, Promise<Map<string, string[]>>>();
-  private readonly definitionCache = new Map<string, string>();
-
-  constructor(options: WordNetDictionaryOptions) {
-    this.configuredDictDir = options.dictDir;
-  }
+  private readonly dataFileCache = new Map<string, Promise<string>>();
 
   private getDictDir(): string {
     if (!this.resolvedDictDir) {
-      this.resolvedDictDir = this.configuredDictDir ?? resolveWordNetDictDir();
+      this.resolvedDictDir = resolveWordNetDictDir();
     }
     return this.resolvedDictDir;
   }
@@ -154,25 +145,25 @@ class WordNetDictionary implements DefinitionDictionary {
     return promise;
   }
 
+  private loadDataFile(fileName: string): Promise<string> {
+    const cached = this.dataFileCache.get(fileName);
+    if (cached) {
+      return cached;
+    }
+    const promise = readFile(join(this.getDictDir(), fileName), "utf8").catch((error: unknown) => {
+      this.dataFileCache.delete(fileName);
+      throw error;
+    });
+    this.dataFileCache.set(fileName, promise);
+    return promise;
+  }
+
   private async findDefinition(
     dataFile: string,
     offsets: readonly string[],
   ): Promise<string | null> {
-    const cacheKeys = offsets.map((offset) => `${dataFile}:${offset}`);
-    for (const cacheKey of cacheKeys) {
-      const cached = this.definitionCache.get(cacheKey);
-      if (cached) {
-        return cached;
-      }
-    }
-
-    const content = await readFile(join(this.getDictDir(), dataFile), "utf8");
-    for (let index = 0; index < offsets.length; index += 1) {
-      const offset = offsets[index];
-      const cacheKey = cacheKeys[index];
-      if (!offset || !cacheKey) {
-        continue;
-      }
+    const content = await this.loadDataFile(dataFile);
+    for (const offset of offsets) {
       const markerIndex = content.indexOf(`\n${offset} `);
       if (markerIndex === -1) {
         continue;
@@ -186,7 +177,6 @@ class WordNetDictionary implements DefinitionDictionary {
       }
       const gloss = line.slice(glossIndex + 3).trim();
       if (gloss) {
-        this.definitionCache.set(cacheKey, gloss);
         return gloss;
       }
     }
@@ -219,8 +209,6 @@ class WordNetDictionary implements DefinitionDictionary {
   }
 }
 
-export function createWordNetDictionary(
-  options: WordNetDictionaryOptions = {},
-): DefinitionDictionary {
-  return new WordNetDictionary(options);
+export function createWordNetDictionary(): DefinitionDictionary {
+  return new WordNetDictionary();
 }
