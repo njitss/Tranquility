@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DefinitionLookupResult } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -75,7 +75,10 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.mouseUp(unhighlightedParagraph);
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
-    expect(within(popover).getByText(/II\. Quiet Corners · p\. 12/i)).toBeInTheDocument();
+    expect(within(popover).queryByText(/Quiet Corners|p\. 12/i)).not.toBeInTheDocument();
+    expect(
+      within(popover).queryByRole("button", { name: /Read from here/i }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
 
@@ -98,6 +101,104 @@ describe("Reading Room annotations popovers", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  it("re-anchors the synthetic selection popup after creating a Highlight", async () => {
+    const repository = createTestLibraryRepository();
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const unhighlightedParagraph = await within(region).findByText(
+      /Warm lamplight across cedar shelves/i,
+    );
+    const canvas = screen.getByTestId("reader-canvas");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const makeRect = (top: number, left: number, width: number, height: number): DOMRect => ({
+      x: left,
+      y: top,
+      top,
+      left,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    });
+    let anchorRect = makeRect(300, 300, 100, 20);
+    const originalClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+    const originalBoundingRect = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getBoundingClientRect",
+    );
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value(this: Range) {
+        return this.startContainer?.isConnected ? [anchorRect] : [];
+      },
+    });
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        return this.startContainer?.isConnected ? anchorRect : makeRect(0, 0, 0, 0);
+      },
+    });
+
+    try {
+      const textNode = unhighlightedParagraph.firstChild as Text;
+      const selectedText = "Warm lamplight across";
+      const start = textNode.textContent?.indexOf(selectedText) ?? 0;
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, start + selectedText.length);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      fireEvent.mouseUp(unhighlightedParagraph);
+
+      const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+      const wrapper = popover.parentElement as HTMLElement;
+      expect(wrapper.style.left).toBe("166px");
+      expect(wrapper.style.top).toBe("292px");
+
+      fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
+      const createdMark = await within(region).findByText(selectedText);
+      expect(createdMark.tagName).toBe("MARK");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      anchorRect = makeRect(100, 300, 100, 20);
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        await Promise.resolve();
+      });
+      expect(wrapper.style.top).toBe("92px");
+
+      fireEvent.click(within(popover).getByRole("button", { name: /^Note$/i }));
+      expect(wrapper.style.top).toBe("92px");
+    } finally {
+      if (originalClientRects) {
+        Object.defineProperty(Range.prototype, "getClientRects", originalClientRects);
+      } else {
+        Reflect.deleteProperty(Range.prototype, "getClientRects");
+      }
+      if (originalBoundingRect) {
+        Object.defineProperty(Range.prototype, "getBoundingClientRect", originalBoundingRect);
+      } else {
+        Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+      }
+    }
   });
 
   it("toggles inline Note composer, previews passage quote, and attaches a Note via LibraryRepository", async () => {
@@ -135,7 +236,7 @@ describe("Reading Room annotations popovers", () => {
     const noteCard = popover.querySelector(".tq-nested-card") as HTMLElement;
     expect(noteCard).toBeInTheDocument();
     expect(within(noteCard).queryByText(/“reflection”/)).not.toBeInTheDocument();
-    expect(within(popover).getAllByText(/II\. Quiet Corners · p\. 12/i)).toHaveLength(1);
+    expect(within(popover).queryByText(/Quiet Corners|p\. 12/i)).not.toBeInTheDocument();
     const textarea = within(popover).getByRole("textbox", { name: /Note/i });
     expect(textarea).toHaveAttribute("placeholder", "Add a note...");
     const saveButton = within(popover).getByRole("button", { name: /Save Note/i });
@@ -217,7 +318,7 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.mouseUp(paragraph);
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
-    const defineButton = within(popover).getByRole("button", { name: /Look up definition/i });
+    const defineButton = within(popover).getByRole("button", { name: /^Define$/i });
     fireEvent.click(defineButton);
 
     expect(lookup).toHaveBeenCalledWith("reflection");
@@ -243,7 +344,7 @@ describe("Reading Room annotations popovers", () => {
     expect(await within(popover).findByText(/Unable to look up definition/i)).toBeInTheDocument();
   });
 
-  it("handles Copy passage (including missing clipboard fallback), Read aloud from here, and Remove highlight", async () => {
+  it("handles Copy passage (including missing clipboard fallback) and Remove highlight with visible labels", async () => {
     const repository = createTestLibraryRepository();
     const deleteHighlightSpy = vi.spyOn(repository, "deleteHighlight");
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -260,8 +361,10 @@ describe("Reading Room annotations popovers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
 
-    // Copy passage
-    fireEvent.click(within(popover).getByRole("button", { name: /Copy passage/i }));
+    // Copy passage with visible label
+    const copyButton = within(popover).getByRole("button", { name: /Copy passage/i });
+    expect(copyButton).toHaveTextContent("Copy");
+    fireEvent.click(copyButton);
     expect(writeText).toHaveBeenCalledWith(
       "A quiet desk by a north window keeps morning thoughts steady and unhurried throughout the day.",
     );
@@ -278,12 +381,13 @@ describe("Reading Room annotations popovers", () => {
     ).toBeInTheDocument();
 
     // Dictionary action is available from the selection popover
-    expect(
-      within(popover).getByRole("button", { name: /Look up definition/i }),
-    ).toBeInTheDocument();
+    expect(within(popover).getByRole("button", { name: /^Define$/i })).toBeInTheDocument();
 
-    // Remove highlight
-    fireEvent.click(within(popover).getByRole("button", { name: /Remove highlight/i }));
+    // Labeled destructive action
+    const removeButton = within(popover).getByRole("button", { name: /Remove highlight/i });
+    expect(removeButton).toHaveTextContent("Remove");
+    expect(removeButton).toHaveClass("text-error");
+    fireEvent.click(removeButton);
     expect(deleteHighlightSpy).toHaveBeenCalledWith("hl-sample-1");
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
