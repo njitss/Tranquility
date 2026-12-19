@@ -560,8 +560,14 @@ describe("AppShell", () => {
 
       const card = await screen.findByRole("article", { name: "Harbor Sketches" });
       fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-      const menu = await screen.findByRole("dialog", { name: /Book options/i });
-      fireEvent.click(within(menu).getByRole("button", { name: "Remove from Craft & Design" }));
+      const menu = await screen.findByRole("dialog", { name: "Book options" });
+      fireEvent.click(within(menu).getByRole("button", { name: "Add to Collection" }));
+      const collectionMenu = await screen.findByRole("dialog", {
+        name: "Add to Collection",
+      });
+      fireEvent.click(
+        within(collectionMenu).getByRole("button", { name: "Remove from Craft & Design" }),
+      );
 
       await vi.waitFor(() => {
         expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();

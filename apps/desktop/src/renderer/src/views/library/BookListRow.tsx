@@ -10,6 +10,7 @@ export interface BookListRowProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
+  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -22,6 +23,7 @@ export function BookListRow({
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onCreateCollection,
   onRemoveBook,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
@@ -86,6 +88,7 @@ export function BookListRow({
         onOpenBook={onOpenBook}
         onAssignCollection={onAssignCollection}
         onUnassignCollection={onUnassignCollection}
+        onCreateCollection={onCreateCollection}
         onRemoveBook={onRemoveBook}
       />
     </li>
