@@ -12,9 +12,11 @@ import {
   Mic,
   Modal,
   Moon,
+  MoreHorizontal,
   Palette,
   PenLine,
   Plus,
+  Popover,
   Settings,
   Sun,
   Text,
@@ -22,7 +24,7 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 const THEME_LABELS: Record<AppTheme, string> = {
   system: "System",
@@ -51,6 +53,69 @@ export interface LibrarySidebarProps {
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
+}
+
+interface CollectionOptionsMenuProps {
+  collection: Collection;
+  onRename: (collection: Collection) => void;
+  onDelete: (collection: Collection) => void;
+}
+
+function CollectionOptionsMenu({ collection, onRename, onDelete }: CollectionOptionsMenuProps) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        ref={anchorRef}
+        type="button"
+        aria-label={`Collection options ${collection.name}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((prev) => !prev)}
+        className={cn(
+          "w-6 h-6 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+          open ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+        )}
+      >
+        <Icon icon={MoreHorizontal} size="md" />
+      </button>
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        anchorRef={anchorRef}
+        aria-label={`Collection options ${collection.name}`}
+        className="absolute right-0 top-8 z-30 w-48 p-gutter-sm flex flex-col gap-gutter-xs"
+      >
+        <button
+          type="button"
+          aria-label={`Rename Collection ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            onRename(collection);
+          }}
+          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={PenLine} size="xs" />
+          <span>Rename Collection</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Delete Collection ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            anchorRef.current?.focus();
+            onDelete(collection);
+          }}
+          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={Trash2} size="xs" />
+          <span>Delete Collection</span>
+        </button>
+      </Popover>
+    </div>
+  );
 }
 
 /**
@@ -288,9 +353,6 @@ export function LibrarySidebar({
                   ) : null}
 
                   {collections.map((collection) => {
-                    const count = books.filter((book) =>
-                      book.collectionIds.includes(collection.id),
-                    ).length;
                     const isActive =
                       activeRoute === "library" && activeCollectionId === collection.id;
                     const isRenaming = renamingCollectionId === collection.id;
@@ -339,48 +401,30 @@ export function LibrarySidebar({
                             </div>
                           </form>
                         ) : (
-                          <div className="flex items-center gap-0.5">
+                          <div className="group flex items-center gap-0.5">
                             <button
                               type="button"
                               onClick={() => onSelectCollection(collection.id)}
                               aria-current={isActive ? "page" : undefined}
                               className={cn(
-                                "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                                "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                                 isActive
                                   ? "bg-surface-container text-on-surface"
                                   : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
                               )}
                             >
-                              <span className="flex items-center gap-gutter-sm min-w-0">
-                                <Icon
-                                  icon={Folder}
-                                  size="sm"
-                                  className={isActive ? "text-primary" : undefined}
-                                />
-                                <span className="font-ui text-ui-md truncate">
-                                  {collection.name}
-                                </span>
-                              </span>
-                              <span className="font-mono text-mono-sm tabular-nums">{count}</span>
+                              <Icon
+                                icon={Folder}
+                                size="sm"
+                                className={isActive ? "text-primary" : undefined}
+                              />
+                              <span className="font-ui text-ui-md truncate">{collection.name}</span>
                             </button>
-                            <button
-                              type="button"
-                              aria-label={`Rename Collection ${collection.name}`}
-                              title={`Rename Collection ${collection.name}`}
-                              onClick={() => openRenameForm(collection)}
-                              className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                            >
-                              <Icon icon={PenLine} size="xs" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Delete Collection ${collection.name}`}
-                              title={`Delete Collection ${collection.name}`}
-                              onClick={() => setDeletingCollection(collection)}
-                              className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-error transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                            >
-                              <Icon icon={Trash2} size="xs" />
-                            </button>
+                            <CollectionOptionsMenu
+                              collection={collection}
+                              onRename={openRenameForm}
+                              onDelete={setDeletingCollection}
+                            />
                           </div>
                         )}
                       </fieldset>
