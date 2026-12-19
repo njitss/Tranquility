@@ -20,6 +20,7 @@ import {
   NoteSchema,
   ReaderFormattingSchema,
   nextCoverTone,
+  normalizeDefinitionTerm,
 } from "../src/index.js";
 import { TEST_LIBRARY_SEED } from "./fixtures.js";
 
@@ -416,6 +417,14 @@ describe("Library domain schemas", () => {
     ).rejects.toThrow();
     await expect(repo.updateBookmark("missing-bm", { label: "nope" })).rejects.toThrow();
     await expect(repo.deleteBookmark("missing-bm")).rejects.toThrow();
+  });
+
+  it("normalizes definition terms while preserving common contractions and stripping possessives", () => {
+    expect(normalizeDefinitionTerm("  Immobility's, ")).toBe("immobility");
+    expect(normalizeDefinitionTerm("Let’s")).toBe("let's");
+    expect(normalizeDefinitionTerm("It's")).toBe("it's");
+    expect(normalizeDefinitionTerm("  “Reflection,” ")).toBe("reflection");
+    expect(() => normalizeDefinitionTerm("   ")).toThrow();
   });
 
   it("returns explicit Sprint 1 stub results for importEpub and delegated dictionary results for lookupDefinition", async () => {

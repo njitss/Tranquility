@@ -18,6 +18,53 @@ describe("createWordNetDictionary", () => {
     });
   });
 
+  it("finds small single-sense entries from WordNet index files", async () => {
+    const dictionary = createWordNetDictionary();
+
+    expect(await dictionary.lookup("Abacus")).toEqual({
+      status: "found",
+      term: "abacus",
+      definition: expect.stringMatching(/tablet placed horizontally/i),
+    });
+    expect(await dictionary.lookup("serendipity")).toEqual({
+      status: "found",
+      term: "serendipity",
+      definition: expect.stringMatching(
+        /good luck in making unexpected and fortunate discoveries/i,
+      ),
+    });
+  });
+
+  it("resolves plural and comparative/superlative inflections to the right lemmas", async () => {
+    const dictionary = createWordNetDictionary();
+
+    expect(await dictionary.lookup("pies")).toMatchObject({
+      status: "found",
+      term: "pies",
+      definition: expect.stringMatching(/dish baked in pastry/i),
+    });
+    expect(await dictionary.lookup("ties")).toMatchObject({
+      status: "found",
+      term: "ties",
+      definition: expect.stringMatching(/neckwear consisting/i),
+    });
+    expect(await dictionary.lookup("lies")).toMatchObject({
+      status: "found",
+      term: "lies",
+      definition: expect.stringMatching(/statement that deviates/i),
+    });
+    expect(await dictionary.lookup("happiest")).toMatchObject({
+      status: "found",
+      term: "happiest",
+      definition: expect.stringMatching(/marked by joy or pleasure/i),
+    });
+    expect(await dictionary.lookup("biggest")).toMatchObject({
+      status: "found",
+      term: "biggest",
+      definition: expect.stringMatching(/above average in size/i),
+    });
+  });
+
   it("looks up normalized multi-word phrases using underscore lemmas", async () => {
     const dictionary = createWordNetDictionary();
 

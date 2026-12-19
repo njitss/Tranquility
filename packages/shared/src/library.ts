@@ -295,6 +295,22 @@ export interface DefinitionDictionary {
   lookup(term: string): Promise<DefinitionLookupResult> | DefinitionLookupResult;
 }
 
+const CONTRACTIONS_ENDING_IN_S = new Set([
+  "it's",
+  "let's",
+  "that's",
+  "what's",
+  "who's",
+  "there's",
+  "here's",
+  "where's",
+  "he's",
+  "she's",
+  "how's",
+  "when's",
+  "why's",
+]);
+
 export function normalizeDefinitionTerm(term: string): string {
   const trimmed = z.string().trim().min(1).parse(term);
   const normalized = trimmed
@@ -302,7 +318,9 @@ export function normalizeDefinitionTerm(term: string): string {
     .toLowerCase()
     .replace(/[’‘]/g, "'")
     .replace(/[“”]/g, "")
-    .replace(/'s\b/g, "")
+    .replace(/[\p{L}]+'s\b/gu, (word) =>
+      CONTRACTIONS_ENDING_IN_S.has(word) ? word : word.slice(0, -2),
+    )
     .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
     .replace(/\s+/g, " ")
     .trim();

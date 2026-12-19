@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
@@ -36,24 +36,27 @@ function candidateLemmas(normalizedTerm: string): string[] {
       candidates.push(candidate);
     }
   };
+  const addWithoutDoubledConsonant = (stem: string) => {
+    if (stem.length >= 3 && stem.at(-1) === stem.at(-2)) {
+      add(stem.slice(0, -1));
+    }
+  };
 
   if (!lemma.includes("_") && !lemma.includes("-") && !lemma.includes("'")) {
+    if (lemma.endsWith("s") && !lemma.endsWith("ss") && lemma.length > 1) {
+      add(lemma.slice(0, -1));
+    }
     if (lemma.endsWith("ies") && lemma.length > 3) {
       add(`${lemma.slice(0, -3)}y`);
     }
     if (lemma.endsWith("es") && lemma.length > 2) {
       add(lemma.slice(0, -2));
     }
-    if (lemma.endsWith("s") && !lemma.endsWith("ss") && lemma.length > 1) {
-      add(lemma.slice(0, -1));
-    }
     if (lemma.endsWith("ing") && lemma.length > 3) {
       const stem = lemma.slice(0, -3);
       add(stem);
+      addWithoutDoubledConsonant(stem);
       add(`${stem}e`);
-      if (stem.length >= 2 && stem.at(-1) === stem.at(-2)) {
-        add(stem.slice(0, -1));
-      }
     }
     if (lemma.endsWith("ied") && lemma.length > 3) {
       add(`${lemma.slice(0, -3)}y`);
@@ -61,25 +64,26 @@ function candidateLemmas(normalizedTerm: string): string[] {
     if (lemma.endsWith("ed") && lemma.length > 2) {
       const stem = lemma.slice(0, -2);
       add(stem);
+      addWithoutDoubledConsonant(stem);
       add(`${stem}e`);
-      if (stem.length >= 2 && stem.at(-1) === stem.at(-2)) {
-        add(stem.slice(0, -1));
-      }
+    }
+    const endsWithIest = lemma.endsWith("iest") && lemma.length > 4;
+    if (endsWithIest) {
+      add(`${lemma.slice(0, -4)}y`);
     }
     if (lemma.endsWith("ier") && lemma.length > 3) {
       add(`${lemma.slice(0, -3)}y`);
     }
-    if (lemma.endsWith("est") && lemma.length > 3) {
-      add(`${lemma.slice(0, -3)}y`);
-    }
-    if (lemma.endsWith("er") && lemma.length > 2) {
-      const stem = lemma.slice(0, -2);
-      add(stem);
-      add(`${stem}e`);
-    }
-    if (lemma.endsWith("est") && lemma.length > 2) {
+    if (lemma.endsWith("est") && !endsWithIest && lemma.length > 3) {
       const stem = lemma.slice(0, -3);
       add(stem);
+      addWithoutDoubledConsonant(stem);
+      add(`${stem}e`);
+    }
+    if (lemma.endsWith("er") && lemma.length > 3) {
+      const stem = lemma.slice(0, -2);
+      add(stem);
+      addWithoutDoubledConsonant(stem);
       add(`${stem}e`);
     }
   }
@@ -90,8 +94,8 @@ function candidateLemmas(normalizedTerm: string): string[] {
 class WordNetDictionary implements DefinitionDictionary {
   private readonly configuredDictDir?: string;
   private resolvedDictDir: string | null = null;
-  private readonly indexCache = new Map<string, Map<string, string[]>>();
-  private readonly dataCache = new Map<string, Map<string, string>>();
+  private readonly indexCache = new Map<string, Promise<Map<string, string[]>>>();
+  private readonly definitionCache = new Map<string, string>();
 
   constructor(options: WordNetDictionaryOptions) {
     this.configuredDictDir = options.dictDir;
@@ -104,25 +108,27 @@ class WordNetDictionary implements DefinitionDictionary {
     return this.resolvedDictDir;
   }
 
-  private loadIndex(fileName: string): Map<string, string[]> {
-    const cached = this.indexCache.get(fileName);
-    if (cached) {
-      return cached;
-    }
+  private async readIndex(fileName: string): Promise<Map<string, string[]>> {
     const entries = new Map<string, string[]>();
-    const lines = readFileSync(join(this.getDictDir(), fileName), "utf8").split("\n");
-    for (const line of lines) {
+    const content = await readFile(join(this.getDictDir(), fileName), "utf8");
+    for (const line of content.split("\n")) {
       if (!line || line.startsWith(" ")) {
         continue;
       }
       const tokens = line.split(/\s+/);
-      if (tokens.length < 11) {
+      if (tokens.length < 7) {
         continue;
       }
       const lemma = tokens[0];
       const synsetCount = Number(tokens[2]);
       const pointerCount = Number(tokens[3]);
-      if (!lemma || !Number.isInteger(synsetCount) || !Number.isInteger(pointerCount)) {
+      if (
+        !lemma ||
+        !Number.isInteger(synsetCount) ||
+        !Number.isInteger(pointerCount) ||
+        synsetCount < 1 ||
+        pointerCount < 0
+      ) {
         continue;
       }
       const offsets = tokens
@@ -132,53 +138,76 @@ class WordNetDictionary implements DefinitionDictionary {
         entries.set(lemma, offsets);
       }
     }
-    this.indexCache.set(fileName, entries);
     return entries;
   }
 
-  private loadData(fileName: string): Map<string, string> {
-    const cached = this.dataCache.get(fileName);
+  private loadIndex(fileName: string): Promise<Map<string, string[]>> {
+    const cached = this.indexCache.get(fileName);
     if (cached) {
       return cached;
     }
-    const entries = new Map<string, string>();
-    const lines = readFileSync(join(this.getDictDir(), fileName), "utf8").split("\n");
-    for (const line of lines) {
-      const offset = line.slice(0, 8);
-      if (!/^\d{8}$/.test(offset) || line[8] !== " ") {
+    const promise = this.readIndex(fileName).catch((error: unknown) => {
+      this.indexCache.delete(fileName);
+      throw error;
+    });
+    this.indexCache.set(fileName, promise);
+    return promise;
+  }
+
+  private async findDefinition(
+    dataFile: string,
+    offsets: readonly string[],
+  ): Promise<string | null> {
+    const cacheKeys = offsets.map((offset) => `${dataFile}:${offset}`);
+    for (const cacheKey of cacheKeys) {
+      const cached = this.definitionCache.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const content = await readFile(join(this.getDictDir(), dataFile), "utf8");
+    for (let index = 0; index < offsets.length; index += 1) {
+      const offset = offsets[index];
+      const cacheKey = cacheKeys[index];
+      if (!offset || !cacheKey) {
         continue;
       }
+      const markerIndex = content.indexOf(`\n${offset} `);
+      if (markerIndex === -1) {
+        continue;
+      }
+      const lineStart = markerIndex + 1;
+      const lineEnd = content.indexOf("\n", lineStart);
+      const line = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
       const glossIndex = line.indexOf(" | ");
       if (glossIndex === -1) {
         continue;
       }
       const gloss = line.slice(glossIndex + 3).trim();
       if (gloss) {
-        entries.set(offset, gloss);
+        this.definitionCache.set(cacheKey, gloss);
+        return gloss;
       }
     }
-    this.dataCache.set(fileName, entries);
-    return entries;
+    return null;
   }
 
   async lookup(term: string): Promise<DefinitionLookupResult> {
     const normalized = normalizeDefinitionTerm(term);
     for (const candidate of candidateLemmas(normalized)) {
       for (const { indexFile, dataFile } of WORDNET_FILES) {
-        const offsets = this.loadIndex(indexFile).get(candidate);
+        const offsets = (await this.loadIndex(indexFile)).get(candidate);
         if (!offsets) {
           continue;
         }
-        const data = this.loadData(dataFile);
-        for (const offset of offsets) {
-          const definition = data.get(offset);
-          if (definition) {
-            return DefinitionLookupResultSchema.parse({
-              status: "found",
-              term: normalized,
-              definition,
-            });
-          }
+        const definition = await this.findDefinition(dataFile, offsets);
+        if (definition) {
+          return DefinitionLookupResultSchema.parse({
+            status: "found",
+            term: normalized,
+            definition,
+          });
         }
       }
     }
