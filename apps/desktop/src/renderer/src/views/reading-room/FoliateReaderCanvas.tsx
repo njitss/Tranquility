@@ -125,7 +125,7 @@ export interface FoliateReaderCanvasProps {
   onTocLoaded: (chapters: Chapter[], hrefByChapterId: ReadonlyMap<string, string>) => void;
   onRelocate: (location: FoliateLocationUpdate) => void;
   onTextSelected: (selection: FoliateTextSelection) => void;
-  onSelectHighlight: (highlight: Highlight) => void;
+  onSelectHighlight: (highlight: Highlight, range?: Range) => void;
   onManualNavigation?: () => void;
   pageMeasurer?: FoliatePageMeasurer;
   onPageCounterChange?: (update: FoliatePageCounterUpdate) => void;
@@ -858,13 +858,13 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           });
 
           view.addEventListener("show-annotation", (event) => {
-            const detail = (event as CustomEvent<{ value?: string }>).detail;
+            const detail = (event as CustomEvent<{ value?: string; range?: Range }>).detail;
             if (!detail?.value) {
               return;
             }
             const matched = highlightsRef.current.find((hl) => hl.anchor.cfi === detail.value);
             if (matched) {
-              callbacksRef.current.onSelectHighlight(matched);
+              callbacksRef.current.onSelectHighlight(matched, detail.range);
             }
           });
 

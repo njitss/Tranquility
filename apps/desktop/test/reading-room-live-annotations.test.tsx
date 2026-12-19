@@ -434,16 +434,18 @@ describe("Reading Room live annotation page numbers", () => {
     const persistedAnnotations = await repository.listAnnotations(epubBook.id);
     expect(persistedAnnotations).toEqual(initialAnnotations);
 
-    // Selecting an existing Highlight in the reader also displays its live page.
+    // Selecting an existing Highlight in the reader opens the action popup without a metadata strip.
     fireEvent(foliateView, new CustomEvent("show-annotation", { detail: { value: HL_CH2_CFI } }));
     const selectionDialog = await screen.findByRole("dialog", { name: /Text selection/i });
-    expect(within(selectionDialog).getByText(/II\. Quiet Corners · p\. 8/i)).toBeInTheDocument();
+    expect(
+      within(selectionDialog).queryByText(/II\. Quiet Corners · p\. 8/i),
+    ).not.toBeInTheDocument();
 
     unmount();
     expect(dispose).toHaveBeenCalled();
   });
 
-  it("shows ellipsis and Page unavailable for unresolved foliate annotation targets while preserving accessible naming", async () => {
+  it("omits the metadata strip for unresolved foliate annotation targets while preserving overview accessible naming", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const { measurer, calls } = createFakeMeasurer();
 
@@ -487,11 +489,13 @@ describe("Reading Room live annotation page numbers", () => {
 
     fireEvent(foliateView, new CustomEvent("show-annotation", { detail: { value: HL_CH2_CFI } }));
     const selectionDialog = await screen.findByRole("dialog", { name: /Text selection/i });
-    expect(within(selectionDialog).getByText(/II\. Quiet Corners · p\. …/i)).toBeInTheDocument();
-    expect(within(selectionDialog).getByText("Page unavailable")).toBeInTheDocument();
+    expect(
+      within(selectionDialog).queryByText(/II\. Quiet Corners · p\. …/i),
+    ).not.toBeInTheDocument();
+    expect(within(selectionDialog).queryByText("Page unavailable")).not.toBeInTheDocument();
   });
 
-  it("shows ellipsis and Page unavailable for non-linear foliate annotation targets", async () => {
+  it("omits the metadata strip for non-linear foliate annotation targets", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const { measurer, calls } = createFakeMeasurer();
 
@@ -634,7 +638,7 @@ describe("Reading Room live annotation page numbers", () => {
     });
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
-    expect(within(popover).getByText(/Chapter I · p\. 2/i)).toBeInTheDocument();
+    expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
     fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
     await waitFor(() =>
       expect(createHighlightSpy).toHaveBeenCalledWith({
@@ -655,8 +659,7 @@ describe("Reading Room live annotation page numbers", () => {
         within(popover).getByRole("button", { name: /Seafoam Teal highlight/i }),
       ).toHaveAttribute("aria-pressed", "true"),
     );
-    expect(within(popover).getByText(/Chapter I · p\. 2/i)).toBeInTheDocument();
-    expect(within(popover).queryByText("Page unavailable")).not.toBeInTheDocument();
+    expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Annotations/i }));
     const overview = await screen.findByRole("dialog", { name: "Annotations" });
@@ -665,7 +668,7 @@ describe("Reading Room live annotation page numbers", () => {
     expect(highlightItem).not.toHaveTextContent("p. …");
   });
 
-  it("keeps the live page in the selection popover when creating a Note before follow-up measurement resolves", async () => {
+  it("keeps the action popover metadata-free when creating a Note before follow-up measurement resolves", async () => {
     const { repository, epubBook } = await makeLiveEpubRepository();
     const createHighlightSpy = vi.spyOn(repository, "createHighlight");
     const createNoteSpy = vi.spyOn(repository, "createNote");
@@ -720,7 +723,6 @@ describe("Reading Room live annotation page numbers", () => {
         within(popover).getByRole("button", { name: /Botanical Sage highlight/i }),
       ).toHaveAttribute("aria-pressed", "true"),
     );
-    expect(within(popover).getByText(/Chapter I · p\. 2/i)).toBeInTheDocument();
-    expect(within(popover).queryByText("Page unavailable")).not.toBeInTheDocument();
+    expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
   });
 });
