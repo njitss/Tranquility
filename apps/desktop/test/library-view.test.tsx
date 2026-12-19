@@ -477,6 +477,103 @@ describe("LibraryView", () => {
     fireEvent.click(within(failureMenu).getByRole("button", { name: "Remove from Field Notes" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Unable to remove book from Collection/i);
+
+    // Successful retry clears the stale failure notice
+    fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
+    const retryMenu = await screen.findByRole("dialog", { name: /Book options/i });
+    fireEvent.click(within(retryMenu).getByRole("button", { name: "Remove from Field Notes" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  it("toggles a Collection assignment off and back on from the book options menu", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    let menu = await screen.findByRole("dialog", { name: /Book options/i });
+    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Book options/i })).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    menu = await screen.findByRole("dialog", { name: /Book options/i });
+    const addButton = within(menu).getByRole("button", { name: "Add to Field Notes" });
+    expect(addButton).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(addButton);
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain("col-alpha");
+  });
+
+  it("keeps the book visible when switching to All Books while an unassign is pending", async () => {
+    const { repository, spies } = createFakeRepository();
+    const book = await repository.getBook("book-sample-1");
+    if (!book) {
+      throw new Error("Expected fixture book-sample-1");
+    }
+    let resolveUnassign: ((value: typeof book) => void) | undefined;
+    spies.unassignBookFromCollection.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUnassign = resolve;
+        }),
+    );
+    const onOpenBook = vi.fn();
+    const { rerender } = render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-alpha"
+        onOpenBook={onOpenBook}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: /Book options/i });
+    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+
+    rerender(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+    await vi.waitFor(() => {
+      expect(spies.listBooks).toHaveBeenLastCalledWith({ sortBy: "recent" });
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveUnassign?.({ ...book, collectionIds: [] });
+    });
+    expect(screen.getByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+  });
+
+  it("uses supplied Collections without fetching a local Collections copy", async () => {
+    const { repository, spies } = createFakeRepository();
+    const collections = await repository.listCollections();
+    spies.listCollections.mockClear();
+
+    render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-beta"
+        onOpenBook={vi.fn()}
+        collections={collections}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Craft & Design" })).toBeInTheDocument();
+    expect(spies.listCollections).not.toHaveBeenCalled();
   });
 
   it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {

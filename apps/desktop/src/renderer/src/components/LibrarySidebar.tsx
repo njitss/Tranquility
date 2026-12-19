@@ -10,6 +10,7 @@ import {
   Input,
   Library,
   Mic,
+  Modal,
   Moon,
   Palette,
   PenLine,
@@ -364,8 +365,8 @@ export function LibrarySidebar({
                             </button>
                             <button
                               type="button"
-                              aria-label="Rename collection"
-                              title={`Rename ${collection.name}`}
+                              aria-label={`Rename Collection ${collection.name}`}
+                              title={`Rename Collection ${collection.name}`}
                               onClick={() => openRenameForm(collection)}
                               className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                             >
@@ -373,8 +374,8 @@ export function LibrarySidebar({
                             </button>
                             <button
                               type="button"
-                              aria-label="Delete collection"
-                              title={`Delete ${collection.name}`}
+                              aria-label={`Delete Collection ${collection.name}`}
+                              title={`Delete Collection ${collection.name}`}
                               onClick={() => setDeletingCollection(collection)}
                               className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-error transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                             >
@@ -504,40 +505,44 @@ export function LibrarySidebar({
       </div>
 
       {deletingCollection ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-gutter-lg">
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-label="Delete Collection"
-            className="w-full max-w-sm rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant p-panel-padding shadow-lg flex flex-col gap-gutter-md"
-          >
-            <div className="flex flex-col gap-gutter-xs">
-              <Text as="h3" variant="title-md">
-                Delete &ldquo;{deletingCollection.name}&rdquo;?
-              </Text>
-              <Text variant="ui-md" tone="muted">
-                This removes the Collection from your Library. Books and Annotations stay in your
-                Library.
-              </Text>
-            </div>
-            <div className="flex items-center justify-end gap-gutter-sm">
-              <Button
-                variant="tertiary"
-                disabled={deleting}
-                onClick={() => setDeletingCollection(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
-              >
-                Delete
-              </Button>
-            </div>
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (!open && !deleting) {
+              setDeletingCollection(null);
+            }
+          }}
+          role="alertdialog"
+          aria-label="Delete Collection"
+          closeOnEscape={!deleting}
+          closeOnBackdropClick={!deleting}
+        >
+          <div className="flex flex-col gap-gutter-xs">
+            <Text as="h3" variant="title-md">
+              Delete &ldquo;{deletingCollection.name}&rdquo;?
+            </Text>
+            <Text variant="ui-md" tone="muted">
+              This removes the Collection from your Library. Books and Annotations stay in your
+              Library.
+            </Text>
           </div>
-        </div>
+          <div className="flex items-center justify-end gap-gutter-sm">
+            <Button
+              variant="tertiary"
+              disabled={deleting}
+              onClick={() => setDeletingCollection(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              Delete
+            </Button>
+          </div>
+        </Modal>
       ) : null}
     </aside>
   );

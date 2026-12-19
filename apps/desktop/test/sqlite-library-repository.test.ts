@@ -312,6 +312,29 @@ describe("SqliteLibraryRepository", () => {
     );
     expect((await repo2.getBook("book-sample-2"))?.collectionIds).not.toContain("col-beta");
 
+    const reassigned = await repo2.assignBookToCollection("book-sample-2", "col-beta");
+    expect(reassigned.collectionIds).toContain("col-beta");
+    expect(
+      (await repo2.listBooks({ collectionId: "col-beta" })).some((b) => b.id === "book-sample-2"),
+    ).toBe(true);
+    const inspectRevived = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const revivedLink = inspectRevived
+        .prepare(
+          "SELECT deleted_at, updated_at, device_id FROM book_collections WHERE book_id = ? AND collection_id = ?",
+        )
+        .get("book-sample-2", "col-beta") as {
+        deleted_at: string | null;
+        updated_at: string;
+        device_id: string;
+      };
+      expect(revivedLink.deleted_at).toBeNull();
+      expect(revivedLink.updated_at).toBeTruthy();
+      expect(revivedLink.device_id).toBeTruthy();
+    } finally {
+      inspectRevived.close();
+    }
+
     await repo2.deleteCollection("col-beta");
     expect((await repo2.listCollections()).some((c) => c.id === "col-beta")).toBe(false);
     expect(await repo2.listBooks({ collectionId: "col-beta" })).toEqual([]);

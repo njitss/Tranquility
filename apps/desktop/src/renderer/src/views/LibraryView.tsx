@@ -81,8 +81,13 @@ export function LibraryView({
   const [feedback, setFeedback] = useState<LibraryFeedback | null>(null);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
+  const activeCollectionIdRef = useRef(activeCollectionId);
+  activeCollectionIdRef.current = activeCollectionId;
 
   const loadCollections = useCallback(() => {
+    if (collectionsProp) {
+      return;
+    }
     const seq = ++collectionsSeqRef.current;
     void repository
       .listCollections()
@@ -96,7 +101,7 @@ export function LibraryView({
           setLoadedCollections([]);
         }
       });
-  }, [repository]);
+  }, [repository, collectionsProp]);
 
   const loadBooks = useCallback(
     (showLoading: boolean) => {
@@ -154,6 +159,7 @@ export function LibraryView({
   const handleAssignCollection = async (bookId: string, collectionId: string) => {
     try {
       const updated = await repository.assignBookToCollection(bookId, collectionId);
+      setFeedback(null);
       setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
       await onLibraryMutated?.();
     } catch {
@@ -168,8 +174,9 @@ export function LibraryView({
   const handleUnassignCollection = async (bookId: string, collectionId: string) => {
     try {
       const updated = await repository.unassignBookFromCollection(bookId, collectionId);
+      setFeedback(null);
       setBooks((prev) =>
-        activeCollectionId === collectionId
+        activeCollectionIdRef.current === collectionId
           ? prev.filter((book) => book.id !== updated.id)
           : prev.map((book) => (book.id === updated.id ? updated : book)),
       );
@@ -186,6 +193,7 @@ export function LibraryView({
   const handleRemoveBook = async (bookId: string) => {
     try {
       await repository.removeBook(bookId);
+      setFeedback(null);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
       await onLibraryMutated?.();
     } catch {

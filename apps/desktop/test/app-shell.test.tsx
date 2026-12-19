@@ -109,7 +109,7 @@ describe("AppShell", () => {
       expect(allBooksButton).toHaveTextContent("4");
 
       const craftButton = await within(nav).findByRole("button", {
-        name: /Craft & Design/i,
+        name: /^Craft & Design/,
       });
       expect(craftButton).toHaveTextContent("2");
 
@@ -193,7 +193,7 @@ describe("AppShell", () => {
       fireEvent.change(input, { target: { value: "Architecture" } });
       fireEvent.submit(input.closest("form") as HTMLFormElement);
 
-      const createdBtn = await within(nav).findByRole("button", { name: /Architecture/i });
+      const createdBtn = await within(nav).findByRole("button", { name: /^Architecture/ });
       expect(createdBtn).toHaveTextContent("0");
       expect(within(nav).queryByText("No collections yet")).not.toBeInTheDocument();
       expect(emptyRepo.createCollection).toHaveBeenCalledWith({ name: "Architecture" });
@@ -203,7 +203,7 @@ describe("AppShell", () => {
       fireEvent.change(nextInput, { target: { value: "Poetry" } });
       fireEvent.submit(nextInput.closest("form") as HTMLFormElement);
 
-      expect(await within(nav).findByRole("button", { name: /Poetry/i })).toBeInTheDocument();
+      expect(await within(nav).findByRole("button", { name: /^Poetry/ })).toBeInTheDocument();
     } finally {
       restore();
     }
@@ -353,7 +353,7 @@ describe("AppShell", () => {
       });
 
       const nav = screen.getByRole("navigation", { name: /library/i });
-      const craftButton = within(nav).getByRole("button", { name: /Craft & Design/i });
+      const craftButton = within(nav).getByRole("button", { name: /^Craft & Design/ });
       await vi.waitFor(() => {
         expect(craftButton).toHaveTextContent("3");
       });
@@ -372,7 +372,9 @@ describe("AppShell", () => {
       render(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Craft & Design" });
-      fireEvent.click(within(row).getByRole("button", { name: "Rename collection" }));
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Rename Collection Craft & Design" }),
+      );
 
       const input = within(row).getByLabelText("Collection name");
       expect(input).toHaveValue("Craft & Design");
@@ -380,7 +382,7 @@ describe("AppShell", () => {
       fireEvent.submit(input.closest("form") as HTMLFormElement);
 
       await vi.waitFor(() => {
-        expect(within(nav).getByRole("button", { name: /Studio Craft/i })).toBeInTheDocument();
+        expect(within(nav).getByRole("button", { name: /^Studio Craft/ })).toBeInTheDocument();
       });
       expect((await repository.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
         "Studio Craft",
@@ -390,7 +392,9 @@ describe("AppShell", () => {
         .spyOn(repository, "renameCollection")
         .mockRejectedValueOnce(new Error("Disk write failed"));
       const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
-      fireEvent.click(within(fieldRow).getByRole("button", { name: "Rename collection" }));
+      fireEvent.click(
+        within(fieldRow).getByRole("button", { name: "Rename Collection Field Notes" }),
+      );
       const failureInput = within(fieldRow).getByLabelText("Collection name");
       fireEvent.change(failureInput, { target: { value: "Garden Notes" } });
       fireEvent.submit(failureInput.closest("form") as HTMLFormElement);
@@ -402,6 +406,26 @@ describe("AppShell", () => {
         "Field Notes",
       );
       expect(renameSpy).toHaveBeenCalledWith("col-alpha", { name: "Garden Notes" });
+
+      // Failure notice does not persist across route changes
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.click(within(nav).getByRole("button", { name: /All Books/i }));
+      expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      // Successful retry clears the stale failure state and completes the rename
+      fireEvent.submit(
+        within(fieldRow).getByLabelText("Collection name").closest("form") as HTMLFormElement,
+      );
+      await vi.waitFor(() => {
+        expect(within(nav).getByRole("button", { name: /^Garden Notes/ })).toBeInTheDocument();
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect((await repository.listCollections()).find((c) => c.id === "col-alpha")?.name).toBe(
+        "Garden Notes",
+      );
     } finally {
       restore();
     }
@@ -414,25 +438,43 @@ describe("AppShell", () => {
     try {
       render(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
-      const craftButton = await within(nav).findByRole("button", { name: /Craft & Design/i });
+      const craftButton = await within(nav).findByRole("button", { name: /^Craft & Design/ });
       fireEvent.click(craftButton);
       expect(await screen.findByRole("heading", { name: "Craft & Design" })).toBeInTheDocument();
 
       const row = within(nav).getByRole("group", { name: "Collection Craft & Design" });
-      fireEvent.click(within(row).getByRole("button", { name: "Delete collection" }));
+      const deleteButton = within(row).getByRole("button", {
+        name: "Delete Collection Craft & Design",
+      });
+      deleteButton.focus();
+      fireEvent.click(deleteButton);
       const cancelDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
-      fireEvent.click(within(cancelDialog).getByRole("button", { name: /^Cancel$/i }));
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-      expect(within(nav).getByRole("button", { name: /Craft & Design/i })).toBeInTheDocument();
+      const cancelButton = within(cancelDialog).getByRole("button", { name: /^Cancel$/i });
+      const confirmButton = within(cancelDialog).getByRole("button", { name: /^Delete$/i });
 
-      fireEvent.click(within(row).getByRole("button", { name: "Delete collection" }));
+      // Modal focuses first action, traps Tab/Shift+Tab, and restores focus on Escape
+      await vi.waitFor(() => {
+        expect(cancelButton).toHaveFocus();
+      });
+      fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+      expect(confirmButton).toHaveFocus();
+      fireEvent.keyDown(document, { key: "Tab" });
+      expect(cancelButton).toHaveFocus();
+      fireEvent.keyDown(document, { key: "Escape" });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      });
+      expect(deleteButton).toHaveFocus();
+      expect(within(nav).getByRole("button", { name: /^Craft & Design/ })).toBeInTheDocument();
+
+      fireEvent.click(deleteButton);
       const confirmDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
       expect(confirmDialog).toHaveTextContent(/Books and Annotations/i);
       fireEvent.click(within(confirmDialog).getByRole("button", { name: /^Delete$/i }));
 
       await vi.waitFor(() => {
         expect(
-          within(nav).queryByRole("button", { name: /Craft & Design/i }),
+          within(nav).queryByRole("button", { name: /^Craft & Design/ }),
         ).not.toBeInTheDocument();
       });
       expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
@@ -444,12 +486,24 @@ describe("AppShell", () => {
         new Error("Disk write failed"),
       );
       const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
-      fireEvent.click(within(fieldRow).getByRole("button", { name: "Delete collection" }));
+      const deleteFieldButton = within(fieldRow).getByRole("button", {
+        name: "Delete Collection Field Notes",
+      });
+      fireEvent.click(deleteFieldButton);
       const failureDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
       fireEvent.click(within(failureDialog).getByRole("button", { name: /^Delete$/i }));
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveTextContent(/Unable to delete Collection/i);
-      expect(within(nav).getByRole("button", { name: /Field Notes/i })).toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /^Field Notes/ })).toBeInTheDocument();
+
+      // Successful retry clears the stale failure notice
+      fireEvent.click(deleteFieldButton);
+      const retryDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
+      fireEvent.click(within(retryDialog).getByRole("button", { name: /^Delete$/i }));
+      await vi.waitFor(() => {
+        expect(within(nav).queryByRole("button", { name: /^Field Notes/ })).not.toBeInTheDocument();
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     } finally {
       restore();
     }
@@ -462,7 +516,7 @@ describe("AppShell", () => {
     try {
       render(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
-      const craftButton = await within(nav).findByRole("button", { name: /Craft & Design/i });
+      const craftButton = await within(nav).findByRole("button", { name: /^Craft & Design/ });
       expect(craftButton).toHaveTextContent("2");
       fireEvent.click(craftButton);
 

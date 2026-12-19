@@ -83,6 +83,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       setSettings(next);
     });
     const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
+      setLibraryFeedback(null);
       setRoute(nextRoute);
     });
     return () => {
@@ -242,6 +243,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     try {
       const created = await activeRepository.createCollection({ name });
       setCollections((prev) => [...prev, created]);
+      setLibraryFeedback(null);
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
@@ -258,6 +260,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       setCollections((prev) =>
         prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
       );
+      setLibraryFeedback(null);
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
@@ -272,6 +275,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     try {
       await activeRepository.deleteCollection(collectionId);
       setCollections((prev) => prev.filter((collection) => collection.id !== collectionId));
+      setLibraryFeedback(null);
       setActiveCollectionId((prev) => (prev === collectionId ? null : prev));
       setBooks((prev) =>
         prev.map((book) =>
@@ -315,14 +319,21 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
         onSelectCollection={(collectionId) => {
           setActiveCollectionId(collectionId);
+          setLibraryFeedback(null);
           setRoute("library");
         }}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
         onDeleteCollection={handleDeleteCollection}
-        onOpenVoiceDesign={() => setRoute("voice-design")}
+        onOpenVoiceDesign={() => {
+          setLibraryFeedback(null);
+          setRoute("voice-design");
+        }}
         onCycleTheme={handleCycleTheme}
-        onOpenSettings={() => setRoute("settings")}
+        onOpenSettings={() => {
+          setLibraryFeedback(null);
+          setRoute("settings");
+        }}
       />
       <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
         {libraryFeedback ? (
