@@ -10,11 +10,17 @@ extraResources:
     to: tray
 mac:
   category: public.app-category.productivity
+  hardenedRuntime: true
+  notarize: true
   extraResources:
     - from: native/macos/build/tranquility-macos-helper
       to: native/macos/tranquility-macos-helper
+    - from: build/inference
+      to: inference
   binaries:
     - Contents/Resources/native/macos/tranquility-macos-helper
+    - Contents/Resources/inference/python/bin/python3
+    - Contents/Resources/inference/bin/tranquility-avspeech
   extendInfo:
     LSUIElement: true
     NSMicrophoneUsageDescription: "Tranquility needs microphone access for offline dictation."

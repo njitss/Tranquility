@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import struct
+import sys
 import threading
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from tranquility_inference.providers import _mlx_common
+from tranquility_inference.providers._mlx_common import probe_mlx_runtime
 from tranquility_inference.providers.kokoro_tts import (
     KOKORO_DEFAULT_MODEL_ID,
     KOKORO_SAMPLE_RATE,
@@ -71,6 +76,39 @@ def test_kokoro_descriptor_exposes_54_voices_iso_languages_and_native_speed() ->
     assert "de" not in desc.supported_languages
     assert desc.models[0].id == KOKORO_DEFAULT_MODEL_ID
     assert desc.models[0].hardware.compatible is True
+
+
+def test_probe_mlx_runtime_accepts_embedded_espeakng_loader_library(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library_path = tmp_path / "libespeak-ng.dylib"
+    library_path.write_bytes(b"fake-dylib")
+    original_find_spec = importlib.util.find_spec
+
+    def fake_find_spec(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name in {"mlx_audio", "misaki", "espeakng_loader"}:
+            return SimpleNamespace(name=name)
+        return original_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(_mlx_common, "is_apple_silicon", lambda: True)
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    monkeypatch.setattr(_mlx_common.shutil, "which", lambda _name: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "espeakng_loader",
+        SimpleNamespace(get_library_path=lambda: str(library_path)),
+    )
+
+    assert probe_mlx_runtime(require_espeak=True) == (True, None)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "espeakng_loader",
+        SimpleNamespace(get_library_path=lambda: str(tmp_path / "missing.dylib")),
+    )
+    ok, reason = probe_mlx_runtime(require_espeak=True)
+    assert ok is False
+    assert "espeak-ng" in (reason or "")
 
 
 def test_kokoro_reports_incompatibility_when_runtime_probe_fails() -> None:

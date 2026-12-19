@@ -1,0 +1,616 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import { WorkerManager } from "../src/main/core/worker-manager.js";
+
+interface PlannedCommand {
+  command: string;
+  args: string[];
+}
+
+interface RuntimePlan {
+  supported: boolean;
+  reason?: string;
+  inferenceDir?: string;
+  outputDir?: string;
+  pythonDir?: string;
+  sitePackagesDir?: string;
+  metadataPath?: string;
+  pythonBinary?: string;
+  avspeechSource?: string;
+  avspeechBinary?: string;
+  requirementsPath?: string;
+  metadata?: Record<string, unknown>;
+  commands?: {
+    installPython: PlannedCommand;
+    findPython: PlannedCommand;
+    checkPythonArch: PlannedCommand;
+    compileAvSpeech: PlannedCommand;
+    exportRequirements: PlannedCommand;
+    installRequirements: PlannedCommand;
+    installProject: PlannedCommand;
+  };
+}
+
+interface BundleScript {
+  createInferenceRuntimePlan(options: {
+    desktopDir: string;
+    platform: string;
+    arch: string;
+    pythonVersion?: string;
+  }): RuntimePlan;
+  bundleInferenceRuntime(options: Record<string, unknown>): Promise<{
+    bundled: boolean;
+    reason?: string;
+    outputDir?: string;
+  }>;
+}
+
+interface BeforePackScript {
+  runBeforePack(
+    context: { electronPlatformName: string; arch?: number | string },
+    deps?: {
+      exec?: (command: string, args: string[], options: Record<string, unknown>) => void;
+      bundle?: (options: Record<string, unknown>) => Promise<{ bundled: boolean; reason?: string }>;
+      log?: (message: string) => void;
+    },
+  ): Promise<void>;
+}
+
+interface RunCall {
+  command: string;
+  args: string[];
+  options: Record<string, unknown>;
+}
+
+const require = createRequire(import.meta.url);
+const bundleScript = require("../scripts/bundle-inference-runtime.cjs") as BundleScript;
+const beforePackScript = require("../scripts/before-pack.cjs") as BeforePackScript;
+
+function writeFakeManagedPython(pythonRoot: string): void {
+  mkdirSync(path.join(pythonRoot, "bin"), { recursive: true });
+  const pythonPath = path.join(pythonRoot, "bin", "python3");
+  writeFileSync(pythonPath, "#!/bin/sh\n");
+  chmodSync(pythonPath, 0o755);
+}
+
+function makeFakeRun(
+  pythonRoot: string,
+  options: { arch?: string } = {},
+): {
+  run: (command: string, args: string[], runOptions?: Record<string, unknown>) => string;
+  calls: RunCall[];
+} {
+  const calls: RunCall[] = [];
+  const run = (command: string, args: string[], runOptions: Record<string, unknown> = {}) => {
+    calls.push({ command, args, options: runOptions });
+    if (command === "uv" && args[0] === "python" && args[1] === "find") {
+      return `${path.join(pythonRoot, "bin", "python3")}\n`;
+    }
+    if (command === "/usr/bin/lipo") {
+      return `${options.arch ?? "arm64"}\n`;
+    }
+    if (command === "swiftc") {
+      const outputPath = args[args.indexOf("-o") + 1];
+      if (outputPath) {
+        mkdirSync(path.dirname(outputPath), { recursive: true });
+        writeFileSync(outputPath, "#!/bin/sh\nexit 0\n");
+        chmodSync(outputPath, 0o755);
+      }
+      return "";
+    }
+    if (command === "uv" && args[0] === "export") {
+      const outputPath = args[args.indexOf("--output-file") + 1];
+      if (outputPath) {
+        writeFileSync(outputPath, "fastapi==0.165.0\n");
+      }
+      return "";
+    }
+    if (command === "uv" && args[0] === "pip") {
+      const targetIndex = args.indexOf("--target");
+      const target = targetIndex >= 0 ? args[targetIndex + 1] : undefined;
+      if (target) {
+        const packageDir = path.join(target, "tranquility_inference");
+        mkdirSync(packageDir, { recursive: true });
+        writeFileSync(path.join(packageDir, "__main__.py"), "");
+      }
+      return "";
+    }
+    return "";
+  };
+  return { run, calls };
+}
+
+describe("inference runtime bundler", () => {
+  it("plans a relocatable darwin arm64 runtime with standalone Python and mlx extra", () => {
+    const plan = bundleScript.createInferenceRuntimePlan({
+      desktopDir: "/repo/apps/desktop",
+      platform: "darwin",
+      arch: "arm64",
+    });
+
+    expect(plan.supported).toBe(true);
+    expect(plan.inferenceDir).toBe("/repo/services/inference");
+    expect(plan.outputDir).toBe("/repo/apps/desktop/build/inference");
+    expect(plan.pythonDir).toBe("/repo/apps/desktop/build/inference/python");
+    expect(plan.sitePackagesDir).toBe("/repo/apps/desktop/build/inference/site-packages");
+    expect(plan.metadataPath).toBe("/repo/apps/desktop/build/inference/runtime.json");
+    expect(plan.pythonBinary).toBe("/repo/apps/desktop/build/inference/python/bin/python3");
+    expect(plan.avspeechSource).toBe("/repo/services/inference/native/tranquility-avspeech.swift");
+    expect(plan.avspeechBinary).toBe("/repo/apps/desktop/build/inference/bin/tranquility-avspeech");
+    expect(plan.requirementsPath).toBe("/repo/apps/desktop/build/inference/requirements.lock.txt");
+    expect(plan.metadata).toEqual({
+      schemaVersion: 1,
+      platform: "darwin",
+      arch: "arm64",
+      python: "python/bin/python3",
+      pythonPath: ["site-packages"],
+      extras: ["mlx"],
+    });
+    expect(plan.commands).toEqual({
+      installPython: { command: "uv", args: ["python", "install", "3.12"] },
+      findPython: {
+        command: "uv",
+        args: ["python", "find", "--managed-python", "3.12"],
+      },
+      checkPythonArch: {
+        command: "/usr/bin/lipo",
+        args: ["-archs", "/repo/apps/desktop/build/inference/python/bin/python3"],
+      },
+      compileAvSpeech: {
+        command: "swiftc",
+        args: [
+          "-O",
+          "/repo/services/inference/native/tranquility-avspeech.swift",
+          "-o",
+          "/repo/apps/desktop/build/inference/bin/tranquility-avspeech",
+        ],
+      },
+      exportRequirements: {
+        command: "uv",
+        args: [
+          "export",
+          "--directory",
+          "/repo/services/inference",
+          "--locked",
+          "--extra",
+          "mlx",
+          "--no-dev",
+          "--no-emit-project",
+          "--format",
+          "requirements-txt",
+          "--output-file",
+          "/repo/apps/desktop/build/inference/requirements.lock.txt",
+        ],
+      },
+      installRequirements: {
+        command: "uv",
+        args: [
+          "pip",
+          "install",
+          "--python",
+          "/repo/apps/desktop/build/inference/python/bin/python3",
+          "--target",
+          "/repo/apps/desktop/build/inference/site-packages",
+          "--link-mode",
+          "copy",
+          "--no-deps",
+          "--require-hashes",
+          "-r",
+          "/repo/apps/desktop/build/inference/requirements.lock.txt",
+        ],
+      },
+      installProject: {
+        command: "uv",
+        args: [
+          "pip",
+          "install",
+          "--python",
+          "/repo/apps/desktop/build/inference/python/bin/python3",
+          "--target",
+          "/repo/apps/desktop/build/inference/site-packages",
+          "--link-mode",
+          "copy",
+          "--no-deps",
+          "/repo/services/inference",
+        ],
+      },
+    });
+  });
+
+  it("skips unsupported platforms with a clear reason", () => {
+    for (const [platform, arch] of [
+      ["linux", "x64"],
+      ["win32", "x64"],
+      ["darwin", "x64"],
+    ] as const) {
+      const plan = bundleScript.createInferenceRuntimePlan({
+        desktopDir: "/repo/apps/desktop",
+        platform,
+        arch,
+      });
+
+      expect(plan.supported).toBe(false);
+      expect(plan.reason).toContain(`${platform}-${arch}`);
+    }
+  });
+
+  it("fails clearly when uv is unavailable", async () => {
+    const run = () => {
+      throw Object.assign(new Error("spawnSync uv ENOENT"), { code: "ENOENT" });
+    };
+
+    await expect(
+      bundleScript.bundleInferenceRuntime({
+        desktopDir: "/repo/apps/desktop",
+        platform: "darwin",
+        arch: "arm64",
+        run,
+      }),
+    ).rejects.toThrow("uv is required to bundle the inference runtime");
+  });
+
+  it("stages Python, helper, lock-based deps, and launch metadata before replacing output", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "tranquility-bundle-"));
+    const desktopDir = path.join(tempRoot, "apps", "desktop");
+    const outputDir = path.join(desktopDir, "build", "inference");
+    const stagingDir = `${outputDir}.staging-${process.pid}`;
+    const managedPythonRoot = path.join(tempRoot, "managed-python");
+    const inferenceDir = path.join(tempRoot, "services", "inference");
+
+    try {
+      mkdirSync(outputDir, { recursive: true });
+      writeFileSync(path.join(outputDir, "stale.txt"), "stale");
+      writeFakeManagedPython(managedPythonRoot);
+      const { run, calls } = makeFakeRun(managedPythonRoot);
+
+      const result = await bundleScript.bundleInferenceRuntime({
+        desktopDir,
+        platform: "darwin",
+        arch: "arm64",
+        run,
+        log: () => {},
+      });
+
+      expect(result.bundled).toBe(true);
+      expect(existsSync(path.join(outputDir, "stale.txt"))).toBe(false);
+      expect(existsSync(path.join(outputDir, "python", "bin", "python3"))).toBe(true);
+      expect(existsSync(path.join(outputDir, "bin", "tranquility-avspeech"))).toBe(true);
+      expect(existsSync(path.join(outputDir, "requirements.lock.txt"))).toBe(false);
+      expect(existsSync(stagingDir)).toBe(false);
+      expect(JSON.parse(readFileSync(path.join(outputDir, "runtime.json"), "utf8"))).toEqual({
+        schemaVersion: 1,
+        platform: "darwin",
+        arch: "arm64",
+        python: "python/bin/python3",
+        pythonPath: ["site-packages"],
+        extras: ["mlx"],
+      });
+
+      const stagedPython = path.join(stagingDir, "python", "bin", "python3");
+      const stagedSitePackages = path.join(stagingDir, "site-packages");
+      const stagedRequirements = path.join(stagingDir, "requirements.lock.txt");
+
+      const archCall = calls.find((call) => call.command === "/usr/bin/lipo");
+      expect(archCall?.args).toEqual(["-archs", stagedPython]);
+
+      const compileCall = calls.find((call) => call.command === "swiftc");
+      expect(compileCall?.args).toEqual([
+        "-O",
+        path.join(inferenceDir, "native", "tranquility-avspeech.swift"),
+        "-o",
+        path.join(stagingDir, "bin", "tranquility-avspeech"),
+      ]);
+
+      const exportCall = calls.find((call) => call.command === "uv" && call.args[0] === "export");
+      expect(exportCall?.args).toEqual(
+        expect.arrayContaining([
+          "--locked",
+          "--extra",
+          "mlx",
+          "--no-emit-project",
+          "--output-file",
+          stagedRequirements,
+        ]),
+      );
+
+      const pipCalls = calls.filter((call) => call.command === "uv" && call.args[0] === "pip");
+      expect(pipCalls).toHaveLength(2);
+      const installRequirementsCall = pipCalls.find((call) => call.args.includes("-r"));
+      expect(installRequirementsCall?.args).toEqual(
+        expect.arrayContaining([
+          "--python",
+          stagedPython,
+          "--target",
+          stagedSitePackages,
+          "--no-deps",
+          "--require-hashes",
+          "-r",
+          stagedRequirements,
+        ]),
+      );
+      const installProjectCall = pipCalls.find((call) => !call.args.includes("-r"));
+      expect(installProjectCall?.args).toEqual(
+        expect.arrayContaining([
+          "--no-deps",
+          "--python",
+          stagedPython,
+          "--target",
+          stagedSitePackages,
+          inferenceDir,
+        ]),
+      );
+      expect(calls.every((call) => call.args.every((arg) => !arg.includes("[mlx]")))).toBe(true);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a staged Python interpreter for the wrong architecture", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "tranquility-bundle-arch-"));
+    const desktopDir = path.join(tempRoot, "apps", "desktop");
+    const outputDir = path.join(desktopDir, "build", "inference");
+    const stagingDir = `${outputDir}.staging-${process.pid}`;
+    const managedPythonRoot = path.join(tempRoot, "managed-python");
+
+    try {
+      writeFakeManagedPython(managedPythonRoot);
+      const { run } = makeFakeRun(managedPythonRoot, { arch: "x86_64" });
+
+      await expect(
+        bundleScript.bundleInferenceRuntime({
+          desktopDir,
+          platform: "darwin",
+          arch: "arm64",
+          run,
+          log: () => {},
+        }),
+      ).rejects.toThrow("expected arm64, got x86_64");
+      expect(existsSync(stagingDir)).toBe(false);
+      expect(existsSync(outputDir)).toBe(false);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("clears stale runtime output when skipping an unsupported target", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "tranquility-bundle-skip-"));
+    const desktopDir = path.join(tempRoot, "apps", "desktop");
+    const outputDir = path.join(desktopDir, "build", "inference");
+    const run = vi.fn();
+
+    try {
+      mkdirSync(outputDir, { recursive: true });
+      writeFileSync(path.join(outputDir, "stale.txt"), "stale");
+
+      const result = await bundleScript.bundleInferenceRuntime({
+        desktopDir,
+        platform: "darwin",
+        arch: "x64",
+        run,
+        log: () => {},
+      });
+
+      expect(result.bundled).toBe(false);
+      expect(result.reason).toContain("darwin-x64");
+      expect(run).not.toHaveBeenCalled();
+      expect(existsSync(outputDir)).toBe(false);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("relocates a staged runtime and launches a worker with isolated environment", async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), "tranquility-bundle-relocate-"));
+    const desktopDir = path.join(tempRoot, "apps", "desktop");
+    const outputDir = path.join(desktopDir, "build", "inference");
+    const relocatedDir = path.join(tempRoot, "relocated", "inference");
+    const managedPythonRoot = path.join(tempRoot, "managed-python");
+    const previousPythonPath = process.env.PYTHONPATH;
+    const previousPythonHome = process.env.PYTHONHOME;
+
+    const fakePythonScript = `
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const fail = (message) => {
+  process.stderr.write(message + "\\n");
+  process.exit(2);
+};
+if (process.env.PYTHONHOME) fail("PYTHONHOME leaked");
+if (process.env.PYTHONNOUSERSITE !== "1") fail("PYTHONNOUSERSITE missing");
+if (process.env.PYTHONDONTWRITEBYTECODE !== "1") fail("PYTHONDONTWRITEBYTECODE missing");
+if (
+  fs.realpathSync(process.env.PYTHONPATH) !==
+  path.join(fs.realpathSync(process.cwd()), "site-packages")
+) {
+  fail("PYTHONPATH mismatch: " + process.env.PYTHONPATH + " cwd=" + process.cwd());
+}
+if (!args.includes("-m") || !args.includes("tranquility_inference")) fail("module missing");
+if (!fs.existsSync(path.join(process.env.PYTHONPATH, "tranquility_inference", "__main__.py"))) {
+  fail("staged package missing");
+}
+if (process.env.TRANQUILITY_MOCK_MODE !== "1") fail("mock mode missing");
+const port = Number(args[args.indexOf("--port") + 1]);
+const server = http.createServer((req, res) => {
+  const authorized = req.headers.authorization === "Bearer " + process.env.TRANQUILITY_WORKER_TOKEN;
+  if (req.url === "/health" && authorized) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"status":"ok"}');
+    return;
+  }
+  res.writeHead(401);
+  res.end();
+});
+server.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`;
+
+    try {
+      process.env.PYTHONPATH = "/host/pythonpath";
+      process.env.PYTHONHOME = "/host/pythonhome";
+      mkdirSync(path.join(managedPythonRoot, "bin"), { recursive: true });
+      writeFileSync(path.join(managedPythonRoot, "fake-python.cjs"), fakePythonScript);
+      const escapedExecPath = process.execPath.replace(/'/g, "'\\''");
+      const wrapper = `#!/bin/sh
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec '${escapedExecPath}' "$SCRIPT_DIR/../fake-python.cjs" "$@"
+`;
+      const pythonPath = path.join(managedPythonRoot, "bin", "python3");
+      writeFileSync(pythonPath, wrapper);
+      chmodSync(pythonPath, 0o755);
+      const { run } = makeFakeRun(managedPythonRoot);
+
+      const result = await bundleScript.bundleInferenceRuntime({
+        desktopDir,
+        platform: "darwin",
+        arch: "arm64",
+        run,
+        log: () => {},
+      });
+      expect(result.bundled).toBe(true);
+
+      mkdirSync(path.dirname(relocatedDir), { recursive: true });
+      renameSync(outputDir, relocatedDir);
+      expect(existsSync(path.join(relocatedDir, "bin", "tranquility-avspeech"))).toBe(true);
+
+      const manager = new WorkerManager({
+        inferenceDir: relocatedDir,
+        userDataDir: path.join(tempRoot, "userdata"),
+        mockMode: true,
+        startupTimeoutMs: 5_000,
+        shutdownTimeoutMs: 2_000,
+      });
+      const info = await manager.start();
+      expect(info.managed).toBe(true);
+      expect(info.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      await manager.stop();
+      expect(manager.getInfo()).toBeNull();
+    } finally {
+      if (previousPythonPath === undefined) {
+        Reflect.deleteProperty(process.env, "PYTHONPATH");
+      } else {
+        process.env.PYTHONPATH = previousPythonPath;
+      }
+      if (previousPythonHome === undefined) {
+        Reflect.deleteProperty(process.env, "PYTHONHOME");
+      } else {
+        process.env.PYTHONHOME = previousPythonHome;
+      }
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("beforePack hook", () => {
+  it("builds the macOS helper and bundles the inference runtime for darwin arm64", async () => {
+    const exec = vi.fn();
+    const bundle = vi.fn(async () => ({ bundled: true }));
+
+    await beforePackScript.runBeforePack(
+      { electronPlatformName: "darwin", arch: 3 },
+      { exec, bundle, log: () => {} },
+    );
+
+    expect(exec).toHaveBeenCalledTimes(1);
+    const [command, args, options] = exec.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { stdio: string },
+    ];
+    expect(command).toBe("bash");
+    expect(args[0]).toMatch(/native\/macos\/build-helper\.sh$/);
+    expect(options).toEqual({ stdio: "inherit" });
+
+    expect(bundle).toHaveBeenCalledTimes(1);
+    expect(bundle.mock.calls[0]?.[0]).toMatchObject({
+      platform: "darwin",
+      arch: "arm64",
+    });
+  });
+
+  it("rejects macOS packaging when the bundler cannot build the runtime for the target arch", async () => {
+    const exec = vi.fn();
+    const bundle = vi.fn(async () => ({
+      bundled: false,
+      reason: "Bundled inference runtime is only built for macOS arm64 (requested darwin-x64).",
+    }));
+
+    await expect(
+      beforePackScript.runBeforePack(
+        { electronPlatformName: "darwin", arch: 1 },
+        { exec, bundle, log: () => {} },
+      ),
+    ).rejects.toThrow(/Bundled inference runtime is only built for macOS arm64/);
+    expect(bundle).toHaveBeenCalledWith(
+      expect.objectContaining({ platform: "darwin", arch: "x64" }),
+    );
+  });
+
+  it("rejects macOS packaging when the bundler returns no bundled runtime", async () => {
+    const bundle = vi.fn(async () => ({ bundled: false }));
+    await expect(
+      beforePackScript.runBeforePack(
+        { electronPlatformName: "darwin", arch: 3 },
+        { exec: vi.fn(), bundle, log: () => {} },
+      ),
+    ).rejects.toThrow(/Bundled inference runtime/);
+  });
+
+  it("skips helper compilation and bundling on non-macOS platforms", async () => {
+    const exec = vi.fn();
+    const bundle = vi.fn(async () => ({ bundled: true }));
+
+    await beforePackScript.runBeforePack(
+      { electronPlatformName: "win32", arch: 1 },
+      { exec, bundle, log: () => {} },
+    );
+    expect(exec).not.toHaveBeenCalled();
+    expect(bundle).not.toHaveBeenCalled();
+  });
+});
+
+describe("macOS packaging configuration", () => {
+  const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+  it("ships and explicitly signs the bundled runtime and helpers with hardened runtime", () => {
+    const config = readFileSync(path.join(desktopDir, "electron-builder.yml"), "utf8");
+
+    expect(config).toMatch(/^beforePack:\s*\.\/scripts\/before-pack\.cjs$/m);
+    expect(config).toMatch(/from:\s*resources\/tray\s*\n\s*to:\s*tray/);
+
+    const macConfig = config.slice(config.indexOf("\nmac:"));
+    expect(macConfig).toMatch(
+      /from:\s*native\/macos\/build\/tranquility-macos-helper\s*\n\s*to:\s*native\/macos\/tranquility-macos-helper/,
+    );
+    expect(macConfig).toMatch(/from:\s*build\/inference\s*\n\s*to:\s*inference/);
+    expect(macConfig).toMatch(/hardenedRuntime:\s*true/);
+    expect(macConfig).toMatch(/notarize:\s*true/);
+    expect(macConfig).toMatch(
+      /binaries:\s*\n\s*-\s*Contents\/Resources\/native\/macos\/tranquility-macos-helper\s*\n\s*-\s*Contents\/Resources\/inference\/python\/bin\/python3\s*\n\s*-\s*Contents\/Resources\/inference\/bin\/tranquility-avspeech/,
+    );
+  });
+
+  it("declares electron-builder and an arm64 macOS distribute script", () => {
+    const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+
+    expect(pkg.devDependencies["electron-builder"]).toBeTruthy();
+    expect(pkg.scripts["dist:mac"]).toBe("electron-vite build && electron-builder --mac --arm64");
+  });
+});

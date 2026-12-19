@@ -52,6 +52,14 @@ async function defaultAllocateLoopbackPort(): Promise<number> {
   });
 }
 
+function isBundledRuntimeLayout(inferenceDir: string): boolean {
+  return (
+    existsSync(join(inferenceDir, "runtime.json")) &&
+    existsSync(join(inferenceDir, "site-packages")) &&
+    existsSync(join(inferenceDir, "python", "bin", "python3"))
+  );
+}
+
 export function resolvePythonInvocation(
   inferenceDir: string,
   explicitPythonBin?: string,
@@ -68,6 +76,13 @@ export function resolvePythonInvocation(
   const venvWin = join(inferenceDir, ".venv", "Scripts", "python.exe");
   if (existsSync(venvWin)) {
     return { command: venvWin, prefixArgs: [] };
+  }
+
+  if (isBundledRuntimeLayout(inferenceDir)) {
+    return {
+      command: join(inferenceDir, "python", "bin", "python3"),
+      prefixArgs: [],
+    };
   }
 
   return { command: "uv", prefixArgs: ["run", "--directory", inferenceDir, "python"] };
@@ -136,8 +151,11 @@ export class WorkerManager {
       args.push("--mock-mode");
     }
 
-    const pythonPathEntries = [join(this.options.inferenceDir, "src")];
-    if (process.env.PYTHONPATH) {
+    const bundledRuntime = isBundledRuntimeLayout(this.options.inferenceDir);
+    const pythonPathEntries = bundledRuntime
+      ? [join(this.options.inferenceDir, "site-packages")]
+      : [join(this.options.inferenceDir, "src")];
+    if (!bundledRuntime && process.env.PYTHONPATH) {
       pythonPathEntries.push(process.env.PYTHONPATH);
     }
 
@@ -149,18 +167,25 @@ export class WorkerManager {
       process.env.TRANQUILITY_VOICES_DIR ||
       (this.options.userDataDir ? join(this.options.userDataDir, "voices") : undefined);
 
+    const workerEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PYTHONPATH: pythonPathEntries.join(process.platform === "win32" ? ";" : ":"),
+      TRANQUILITY_WORKER_TOKEN: token,
+      TRANQUILITY_MOCK_MODE: this.options.mockMode ? "1" : "0",
+      ...(modelsDir ? { TRANQUILITY_MODELS_DIR: modelsDir } : {}),
+      ...(voicesDir ? { TRANQUILITY_VOICES_DIR: voicesDir } : {}),
+    };
+    if (bundledRuntime) {
+      Reflect.deleteProperty(workerEnv, "PYTHONHOME");
+      workerEnv.PYTHONNOUSERSITE = "1";
+      workerEnv.PYTHONDONTWRITEBYTECODE = "1";
+    }
+
     const child = this.spawnFn(command, args, {
       cwd: this.options.inferenceDir,
       shell: false,
       stdio: ["ignore", "ignore", "pipe"],
-      env: {
-        ...process.env,
-        PYTHONPATH: pythonPathEntries.join(process.platform === "win32" ? ";" : ":"),
-        TRANQUILITY_WORKER_TOKEN: token,
-        TRANQUILITY_MOCK_MODE: this.options.mockMode ? "1" : "0",
-        ...(modelsDir ? { TRANQUILITY_MODELS_DIR: modelsDir } : {}),
-        ...(voicesDir ? { TRANQUILITY_VOICES_DIR: voicesDir } : {}),
-      },
+      env: workerEnv,
     });
     this.child = child;
     this.stderrTail = "";

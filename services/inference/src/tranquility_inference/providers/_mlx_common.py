@@ -80,6 +80,19 @@ def is_apple_silicon() -> bool:
     return sys.platform == "darwin" and platform.machine() == "arm64"
 
 
+def _espeak_runtime_available() -> bool:
+    if shutil.which("espeak-ng") is not None:
+        return True
+    if importlib.util.find_spec("espeakng_loader") is None:
+        return False
+    try:
+        loader = importlib.import_module("espeakng_loader")
+        library_path = loader.get_library_path()
+    except Exception:
+        return False
+    return isinstance(library_path, str) and os.path.isfile(library_path)
+
+
 def probe_mlx_runtime(*, require_espeak: bool = False) -> tuple[bool, str | None]:
     """Check whether the host can execute mlx-audio models locally."""
     if not is_apple_silicon():
@@ -89,8 +102,12 @@ def probe_mlx_runtime(*, require_espeak: bool = False) -> tuple[bool, str | None
     if require_espeak:
         if importlib.util.find_spec("misaki") is None:
             return False, "misaki is not installed (install with the 'mlx' extra)."
-        if shutil.which("espeak-ng") is None:
-            return False, "espeak-ng is not installed (run `brew install espeak-ng`)."
+        if not _espeak_runtime_available():
+            return (
+                False,
+                "espeak-ng is not installed "
+                "(run `brew install espeak-ng` or bundle espeakng_loader).",
+            )
     return True, None
 
 

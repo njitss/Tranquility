@@ -39,6 +39,42 @@ TRANQUILITY_WORKER_TOKEN=your-dev-token \
 pnpm dev
 ```
 
+## macOS Distribution Packaging (Bundled Inference Runtime)
+
+Build a distributable macOS Apple Silicon `.app` bundle on a macOS arm64 host with Xcode Command Line Tools (`swiftc`), `uv`, Node, and pnpm installed:
+
+```bash
+pnpm --filter @tranquility/desktop dist:mac
+```
+
+This runs `electron-vite build` and `electron-builder --mac --arm64`. The `beforePack` hook (`apps/desktop/scripts/before-pack.cjs`) compiles the Swift macOS helper and runs `apps/desktop/scripts/bundle-inference-runtime.cjs`, which stages a relocatable inference runtime at `apps/desktop/build/inference/` containing:
+
+- a uv-managed standalone CPython (`python/`), validated with `/usr/bin/lipo -archs` to be `arm64`;
+- lock-reproducible dependencies from `services/inference/uv.lock` (exported with `uv export --locked --extra mlx --no-dev --no-emit-project` and installed with `--no-deps --require-hashes`) plus the local `tranquility-inference` package in `site-packages/`;
+- the compiled Apple System Voices helper at `bin/tranquility-avspeech` (from `services/inference/native/tranquility-avspeech.swift`);
+- `runtime.json` launch metadata.
+
+The `mlx` extra includes the embedded `espeakng_loader` library/data used for Kokoro phonemization, so installed apps need neither `uv`, a system Python, nor a separately installed `espeak-ng` binary. Electron-builder ships the staged directory via `mac.extraResources` at `Tranquility.app/Contents/Resources/inference`. `beforePack` fails macOS packaging if the bundler cannot produce a runtime; unsupported macOS targets (non-arm64) are rejected and clear any stale `build/inference` output. Non-macOS targets skip helper compilation and bundling entirely, and their packaging configs do not include `build/inference`.
+
+Packaged macOS builds resolve `Contents/Resources/inference` and launch `python/bin/python3` with an isolated environment (`PYTHONPATH=site-packages`, `PYTHONNOUSERSITE=1`, `PYTHONDONTWRITEBYTECODE=1`, and no inherited `PYTHONHOME`) so Python never writes bytecode into the signed bundle. Development mode continues to use `services/inference` with its `.venv` or `uv` fallback, and `TRANQUILITY_INFERENCE_DIR` / `TRANQUILITY_PYTHON_BIN` still override both modes independently.
+
+### Signing, notarization, and verification
+
+`apps/desktop/electron-builder.yml` enables `hardenedRuntime: true` and `notarize: true`. Electron-builder 26 signs through `@electron/osx-sign`, whose recursive `walkAsync` traversal discovers and signs Mach-O binaries under `Contents` (including the bundled Python executable, `libpython`, and the `.so`/`.dylib` libraries in `site-packages`) using the Developer ID Application identity and hardened runtime. `mac.binaries` additionally lists the top-level executables explicitly: `Contents/Resources/native/macos/tranquility-macos-helper`, `Contents/Resources/inference/python/bin/python3`, and `Contents/Resources/inference/bin/tranquility-avspeech`.
+
+Provide Developer ID signing credentials through the login keychain or `CSC_LINK` / `CSC_KEY_PASSWORD`. Notarization uses one of the electron-builder credential sets: `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` (preferred); `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`; or `APPLE_KEYCHAIN` and `APPLE_KEYCHAIN_PROFILE`. Without notarization credentials, electron-builder logs a warning and skips notarization.
+
+After packaging, verify the signed bundle and bundled tools:
+
+```bash
+codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Tranquility.app
+codesign -dv --verbose=4 dist/mac-arm64/Tranquility.app/Contents/Resources/inference/python/bin/python3
+codesign -dv --verbose=4 dist/mac-arm64/Tranquility.app/Contents/Resources/inference/bin/tranquility-avspeech
+spctl --assess --type execute --verbose=2 dist/mac-arm64/Tranquility.app
+xcrun stapler validate dist/mac-arm64/Tranquility.app
+dist/mac-arm64/Tranquility.app/Contents/Resources/inference/bin/tranquility-avspeech voices
+```
+
 ## macOS Read-Aloud Shortcut (Option+Fn / Option+S)
 
 Selected-text Read-Aloud on macOS uses a directly spawned Swift helper (`apps/desktop/native/macos/tranquility-macos-helper.swift`) for the primary `Option+Fn` shortcut and keeps `Option+S` (`Alt+S`) registered through Electron `globalShortcut` as the fallback. The helper is compiled with `pnpm --filter @tranquility/desktop build:macos-helper`; see `apps/desktop/native/macos/README.md` for helper modes and manual verification.
