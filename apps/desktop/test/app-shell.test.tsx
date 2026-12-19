@@ -364,6 +364,128 @@ describe("AppShell", () => {
     }
   });
 
+  it("renames a Collection inline from LibrarySidebar and shows non-blocking feedback on failure", async () => {
+    const repository = createTestLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(row).getByRole("button", { name: "Rename collection" }));
+
+      const input = within(row).getByLabelText("Collection name");
+      expect(input).toHaveValue("Craft & Design");
+      fireEvent.change(input, { target: { value: "  Studio Craft  " } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+      await vi.waitFor(() => {
+        expect(within(nav).getByRole("button", { name: /Studio Craft/i })).toBeInTheDocument();
+      });
+      expect((await repository.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
+        "Studio Craft",
+      );
+
+      const renameSpy = vi
+        .spyOn(repository, "renameCollection")
+        .mockRejectedValueOnce(new Error("Disk write failed"));
+      const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(within(fieldRow).getByRole("button", { name: "Rename collection" }));
+      const failureInput = within(fieldRow).getByLabelText("Collection name");
+      fireEvent.change(failureInput, { target: { value: "Garden Notes" } });
+      fireEvent.submit(failureInput.closest("form") as HTMLFormElement);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(/Unable to rename Collection/i);
+      expect(within(fieldRow).getByLabelText("Collection name")).toHaveValue("Garden Notes");
+      expect((await repository.listCollections()).find((c) => c.id === "col-alpha")?.name).toBe(
+        "Field Notes",
+      );
+      expect(renameSpy).toHaveBeenCalledWith("col-alpha", { name: "Garden Notes" });
+    } finally {
+      restore();
+    }
+  });
+
+  it("deletes a Collection with confirmation, resets the active Collection to All Books, and keeps books", async () => {
+    const repository = createTestLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const craftButton = await within(nav).findByRole("button", { name: /Craft & Design/i });
+      fireEvent.click(craftButton);
+      expect(await screen.findByRole("heading", { name: "Craft & Design" })).toBeInTheDocument();
+
+      const row = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(row).getByRole("button", { name: "Delete collection" }));
+      const cancelDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
+      fireEvent.click(within(cancelDialog).getByRole("button", { name: /^Cancel$/i }));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /Craft & Design/i })).toBeInTheDocument();
+
+      fireEvent.click(within(row).getByRole("button", { name: "Delete collection" }));
+      const confirmDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
+      expect(confirmDialog).toHaveTextContent(/Books and Annotations/i);
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: /^Delete$/i }));
+
+      await vi.waitFor(() => {
+        expect(
+          within(nav).queryByRole("button", { name: /Craft & Design/i }),
+        ).not.toBeInTheDocument();
+      });
+      expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
+      expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+      expect((await repository.listCollections()).some((c) => c.id === "col-beta")).toBe(false);
+      expect(await repository.getBook("book-sample-2")).not.toBeNull();
+
+      vi.spyOn(repository, "deleteCollection").mockRejectedValueOnce(
+        new Error("Disk write failed"),
+      );
+      const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(within(fieldRow).getByRole("button", { name: "Delete collection" }));
+      const failureDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
+      fireEvent.click(within(failureDialog).getByRole("button", { name: /^Delete$/i }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(/Unable to delete Collection/i);
+      expect(within(nav).getByRole("button", { name: /Field Notes/i })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps LibrarySidebar Collection counts synchronized when unassigning a book from a Collection", async () => {
+    const repository = createTestLibraryRepository();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const craftButton = await within(nav).findByRole("button", { name: /Craft & Design/i });
+      expect(craftButton).toHaveTextContent("2");
+      fireEvent.click(craftButton);
+
+      const card = await screen.findByRole("article", { name: "Harbor Sketches" });
+      fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+      const menu = await screen.findByRole("dialog", { name: /Book options/i });
+      fireEvent.click(within(menu).getByRole("button", { name: "Remove from Craft & Design" }));
+
+      await vi.waitFor(() => {
+        expect(craftButton).toHaveTextContent("1");
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
+      });
+      expect(await repository.getBook("book-sample-2")).not.toBeNull();
+
+      fireEvent.click(within(nav).getByRole("button", { name: /All Books/i }));
+      expect(await screen.findByRole("article", { name: "Harbor Sketches" })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
   it("uses IPC libraryCall adapter when repository prop is omitted and invokes optional onOpenBook callback", async () => {
     const repository = createTestLibraryRepository();
     const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {

@@ -18,6 +18,7 @@ import type {
   ReaderFormatting,
   TranquilityBridge,
   UpdateBookmarkInput,
+  UpdateCollectionInput,
   UpdateHighlightInput,
   UpdateNoteInput,
   UpdateReadingProgressInput,
@@ -42,8 +43,14 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     listCollections: () => call<Collection[]>({ method: "listCollections" }),
     createCollection: (input: CreateCollectionInput) =>
       call<Collection>({ method: "createCollection", input }),
+    renameCollection: (collectionId: string, input: UpdateCollectionInput) =>
+      call<Collection>({ method: "renameCollection", collectionId, input }),
+    deleteCollection: (collectionId: string) =>
+      call<void>({ method: "deleteCollection", collectionId }),
     assignBookToCollection: (bookId: string, collectionId: string) =>
       call<Book>({ method: "assignBookToCollection", bookId, collectionId }),
+    unassignBookFromCollection: (bookId: string, collectionId: string) =>
+      call<Book>({ method: "unassignBookFromCollection", bookId, collectionId }),
     removeBook: (bookId: string) => call<void>({ method: "removeBook", bookId }),
     updateReadingProgress: (bookId: string, progress: UpdateReadingProgressInput) =>
       call<Book>({ method: "updateReadingProgress", bookId, progress }),

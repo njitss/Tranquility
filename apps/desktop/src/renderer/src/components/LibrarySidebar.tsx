@@ -12,10 +12,12 @@ import {
   Mic,
   Moon,
   Palette,
+  PenLine,
   Plus,
   Settings,
   Sun,
   Text,
+  Trash2,
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
@@ -43,6 +45,8 @@ export interface LibrarySidebarProps {
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string) => Promise<void> | void;
+  onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
+  onDeleteCollection: (collectionId: string) => Promise<void> | void;
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
@@ -61,6 +65,8 @@ export function LibrarySidebar({
   onToggleCollapsed,
   onSelectCollection,
   onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
   onOpenVoiceDesign,
   onCycleTheme,
   onOpenSettings,
@@ -69,8 +75,15 @@ export function LibrarySidebar({
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [collectionName, setCollectionName] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [renamingCollectionId, setRenamingCollectionId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const openCreationForm = () => {
+    setRenamingCollectionId(null);
+    setRenameName("");
     setCollectionName("");
     setCreatingCollection(true);
   };
@@ -78,6 +91,17 @@ export function LibrarySidebar({
   const closeCreationForm = () => {
     setCollectionName("");
     setCreatingCollection(false);
+  };
+
+  const openRenameForm = (collection: Collection) => {
+    closeCreationForm();
+    setRenameName(collection.name);
+    setRenamingCollectionId(collection.id);
+  };
+
+  const closeRenameForm = () => {
+    setRenamingCollectionId(null);
+    setRenameName("");
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -90,8 +114,42 @@ export function LibrarySidebar({
     try {
       await onCreateCollection(trimmed);
       closeCreationForm();
+    } catch {
+      // Caller surfaces non-blocking error feedback; keep the form open.
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRenameSubmit = async (event: FormEvent<HTMLFormElement>, collectionId: string) => {
+    event.preventDefault();
+    const trimmed = renameName.trim();
+    if (!trimmed || renaming) {
+      return;
+    }
+    setRenaming(true);
+    try {
+      await onRenameCollection(collectionId, trimmed);
+      closeRenameForm();
+    } catch {
+      // Caller surfaces non-blocking error feedback; keep the form open.
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingCollection || deleting) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await onDeleteCollection(deletingCollection.id);
+    } catch {
+      // Caller surfaces non-blocking error feedback.
+    } finally {
+      setDeleting(false);
+      setDeletingCollection(null);
     }
   };
 
@@ -234,29 +292,97 @@ export function LibrarySidebar({
                     ).length;
                     const isActive =
                       activeRoute === "library" && activeCollectionId === collection.id;
+                    const isRenaming = renamingCollectionId === collection.id;
                     return (
-                      <button
+                      <fieldset
                         key={collection.id}
-                        type="button"
-                        onClick={() => onSelectCollection(collection.id)}
-                        aria-current={isActive ? "page" : undefined}
-                        className={cn(
-                          "w-full px-gutter-sm py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                          isActive
-                            ? "bg-surface-container text-on-surface"
-                            : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
-                        )}
+                        aria-label={`Collection ${collection.name}`}
+                        className="flex flex-col border-0 p-0 m-0 min-w-0"
                       >
-                        <span className="flex items-center gap-gutter-sm min-w-0">
-                          <Icon
-                            icon={Folder}
-                            size="sm"
-                            className={isActive ? "text-primary" : undefined}
-                          />
-                          <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                        </span>
-                        <span className="font-mono text-mono-sm tabular-nums">{count}</span>
-                      </button>
+                        {isRenaming ? (
+                          <form
+                            onSubmit={(event) => void handleRenameSubmit(event, collection.id)}
+                            className="flex flex-col gap-gutter-xs px-gutter-xs py-0.5"
+                          >
+                            <Input
+                              aria-label="Collection name"
+                              placeholder="Collection name"
+                              value={renameName}
+                              onChange={(event) => setRenameName(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  closeRenameForm();
+                                }
+                              }}
+                              autoFocus
+                              disabled={renaming}
+                            />
+                            <div className="flex items-center justify-end gap-gutter-xs">
+                              <Button
+                                type="button"
+                                variant="tertiary"
+                                size="sm"
+                                onClick={closeRenameForm}
+                                disabled={renaming}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="submit"
+                                variant="primary"
+                                size="sm"
+                                disabled={renaming || !renameName.trim()}
+                              >
+                                Save
+                              </Button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => onSelectCollection(collection.id)}
+                              aria-current={isActive ? "page" : undefined}
+                              className={cn(
+                                "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                                isActive
+                                  ? "bg-surface-container text-on-surface"
+                                  : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
+                              )}
+                            >
+                              <span className="flex items-center gap-gutter-sm min-w-0">
+                                <Icon
+                                  icon={Folder}
+                                  size="sm"
+                                  className={isActive ? "text-primary" : undefined}
+                                />
+                                <span className="font-ui text-ui-md truncate">
+                                  {collection.name}
+                                </span>
+                              </span>
+                              <span className="font-mono text-mono-sm tabular-nums">{count}</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Rename collection"
+                              title={`Rename ${collection.name}`}
+                              onClick={() => openRenameForm(collection)}
+                              className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={PenLine} size="xs" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Delete collection"
+                              title={`Delete ${collection.name}`}
+                              onClick={() => setDeletingCollection(collection)}
+                              className="w-6 h-6 shrink-0 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-error transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={Trash2} size="xs" />
+                            </button>
+                          </div>
+                        )}
+                      </fieldset>
                     );
                   })}
 
@@ -376,6 +502,43 @@ export function LibrarySidebar({
           {!collapsed && <span className="truncate">Settings</span>}
         </button>
       </div>
+
+      {deletingCollection ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-gutter-lg">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Delete Collection"
+            className="w-full max-w-sm rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant p-panel-padding shadow-lg flex flex-col gap-gutter-md"
+          >
+            <div className="flex flex-col gap-gutter-xs">
+              <Text as="h3" variant="title-md">
+                Delete &ldquo;{deletingCollection.name}&rdquo;?
+              </Text>
+              <Text variant="ui-md" tone="muted">
+                This removes the Collection from your Library. Books and Annotations stay in your
+                Library.
+              </Text>
+            </div>
+            <div className="flex items-center justify-end gap-gutter-sm">
+              <Button
+                variant="tertiary"
+                disabled={deleting}
+                onClick={() => setDeletingCollection(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

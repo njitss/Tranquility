@@ -400,6 +400,34 @@ describe("registerIpcHandlers", () => {
       kind: "annotations",
     });
 
+    const renamedCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "renameCollection",
+      collectionId: "col-alpha",
+      input: { name: "Renamed Notes" },
+    })) as { name: string };
+    expect(renamedCollection.name).toBe("Renamed Notes");
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "unassignBookFromCollection",
+      bookId: "book-sample-1",
+      collectionId: "col-alpha",
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+      bookId: "book-sample-1",
+    });
+
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deleteCollection",
+      collectionId: "col-alpha",
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+
     // Failed mutations do not broadcast LIBRARY_CHANGED
     aliveWin.webContents.send.mockClear();
     await expect(

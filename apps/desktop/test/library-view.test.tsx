@@ -19,6 +19,13 @@ function createFakeRepository() {
   const assignBookToCollection = vi.fn((bookId: string, collectionId: string) =>
     inner.assignBookToCollection(bookId, collectionId),
   );
+  const unassignBookFromCollection = vi.fn((bookId: string, collectionId: string) =>
+    inner.unassignBookFromCollection(bookId, collectionId),
+  );
+  const renameCollection = vi.fn((collectionId: string, input: { name: string }) =>
+    inner.renameCollection(collectionId, input),
+  );
+  const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
   const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
 
@@ -27,7 +34,10 @@ function createFakeRepository() {
     getBook: (bookId) => inner.getBook(bookId),
     listCollections,
     createCollection: (input) => inner.createCollection(input),
+    renameCollection,
+    deleteCollection,
     assignBookToCollection,
+    unassignBookFromCollection,
     removeBook,
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
@@ -52,7 +62,10 @@ function createFakeRepository() {
     spies: {
       listBooks,
       listCollections,
+      renameCollection,
+      deleteCollection,
       assignBookToCollection,
+      unassignBookFromCollection,
       removeBook,
       importEpub,
     },
@@ -407,6 +420,63 @@ describe("LibraryView", () => {
       expect(source, relativePath).not.toMatch(/#[0-9a-f]{3,8}\b/i);
       expect(source, relativePath).not.toMatch(/rgba?\(/i);
     }
+  });
+
+  it("unassigns a book from an assigned Collection via the book options menu and filters it out of the active Collection", async () => {
+    const { repository, spies } = createFakeRepository();
+    const onLibraryMutated = vi.fn();
+
+    const { unmount } = render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-alpha"
+        onOpenBook={vi.fn()}
+        onLibraryMutated={onLibraryMutated}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: /Book options/i });
+    const removeFromCollection = within(menu).getByRole("button", {
+      name: "Remove from Field Notes",
+    });
+    expect(removeFromCollection).toHaveAttribute("aria-pressed", "true");
+    expect(within(menu).getByRole("button", { name: "Add to Craft & Design" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    fireEvent.click(removeFromCollection);
+
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+    });
+    expect(onLibraryMutated).toHaveBeenCalled();
+    expect(spies.removeBook).not.toHaveBeenCalled();
+    expect(await repository.getBook("book-sample-1")).not.toBeNull();
+
+    unmount();
+
+    // Failure surfaces non-blocking feedback
+    const failure = createFakeRepository();
+    failure.spies.unassignBookFromCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    render(
+      <LibraryView
+        repository={failure.repository}
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+      />,
+    );
+    const failureCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
+    const failureMenu = await screen.findByRole("dialog", { name: /Book options/i });
+    fireEvent.click(within(failureMenu).getByRole("button", { name: "Remove from Field Notes" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Unable to remove book from Collection/i);
   });
 
   it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {

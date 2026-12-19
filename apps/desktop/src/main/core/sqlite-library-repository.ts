@@ -40,6 +40,8 @@ import {
   SEED_NOTES,
   type UpdateBookmarkInput,
   UpdateBookmarkInputSchema,
+  type UpdateCollectionInput,
+  UpdateCollectionInputSchema,
   type UpdateHighlightInput,
   UpdateHighlightInputSchema,
   type UpdateNoteInput,
@@ -441,9 +443,12 @@ export class SqliteLibraryRepository implements LibraryRepository {
       preloadedCollectionIds ??
       (
         this.db
-          .prepare(
-            "SELECT collection_id FROM book_collections WHERE book_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
-          )
+          .prepare(`
+            SELECT bc.collection_id FROM book_collections bc
+            INNER JOIN collections c ON c.id = bc.collection_id AND c.deleted_at IS NULL
+            WHERE bc.book_id = ? AND bc.deleted_at IS NULL
+            ORDER BY bc.created_at ASC
+          `)
           .all(row.id) as Array<{ collection_id: string }>
       ).map((c) => c.collection_id);
 
@@ -477,16 +482,21 @@ export class SqliteLibraryRepository implements LibraryRepository {
           .prepare(`
             SELECT b.* FROM books b
             INNER JOIN book_collections bc ON bc.book_id = b.id
-            WHERE b.deleted_at IS NULL AND bc.deleted_at IS NULL AND bc.collection_id = ?
+            INNER JOIN collections c ON c.id = bc.collection_id
+            WHERE b.deleted_at IS NULL AND bc.deleted_at IS NULL AND c.deleted_at IS NULL
+              AND bc.collection_id = ?
           `)
           .all(parsed.collectionId) as BookRow[])
       : (this.db.prepare("SELECT * FROM books WHERE deleted_at IS NULL").all() as BookRow[]);
 
     const collectionsByBook = new Map<string, string[]>();
     const allColRows = this.db
-      .prepare(
-        "SELECT book_id, collection_id FROM book_collections WHERE deleted_at IS NULL ORDER BY created_at ASC",
-      )
+      .prepare(`
+        SELECT bc.book_id, bc.collection_id FROM book_collections bc
+        INNER JOIN collections c ON c.id = bc.collection_id AND c.deleted_at IS NULL
+        WHERE bc.deleted_at IS NULL
+        ORDER BY bc.created_at ASC
+      `)
       .all() as Array<{ book_id: string; collection_id: string }>;
     for (const colRow of allColRows) {
       const list = collectionsByBook.get(colRow.book_id) ?? [];
@@ -570,6 +580,47 @@ export class SqliteLibraryRepository implements LibraryRepository {
     };
   }
 
+  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+    const parsed = UpdateCollectionInputSchema.parse(input);
+    this.requireActiveCollectionRow(collectionId);
+    const now = this.nowIso();
+
+    this.db
+      .prepare(
+        "UPDATE collections SET name = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+      )
+      .run(parsed.name, now, this.deviceId, collectionId);
+
+    const row = this.requireActiveCollectionRow(collectionId);
+    return {
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at,
+    };
+  }
+
+  async deleteCollection(collectionId: string): Promise<void> {
+    this.requireActiveCollectionRow(collectionId);
+    const now = this.nowIso();
+
+    const tx = this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          "UPDATE collections SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, collectionId);
+      if (result.changes === 0) {
+        throw new Error(`Collection not found: ${collectionId}`);
+      }
+      this.db
+        .prepare(
+          "UPDATE book_collections SET deleted_at = ?, updated_at = ?, device_id = ? WHERE collection_id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, collectionId);
+    });
+    tx();
+  }
+
   async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
     const bookRow = this.requireActiveBookRow(bookId);
     this.requireActiveCollectionRow(collectionId);
@@ -585,6 +636,22 @@ export class SqliteLibraryRepository implements LibraryRepository {
           device_id = excluded.device_id
       `)
       .run(`${bookId}::${collectionId}`, bookId, collectionId, now, now, this.deviceId);
+
+    return this.toBook(bookRow);
+  }
+
+  async unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book> {
+    const bookRow = this.requireActiveBookRow(bookId);
+    this.requireActiveCollectionRow(collectionId);
+    const now = this.nowIso();
+
+    this.db
+      .prepare(`
+        UPDATE book_collections
+        SET deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE book_id = ? AND collection_id = ? AND deleted_at IS NULL
+      `)
+      .run(now, now, this.deviceId, bookId, collectionId);
 
     return this.toBook(bookRow);
   }

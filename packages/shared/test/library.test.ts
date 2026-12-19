@@ -247,6 +247,53 @@ describe("Library domain schemas", () => {
     await expect(repo.assignBookToCollection(targetBook.id, "missing-col")).rejects.toThrow();
   });
 
+  it("renames, deletes, and unassigns Collections while preserving books and Annotations", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+
+    const renamed = await repo.renameCollection("col-beta", { name: "  Studio Craft  " });
+    expect(renamed).toMatchObject({ id: "col-beta", name: "Studio Craft" });
+    expect((await repo.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
+      "Studio Craft",
+    );
+    await expect(repo.renameCollection("col-beta", { name: "   " })).rejects.toThrow();
+    await expect(repo.renameCollection("missing-col", { name: "Nope" })).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    const beforeAnnotations = await repo.listAnnotations("book-sample-1");
+    const unassigned = await repo.unassignBookFromCollection("book-sample-1", "col-alpha");
+    expect(unassigned.collectionIds).not.toContain("col-alpha");
+    expect((await repo.getBook("book-sample-1"))?.collectionIds).not.toContain("col-alpha");
+    expect(await repo.listAnnotations("book-sample-1")).toEqual(beforeAnnotations);
+    expect(
+      (await repo.listBooks({ collectionId: "col-alpha" })).some((b) => b.id === "book-sample-1"),
+    ).toBe(false);
+
+    const unassignedAgain = await repo.unassignBookFromCollection("book-sample-1", "col-alpha");
+    expect(unassignedAgain.collectionIds).not.toContain("col-alpha");
+    await expect(repo.unassignBookFromCollection("missing-book", "col-alpha")).rejects.toThrow(
+      /Book not found/i,
+    );
+    await expect(repo.unassignBookFromCollection("book-sample-1", "missing-col")).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    const booksBeforeDelete = await repo.listBooks();
+    const annotationsBeforeDelete = await repo.listAnnotations("book-sample-2");
+    await repo.deleteCollection("col-beta");
+
+    expect((await repo.listCollections()).some((c) => c.id === "col-beta")).toBe(false);
+    const booksAfterDelete = await repo.listBooks();
+    expect(booksAfterDelete).toHaveLength(booksBeforeDelete.length);
+    expect(booksAfterDelete.some((book) => book.collectionIds.includes("col-beta"))).toBe(false);
+    expect(await repo.listAnnotations("book-sample-2")).toEqual(annotationsBeforeDelete);
+    expect(await repo.listBooks({ collectionId: "col-beta" })).toEqual([]);
+    await expect(repo.deleteCollection("col-beta")).rejects.toThrow(/Collection not found/i);
+    await expect(repo.assignBookToCollection("book-sample-2", "col-beta")).rejects.toThrow(
+      /Collection not found/i,
+    );
+  });
+
   it("updates reading progress, recalculates percentage, and promotes book in recent sort", async () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
     const initialRecent = await repo.listBooks({ sortBy: "recent" });
@@ -480,7 +527,50 @@ describe("Library domain schemas", () => {
       }),
     ).toMatchObject({ method: "createHighlight" });
 
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "renameCollection",
+        collectionId: "col-1",
+        input: { name: "  Renamed  " },
+      }),
+    ).toEqual({
+      method: "renameCollection",
+      collectionId: "col-1",
+      input: { name: "Renamed" },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({ method: "deleteCollection", collectionId: "col-1" }),
+    ).toEqual({ method: "deleteCollection", collectionId: "col-1" });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "unassignBookFromCollection",
+        bookId: "book-1",
+        collectionId: "col-1",
+      }),
+    ).toEqual({
+      method: "unassignBookFromCollection",
+      bookId: "book-1",
+      collectionId: "col-1",
+    });
+
     expect(() => LibraryRpcRequestSchema.parse({ method: "unknownMethod" })).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "renameCollection",
+        collectionId: "col-1",
+        input: { name: " " },
+      }),
+    ).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({ method: "deleteCollection", collectionId: "" }),
+    ).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "unassignBookFromCollection",
+        bookId: "",
+        collectionId: "col-1",
+      }),
+    ).toThrow();
     expect(() => LibraryRpcRequestSchema.parse({ method: "getBook", bookId: "" })).toThrow();
     expect(() =>
       LibraryRpcRequestSchema.parse({

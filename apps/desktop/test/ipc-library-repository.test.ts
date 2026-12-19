@@ -28,6 +28,11 @@ describe("createIpcLibraryRepository", () => {
     const assigned = await repo.assignBookToCollection(firstBookId, collection.id);
     expect(assigned.collectionIds).toContain(collection.id);
 
+    const renamed = await repo.renameCollection(collection.id, { name: "Architecture & Space" });
+    expect(renamed.name).toBe("Architecture & Space");
+    const unassigned = await repo.unassignBookFromCollection(firstBookId, collection.id);
+    expect(unassigned.collectionIds).not.toContain(collection.id);
+
     const progressed = await repo.updateReadingProgress(firstBookId, { currentPage: 25 });
     expect(progressed.currentPage).toBe(25);
 
@@ -77,11 +82,14 @@ describe("createIpcLibraryRepository", () => {
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
     expect((await repo.lookupDefinition("haven")).term).toBe("haven");
+    await repo.deleteCollection(collection.id);
+    expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(false);
+
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(23);
-    expect(emittedEvents.length).toBe(15);
+    expect(libraryCall).toHaveBeenCalledTimes(27);
+    expect(emittedEvents.length).toBe(18);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {
