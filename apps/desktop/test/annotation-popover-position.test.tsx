@@ -55,9 +55,9 @@ describe("annotation popover positioning", () => {
     });
     expect(position).toEqual({
       placement: "above",
-      left: 166,
+      left: 110,
       top: 172,
-      width: 368,
+      width: 480,
       maxHeight: 284,
     });
   });
@@ -226,9 +226,9 @@ describe("annotation popover positioning", () => {
     const dialog = screen.getByRole("dialog", { name: "Text selection actions" });
     const wrapper = dialog.parentElement as HTMLElement;
     expect(wrapper).toHaveAttribute("data-placement", "above");
-    expect(wrapper.style.left).toBe("166px");
+    expect(wrapper.style.left).toBe("110px");
     expect(wrapper.style.top).toBe("292px");
-    expect(wrapper.style.width).toBe("368px");
+    expect(wrapper.style.width).toBe("480px");
     text.remove();
   });
 
@@ -285,7 +285,7 @@ describe("annotation popover positioning", () => {
 
     fireEvent(window, new Event("resize"));
     expect(wrapper.style.top).toBe("130px");
-    expect(wrapper.style.left).toBe("166px");
+    expect(wrapper.style.left).toBe("110px");
     text.remove();
   });
 
@@ -332,7 +332,7 @@ describe("annotation popover positioning", () => {
     const dialog = screen.getByRole("dialog", { name: "Text selection actions" });
     const wrapper = dialog.parentElement as HTMLElement;
     expect(wrapper.style.top).toBe("292px");
-    expect(wrapper.style.left).toBe("166px");
+    expect(wrapper.style.left).toBe("110px");
 
     rerender(
       <TextSelectionPopover
@@ -351,7 +351,7 @@ describe("annotation popover positioning", () => {
     const wrapperAfter = screen.getByRole("dialog", { name: "Text selection actions" })
       .parentElement as HTMLElement;
     expect(wrapperAfter.style.top).toBe("292px");
-    expect(wrapperAfter.style.left).toBe("166px");
+    expect(wrapperAfter.style.left).toBe("110px");
     text.remove();
   });
 });

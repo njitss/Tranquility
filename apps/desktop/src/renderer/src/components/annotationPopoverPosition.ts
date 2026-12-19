@@ -24,7 +24,7 @@ export interface ComputeAnnotationPopoverPositionArgs {
   inset?: number;
 }
 
-export const DEFAULT_ANNOTATION_POPOVER_WIDTH = 368;
+export const DEFAULT_ANNOTATION_POPOVER_WIDTH = 480;
 const DEFAULT_POPOVER_GAP = 8;
 const DEFAULT_BOUNDS_INSET = 8;
 

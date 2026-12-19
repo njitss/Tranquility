@@ -27,6 +27,13 @@ describe("Reading Room annotations popovers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
     expect(region.querySelector("#reader-footer")).toHaveAttribute("data-visible", "false");
+    expect(within(popover).getByRole("group", { name: "Highlight colors" })).toHaveClass(
+      "justify-center",
+      "gap-gutter-md",
+    );
+    const noteAction = within(popover).getByRole("button", { name: /^Note$/i });
+    expect(noteAction.parentElement).toHaveClass("justify-between", "pt-gutter-sm");
+    expect(noteAction).toHaveClass("px-1");
     const sageSwatch = within(popover).getByRole("button", { name: /Botanical Sage/i });
     expect(sageSwatch).toHaveAttribute("aria-pressed", "true");
 
@@ -168,7 +175,7 @@ describe("Reading Room annotations popovers", () => {
 
       const popover = await screen.findByRole("dialog", { name: /Text selection/i });
       const wrapper = popover.parentElement as HTMLElement;
-      expect(wrapper.style.left).toBe("166px");
+      expect(wrapper.style.left).toBe("110px");
       expect(wrapper.style.top).toBe("292px");
 
       fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
