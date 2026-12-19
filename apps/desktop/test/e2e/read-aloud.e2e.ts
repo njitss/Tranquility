@@ -700,7 +700,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
       .toBe(0);
 
-    // Start Read-Aloud from the Passage popover ("Read from here").
+    // Start Read-Aloud from the Passage popover ("Start dictation from here").
     const selectedText = await readerPage.evaluate(() => {
       const view = document.querySelector("foliate-view") as {
         renderer?: { getContents?: () => Array<{ doc?: Document }> };
@@ -734,7 +734,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
 
     const selectionPopover = readerPage.getByRole("dialog", { name: "Text selection actions" });
     await expect(selectionPopover).toBeVisible({ timeout: 10_000 });
-    await selectionPopover.getByRole("button", { name: "Read from here" }).click();
+    await selectionPopover.getByRole("button", { name: "Start dictation from here" }).click();
     await expect(selectionPopover).not.toBeVisible({ timeout: 10_000 });
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 

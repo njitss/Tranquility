@@ -283,5 +283,17 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(AppSettingsSchema.parse(undefined)).toEqual(DEFAULT_APP_SETTINGS);
     expect(AppSettingsSchema.parse({})).toEqual(DEFAULT_APP_SETTINGS);
     expect(AppSettingsSchema.parse({ general: {} })).toEqual(DEFAULT_APP_SETTINGS);
+
+    expect(DEFAULT_APP_SETTINGS.general.lastHighlightColor).toBe("botanical-sage");
+    expect(
+      AppSettingsSchema.parse({ general: { lastHighlightColor: "coral-rose" } }).general
+        .lastHighlightColor,
+    ).toBe("coral-rose");
+    expect(PartialAppSettingsSchema.parse({ general: { lastHighlightColor: "cerulean" } })).toEqual(
+      { general: { lastHighlightColor: "cerulean" } },
+    );
+    expect(() =>
+      AppSettingsSchema.parse({ general: { lastHighlightColor: "not-a-color" } }),
+    ).toThrow();
   });
 });

@@ -441,6 +441,15 @@ describe("Reading Room live annotation page numbers", () => {
       within(selectionDialog).queryByText(/II\. Quiet Corners · p\. 8/i),
     ).not.toBeInTheDocument();
 
+    // Clicking the book content inside the foliate document dismisses the action popup.
+    await act(async () => {
+      foliateView.docTarget.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument(),
+    );
+
     unmount();
     expect(dispose).toHaveBeenCalled();
   });
@@ -639,7 +648,9 @@ describe("Reading Room live annotation page numbers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
     expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
-    fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
+    fireEvent.mouseEnter(within(popover).getByRole("button", { name: /^Annotate with/i }));
+    const colorPalette = await screen.findByRole("group", { name: "Highlight colors" });
+    fireEvent.click(within(colorPalette).getByRole("button", { name: /Seafoam Teal/i }));
     await waitFor(() =>
       expect(createHighlightSpy).toHaveBeenCalledWith({
         bookId: epubBook.id,
@@ -654,12 +665,9 @@ describe("Reading Room live annotation page numbers", () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(
-        within(popover).getByRole("button", { name: /Seafoam Teal highlight/i }),
-      ).toHaveAttribute("aria-pressed", "true"),
-    );
-    expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Text selection/i })).not.toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Annotations/i }));
     const overview = await screen.findByRole("dialog", { name: "Annotations" });
@@ -711,7 +719,7 @@ describe("Reading Room live annotation page numbers", () => {
 
     const popover = await screen.findByRole("dialog", { name: /Text selection/i });
     fireEvent.click(within(popover).getByRole("button", { name: /^Note$/i }));
-    fireEvent.change(within(popover).getByLabelText("Note"), {
+    fireEvent.change(within(popover).getByRole("textbox", { name: /Note/i }), {
       target: { value: "Fresh margin note" },
     });
     fireEvent.click(within(popover).getByRole("button", { name: /Save note/i }));
@@ -719,9 +727,10 @@ describe("Reading Room live annotation page numbers", () => {
     await waitFor(() => expect(createNoteSpy).toHaveBeenCalledTimes(1));
     expect(createHighlightSpy).toHaveBeenCalledTimes(1);
     await waitFor(() =>
-      expect(
-        within(popover).getByRole("button", { name: /Botanical Sage highlight/i }),
-      ).toHaveAttribute("aria-pressed", "true"),
+      expect(within(popover).getByRole("button", { name: /^Annotate with/i })).toHaveAttribute(
+        "aria-label",
+        "Annotate with Botanical Sage highlight",
+      ),
     );
     expect(within(popover).queryByText(/Chapter I · p\. 2/i)).not.toBeInTheDocument();
   });

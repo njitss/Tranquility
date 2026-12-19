@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 import {
   type AnnotationPopoverRect,
+  computeAnnotationColorPalettePlacement,
   computeAnnotationPopoverPosition,
   getRangeAnchorRect,
 } from "../src/renderer/src/components/annotationPopoverPosition.js";
@@ -55,9 +56,9 @@ describe("annotation popover positioning", () => {
     });
     expect(position).toEqual({
       placement: "above",
-      left: 110,
+      left: 222,
       top: 172,
-      width: 480,
+      width: 256,
       maxHeight: 284,
     });
   });
@@ -101,7 +102,7 @@ describe("annotation popover positioning", () => {
       bounds: narrowBounds,
       popupHeight: 100,
     });
-    expect(leftEdge.width).toBe(304);
+    expect(leftEdge.width).toBe(256);
     expect(leftEdge.left).toBe(28);
 
     const rightEdge = computeAnnotationPopoverPosition({
@@ -116,7 +117,7 @@ describe("annotation popover positioning", () => {
       bounds: narrowBounds,
       popupHeight: 100,
     });
-    expect(rightEdge.left).toBe(28);
+    expect(rightEdge.left).toBe(76);
   });
 
   it("caps height to the roomier side when neither side fits the full popup", () => {
@@ -191,6 +192,38 @@ describe("annotation popover positioning", () => {
     expect(position.maxHeight).toBeLessThanOrEqual(584);
   });
 
+  it("places the color palette above the popup, flipping below when space above is short", () => {
+    expect(
+      computeAnnotationColorPalettePlacement({
+        popupTop: 200,
+        popupHeight: 70,
+        bounds: BOUNDS,
+      }),
+    ).toBe("above");
+    expect(
+      computeAnnotationColorPalettePlacement({
+        popupTop: 40,
+        popupHeight: 70,
+        bounds: BOUNDS,
+      }),
+    ).toBe("below");
+    const shortBounds: AnnotationPopoverRect = {
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 110,
+      width: 800,
+      height: 110,
+    };
+    expect(
+      computeAnnotationColorPalettePlacement({
+        popupTop: 55,
+        popupHeight: 30,
+        bounds: shortBounds,
+      }),
+    ).toBe("above");
+  });
+
   it("applies computed placement inside the ebook bounds in the popup component", () => {
     const text = document.createElement("span");
     text.textContent = "Anchored passage";
@@ -226,9 +259,9 @@ describe("annotation popover positioning", () => {
     const dialog = screen.getByRole("dialog", { name: "Text selection actions" });
     const wrapper = dialog.parentElement as HTMLElement;
     expect(wrapper).toHaveAttribute("data-placement", "above");
-    expect(wrapper.style.left).toBe("110px");
+    expect(wrapper.style.left).toBe("222px");
     expect(wrapper.style.top).toBe("292px");
-    expect(wrapper.style.width).toBe("480px");
+    expect(wrapper.style.width).toBe("256px");
     text.remove();
   });
 
@@ -285,7 +318,7 @@ describe("annotation popover positioning", () => {
 
     fireEvent(window, new Event("resize"));
     expect(wrapper.style.top).toBe("130px");
-    expect(wrapper.style.left).toBe("110px");
+    expect(wrapper.style.left).toBe("222px");
     text.remove();
   });
 
@@ -332,7 +365,7 @@ describe("annotation popover positioning", () => {
     const dialog = screen.getByRole("dialog", { name: "Text selection actions" });
     const wrapper = dialog.parentElement as HTMLElement;
     expect(wrapper.style.top).toBe("292px");
-    expect(wrapper.style.left).toBe("110px");
+    expect(wrapper.style.left).toBe("222px");
 
     rerender(
       <TextSelectionPopover
@@ -351,7 +384,97 @@ describe("annotation popover positioning", () => {
     const wrapperAfter = screen.getByRole("dialog", { name: "Text selection actions" })
       .parentElement as HTMLElement;
     expect(wrapperAfter.style.top).toBe("292px");
-    expect(wrapperAfter.style.left).toBe("110px");
+    expect(wrapperAfter.style.left).toBe("222px");
+    text.remove();
+  });
+
+  it("flips the color palette below the popup when there is no room above in the ebook bounds", () => {
+    const renderAtAnchor = (anchorTop: number) => {
+      const text = document.createElement("span");
+      text.textContent = "Palette anchor";
+      document.body.appendChild(text);
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const rect = mockRect({ top: anchorTop, left: 300, width: 100, height: 20 });
+      Object.defineProperty(range, "getClientRects", {
+        configurable: true,
+        value: () => [rect],
+      });
+      Object.defineProperty(range, "getBoundingClientRect", {
+        configurable: true,
+        value: () => rect,
+      });
+      const boundary = document.createElement("div");
+      vi.spyOn(boundary, "getBoundingClientRect").mockReturnValue(mockRect(BOUNDS));
+      render(
+        <TextSelectionPopover
+          open={true}
+          onOpenChange={vi.fn()}
+          passageQuote="Palette anchor"
+          anchorRange={range}
+          boundaryElement={boundary}
+          highlight={null}
+          note={null}
+          onSelectColor={vi.fn()}
+          onSaveNote={vi.fn()}
+          onRemoveHighlight={vi.fn()}
+        />,
+      );
+      fireEvent.mouseEnter(screen.getByRole("button", { name: /^Annotate with .* highlight$/i }));
+      const palette = screen.getByRole("group", { name: "Highlight colors" });
+      const placement = palette.getAttribute("data-placement");
+      text.remove();
+      cleanup();
+      return placement;
+    };
+
+    expect(renderAtAnchor(10)).toBe("below");
+    expect(renderAtAnchor(300)).toBe("above");
+  });
+
+  it("anchors the palette horizontally above the Annotate pencil", async () => {
+    const text = document.createElement("span");
+    text.textContent = "Pencil anchor";
+    document.body.appendChild(text);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const rect = mockRect({ top: 300, left: 300, width: 100, height: 20 });
+    Object.defineProperty(range, "getClientRects", { configurable: true, value: () => [rect] });
+    Object.defineProperty(range, "getBoundingClientRect", {
+      configurable: true,
+      value: () => rect,
+    });
+    const boundary = document.createElement("div");
+    vi.spyOn(boundary, "getBoundingClientRect").mockReturnValue(mockRect(BOUNDS));
+    render(
+      <TextSelectionPopover
+        open={true}
+        onOpenChange={vi.fn()}
+        passageQuote="Pencil anchor"
+        anchorRange={range}
+        boundaryElement={boundary}
+        highlight={null}
+        note={null}
+        onSelectColor={vi.fn()}
+        onSaveNote={vi.fn()}
+        onRemoveHighlight={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Text selection actions" });
+    const wrapper = dialog.parentElement as HTMLElement;
+    vi.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 300, left: 200, width: 256, height: 68 }),
+    );
+    const annotateButton = screen.getByRole("button", { name: /^Annotate with .* highlight$/i });
+    vi.spyOn(annotateButton, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 312, left: 212, width: 44, height: 32 }),
+    );
+
+    fireEvent.mouseEnter(annotateButton);
+    const palette = await screen.findByRole("group", { name: "Highlight colors" });
+    await waitFor(() => {
+      expect(palette.style.left).toBe("34px");
+    });
     text.remove();
   });
 });

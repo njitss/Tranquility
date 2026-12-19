@@ -19,8 +19,10 @@ import {
   type Bookmark,
   type Chapter,
   type ChapterPage,
+  DEFAULT_HIGHLIGHT_COLOR,
   DEFAULT_READER_FORMATTING,
   type EpubCfi,
+  HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
   type LibraryRepository,
@@ -80,6 +82,24 @@ const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined
 };
 
 const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
+
+function promoteHighlightColor(
+  order: HighlightColor[],
+  selected: HighlightColor,
+): HighlightColor[] {
+  const selectedIndex = order.indexOf(selected);
+  if (selectedIndex <= 0) {
+    return order;
+  }
+  const latest = order[0];
+  if (!latest) {
+    return order;
+  }
+  const next = [...order];
+  next[0] = selected;
+  next[selectedIndex] = latest;
+  return next;
+}
 
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -402,6 +422,9 @@ export function ReadingRoomView({
   const [foliatePageCounter, setFoliatePageCounter] = useState<FoliatePageCounterUpdate | null>(
     null,
   );
+  const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
+    ...HIGHLIGHT_COLORS,
+  ]);
   const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
@@ -424,6 +447,8 @@ export function ReadingRoomView({
   const annotationsAnchorRef = useRef<HTMLSpanElement | null>(null);
   const ignoreTrailingClickRef = useRef(false);
   const hasMeasuredCanvasRef = useRef(false);
+  const highlightColorMutationSeqRef = useRef(0);
+  const settingsEventReceivedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -583,12 +608,28 @@ export function ReadingRoomView({
     if (!bridge) {
       return;
     }
+    const syncLatestHighlightColor = (settings: { general?: { lastHighlightColor?: unknown } }) => {
+      const lastColor = settings.general?.lastHighlightColor;
+      if (typeof lastColor === "string" && HIGHLIGHT_COLORS.includes(lastColor as HighlightColor)) {
+        setHighlightColorOrder((prev) => promoteHighlightColor(prev, lastColor as HighlightColor));
+      }
+    };
+    const initialColorMutationSeq = highlightColorMutationSeqRef.current;
     let active = true;
     void bridge
       .getSettings()
       .then((settings) => {
-        if (active && typeof settings?.tts?.speed === "number") {
+        if (!active) {
+          return;
+        }
+        if (typeof settings?.tts?.speed === "number") {
           setReadAloudSpeed(settings.tts.speed);
+        }
+        if (
+          highlightColorMutationSeqRef.current === initialColorMutationSeq &&
+          !settingsEventReceivedRef.current
+        ) {
+          syncLatestHighlightColor(settings);
         }
       })
       .catch(() => {});
@@ -596,6 +637,8 @@ export function ReadingRoomView({
       if (typeof settings?.tts?.speed === "number") {
         setReadAloudSpeed(settings.tts.speed);
       }
+      settingsEventReceivedRef.current = true;
+      syncLatestHighlightColor(settings);
     });
     return () => {
       active = false;
@@ -1150,6 +1193,14 @@ export function ReadingRoomView({
     });
   };
 
+  const rememberLatestHighlightColor = (color: HighlightColor) => {
+    highlightColorMutationSeqRef.current += 1;
+    setHighlightColorOrder((prev) => promoteHighlightColor(prev, color));
+    void window.tranquility
+      ?.updateSettings?.({ general: { lastHighlightColor: color } })
+      .catch(() => {});
+  };
+
   const handleSelectHighlightColor = async (color: HighlightColor) => {
     if (!book || !selectionState) {
       return;
@@ -1157,6 +1208,7 @@ export function ReadingRoomView({
     if (activeSelectionHighlight) {
       const updated = await repository.updateHighlight(activeSelectionHighlight.id, { color });
       setHighlights((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      rememberLatestHighlightColor(color);
       return;
     }
     const created = await repository.createHighlight({
@@ -1173,6 +1225,7 @@ export function ReadingRoomView({
     rememberCreatedAnnotationPage(created.anchor.cfi, created.anchor.pageNumber);
     setHighlights((prev) => [...prev, created]);
     setSelectionState((prev) => (prev ? { ...prev, highlightId: created.id } : prev));
+    rememberLatestHighlightColor(color);
   };
 
   const handleSaveNote = async (body: string) => {
@@ -1183,7 +1236,7 @@ export function ReadingRoomView({
     if (!targetHighlight) {
       targetHighlight = await repository.createHighlight({
         bookId: book.id,
-        color: "botanical-sage",
+        color: highlightColorOrder[0] ?? DEFAULT_HIGHLIGHT_COLOR,
         anchor: {
           cfi: selectionState.cfi,
           chapterId: selectionState.chapterId,
@@ -1615,6 +1668,7 @@ export function ReadingRoomView({
               onRelocate={handleFoliateRelocate}
               onTextSelected={handleFoliateTextSelected}
               onSelectHighlight={handleFoliateSelectHighlight}
+              onOutsideInteraction={() => setSelectionState(null)}
               onManualNavigation={() => {
                 readAloudControllerRef.current?.notifyManualNavigation();
               }}
@@ -1689,6 +1743,7 @@ export function ReadingRoomView({
           passageQuote={selectionState.quote}
           anchorRange={selectionState.range ?? null}
           boundaryElement={canvasNode}
+          colorOrder={highlightColorOrder}
           highlight={activeSelectionHighlight}
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}
