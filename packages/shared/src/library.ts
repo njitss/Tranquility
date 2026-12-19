@@ -194,6 +194,11 @@ export const CreateCollectionInputSchema = z.object({
 });
 export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
+export const UpdateCollectionInputSchema = z.object({
+  name: z.string().trim().min(1),
+});
+export type UpdateCollectionInput = z.infer<typeof UpdateCollectionInputSchema>;
+
 export const UpdateReadingProgressInputSchema = z.object({
   currentPage: z.number().int().positive(),
   totalPages: z.number().int().positive().optional(),
@@ -290,7 +295,10 @@ export interface LibraryRepository {
   getBook(bookId: string): Promise<Book | null>;
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
+  renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
+  deleteCollection(collectionId: string): Promise<void>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
+  unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book>;
   removeBook(bookId: string): Promise<void>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
   getReaderFormatting(): Promise<ReaderFormatting>;
@@ -318,7 +326,18 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("listCollections") }),
   z.object({ method: z.literal("createCollection"), input: CreateCollectionInputSchema }),
   z.object({
+    method: z.literal("renameCollection"),
+    collectionId: NonEmptyIdSchema,
+    input: UpdateCollectionInputSchema,
+  }),
+  z.object({ method: z.literal("deleteCollection"), collectionId: NonEmptyIdSchema }),
+  z.object({
     method: z.literal("assignBookToCollection"),
+    bookId: NonEmptyIdSchema,
+    collectionId: NonEmptyIdSchema,
+  }),
+  z.object({
+    method: z.literal("unassignBookFromCollection"),
     bookId: NonEmptyIdSchema,
     collectionId: NonEmptyIdSchema,
   }),
@@ -480,12 +499,33 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     return structuredClone(collection);
   }
 
+  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+    const parsed = UpdateCollectionInputSchema.parse(input);
+    const collection = requireById(this.collections, collectionId, "Collection");
+    collection.name = parsed.name;
+    return structuredClone(collection);
+  }
+
+  async deleteCollection(collectionId: string): Promise<void> {
+    deleteById(this.collections, collectionId, "Collection");
+    for (const book of this.books) {
+      book.collectionIds = book.collectionIds.filter((id) => id !== collectionId);
+    }
+  }
+
   async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
     const book = requireById(this.books, bookId, "Book");
     requireById(this.collections, collectionId, "Collection");
     if (!book.collectionIds.includes(collectionId)) {
       book.collectionIds.push(collectionId);
     }
+    return this.toBookSnapshot(book);
+  }
+
+  async unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book> {
+    const book = requireById(this.books, bookId, "Book");
+    requireById(this.collections, collectionId, "Collection");
+    book.collectionIds = book.collectionIds.filter((id) => id !== collectionId);
     return this.toBookSnapshot(book);
   }
 

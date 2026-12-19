@@ -252,6 +252,152 @@ describe("SqliteLibraryRepository", () => {
     }
   });
 
+  it("renames, unassigns, and soft-deletes Collections with tombstones that persist across restarts", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    openRepos.push(repo1);
+
+    const renamed = await repo1.renameCollection("col-beta", { name: "  Studio Craft  " });
+    expect(renamed).toMatchObject({ id: "col-beta", name: "Studio Craft" });
+    await expect(repo1.renameCollection("col-beta", { name: "   " })).rejects.toThrow();
+    await expect(repo1.renameCollection("missing-col", { name: "Nope" })).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    const beforeUnassign = await repo1.listBooks({ collectionId: "col-beta" });
+    expect(beforeUnassign.some((book) => book.id === "book-sample-2")).toBe(true);
+    await repo1.unassignBookFromCollection("book-sample-2", "col-beta");
+    const unassigned = await repo1.getBook("book-sample-2");
+    expect(unassigned?.collectionIds).not.toContain("col-beta");
+    expect(
+      (await repo1.listBooks({ collectionId: "col-beta" })).some((b) => b.id === "book-sample-2"),
+    ).toBe(false);
+    await repo1.unassignBookFromCollection("book-sample-2", "col-beta");
+    await expect(repo1.unassignBookFromCollection("missing-book", "col-beta")).rejects.toThrow(
+      /Book not found/i,
+    );
+    await expect(repo1.unassignBookFromCollection("book-sample-1", "missing-col")).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    const sample1Annotations = await repo1.listAnnotations("book-sample-1");
+    expect(sample1Annotations.length).toBeGreaterThan(0);
+    await repo1.assignBookToCollection("book-sample-1", "col-beta");
+
+    repo1.close();
+
+    const inspectUnassign = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const unassignLink = inspectUnassign
+        .prepare(
+          "SELECT deleted_at, updated_at, device_id FROM book_collections WHERE book_id = ? AND collection_id = ?",
+        )
+        .get("book-sample-2", "col-beta") as {
+        deleted_at: string | null;
+        updated_at: string;
+        device_id: string;
+      };
+      expect(unassignLink.deleted_at).not.toBeNull();
+      expect(unassignLink.updated_at).toBeTruthy();
+      expect(unassignLink.device_id).toBeTruthy();
+    } finally {
+      inspectUnassign.close();
+    }
+
+    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    openRepos.push(repo2);
+    expect((await repo2.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
+      "Studio Craft",
+    );
+    expect((await repo2.getBook("book-sample-2"))?.collectionIds).not.toContain("col-beta");
+
+    const reassigned = await repo2.assignBookToCollection("book-sample-2", "col-beta");
+    expect(reassigned.collectionIds).toContain("col-beta");
+    expect(
+      (await repo2.listBooks({ collectionId: "col-beta" })).some((b) => b.id === "book-sample-2"),
+    ).toBe(true);
+    const inspectRevived = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const revivedLink = inspectRevived
+        .prepare(
+          "SELECT deleted_at, updated_at, device_id FROM book_collections WHERE book_id = ? AND collection_id = ?",
+        )
+        .get("book-sample-2", "col-beta") as {
+        deleted_at: string | null;
+        updated_at: string;
+        device_id: string;
+      };
+      expect(revivedLink.deleted_at).toBeNull();
+      expect(revivedLink.updated_at).toBeTruthy();
+      expect(revivedLink.device_id).toBeTruthy();
+    } finally {
+      inspectRevived.close();
+    }
+
+    await repo2.deleteCollection("col-beta");
+    expect((await repo2.listCollections()).some((c) => c.id === "col-beta")).toBe(false);
+    expect(await repo2.listBooks({ collectionId: "col-beta" })).toEqual([]);
+    const sample1AfterDelete = await repo2.getBook("book-sample-1");
+    expect(sample1AfterDelete).not.toBeNull();
+    expect(sample1AfterDelete?.collectionIds).not.toContain("col-beta");
+    expect(await repo2.listAnnotations("book-sample-1")).toEqual(sample1Annotations);
+    expect(await repo2.getBook("book-sample-3")).not.toBeNull();
+    await expect(repo2.deleteCollection("col-beta")).rejects.toThrow(/Collection not found/i);
+    await expect(repo2.renameCollection("col-beta", { name: "Ghost" })).rejects.toThrow(
+      /Collection not found/i,
+    );
+    await expect(repo2.assignBookToCollection("book-sample-2", "col-beta")).rejects.toThrow(
+      /Collection not found/i,
+    );
+    await expect(repo2.unassignBookFromCollection("book-sample-2", "col-beta")).rejects.toThrow(
+      /Collection not found/i,
+    );
+    repo2.close();
+    openRepos.splice(openRepos.indexOf(repo2), 1);
+
+    const inspectDelete = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const collectionRow = inspectDelete
+        .prepare("SELECT deleted_at, updated_at, device_id FROM collections WHERE id = ?")
+        .get("col-beta") as {
+        deleted_at: string | null;
+        updated_at: string;
+        device_id: string;
+      };
+      expect(collectionRow.deleted_at).not.toBeNull();
+      expect(collectionRow.updated_at).toBeTruthy();
+      expect(collectionRow.device_id).toBeTruthy();
+
+      const activeLinks = inspectDelete
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM book_collections WHERE collection_id = ? AND deleted_at IS NULL",
+        )
+        .get("col-beta") as { cnt: number };
+      expect(activeLinks.cnt).toBe(0);
+
+      const deletedLinks = inspectDelete
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM book_collections WHERE collection_id = ? AND deleted_at IS NOT NULL",
+        )
+        .get("col-beta") as { cnt: number };
+      expect(deletedLinks.cnt).toBeGreaterThanOrEqual(2);
+
+      for (const bookId of ["book-sample-1", "book-sample-2", "book-sample-3"]) {
+        const bookRow = inspectDelete
+          .prepare("SELECT deleted_at FROM books WHERE id = ?")
+          .get(bookId) as { deleted_at: string | null };
+        expect(bookRow.deleted_at).toBeNull();
+      }
+      const activeAnnotations = inspectDelete
+        .prepare("SELECT COUNT(*) AS cnt FROM highlights WHERE book_id = ? AND deleted_at IS NULL")
+        .get("book-sample-1") as { cnt: number };
+      expect(activeAnnotations.cnt).toBeGreaterThan(0);
+    } finally {
+      inspectDelete.close();
+    }
+  });
+
   it("imports valid EPUBs, deduplicates active imports, restores soft-deleted ones, and rejects invalid files atomically", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);

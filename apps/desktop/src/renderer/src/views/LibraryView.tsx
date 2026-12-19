@@ -1,17 +1,7 @@
-import {
-  Badge,
-  Button,
-  Card,
-  Icon,
-  Library,
-  List,
-  Plus,
-  Text,
-  X,
-  cn,
-} from "@tranquility/design-system";
+import { Button, Card, Icon, Library, List, Plus, Text, cn } from "@tranquility/design-system";
 import type { Book, BookSortBy, Collection, LibraryRepository } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookGridCard } from "./library/BookGridCard.js";
 import { BookListRow } from "./library/BookListRow.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
@@ -20,15 +10,11 @@ export interface LibraryViewProps {
   repository: LibraryRepository;
   activeCollectionId: string | null;
   onOpenBook: (bookId: string) => void;
+  collections?: readonly Collection[];
+  onLibraryMutated?: () => Promise<void> | void;
 }
 
 type ViewMode = "grid" | "list";
-
-interface ImportFeedback {
-  tone: "info" | "error";
-  badge: string;
-  message: string;
-}
 
 const SORT_OPTIONS: ReadonlyArray<{ value: BookSortBy; label: string }> = [
   { value: "recent", label: "Recent" },
@@ -61,33 +47,46 @@ function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
 /**
  * Library view displaying Continue Reading spotlight, Collection filtering, sorting, Grid/List views, and EPUB import.
  */
-export function LibraryView({ repository, activeCollectionId, onOpenBook }: LibraryViewProps) {
+export function LibraryView({
+  repository,
+  activeCollectionId,
+  onOpenBook,
+  collections: collectionsProp,
+  onLibraryMutated,
+}: LibraryViewProps) {
   const viewModeGroupName = useId();
   const [books, setBooks] = useState<Book[]>([]);
-  const [collections, setCollections] = useState<Collection[]>([]);
+  const [loadedCollections, setLoadedCollections] = useState<Collection[]>([]);
+  const collections = collectionsProp ?? loadedCollections;
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
-  const [importFeedback, setImportFeedback] = useState<ImportFeedback | null>(null);
+  const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
+  const activeCollectionIdRef = useRef(activeCollectionId);
+  activeCollectionIdRef.current = activeCollectionId;
+  const previousActiveCollectionIdRef = useRef(activeCollectionId);
 
   const loadCollections = useCallback(() => {
+    if (collectionsProp) {
+      return;
+    }
     const seq = ++collectionsSeqRef.current;
     void repository
       .listCollections()
       .then((nextCollections) => {
         if (collectionsSeqRef.current === seq) {
-          setCollections(nextCollections);
+          setLoadedCollections(nextCollections);
         }
       })
       .catch(() => {
         if (collectionsSeqRef.current === seq) {
-          setCollections([]);
+          setLoadedCollections([]);
         }
       });
-  }, [repository]);
+  }, [repository, collectionsProp]);
 
   const loadBooks = useCallback(
     (showLoading: boolean) => {
@@ -131,6 +130,13 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
   }, [loadBooks]);
 
   useEffect(() => {
+    if (previousActiveCollectionIdRef.current !== activeCollectionId) {
+      previousActiveCollectionIdRef.current = activeCollectionId;
+      setFeedback(null);
+    }
+  }, [activeCollectionId]);
+
+  useEffect(() => {
     const unsub = window.tranquility?.onLibraryChanged?.((event) => {
       if (event.kind === "library" || event.kind === "annotations") {
         loadCollections();
@@ -143,16 +149,47 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
   }, [loadCollections, loadBooks]);
 
   const handleAssignCollection = async (bookId: string, collectionId: string) => {
-    const updated = await repository.assignBookToCollection(bookId, collectionId);
-    setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
+    setFeedback(null);
+    try {
+      const updated = await repository.assignBookToCollection(bookId, collectionId);
+      setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
+      await onLibraryMutated?.();
+    } catch {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to add book to Collection.",
+      });
+    }
+  };
+
+  const handleUnassignCollection = async (bookId: string, collectionId: string) => {
+    setFeedback(null);
+    try {
+      const updated = await repository.unassignBookFromCollection(bookId, collectionId);
+      setBooks((prev) =>
+        activeCollectionIdRef.current === collectionId
+          ? prev.filter((book) => book.id !== updated.id)
+          : prev.map((book) => (book.id === updated.id ? updated : book)),
+      );
+      await onLibraryMutated?.();
+    } catch {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to remove book from Collection.",
+      });
+    }
   };
 
   const handleRemoveBook = async (bookId: string) => {
+    setFeedback(null);
     try {
       await repository.removeBook(bookId);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
+      await onLibraryMutated?.();
     } catch {
-      setImportFeedback({
+      setFeedback({
         tone: "error",
         badge: "Error",
         message: "Unable to remove book from Library.",
@@ -165,27 +202,28 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
       return;
     }
     setImporting(true);
+    setFeedback(null);
     try {
       const result = await repository.importEpub();
       if (result.status === "cancelled") {
-        setImportFeedback(null);
+        setFeedback(null);
       } else if (result.status === "error") {
-        setImportFeedback({ tone: "error", badge: "Error", message: result.message });
+        setFeedback({ tone: "error", badge: "Error", message: result.message });
       } else if (result.status === "duplicate") {
-        setImportFeedback(null);
+        setFeedback(null);
         onOpenBook(result.book.id);
       } else if (result.status === "imported" || result.status === "restored") {
-        setImportFeedback({
+        setFeedback({
           tone: "info",
           badge: result.status === "restored" ? "Restored" : "Imported",
           message: result.message,
         });
         loadBooks(false);
       } else {
-        setImportFeedback({ tone: "info", badge: "Sprint 2", message: result.message });
+        setFeedback({ tone: "info", badge: "Sprint 2", message: result.message });
       }
     } catch {
-      setImportFeedback({
+      setFeedback({
         tone: "error",
         badge: "Error",
         message: "Unable to start EPUB import.",
@@ -290,31 +328,13 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
       </div>
 
       <div className="flex flex-col gap-gutter-lg">
-        {importFeedback ? (
-          <Card
-            as="div"
-            role={importFeedback.tone === "error" ? "alert" : "status"}
-            aria-live="polite"
-            className="py-gutter-sm px-panel-padding flex items-center justify-between gap-gutter-md bg-surface-container"
-          >
-            <div className="flex items-center gap-gutter-sm min-w-0">
-              <Badge variant="status" tone={importFeedback.tone === "error" ? "err" : "warn"}>
-                {importFeedback.badge}
-              </Badge>
-              <Text variant="ui-md" tone={importFeedback.tone === "error" ? "error" : "default"}>
-                {importFeedback.message}
-              </Text>
-            </div>
-            <Button
-              variant="tertiary"
-              size="icon"
-              aria-label="Dismiss import notice"
-              onClick={() => setImportFeedback(null)}
-              className="h-8 w-8 shrink-0"
-            >
-              <Icon icon={X} size="sm" />
-            </Button>
-          </Card>
+        {feedback ? (
+          <LibraryNoticeBanner
+            tone={feedback.tone}
+            badge={feedback.badge}
+            message={feedback.message}
+            onDismiss={() => setFeedback(null)}
+          />
         ) : null}
 
         {loading ? (
@@ -341,6 +361,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
                 collections={collections}
                 onOpenBook={onOpenBook}
                 onAssignCollection={handleAssignCollection}
+                onUnassignCollection={handleUnassignCollection}
                 onRemoveBook={handleRemoveBook}
               />
             ))}
@@ -361,6 +382,7 @@ export function LibraryView({ repository, activeCollectionId, onOpenBook }: Libr
                   collections={collections}
                   onOpenBook={onOpenBook}
                   onAssignCollection={handleAssignCollection}
+                  onUnassignCollection={handleUnassignCollection}
                   onRemoveBook={handleRemoveBook}
                 />
               ))}
