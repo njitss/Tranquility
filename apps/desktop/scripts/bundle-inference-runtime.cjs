@@ -34,6 +34,9 @@ function createInferenceRuntimePlan({
   const sitePackagesDir = path.join(outputDir, "site-packages");
   const metadataPath = path.join(outputDir, "runtime.json");
   const pythonBinary = path.join(outputDir, RELATIVE_PYTHON);
+  const avspeechSource = path.join(inferenceDir, "native", "tranquility-avspeech.swift");
+  const avspeechBinary = path.join(outputDir, "bin", "tranquility-avspeech");
+  const requirementsPath = path.join(outputDir, "requirements.lock.txt");
 
   return {
     supported: true,
@@ -43,6 +46,9 @@ function createInferenceRuntimePlan({
     sitePackagesDir,
     metadataPath,
     pythonBinary,
+    avspeechSource,
+    avspeechBinary,
+    requirementsPath,
     metadata: {
       schemaVersion: 1,
       platform,
@@ -60,7 +66,32 @@ function createInferenceRuntimePlan({
         command: "uv",
         args: ["python", "find", "--managed-python", pythonVersion],
       },
-      installPackages: {
+      checkPythonArch: {
+        command: "/usr/bin/lipo",
+        args: ["-archs", pythonBinary],
+      },
+      compileAvSpeech: {
+        command: "swiftc",
+        args: ["-O", avspeechSource, "-o", avspeechBinary],
+      },
+      exportRequirements: {
+        command: "uv",
+        args: [
+          "export",
+          "--directory",
+          inferenceDir,
+          "--locked",
+          "--extra",
+          "mlx",
+          "--no-dev",
+          "--no-emit-project",
+          "--format",
+          "requirements-txt",
+          "--output-file",
+          requirementsPath,
+        ],
+      },
+      installRequirements: {
         command: "uv",
         args: [
           "pip",
@@ -71,7 +102,25 @@ function createInferenceRuntimePlan({
           sitePackagesDir,
           "--link-mode",
           "copy",
-          `${inferenceDir}[mlx]`,
+          "--no-deps",
+          "--require-hashes",
+          "-r",
+          requirementsPath,
+        ],
+      },
+      installProject: {
+        command: "uv",
+        args: [
+          "pip",
+          "install",
+          "--python",
+          pythonBinary,
+          "--target",
+          sitePackagesDir,
+          "--link-mode",
+          "copy",
+          "--no-deps",
+          inferenceDir,
         ],
       },
     },
@@ -149,13 +198,53 @@ async function bundleInferenceRuntime({
       throw new Error(`Bundled Python interpreter is missing at ${stagedPython}.`);
     }
 
-    const stagedSitePackages = path.join(stagingDir, "site-packages");
-    mkdirSync(stagedSitePackages, { recursive: true });
+    const archOutput = String(
+      run(
+        plan.commands.checkPythonArch.command,
+        remapOutputPaths(plan.commands.checkPythonArch.args, plan.outputDir, stagingDir),
+        { encoding: "utf8" },
+      ),
+    );
+    const archs = archOutput.trim().split(/\s+/).filter(Boolean);
+    if (!archs.includes("arm64")) {
+      throw new Error(
+        `Bundled Python interpreter architecture mismatch: expected arm64, got ${archs.join(" ") || "unknown"}.`,
+      );
+    }
+
+    mkdirSync(path.join(stagingDir, "bin"), { recursive: true });
     run(
-      plan.commands.installPackages.command,
-      remapOutputPaths(plan.commands.installPackages.args, plan.outputDir, stagingDir),
+      plan.commands.compileAvSpeech.command,
+      remapOutputPaths(plan.commands.compileAvSpeech.args, plan.outputDir, stagingDir),
       { stdio: "inherit" },
     );
+    const stagedAvspeech = path.join(stagingDir, "bin", "tranquility-avspeech");
+    if (!existsSync(stagedAvspeech)) {
+      throw new Error(`Bundled Apple System Voices helper is missing at ${stagedAvspeech}.`);
+    }
+
+    const stagedSitePackages = path.join(stagingDir, "site-packages");
+    mkdirSync(stagedSitePackages, { recursive: true });
+    const stagedRequirements = path.join(stagingDir, "requirements.lock.txt");
+    run(
+      plan.commands.exportRequirements.command,
+      remapOutputPaths(plan.commands.exportRequirements.args, plan.outputDir, stagingDir),
+      { stdio: "inherit" },
+    );
+    if (!existsSync(stagedRequirements)) {
+      throw new Error(`Locked requirements export is missing at ${stagedRequirements}.`);
+    }
+    run(
+      plan.commands.installRequirements.command,
+      remapOutputPaths(plan.commands.installRequirements.args, plan.outputDir, stagingDir),
+      { stdio: "inherit" },
+    );
+    run(
+      plan.commands.installProject.command,
+      remapOutputPaths(plan.commands.installProject.args, plan.outputDir, stagingDir),
+      { stdio: "inherit" },
+    );
+    rmSync(stagedRequirements, { force: true });
 
     writeFileSync(
       path.join(stagingDir, "runtime.json"),

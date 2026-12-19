@@ -134,13 +134,13 @@ export function resolveRuntimeConfig(
           return resolve(resourcesPath, "inference");
         })()
       : undefined;
+  const inferenceDirOverride = process.env.TRANQUILITY_INFERENCE_DIR;
   const inferenceDir =
-    process.env.TRANQUILITY_INFERENCE_DIR ||
-    bundledInferenceDir ||
-    resolve(appRootDir, "../../services/inference");
-  const bundledPythonBin = bundledInferenceDir
-    ? resolve(bundledInferenceDir, "python/bin/python3")
-    : undefined;
+    inferenceDirOverride || bundledInferenceDir || resolve(appRootDir, "../../services/inference");
+  const bundledPythonBin =
+    !inferenceDirOverride && bundledInferenceDir
+      ? resolve(bundledInferenceDir, "python/bin/python3")
+      : undefined;
 
   return {
     mockMode,

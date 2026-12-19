@@ -31,12 +31,17 @@ async function runBeforePack(context, deps = {}) {
   exec("bash", [path.resolve(__dirname, "../native/macos/build-helper.sh")], {
     stdio: "inherit",
   });
-  await bundle({
+  const result = await bundle({
     desktopDir: path.resolve(__dirname, ".."),
     platform: "darwin",
     arch: resolveArchName(context.arch),
     log,
   });
+  if (!result?.bundled) {
+    throw new Error(
+      `Bundled inference runtime is required for macOS packaging: ${result?.reason ?? "bundler did not produce output"}`,
+    );
+  }
 }
 
 exports.runBeforePack = runBeforePack;

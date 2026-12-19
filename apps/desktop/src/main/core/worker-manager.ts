@@ -175,6 +175,7 @@ export class WorkerManager {
     if (bundledRuntime) {
       Reflect.deleteProperty(workerEnv, "PYTHONHOME");
       workerEnv.PYTHONNOUSERSITE = "1";
+      workerEnv.PYTHONDONTWRITEBYTECODE = "1";
     }
 
     const child = this.spawnFn(command, args, {

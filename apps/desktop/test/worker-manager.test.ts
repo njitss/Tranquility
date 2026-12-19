@@ -127,6 +127,7 @@ describe("WorkerManager", () => {
       expect(opts.cwd).toBe(bundledDir);
       expect(opts.env.PYTHONPATH).toBe(join(bundledDir, "site-packages"));
       expect(opts.env.PYTHONNOUSERSITE).toBe("1");
+      expect(opts.env.PYTHONDONTWRITEBYTECODE).toBe("1");
       expect(opts.env.PYTHONHOME).toBeUndefined();
 
       await manager.stop();

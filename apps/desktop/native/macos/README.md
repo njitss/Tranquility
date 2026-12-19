@@ -20,7 +20,7 @@ This compiles `native/macos/build/tranquility-macos-helper`. In development (`el
 
 ## Signing and packaging
 
-`electron-builder.yml` lists the nested helper in `mac.binaries` (`Contents/Resources/native/macos/tranquility-macos-helper`) so electron-builder signs it with the same Developer ID Application identity and hardened runtime options as Tranquility during packaging; notarization then seals the app with the signed helper inside. If you sign manually before packaging, use the same identity and `--options runtime` and let the normal app signing pass verify the nested binary. Do not launch it with `open`, `NSWorkspace`, or a launch agent: direct child spawn preserves TCC grant inheritance from Tranquility.
+`electron-builder.yml` lists the nested helper in `mac.binaries` (`Contents/Resources/native/macos/tranquility-macos-helper`) alongside the bundled inference runtime's top-level `python/bin/python3` and `bin/tranquility-avspeech` executables, and explicitly enables hardened runtime and notarization. Electron-builder signs the app and nested binaries (including recursively discovered Mach-O libraries under `Contents/Resources/inference`) with the same Developer ID Application identity and hardened runtime options as Tranquility during packaging; notarization then seals the app with the signed helper inside. If you sign manually before packaging, use the same identity and `--options runtime` and let the normal app signing pass verify the nested binary. Do not launch it with `open`, `NSWorkspace`, or a launch agent: direct child spawn preserves TCC grant inheritance from Tranquility.
 
 ## Permissions and manual verification
 
