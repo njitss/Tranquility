@@ -347,7 +347,7 @@ export function TextSelectionPopover({
       }
       className={cn(
         "fixed z-40",
-        !popoverPosition && "left-1/2 top-24 -translate-x-1/2 w-[23rem] max-w-[calc(100vw-2rem)]",
+        !popoverPosition && "left-1/2 top-24 -translate-x-1/2 w-[30rem] max-w-[calc(100vw-2rem)]",
       )}
     >
       <Popover
@@ -396,7 +396,7 @@ export function TextSelectionPopover({
             <Button
               variant="utility"
               size="sm"
-              className="text-primary hover:text-primary"
+              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               aria-expanded={noteComposerOpen}
               onClick={handleToggleNoteComposer}
             >
@@ -406,7 +406,7 @@ export function TextSelectionPopover({
             <Button
               variant="utility"
               size="sm"
-              className="text-primary hover:text-primary"
+              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               title="Look up definition"
               disabled={definitionLookup?.status === "loading"}
               onClick={() => void handleLookupDefinition()}
@@ -417,7 +417,7 @@ export function TextSelectionPopover({
             <Button
               variant="utility"
               size="sm"
-              className="text-primary hover:text-primary"
+              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               aria-label="Copy passage"
               title="Copy passage"
               onClick={() => void handleCopyPassage()}
@@ -429,7 +429,7 @@ export function TextSelectionPopover({
               <Button
                 variant="utility"
                 size="sm"
-                className="text-primary hover:text-primary"
+                className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
                 title="Read aloud from here"
                 onClick={onReadAloudFromHere}
               >
@@ -441,7 +441,7 @@ export function TextSelectionPopover({
               <Button
                 variant="utility"
                 size="sm"
-                className="text-error hover:bg-error-container/40"
+                className="gap-1 px-2 py-1.5 whitespace-nowrap text-error hover:bg-error-container/40"
                 aria-label="Remove highlight"
                 title="Remove highlight"
                 onClick={() => void handleRemoveHighlight()}

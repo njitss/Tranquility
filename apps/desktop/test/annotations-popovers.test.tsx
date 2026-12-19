@@ -168,7 +168,7 @@ describe("Reading Room annotations popovers", () => {
 
       const popover = await screen.findByRole("dialog", { name: /Text selection/i });
       const wrapper = popover.parentElement as HTMLElement;
-      expect(wrapper.style.left).toBe("166px");
+      expect(wrapper.style.left).toBe("110px");
       expect(wrapper.style.top).toBe("292px");
 
       fireEvent.click(within(popover).getByRole("button", { name: /Seafoam Teal/i }));
