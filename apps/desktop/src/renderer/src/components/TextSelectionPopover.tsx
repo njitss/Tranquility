@@ -365,7 +365,7 @@ export function TextSelectionPopover({
         <div ref={contentRef} className="flex flex-col gap-gutter-sm">
           <fieldset
             aria-label="Highlight colors"
-            className="m-0 p-0 border-0 flex items-center justify-between gap-gutter-xs"
+            className="m-0 p-0 border-0 flex items-center justify-center gap-gutter-md"
           >
             {HIGHLIGHT_COLORS.map((color) => {
               const meta = HIGHLIGHT_COLOR_META[color];
@@ -392,11 +392,11 @@ export function TextSelectionPopover({
             })}
           </fieldset>
 
-          <div className="flex flex-wrap items-center gap-gutter-xs pt-gutter-xs border-t border-outline-variant/60">
+          <div className="flex flex-wrap items-center justify-between gap-gutter-xs pt-gutter-sm border-t border-outline-variant/60">
             <Button
               variant="utility"
               size="sm"
-              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               aria-expanded={noteComposerOpen}
               onClick={handleToggleNoteComposer}
             >
@@ -406,7 +406,7 @@ export function TextSelectionPopover({
             <Button
               variant="utility"
               size="sm"
-              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               title="Look up definition"
               disabled={definitionLookup?.status === "loading"}
               onClick={() => void handleLookupDefinition()}
@@ -417,7 +417,7 @@ export function TextSelectionPopover({
             <Button
               variant="utility"
               size="sm"
-              className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+              className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
               aria-label="Copy passage"
               title="Copy passage"
               onClick={() => void handleCopyPassage()}
@@ -429,7 +429,7 @@ export function TextSelectionPopover({
               <Button
                 variant="utility"
                 size="sm"
-                className="gap-1 px-2 py-1.5 whitespace-nowrap text-primary hover:text-primary"
+                className="gap-1 px-1 py-1.5 whitespace-nowrap text-primary hover:text-primary"
                 title="Read aloud from here"
                 onClick={onReadAloudFromHere}
               >
@@ -441,7 +441,7 @@ export function TextSelectionPopover({
               <Button
                 variant="utility"
                 size="sm"
-                className="gap-1 px-2 py-1.5 whitespace-nowrap text-error hover:bg-error-container/40"
+                className="gap-1 px-1 py-1.5 whitespace-nowrap text-error hover:bg-error-container/40"
                 aria-label="Remove highlight"
                 title="Remove highlight"
                 onClick={() => void handleRemoveHighlight()}
