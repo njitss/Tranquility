@@ -31,6 +31,7 @@ function createFakeRepository() {
     inner.renameCollection(collectionId, input),
   );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
+  const createCollection = vi.fn((input: { name: string }) => inner.createCollection(input));
   const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
 
@@ -38,7 +39,7 @@ function createFakeRepository() {
     listBooks,
     getBook: (bookId) => inner.getBook(bookId),
     listCollections,
-    createCollection: (input) => inner.createCollection(input),
+    createCollection,
     renameCollection,
     deleteCollection,
     assignBookToCollection,
@@ -67,6 +68,7 @@ function createFakeRepository() {
     spies: {
       listBooks,
       listCollections,
+      createCollection,
       renameCollection,
       deleteCollection,
       assignBookToCollection,
@@ -75,6 +77,14 @@ function createFakeRepository() {
       importEpub,
     },
   };
+}
+
+async function openBookCollectionMenu(card: HTMLElement) {
+  fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+  const menu = await screen.findByRole("dialog", { name: "Book options" });
+  fireEvent.click(within(menu).getByRole("button", { name: "Add to Collection" }));
+  const collectionMenu = await screen.findByRole("dialog", { name: "Add to Collection" });
+  return { menu, collectionMenu };
 }
 
 describe("LibraryView", () => {
@@ -214,10 +224,9 @@ describe("LibraryView", () => {
     expect(within(sample4Card).getByText("Criticism")).toBeInTheDocument();
     expect(within(sample4Card).getByText("34%")).toBeInTheDocument();
 
-    // Open Book options Popover and assign to a Collection
-    fireEvent.click(within(sample3Card).getByRole("button", { name: /Book options/i }));
-    const menu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(menu).getByRole("button", { name: /Field Notes/i }));
+    // Open Book options Popover and assign to a Collection from the side submenu
+    const { collectionMenu } = await openBookCollectionMenu(sample3Card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: /Field Notes/i }));
 
     await vi.waitFor(() => {
       expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-3", "col-alpha");
@@ -441,12 +450,13 @@ describe("LibraryView", () => {
     );
 
     const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    const menu = await screen.findByRole("dialog", { name: /Book options/i });
-    const removeFromCollection = within(menu).getByRole("button", {
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    const removeFromCollection = within(collectionMenu).getByRole("button", {
       name: "Remove from Field Notes",
     });
-    expect(within(menu).getByRole("button", { name: "Add to Craft & Design" })).toBeInTheDocument();
+    expect(
+      within(collectionMenu).getByRole("button", { name: "Add to Craft & Design" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(removeFromCollection);
 
@@ -473,9 +483,10 @@ describe("LibraryView", () => {
       />,
     );
     const failureCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
-    const failureMenu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(failureMenu).getByRole("button", { name: "Remove from Field Notes" }));
+    const { collectionMenu: failureCollectionMenu } = await openBookCollectionMenu(failureCard);
+    fireEvent.click(
+      within(failureCollectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Unable to remove book from Collection/i);
 
@@ -491,9 +502,10 @@ describe("LibraryView", () => {
           resolveRetry = resolve;
         }),
     );
-    fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
-    const retryMenu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(retryMenu).getByRole("button", { name: "Remove from Field Notes" }));
+    const { collectionMenu: retryCollectionMenu } = await openBookCollectionMenu(failureCard);
+    fireEvent.click(
+      within(retryCollectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
     await vi.waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
@@ -515,9 +527,10 @@ describe("LibraryView", () => {
     );
 
     const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    const menu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(
+      within(collectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /Unable to remove book from Collection/i,
     );
@@ -537,24 +550,84 @@ describe("LibraryView", () => {
     render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
 
     const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    let menu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(
+      within(collectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
     await vi.waitFor(() => {
       expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
     });
     await vi.waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: /Book options/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
     });
 
-    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    menu = await screen.findByRole("dialog", { name: /Book options/i });
-    const addButton = within(menu).getByRole("button", { name: "Add to Field Notes" });
+    const { collectionMenu: retryCollectionMenu } = await openBookCollectionMenu(card);
+    const addButton = within(retryCollectionMenu).getByRole("button", {
+      name: "Add to Field Notes",
+    });
     fireEvent.click(addButton);
     await vi.waitFor(() => {
       expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
     });
     expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain("col-alpha");
+  });
+
+  it("opens Add to Collection submenu on hover and offers Remove for assigned Collections", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    expect(
+      within(menu).queryByRole("button", { name: "Remove from Field Notes" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.mouseEnter(within(menu).getByRole("button", { name: "Add to Collection" }));
+    const collectionMenu = await screen.findByRole("dialog", { name: "Add to Collection" });
+    const removeButton = within(collectionMenu).getByRole("button", {
+      name: "Remove from Field Notes",
+    });
+    expect(removeButton).toHaveTextContent("Remove");
+    expect(
+      within(collectionMenu).getByRole("button", { name: "Add to Craft & Design" }),
+    ).not.toHaveTextContent("Remove");
+
+    fireEvent.click(removeButton);
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+  });
+
+  it("creates a new Collection from the Add to Collection submenu and assigns the book to it", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "  Poetry  " } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Poetry" });
+    });
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith(
+        "book-sample-1",
+        expect.stringMatching(/^col-/),
+      );
+    });
+    expect(
+      (await repository.listCollections()).some((collection) => collection.name === "Poetry"),
+    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+    });
   });
 
   it("keeps the book visible when switching to All Books while an unassign is pending", async () => {
@@ -580,9 +653,10 @@ describe("LibraryView", () => {
     );
 
     const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    const menu = await screen.findByRole("dialog", { name: /Book options/i });
-    fireEvent.click(within(menu).getByRole("button", { name: "Remove from Field Notes" }));
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(
+      within(collectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
     await vi.waitFor(() => {
       expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
     });

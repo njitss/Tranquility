@@ -2,15 +2,18 @@ import {
   BookOpen,
   Button,
   Check,
+  ChevronRight,
   Folder,
   Icon,
+  Input,
   MoreHorizontal,
+  Plus,
   Popover,
   Text,
   Trash2,
 } from "@tranquility/design-system";
 import type { Book, Collection } from "@tranquility/shared";
-import { useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 export interface BookOptionsMenuProps {
   book: Book;
@@ -18,6 +21,7 @@ export interface BookOptionsMenuProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
+  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -30,13 +34,66 @@ export function BookOptionsMenu({
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onCreateCollection,
   onRemoveBook,
 }: BookOptionsMenuProps) {
   const [open, setOpen] = useState(false);
+  const [collectionMenuOpen, setCollectionMenuOpen] = useState(false);
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState("");
+  const [submittingCollection, setSubmittingCollection] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const collectionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const submenuCloseTimerRef = useRef<number | null>(null);
+
+  const cancelSubmenuClose = () => {
+    if (submenuCloseTimerRef.current !== null) {
+      window.clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (submenuCloseTimerRef.current !== null) {
+        window.clearTimeout(submenuCloseTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const openCollectionSubmenu = () => {
+    cancelSubmenuClose();
+    setCollectionMenuOpen(true);
+  };
+
+  const scheduleCollectionSubmenuClose = () => {
+    if (creatingCollection) {
+      return;
+    }
+    cancelSubmenuClose();
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      submenuCloseTimerRef.current = null;
+      setCollectionMenuOpen(false);
+    }, 180);
+  };
+
+  const resetSubmenu = () => {
+    cancelSubmenuClose();
+    setCollectionMenuOpen(false);
+    setCreatingCollection(false);
+    setNewCollectionName("");
+  };
+
+  const handleMainOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      resetSubmenu();
+    }
+  };
 
   const handleToggleCollection = async (collection: Collection) => {
     if (pendingCollectionId) {
@@ -57,7 +114,27 @@ export function BookOptionsMenu({
       // Caller surfaces non-blocking error feedback.
     } finally {
       setPendingCollectionId(null);
+      resetSubmenu();
       setOpen(false);
+    }
+  };
+
+  const handleCreateCollection = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = newCollectionName.trim();
+    if (!onCreateCollection || !trimmed || submittingCollection) {
+      return;
+    }
+    setSubmittingCollection(true);
+    try {
+      const created = await onCreateCollection(trimmed);
+      await onAssignCollection(book.id, created.id);
+      resetSubmenu();
+      setOpen(false);
+    } catch {
+      // Caller surfaces non-blocking error feedback.
+    } finally {
+      setSubmittingCollection(false);
     }
   };
 
@@ -84,7 +161,7 @@ export function BookOptionsMenu({
         aria-label="Book options"
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => handleMainOpenChange(!open)}
         className="inline-flex items-center justify-center h-6 w-6 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon={MoreHorizontal} size="md" />
@@ -92,7 +169,7 @@ export function BookOptionsMenu({
 
       <Popover
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={handleMainOpenChange}
         anchorRef={anchorRef}
         aria-label="Book options"
         className="absolute right-0 bottom-10 z-30 w-60 p-gutter-sm flex flex-col gap-gutter-xs"
@@ -101,6 +178,7 @@ export function BookOptionsMenu({
           type="button"
           onClick={() => {
             setOpen(false);
+            resetSubmenu();
             onOpenBook(book.id);
           }}
           className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
@@ -109,7 +187,57 @@ export function BookOptionsMenu({
           <span>Open in Reading Room</span>
         </button>
 
-        <div className="border-t border-outline-variant pt-gutter-xs mt-0.5 flex flex-col gap-gutter-xs">
+        <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
+          <button
+            ref={collectionMenuAnchorRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={collectionMenuOpen}
+            onMouseEnter={openCollectionSubmenu}
+            onMouseLeave={scheduleCollectionSubmenuClose}
+            onClick={openCollectionSubmenu}
+            className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <span className="inline-flex items-center gap-gutter-sm min-w-0">
+              <Icon icon={Folder} size="xs" />
+              <span>Add to Collection</span>
+            </span>
+            <Icon icon={ChevronRight} size="xs" className="text-on-surface-variant" />
+          </button>
+        </div>
+
+        {onRemoveBook ? (
+          <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                resetSubmenu();
+                setConfirmingRemove(true);
+              }}
+              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon icon={Trash2} size="xs" />
+              <span>Remove Book</span>
+            </button>
+          </div>
+        ) : null}
+
+        <Popover
+          open={collectionMenuOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              resetSubmenu();
+            } else {
+              openCollectionSubmenu();
+            }
+          }}
+          anchorRef={collectionMenuAnchorRef}
+          aria-label="Add to Collection"
+          onMouseEnter={cancelSubmenuClose}
+          onMouseLeave={scheduleCollectionSubmenuClose}
+          className="absolute left-full top-0 ml-2 z-40 w-56 p-gutter-sm flex flex-col gap-gutter-xs"
+        >
           <Text as="p" variant="label-sm" tone="muted" className="px-gutter-sm py-0.5">
             Collections
           </Text>
@@ -124,7 +252,7 @@ export function BookOptionsMenu({
                 <button
                   key={collection.id}
                   type="button"
-                  disabled={pendingCollectionId !== null}
+                  disabled={pendingCollectionId !== null || submittingCollection}
                   aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
                   onClick={() => void handleToggleCollection(collection)}
                   className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"
@@ -133,28 +261,77 @@ export function BookOptionsMenu({
                     <Icon icon={Folder} size="xs" />
                     <span className="truncate">{collection.name}</span>
                   </span>
-                  {assigned ? <Icon icon={Check} size="xs" className="text-primary" /> : null}
+                  {assigned ? (
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <Icon icon={Check} size="xs" className="text-primary" />
+                      <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                        Remove
+                      </span>
+                    </span>
+                  ) : null}
                 </button>
               );
             })
           )}
-        </div>
 
-        {onRemoveBook ? (
-          <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setConfirmingRemove(true);
-              }}
-              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <Icon icon={Trash2} size="xs" />
-              <span>Remove Book</span>
-            </button>
-          </div>
-        ) : null}
+          {onCreateCollection ? (
+            <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
+              {creatingCollection ? (
+                <form
+                  onSubmit={(event) => void handleCreateCollection(event)}
+                  className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
+                >
+                  <Input
+                    aria-label="New Collection name"
+                    placeholder="Collection name"
+                    value={newCollectionName}
+                    onChange={(event) => setNewCollectionName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setCreatingCollection(false);
+                        setNewCollectionName("");
+                      }
+                    }}
+                    autoFocus
+                    disabled={submittingCollection}
+                  />
+                  <div className="flex items-center justify-end gap-gutter-xs">
+                    <Button
+                      type="button"
+                      variant="tertiary"
+                      size="sm"
+                      disabled={submittingCollection}
+                      onClick={() => {
+                        setCreatingCollection(false);
+                        setNewCollectionName("");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      disabled={submittingCollection || !newCollectionName.trim()}
+                    >
+                      Create
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="New Collection"
+                  onClick={() => setCreatingCollection(true)}
+                  className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <Icon icon={Plus} size="xs" />
+                  <span>New Collection</span>
+                </button>
+              )}
+            </div>
+          ) : null}
+        </Popover>
       </Popover>
 
       {confirmingRemove ? (

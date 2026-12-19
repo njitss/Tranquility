@@ -163,6 +163,22 @@ export function LibraryView({
     }
   };
 
+  const handleCreateCollection = async (name: string): Promise<Collection> => {
+    setFeedback(null);
+    try {
+      const created = await repository.createCollection({ name });
+      await onLibraryMutated?.();
+      return created;
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to create Collection.",
+      });
+      throw error;
+    }
+  };
+
   const handleUnassignCollection = async (bookId: string, collectionId: string) => {
     setFeedback(null);
     try {
@@ -362,6 +378,7 @@ export function LibraryView({
                 onOpenBook={onOpenBook}
                 onAssignCollection={handleAssignCollection}
                 onUnassignCollection={handleUnassignCollection}
+                onCreateCollection={handleCreateCollection}
                 onRemoveBook={handleRemoveBook}
               />
             ))}
@@ -383,6 +400,7 @@ export function LibraryView({
                   onOpenBook={onOpenBook}
                   onAssignCollection={handleAssignCollection}
                   onUnassignCollection={handleUnassignCollection}
+                  onCreateCollection={handleCreateCollection}
                   onRemoveBook={handleRemoveBook}
                 />
               ))}

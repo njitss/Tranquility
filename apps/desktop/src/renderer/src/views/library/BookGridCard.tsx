@@ -15,6 +15,7 @@ export interface BookGridCardProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
+  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -27,6 +28,7 @@ export function BookGridCard({
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onCreateCollection,
   onRemoveBook,
 }: BookGridCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
@@ -88,6 +90,7 @@ export function BookGridCard({
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
+          onCreateCollection={onCreateCollection}
           onRemoveBook={onRemoveBook}
         />
       </div>
