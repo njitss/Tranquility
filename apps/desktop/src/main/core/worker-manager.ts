@@ -52,6 +52,14 @@ async function defaultAllocateLoopbackPort(): Promise<number> {
   });
 }
 
+function isBundledRuntimeLayout(inferenceDir: string): boolean {
+  return (
+    existsSync(join(inferenceDir, "runtime.json")) &&
+    existsSync(join(inferenceDir, "site-packages")) &&
+    existsSync(join(inferenceDir, "python", "bin", "python3"))
+  );
+}
+
 export function resolvePythonInvocation(
   inferenceDir: string,
   explicitPythonBin?: string,
@@ -70,19 +78,14 @@ export function resolvePythonInvocation(
     return { command: venvWin, prefixArgs: [] };
   }
 
-  const bundledUnix = join(inferenceDir, "python", "bin", "python3");
-  if (existsSync(bundledUnix)) {
-    return { command: bundledUnix, prefixArgs: [] };
+  if (isBundledRuntimeLayout(inferenceDir)) {
+    return {
+      command: join(inferenceDir, "python", "bin", "python3"),
+      prefixArgs: [],
+    };
   }
 
   return { command: "uv", prefixArgs: ["run", "--directory", inferenceDir, "python"] };
-}
-
-function isBundledRuntimeLayout(inferenceDir: string): boolean {
-  return (
-    existsSync(join(inferenceDir, "runtime.json")) &&
-    existsSync(join(inferenceDir, "site-packages"))
-  );
 }
 
 export class WorkerManager {

@@ -189,6 +189,7 @@ describe("WorkerManager", () => {
     const bundledDir = mkdtempSync(join(tmpdir(), "tranquility-wm-bundled-python-"));
     try {
       mkdirSync(join(bundledDir, "python", "bin"), { recursive: true });
+      mkdirSync(join(bundledDir, "site-packages"), { recursive: true });
       writeFileSync(join(bundledDir, "python", "bin", "python3"), "");
       writeFileSync(join(bundledDir, "runtime.json"), "{}");
 
@@ -198,6 +199,33 @@ describe("WorkerManager", () => {
       expect(resolved.prefixArgs).toEqual([]);
     } finally {
       rmSync(bundledDir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires the complete bundled runtime layout before selecting python/bin/python3", () => {
+    const customDir = mkdtempSync(join(tmpdir(), "tranquility-wm-custom-layout-"));
+    try {
+      mkdirSync(join(customDir, "python", "bin"), { recursive: true });
+      writeFileSync(join(customDir, "python", "bin", "python3"), "");
+
+      expect(resolvePythonInvocation(customDir)).toEqual({
+        command: "uv",
+        prefixArgs: ["run", "--directory", customDir, "python"],
+      });
+
+      writeFileSync(join(customDir, "runtime.json"), "{}");
+      expect(resolvePythonInvocation(customDir)).toEqual({
+        command: "uv",
+        prefixArgs: ["run", "--directory", customDir, "python"],
+      });
+
+      mkdirSync(join(customDir, "site-packages"), { recursive: true });
+      expect(resolvePythonInvocation(customDir)).toEqual({
+        command: join(customDir, "python", "bin", "python3"),
+        prefixArgs: [],
+      });
+    } finally {
+      rmSync(customDir, { recursive: true, force: true });
     }
   });
 
