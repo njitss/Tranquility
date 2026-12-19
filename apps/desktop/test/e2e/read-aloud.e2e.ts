@@ -344,21 +344,26 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
         (await mainPage.evaluate(() => window.tranquility.getState())).overlay.subtitle ?? ""
       ).trim();
 
-    // Next Paragraph while playing interrupts and speaks the next Paragraph's first sentence.
-    await clickFabButton(fab, "Next paragraph");
-    let paragraphNumber = 0;
+    let initialParagraph = 0;
     await expect
       .poll(
         async () => {
           const match = /^Sentence alpha (\d+) begins/.exec(await readOverlaySubtitle());
           if (match?.[1]) {
-            paragraphNumber = Number(match[1]);
+            initialParagraph = Number(match[1]);
           }
-          return paragraphNumber;
+          return initialParagraph;
         },
         { timeout: 10_000 },
       )
       .toBeGreaterThan(0);
+
+    // Next Paragraph while playing interrupts and speaks the next Paragraph's first sentence.
+    await clickFabButton(fab, "Next paragraph");
+    const paragraphNumber = initialParagraph + 1;
+    await expect
+      .poll(readOverlaySubtitle, { timeout: 10_000 })
+      .toContain(`Sentence alpha ${paragraphNumber} begins`);
 
     // Advance mid-Paragraph to the filler sentence, then Next Paragraph skips the remaining sentence.
     await clickFabButton(fab, "Next sentence");
