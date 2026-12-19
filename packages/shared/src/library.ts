@@ -282,13 +282,55 @@ export const ImportEpubResultSchema = z.discriminatedUnion("status", [
 ]);
 export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
 
-export const DefinitionLookupResultSchema = z.object({
-  status: z.literal("stub"),
-  term: z.string().trim().min(1),
-  definition: z.string().nullable(),
-  message: z.string().min(1),
-});
+export const DefinitionLookupResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("found"),
+    term: z.string().trim().min(1),
+    definition: z.string().trim().min(1),
+  }),
+  z.object({
+    status: z.literal("not-found"),
+    term: z.string().trim().min(1),
+    definition: z.literal(null),
+  }),
+]);
 export type DefinitionLookupResult = z.infer<typeof DefinitionLookupResultSchema>;
+
+export interface DefinitionDictionary {
+  lookup(term: string): Promise<DefinitionLookupResult> | DefinitionLookupResult;
+}
+
+const CONTRACTIONS_ENDING_IN_S = new Set([
+  "it's",
+  "let's",
+  "that's",
+  "what's",
+  "who's",
+  "there's",
+  "here's",
+  "where's",
+  "he's",
+  "she's",
+  "how's",
+  "when's",
+  "why's",
+]);
+
+export function normalizeDefinitionTerm(term: string): string {
+  const trimmed = z.string().trim().min(1).parse(term);
+  const normalized = trimmed
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, "")
+    .replace(/[\p{L}]+'s\b/gu, (word) =>
+      CONTRACTIONS_ENDING_IN_S.has(word) ? word : word.slice(0, -2),
+    )
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalized || trimmed.toLowerCase();
+}
 
 export interface LibraryRepository {
   listBooks(query?: ListBooksQuery): Promise<Book[]>;
@@ -414,6 +456,19 @@ export interface LibrarySeedData {
   bookmarks?: readonly Bookmark[];
 }
 
+export interface InMemoryLibraryRepositoryOptions {
+  dictionary?: DefinitionDictionary;
+}
+
+const EMPTY_DEFINITION_DICTIONARY: DefinitionDictionary = {
+  lookup: (term) =>
+    DefinitionLookupResultSchema.parse({
+      status: "not-found",
+      term,
+      definition: null,
+    }),
+};
+
 export class InMemoryLibraryRepository implements LibraryRepository {
   private books: Book[];
   private collections: Collection[];
@@ -421,15 +476,17 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   private notes: Note[];
   private bookmarks: Bookmark[];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
+  private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
-  constructor(seed: LibrarySeedData = {}) {
+  constructor(seed: LibrarySeedData = {}, options: InMemoryLibraryRepositoryOptions = {}) {
     this.books = (seed.books ?? SEED_BOOKS).map((book) => structuredClone(book));
     this.collections = (seed.collections ?? SEED_COLLECTIONS).map((col) => structuredClone(col));
     this.highlights = (seed.highlights ?? SEED_HIGHLIGHTS).map((hl) => structuredClone(hl));
     this.notes = (seed.notes ?? SEED_NOTES).map((note) => structuredClone(note));
     this.bookmarks = (seed.bookmarks ?? SEED_BOOKMARKS).map((bm) => structuredClone(bm));
+    this.dictionary = options.dictionary ?? EMPTY_DEFINITION_DICTIONARY;
   }
 
   private createId(prefix: string, existing: ReadonlyArray<{ id: string }>): string {
@@ -697,12 +754,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   }
 
   async lookupDefinition(term: string): Promise<DefinitionLookupResult> {
-    const normalized = z.string().trim().min(1).parse(term);
-    return DefinitionLookupResultSchema.parse({
-      status: "stub",
-      term: normalized,
-      definition: null,
-      message: "Dictionary lookup is stubbed in Sprint 1.",
-    });
+    const normalized = normalizeDefinitionTerm(term);
+    return DefinitionLookupResultSchema.parse(await this.dictionary.lookup(normalized));
   }
 }

@@ -18,6 +18,7 @@ import {
   type CreateNoteInput,
   CreateNoteInputSchema,
   DEFAULT_READER_FORMATTING,
+  type DefinitionDictionary,
   type DefinitionLookupResult,
   DefinitionLookupResultSchema,
   type Highlight,
@@ -50,11 +51,13 @@ import {
   UpdateReadingProgressInputSchema,
   compareByRecent,
   nextCoverTone,
+  normalizeDefinitionTerm,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { parseEpubFile } from "./epub-parser.js";
+import { createWordNetDictionary } from "./wordnet-dictionary.js";
 
 export interface SqliteLibraryRepositoryOptions {
   userDataDir: string;
@@ -62,6 +65,7 @@ export interface SqliteLibraryRepositoryOptions {
   dbFileName?: string;
   pickEpubFile?: () => Promise<string | null>;
   seed?: LibrarySeedData;
+  dictionary?: DefinitionDictionary;
 }
 
 interface BookRow {
@@ -233,6 +237,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   private readonly deviceId: string;
   private readonly pickEpubFile?: () => Promise<string | null>;
   private readonly seed?: LibrarySeedData;
+  private readonly dictionary: DefinitionDictionary;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
   constructor(options: SqliteLibraryRepositoryOptions) {
@@ -241,6 +246,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
     this.blobStore = options.blobStore;
     this.pickEpubFile = options.pickEpubFile;
     this.seed = options.seed;
+    this.dictionary = options.dictionary ?? createWordNetDictionary();
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
@@ -1185,12 +1191,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
   }
 
   async lookupDefinition(term: string): Promise<DefinitionLookupResult> {
-    const normalized = z.string().trim().min(1).parse(term);
-    return DefinitionLookupResultSchema.parse({
-      status: "stub",
-      term: normalized,
-      definition: null,
-      message: "Dictionary lookup is deferred (#23).",
-    });
+    const normalized = normalizeDefinitionTerm(term);
+    return DefinitionLookupResultSchema.parse(await this.dictionary.lookup(normalized));
   }
 }

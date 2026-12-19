@@ -6,7 +6,18 @@ import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("createIpcLibraryRepository", () => {
   it("forwards all LibraryRepository operations over bridge.libraryCall with end-to-end RPC dispatch", async () => {
-    const hostRepo = createTestLibraryRepository();
+    const hostRepo = createTestLibraryRepository(undefined, {
+      dictionary: {
+        lookup: (term) =>
+          term === "haven"
+            ? {
+                status: "found",
+                term,
+                definition: "a shelter serving as a place of safety or sanctuary",
+              }
+            : { status: "not-found", term, definition: null },
+      },
+    });
     const emittedEvents: unknown[] = [];
     const libraryCall = vi.fn((request: LibraryRpcRequest) =>
       dispatchLibraryRpc(hostRepo, request, (event) => {
@@ -81,14 +92,23 @@ describe("createIpcLibraryRepository", () => {
     await repo.deleteHighlight(hl.id);
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
-    expect((await repo.lookupDefinition("haven")).term).toBe("haven");
+    expect(await repo.lookupDefinition("  Haven, ")).toEqual({
+      status: "found",
+      term: "haven",
+      definition: "a shelter serving as a place of safety or sanctuary",
+    });
+    expect(await repo.lookupDefinition("Unknown")).toEqual({
+      status: "not-found",
+      term: "unknown",
+      definition: null,
+    });
     await repo.deleteCollection(collection.id);
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(false);
 
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(27);
+    expect(libraryCall).toHaveBeenCalledTimes(28);
     expect(emittedEvents.length).toBe(18);
   });
 

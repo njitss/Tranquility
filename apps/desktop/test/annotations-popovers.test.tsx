@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { DefinitionLookupResult } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
@@ -181,7 +182,68 @@ describe("Reading Room annotations popovers", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("handles Copy passage (including missing clipboard fallback), Read aloud from here, and Remove highlight without dictionary action", async () => {
+  it("looks up a definition for the selected word with loading, found, not-found, and error feedback", async () => {
+    let resolveLookup: ((result: DefinitionLookupResult) => void) | null = null;
+    const lookup = vi.fn();
+    lookup.mockImplementationOnce(
+      () =>
+        new Promise<DefinitionLookupResult>((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+    lookup.mockResolvedValueOnce({
+      status: "not-found",
+      term: "reflection",
+      definition: null,
+    });
+    lookup.mockRejectedValueOnce(new Error("Dictionary unavailable"));
+    const repository = createTestLibraryRepository(undefined, {
+      dictionary: { lookup },
+    });
+
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const paragraph = await within(region).findByText(/Warm lamplight across cedar shelves/i);
+    const textNode = paragraph.firstChild as Text;
+    const selectedText = "reflection";
+    const start = textNode.textContent?.indexOf(selectedText) ?? 0;
+    const range = document.createRange();
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + selectedText.length);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.mouseUp(paragraph);
+
+    const popover = await screen.findByRole("dialog", { name: /Text selection/i });
+    const defineButton = within(popover).getByRole("button", { name: /Look up definition/i });
+    fireEvent.click(defineButton);
+
+    expect(lookup).toHaveBeenCalledWith("reflection");
+    expect(await within(popover).findByText(/Looking up definition/i)).toBeInTheDocument();
+    expect(defineButton).toBeDisabled();
+
+    resolveLookup?.({
+      status: "found",
+      term: "reflection",
+      definition: "a calm, lengthy, intent consideration",
+    });
+    expect(
+      await within(popover).findByText("a calm, lengthy, intent consideration"),
+    ).toBeInTheDocument();
+    expect(within(popover).getByText("reflection")).toBeInTheDocument();
+    expect(defineButton).toBeEnabled();
+
+    fireEvent.click(defineButton);
+    const notFound = await within(popover).findByText(/No definition found/i);
+    expect(notFound).toHaveTextContent("reflection");
+
+    fireEvent.click(defineButton);
+    expect(await within(popover).findByText(/Unable to look up definition/i)).toBeInTheDocument();
+  });
+
+  it("handles Copy passage (including missing clipboard fallback), Read aloud from here, and Remove highlight", async () => {
     const repository = createTestLibraryRepository();
     const deleteHighlightSpy = vi.spyOn(repository, "deleteHighlight");
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -215,10 +277,10 @@ describe("Reading Room annotations popovers", () => {
       await within(popover).findByText(/Clipboard unavailable|Passage copied/i),
     ).toBeInTheDocument();
 
-    // Obsolete dictionary action is removed from the selection popover
+    // Dictionary action is available from the selection popover
     expect(
-      within(popover).queryByRole("button", { name: /Look up definition/i }),
-    ).not.toBeInTheDocument();
+      within(popover).getByRole("button", { name: /Look up definition/i }),
+    ).toBeInTheDocument();
 
     // Remove highlight
     fireEvent.click(within(popover).getByRole("button", { name: /Remove highlight/i }));

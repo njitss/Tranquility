@@ -1,4 +1,8 @@
-import { InMemoryLibraryRepository, type LibrarySeedData } from "@tranquility/shared";
+import {
+  InMemoryLibraryRepository,
+  type InMemoryLibraryRepositoryOptions,
+  type LibrarySeedData,
+} from "@tranquility/shared";
 import {
   TEST_BOOKMARKS,
   TEST_BOOKS,
@@ -19,9 +23,13 @@ export {
 
 export function createTestLibraryRepository(
   overrides?: Partial<LibrarySeedData>,
+  options?: InMemoryLibraryRepositoryOptions,
 ): InMemoryLibraryRepository {
-  return new InMemoryLibraryRepository({
-    ...TEST_LIBRARY_SEED,
-    ...overrides,
-  });
+  return new InMemoryLibraryRepository(
+    {
+      ...TEST_LIBRARY_SEED,
+      ...overrides,
+    },
+    options,
+  );
 }
