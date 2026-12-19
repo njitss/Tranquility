@@ -1019,7 +1019,7 @@ export function ReadingRoomView({
   }, []);
 
   const handleFoliateSelectHighlight = useCallback(
-    (highlight: Highlight) => {
+    (highlight: Highlight, range?: Range) => {
       const chapterTitle =
         (foliateChapters ?? book?.chapters ?? []).find((c) => c.id === highlight.anchor.chapterId)
           ?.title ??
@@ -1035,6 +1035,7 @@ export function ReadingRoomView({
         pageNumber: highlight.anchor.pageNumber,
         textOffset: highlight.anchor.textOffset ?? 0,
         highlightId: highlight.id,
+        ...(range ? { range: range.cloneRange() } : {}),
       });
     },
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
@@ -1101,36 +1102,40 @@ export function ReadingRoomView({
     return notes.find((item) => item.highlightId === activeSelectionHighlight.id) ?? null;
   }, [notes, activeSelectionHighlight]);
 
-  const selectionDisplayPageNumber = useMemo(() => {
-    if (!selectionState) {
-      return null;
+  // Re-anchor the action popup to the rendered Highlight when synthetic page markup swaps
+  // selected text nodes for <mark> elements after creating a Highlight or Note.
+  useEffect(() => {
+    if (isFoliateBook || !selectionState?.highlightId || !canvasNode) {
+      return;
     }
-    if (!isFoliateBook) {
-      return selectionState.pageNumber;
+    const targetId = selectionState.highlightId;
+    const targetElement = Array.from(
+      canvasNode.querySelectorAll<HTMLElement>("[data-highlight-id]"),
+    ).find((element) => element.dataset.highlightId === targetId);
+    if (!targetElement) {
+      return;
     }
-    if (selectionState.highlightId) {
-      const cfi = activeSelectionHighlight?.anchor.cfi ?? selectionState.cfi;
-      const livePages = liveAnnotationPageNumbers;
-      if (livePages && Object.hasOwn(livePages, cfi)) {
-        const livePage = livePages[cfi];
-        if (typeof livePage === "number" && Number.isFinite(livePage) && livePage >= 1) {
-          return Math.floor(livePage);
-        }
-      }
-      return null;
+    const currentRange = selectionState.range;
+    const rangeAlreadyAnchored = Boolean(
+      currentRange?.startContainer.isConnected &&
+        currentRange.endContainer.isConnected &&
+        targetElement.contains(currentRange.commonAncestorContainer),
+    );
+    if (rangeAlreadyAnchored) {
+      return;
     }
-    return selectionState.pageNumber;
-  }, [
-    activeSelectionHighlight?.anchor.cfi,
-    isFoliateBook,
-    liveAnnotationPageNumbers,
-    selectionState,
-  ]);
+    const anchoredRange = document.createRange();
+    anchoredRange.selectNodeContents(targetElement);
+    setSelectionState((prev) =>
+      prev && prev.highlightId === targetId ? { ...prev, range: anchoredRange } : prev,
+    );
+  }, [canvasNode, isFoliateBook, selectionState]);
 
   const handleOpenExistingHighlight = (
     highlight: Highlight,
     chapter: Chapter,
     page: ChapterPage,
+    range?: Range,
   ) => {
     setActivePopover(null);
     setSelectionState({
@@ -1141,6 +1146,7 @@ export function ReadingRoomView({
       pageNumber: page.pageNumber,
       cfi: highlight.anchor.cfi,
       textOffset: highlight.anchor.textOffset ?? 0,
+      ...(range ? { range: range.cloneRange() } : {}),
     });
   };
 
@@ -1273,6 +1279,7 @@ export function ReadingRoomView({
       pageNumber: page.pageNumber,
       cfi,
       textOffset,
+      range: range.cloneRange(),
     });
   };
 
@@ -1299,13 +1306,17 @@ export function ReadingRoomView({
           data-highlight-color={match.highlight.color}
           onClick={(event) => {
             event.stopPropagation();
-            handleOpenExistingHighlight(match.highlight, chapter, page);
+            const range = document.createRange();
+            range.selectNodeContents(event.currentTarget);
+            handleOpenExistingHighlight(match.highlight, chapter, page, range);
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
               event.stopPropagation();
-              handleOpenExistingHighlight(match.highlight, chapter, page);
+              const range = document.createRange();
+              range.selectNodeContents(event.currentTarget);
+              handleOpenExistingHighlight(match.highlight, chapter, page, range);
             }
           }}
           style={{
@@ -1351,11 +1362,17 @@ export function ReadingRoomView({
                   data-paragraph-index={pIndex}
                   data-highlight-id={fullMatch.highlight.id}
                   data-highlight-color={fullMatch.highlight.color}
-                  onClick={() => handleOpenExistingHighlight(fullMatch.highlight, chapter, page)}
+                  onClick={(event) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(event.currentTarget);
+                    handleOpenExistingHighlight(fullMatch.highlight, chapter, page, range);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      handleOpenExistingHighlight(fullMatch.highlight, chapter, page);
+                      const range = document.createRange();
+                      range.selectNodeContents(event.currentTarget);
+                      handleOpenExistingHighlight(fullMatch.highlight, chapter, page, range);
                     }
                   }}
                   style={{
@@ -1670,8 +1687,8 @@ export function ReadingRoomView({
             }
           }}
           passageQuote={selectionState.quote}
-          chapterTitle={selectionState.chapterTitle}
-          pageNumber={selectionDisplayPageNumber}
+          anchorRange={selectionState.range ?? null}
+          boundaryElement={canvasNode}
           highlight={activeSelectionHighlight}
           note={activeSelectionNote}
           onSelectColor={handleSelectHighlightColor}

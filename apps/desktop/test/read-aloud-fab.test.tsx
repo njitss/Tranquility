@@ -276,15 +276,13 @@ describe("ReadAloudFab", () => {
     expect(onDismissError).toHaveBeenCalledTimes(1);
   });
 
-  it("renders Read aloud from here inside TextSelectionPopover when handler is provided", () => {
+  it("renders Read from here inside TextSelectionPopover when handler is provided", () => {
     const onReadAloudFromHere = vi.fn();
     render(
       <TextSelectionPopover
         open={true}
         onOpenChange={vi.fn()}
         passageQuote="It was a quiet morning."
-        chapterTitle="Chapter 1"
-        pageNumber={1}
         highlight={null}
         note={null}
         onSelectColor={vi.fn()}
@@ -294,7 +292,11 @@ describe("ReadAloudFab", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Read aloud from here/i }));
+    const readAloudButton = screen.getByRole("button", { name: /^Read from here$/i });
+    expect(readAloudButton).toHaveTextContent("Read from here");
+    const copyButton = screen.getByRole("button", { name: /Copy passage/i });
+    expect(copyButton).toHaveTextContent("Copy");
+    fireEvent.click(readAloudButton);
     expect(onReadAloudFromHere).toHaveBeenCalledTimes(1);
   });
 });
