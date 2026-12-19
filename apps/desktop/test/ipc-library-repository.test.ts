@@ -105,11 +105,14 @@ describe("createIpcLibraryRepository", () => {
     await repo.deleteCollection(collection.id);
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(false);
 
+    const renamedBook = await repo.updateBook(firstBookId, { title: "Updated Book Title" });
+    expect(renamedBook.title).toBe("Updated Book Title");
+
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(28);
-    expect(emittedEvents.length).toBe(18);
+    expect(libraryCall).toHaveBeenCalledTimes(29);
+    expect(emittedEvents.length).toBe(19);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {

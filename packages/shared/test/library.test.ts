@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   AnnotationAnchorSchema,
@@ -294,6 +295,73 @@ describe("Library domain schemas", () => {
     await expect(repo.assignBookToCollection("book-sample-2", "col-beta")).rejects.toThrow(
       /Collection not found/i,
     );
+  });
+
+  it("updates Book details and cover via updateBook while validating cover input", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const updated = await repo.updateBook("book-sample-1", {
+      title: "  Revised Title  ",
+      author: "  Revised Author  ",
+      category: "  Revised Category  ",
+      cover: { bytesBase64: "Y292ZXItYnl0ZXM=", ext: ".PNG" },
+    });
+    expect(updated.title).toBe("Revised Title");
+    expect(updated.author).toBe("Revised Author");
+    expect(updated.category).toBe("Revised Category");
+    expect(updated.coverSha256).toBe(
+      "9a0f821fde188ef603685fbc02801d6fdeb281a270bc4cec06512703ab8dae1f",
+    );
+    expect(updated.coverExt).toBe("png");
+    expect((await repo.getBook("book-sample-1"))?.title).toBe("Revised Title");
+
+    const removedCover = await repo.updateBook("book-sample-1", { cover: null });
+    expect(removedCover.coverSha256).toBeNull();
+    expect(removedCover.coverExt).toBeNull();
+
+    // Rejected updates are atomic and leave every Book field unchanged.
+    const beforeRejectedUpdate = await repo.getBook("book-sample-1");
+    await expect(
+      repo.updateBook("book-sample-1", {
+        title: "Should Not Persist",
+        cover: { bytesBase64: "A", ext: "png" },
+      }),
+    ).rejects.toThrow();
+    expect(await repo.getBook("book-sample-1")).toEqual(beforeRejectedUpdate);
+
+    await expect(repo.updateBook("missing-book", { title: "Nope" })).rejects.toThrow(/not found/i);
+    await expect(repo.updateBook("book-sample-1", { title: "   " })).rejects.toThrow();
+    await expect(
+      repo.updateBook("book-sample-1", {
+        cover: { bytesBase64: "not-base64!", ext: "png" },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      repo.updateBook("book-sample-1", {
+        cover: { bytesBase64: "Y292ZXI=", ext: "exe" },
+      }),
+    ).rejects.toThrow();
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateBook",
+        bookId: "book-1",
+        patch: { title: "New Title", cover: null },
+      }),
+    ).toEqual({
+      method: "updateBook",
+      bookId: "book-1",
+      patch: { title: "New Title", cover: null },
+    });
+  });
+
+  it("hashes InMemory cover uploads with SHA-256 across padding boundaries", async () => {
+    const repo = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    for (const length of [1, 55, 56, 63, 64, 65, 128]) {
+      const bytes = new Uint8Array(length).fill(7);
+      const updated = await repo.updateBook("book-sample-1", {
+        cover: { bytesBase64: Buffer.from(bytes).toString("base64"), ext: "png" },
+      });
+      expect(updated.coverSha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+    }
   });
 
   it("updates reading progress, recalculates percentage, and promotes book in recent sort", async () => {

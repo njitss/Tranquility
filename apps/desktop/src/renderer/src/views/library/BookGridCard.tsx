@@ -1,5 +1,6 @@
 import { Icon, PenLine, cn } from "@tranquility/design-system";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
 import {
@@ -16,6 +17,7 @@ export interface BookGridCardProps {
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
   onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -29,6 +31,7 @@ export function BookGridCard({
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
+  onUpdateBook,
   onRemoveBook,
 }: BookGridCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
@@ -54,10 +57,10 @@ export function BookGridCard({
             : "border-outline-variant/40",
           BOOK_SPINE_SHADOW_CLASS,
         )}
-        style={coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }}
+        style={{ backgroundColor: tone.background, color: tone.foreground }}
       >
         {coverUrl ? (
-          <img src={coverUrl} alt={`${book.title} cover`} className="w-full h-full object-cover" />
+          <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
         ) : (
           <>
             <span className="font-label text-label-sm uppercase opacity-90">{book.category}</span>
@@ -91,6 +94,7 @@ export function BookGridCard({
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
           onCreateCollection={onCreateCollection}
+          onUpdateBook={onUpdateBook}
           onRemoveBook={onRemoveBook}
         />
       </div>

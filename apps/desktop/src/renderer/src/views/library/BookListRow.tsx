@@ -1,5 +1,6 @@
 import { Book as BookIcon, Icon, PenLine } from "@tranquility/design-system";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
 import { COVER_TONE_STYLES, formatAnnotationCount, getBookCoverUrl } from "./coverTones.js";
@@ -11,6 +12,7 @@ export interface BookListRowProps {
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
   onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
 }
 
@@ -24,6 +26,7 @@ export function BookListRow({
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
+  onUpdateBook,
   onRemoveBook,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
@@ -44,16 +47,10 @@ export function BookListRow({
           <div
             aria-hidden={!coverUrl}
             className="h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border border-outline-variant/40"
-            style={
-              coverUrl ? undefined : { backgroundColor: tone.background, color: tone.foreground }
-            }
+            style={{ backgroundColor: tone.background, color: tone.foreground }}
           >
             {coverUrl ? (
-              <img
-                src={coverUrl}
-                alt={`${book.title} cover`}
-                className="w-full h-full object-cover"
-              />
+              <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
             ) : (
               <Icon icon={BookIcon} size="sm" />
             )}
@@ -89,6 +86,7 @@ export function BookListRow({
         onAssignCollection={onAssignCollection}
         onUnassignCollection={onUnassignCollection}
         onCreateCollection={onCreateCollection}
+        onUpdateBook={onUpdateBook}
         onRemoveBook={onRemoveBook}
       />
     </li>

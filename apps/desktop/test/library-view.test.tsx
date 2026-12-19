@@ -8,7 +8,9 @@ import type {
   LibraryChangeEvent,
   LibraryRepository,
   ListBooksQuery,
+  UpdateBookInput,
 } from "@tranquility/shared";
+import { MAX_BOOK_COVER_BYTES } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
 import {
@@ -32,6 +34,9 @@ function createFakeRepository() {
   );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
   const createCollection = vi.fn((input: { name: string }) => inner.createCollection(input));
+  const updateBook = vi.fn((bookId: string, patch: UpdateBookInput) =>
+    inner.updateBook(bookId, patch),
+  );
   const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
 
@@ -44,6 +49,7 @@ function createFakeRepository() {
     deleteCollection,
     assignBookToCollection,
     unassignBookFromCollection,
+    updateBook,
     removeBook,
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
@@ -73,6 +79,7 @@ function createFakeRepository() {
       deleteCollection,
       assignBookToCollection,
       unassignBookFromCollection,
+      updateBook,
       removeBook,
       importEpub,
     },
@@ -628,6 +635,231 @@ describe("LibraryView", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
     });
+  });
+
+  it("edits Book details from the book options menu, falls back to defaults for blank fields, and refreshes the Library", async () => {
+    const { repository, spies } = createFakeRepository();
+    const onLibraryMutated = vi.fn();
+
+    render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+        onLibraryMutated={onLibraryMutated}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: /Edit Book Details/i }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Lanterns at Dusk");
+    expect(within(dialog).getByLabelText("Author")).toHaveValue("Clara Vance");
+    expect(within(dialog).getByLabelText("Category")).toHaveValue("Essays");
+
+    fireEvent.change(within(dialog).getByLabelText("Title"), {
+      target: { value: "  Lanterns at Dawn  " },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Author"), {
+      target: { value: "Clara V." },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Category"), {
+      target: { value: "  Memoir  " },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+
+    await vi.waitFor(() => {
+      expect(spies.updateBook).toHaveBeenCalledWith("book-sample-1", {
+        title: "Lanterns at Dawn",
+        author: "Clara V.",
+        category: "Memoir",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit Book Details" })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dawn" })).toBeInTheDocument();
+    expect(onLibraryMutated).toHaveBeenCalled();
+    expect((await repository.getBook("book-sample-1"))?.title).toBe("Lanterns at Dawn");
+
+    // Blank fields save to the existing defaults.
+    const updatedCard = await screen.findByRole("article", { name: "Lanterns at Dawn" });
+    fireEvent.click(within(updatedCard).getByRole("button", { name: "Book options" }));
+    const updatedMenu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(updatedMenu).getByRole("button", { name: /Edit Book Details/i }));
+    const blankDialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    fireEvent.change(within(blankDialog).getByLabelText("Title"), { target: { value: "   " } });
+    fireEvent.change(within(blankDialog).getByLabelText("Author"), { target: { value: "" } });
+    fireEvent.change(within(blankDialog).getByLabelText("Category"), { target: { value: "" } });
+    fireEvent.click(within(blankDialog).getByRole("button", { name: /Save Changes/i }));
+
+    await vi.waitFor(() => {
+      expect(spies.updateBook).toHaveBeenLastCalledWith("book-sample-1", {
+        title: "Untitled Book",
+        author: "Unknown Author",
+        category: "General",
+      });
+    });
+    expect(await screen.findByRole("article", { name: "Untitled Book" })).toBeInTheDocument();
+  });
+
+  it("replaces and removes Book covers from the edit dialog and keeps the dialog open on save failure", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: /Edit Book Details/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+
+    const file = new File([new Uint8Array([1, 2, 3])], "cover.png", { type: "image/png" });
+    fireEvent.change(within(dialog).getByLabelText("Choose cover image"), {
+      target: { files: [file] },
+    });
+    const preview = await within(dialog).findByTestId("book-details-cover-preview");
+    expect(preview).toHaveAttribute("src", "data:image/png;base64,AQID");
+    expect(preview).toHaveClass("object-cover");
+
+    // Extremely small source images are contained instead of cropped.
+    Object.defineProperty(preview, "naturalWidth", { configurable: true, value: 48 });
+    Object.defineProperty(preview, "naturalHeight", { configurable: true, value: 64 });
+    fireEvent.load(preview);
+    expect(preview).toHaveClass("object-contain");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+    await vi.waitFor(() => {
+      expect(spies.updateBook).toHaveBeenCalledWith(
+        "book-sample-1",
+        expect.objectContaining({
+          cover: { bytesBase64: "AQID", ext: "png" },
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit Book Details" })).not.toBeInTheDocument();
+    });
+
+    const saved = await repository.getBook("book-sample-1");
+    expect(saved?.coverSha256).toMatch(/^[a-f0-9]{64}$/);
+    const updatedCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const coverImage = within(updatedCard).getByRole("img", { name: /Lanterns at Dusk cover/i });
+    expect(coverImage).toHaveClass("object-cover");
+    expect(updatedCard.querySelector("button")?.style.backgroundColor).toBe(
+      "var(--tq-palette-greens-forest-green)",
+    );
+
+    // Reopen and remove the saved cover.
+    fireEvent.click(within(updatedCard).getByRole("button", { name: "Book options" }));
+    const removeMenu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(removeMenu).getByRole("button", { name: /Edit Book Details/i }));
+    const removeDialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    fireEvent.click(within(removeDialog).getByRole("button", { name: /Remove cover/i }));
+    fireEvent.click(within(removeDialog).getByRole("button", { name: /Save Changes/i }));
+    await vi.waitFor(() => {
+      expect(spies.updateBook).toHaveBeenLastCalledWith("book-sample-1", {
+        title: "Lanterns at Dusk",
+        author: "Clara Vance",
+        category: "Essays",
+        cover: null,
+      });
+    });
+    await vi.waitFor(async () => {
+      expect((await repository.getBook("book-sample-1"))?.coverSha256).toBeNull();
+    });
+
+    // Save failure keeps the dialog and user edits visible with inline error feedback.
+    spies.updateBook.mockRejectedValueOnce(new Error("Disk write failed"));
+    const failureCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(failureCard).getByRole("button", { name: "Book options" }));
+    const failureMenu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(failureMenu).getByRole("button", { name: /Edit Book Details/i }));
+    const failureDialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    fireEvent.change(within(failureDialog).getByLabelText("Title"), {
+      target: { value: "Keep My Edit" },
+    });
+    const failedCover = new File([new Uint8Array([4, 5, 6])], "retry.png", {
+      type: "image/png",
+    });
+    fireEvent.change(within(failureDialog).getByLabelText("Choose cover image"), {
+      target: { files: [failedCover] },
+    });
+    const failurePreview = await within(failureDialog).findByTestId("book-details-cover-preview");
+    expect(failurePreview).toHaveAttribute("src", "data:image/png;base64,BAUG");
+    fireEvent.click(within(failureDialog).getByRole("button", { name: /Save Changes/i }));
+    expect(await within(failureDialog).findByRole("alert")).toHaveTextContent(
+      /Unable to update Book details/i,
+    );
+    expect(within(failureDialog).getByLabelText("Title")).toHaveValue("Keep My Edit");
+    expect(within(failureDialog).getByTestId("book-details-cover-preview")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,BAUG",
+    );
+    expect(screen.getByRole("dialog", { name: "Edit Book Details" })).toBeInTheDocument();
+  });
+
+  it("cancels pending cover edits and rejects unsupported or oversized cover files", async () => {
+    const { repository } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: /Edit Book Details/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+
+    const validFile = new File([new Uint8Array([7, 8, 9])], "cover.png", { type: "image/png" });
+    fireEvent.change(within(dialog).getByLabelText("Choose cover image"), {
+      target: { files: [validFile] },
+    });
+    expect(await within(dialog).findByTestId("book-details-cover-preview")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,BwgJ",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Cancel$/i }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit Book Details" })).not.toBeInTheDocument();
+    });
+    expect((await repository.getBook("book-sample-1"))?.coverSha256).toBeNull();
+
+    // Reopening mounts a fresh draft without the discarded cover.
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const reopenMenu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(reopenMenu).getByRole("button", { name: /Edit Book Details/i }));
+    const reopenedDialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    expect(
+      within(reopenedDialog).queryByTestId("book-details-cover-preview"),
+    ).not.toBeInTheDocument();
+
+    const unsupported = new File([new Uint8Array([1])], "cover.bmp", { type: "image/bmp" });
+    fireEvent.change(within(reopenedDialog).getByLabelText("Choose cover image"), {
+      target: { files: [unsupported] },
+    });
+    expect(await within(reopenedDialog).findByRole("alert")).toHaveTextContent(
+      /Choose a JPEG, PNG, WebP, GIF, SVG, or AVIF image/i,
+    );
+    expect(
+      within(reopenedDialog).queryByTestId("book-details-cover-preview"),
+    ).not.toBeInTheDocument();
+
+    const oversized = new File([new Uint8Array([1])], "huge.png", { type: "image/png" });
+    Object.defineProperty(oversized, "size", {
+      configurable: true,
+      value: MAX_BOOK_COVER_BYTES + 1,
+    });
+    fireEvent.change(within(reopenedDialog).getByLabelText("Choose cover image"), {
+      target: { files: [oversized] },
+    });
+    expect(await within(reopenedDialog).findByRole("alert")).toHaveTextContent(
+      /Cover image must be 20 MB or smaller/i,
+    );
+    expect(
+      within(reopenedDialog).queryByTestId("book-details-cover-preview"),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the book visible when switching to All Books while an unassign is pending", async () => {

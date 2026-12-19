@@ -1,5 +1,11 @@
 import { Button, Card, Icon, Library, List, Plus, Text, cn } from "@tranquility/design-system";
-import type { Book, BookSortBy, Collection, LibraryRepository } from "@tranquility/shared";
+import type {
+  Book,
+  BookSortBy,
+  Collection,
+  LibraryRepository,
+  UpdateBookInput,
+} from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookGridCard } from "./library/BookGridCard.js";
@@ -198,6 +204,24 @@ export function LibraryView({
     }
   };
 
+  const handleUpdateBook = async (bookId: string, patch: UpdateBookInput): Promise<Book> => {
+    setFeedback(null);
+    try {
+      const updated = await repository.updateBook(bookId, patch);
+      setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
+      await onLibraryMutated?.();
+      loadBooks(false);
+      return updated;
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to update Book details.",
+      });
+      throw error;
+    }
+  };
+
   const handleRemoveBook = async (bookId: string) => {
     setFeedback(null);
     try {
@@ -379,6 +403,7 @@ export function LibraryView({
                 onAssignCollection={handleAssignCollection}
                 onUnassignCollection={handleUnassignCollection}
                 onCreateCollection={handleCreateCollection}
+                onUpdateBook={handleUpdateBook}
                 onRemoveBook={handleRemoveBook}
               />
             ))}
@@ -401,6 +426,7 @@ export function LibraryView({
                   onAssignCollection={handleAssignCollection}
                   onUnassignCollection={handleUnassignCollection}
                   onCreateCollection={handleCreateCollection}
+                  onUpdateBook={handleUpdateBook}
                   onRemoveBook={handleRemoveBook}
                 />
               ))}
