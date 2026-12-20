@@ -819,6 +819,72 @@ describe("registerIpcHandlers", () => {
     expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "pitch" })).toThrow();
   });
 
+  it("validates and delegates Read-Aloud sleep timer actions and owner-attributed chapter signals", async () => {
+    const { controller } = createFakeController();
+    const timerSnapshot = {
+      mode: "15m",
+      remainingMs: 900000,
+      ownerBookId: "book-epub-1",
+      ownerSessionId: "sess-1",
+      endOfChapter: null,
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    Object.assign(controller, {
+      setReadAloudSleepTimer: vi.fn(() => timerSnapshot),
+      reportReadAloudActiveChapter: vi.fn(),
+      reportReadAloudChapterBoundary: vi.fn(async () => ({ stopRequested: true })),
+    });
+
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      undefined,
+      undefined,
+      {
+        resolveOwnerBookId: (webContentsId) => (webContentsId === 42 ? "book-epub-1" : null),
+      },
+    );
+
+    expect(() => invoke(IPC_CHANNELS.READ_ALOUD_TIMER_SET, { mode: "10m" })).toThrow();
+    expect(() => invoke(IPC_CHANNELS.READ_ALOUD_TIMER_SET, { mode: "15m", extra: true })).toThrow();
+    expect(controller.setReadAloudSleepTimer).not.toHaveBeenCalled();
+
+    const setHandler = electronMocks.handlers.get(IPC_CHANNELS.READ_ALOUD_TIMER_SET);
+    expect(await setHandler?.({ sender: { id: 42 } }, { mode: "15m" })).toEqual(timerSnapshot);
+    expect(controller.setReadAloudSleepTimer).toHaveBeenLastCalledWith(
+      { mode: "15m" },
+      "book-epub-1",
+    );
+
+    expect(() => invoke(IPC_CHANNELS.READ_ALOUD_ACTIVE_CHAPTER, { chapterKey: "" })).toThrow();
+    const activeHandler = electronMocks.handlers.get(IPC_CHANNELS.READ_ALOUD_ACTIVE_CHAPTER);
+    const activeRequest = { chapterKey: "ch-1", sectionIndex: 0, isFinalChapter: false };
+    await activeHandler?.({ sender: { id: 42 } }, activeRequest);
+    expect(controller.reportReadAloudActiveChapter).toHaveBeenLastCalledWith(
+      activeRequest,
+      "book-epub-1",
+    );
+
+    expect(() =>
+      invoke(IPC_CHANNELS.READ_ALOUD_CHAPTER_BOUNDARY, {
+        chapterKey: "ch-1",
+        sectionIndex: 0,
+        isBookEnd: "yes",
+      }),
+    ).toThrow();
+    const boundaryHandler = electronMocks.handlers.get(IPC_CHANNELS.READ_ALOUD_CHAPTER_BOUNDARY);
+    const boundaryRequest = { chapterKey: "ch-1", sectionIndex: 0, isBookEnd: false };
+    await expect(boundaryHandler?.({ sender: { id: 42 } }, boundaryRequest)).resolves.toEqual({
+      stopRequested: true,
+    });
+    expect(controller.reportReadAloudChapterBoundary).toHaveBeenLastCalledWith(
+      boundaryRequest,
+      "book-epub-1",
+    );
+  });
+
   it("retrieves and broadcasts active-book playback config and refreshes after narration mutations", async () => {
     const { controller, emitPlaybackConfig, unsubPlaybackConfig } = createFakeController();
     const config = {

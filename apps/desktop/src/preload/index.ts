@@ -11,8 +11,11 @@ import type {
   McpServerStatus,
   OpenSettingsRequest,
   PartialAppSettings,
+  ReadAloudActiveChapterRequest,
+  ReadAloudChapterBoundaryRequest,
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
+  SetReadAloudSleepTimerRequest,
   SettingsSection,
   SyncConnectResult,
   SyncFolderCandidate,
@@ -78,6 +81,12 @@ const bridge: TranquilityBridge = {
     subscribeChannel(IPC_CHANNELS.READ_ALOUD_COMMAND, listener),
   stopReadAloud: (request?: ReadAloudStopRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.READ_ALOUD_STOP, request),
+  setReadAloudSleepTimer: (request: SetReadAloudSleepTimerRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_ALOUD_TIMER_SET, request),
+  reportReadAloudActiveChapter: (request: ReadAloudActiveChapterRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_ALOUD_ACTIVE_CHAPTER, request),
+  reportReadAloudChapterBoundary: (request: ReadAloudChapterBoundaryRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_ALOUD_CHAPTER_BOUNDARY, request),
   onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
     const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
     void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);

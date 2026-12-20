@@ -11,14 +11,18 @@ import {
   cn,
 } from "@tranquility/design-system";
 import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type NarrationSettings,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
+  type ReadAloudSleepTimerSnapshot,
   type ResolvedNarrationSettings,
   SPOKEN_PLACE_RESUME_CAPTION,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   formatNarrationEngineKeyLabel,
   formatNarrationEngineLabel,
+  formatReadAloudSleepTimerRemaining,
   getNarrationEngineVoices,
   hasNarrationOverrides,
   listNarrationEngineOptions,
@@ -45,10 +49,25 @@ export interface NarrationPopoverProps {
   readiness?: NarrationReadinessState;
   hasSpokenPlace?: boolean;
   spokenPlaceNotice?: string | null;
+  sleepTimer?: ReadAloudSleepTimerSnapshot;
+  onSelectSleepTimer?: (mode: ReadAloudSleepTimerMode) => void;
   onUpdateOverrides: (patch: UpdateNarrationSettingsInput) => void;
   onResetOverrides: () => void;
   onOpenReadAloudSettings: () => void;
 }
+
+const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
+  mode: ReadAloudSleepTimerMode;
+  label: string;
+  ariaLabel?: string;
+}> = [
+  { mode: "off", label: "Off" },
+  { mode: "end-of-chapter", label: "End of chapter" },
+  { mode: "15m", label: "15m", ariaLabel: "15m — 15 minutes" },
+  { mode: "30m", label: "30m", ariaLabel: "30m — 30 minutes" },
+  { mode: "45m", label: "45m", ariaLabel: "45m — 45 minutes" },
+  { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
+];
 
 const NARRATION_POPOVER_CLASS = cn(
   "absolute bottom-full right-0 mb-3 z-40 w-[360px] max-w-[calc(100vw-2.5rem)]",
@@ -83,6 +102,8 @@ export function NarrationPopover({
   readiness = null,
   hasSpokenPlace = false,
   spokenPlaceNotice = null,
+  sleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  onSelectSleepTimer,
   onUpdateOverrides,
   onResetOverrides,
   onOpenReadAloudSettings,
@@ -468,6 +489,54 @@ export function NarrationPopover({
           ))}
         </div>
       ) : null}
+
+      <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-ui text-[13px] text-on-surface">Sleep timer</span>
+          {sleepTimer.mode === "end-of-chapter" ? (
+            <span
+              role="timer"
+              aria-live="off"
+              className="font-mono text-[11px] tabular-nums text-primary text-right"
+            >
+              Stops at the end of this chapter.
+            </span>
+          ) : sleepTimer.mode !== "off" ? (
+            <span
+              role="timer"
+              aria-live="off"
+              className="font-mono text-[11px] tabular-nums text-primary text-right"
+            >
+              Stops in {formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs)}.
+            </span>
+          ) : null}
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {SLEEP_TIMER_OPTIONS.map((option) => {
+            const selected = sleepTimer.mode === option.mode;
+            return (
+              <button
+                key={option.mode}
+                type="button"
+                aria-label={option.ariaLabel}
+                aria-pressed={selected}
+                disabled={!sleepTimer.available}
+                onClick={() => onSelectSleepTimer?.(option.mode)}
+                className={cn(
+                  "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  "disabled:opacity-50 disabled:cursor-not-allowed",
+                  selected
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {hasSpokenPlace ? (
         <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">

@@ -4,6 +4,7 @@ import {
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READER_FORMATTING,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
@@ -123,6 +124,7 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   },
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
   dictation: { ...DEFAULT_DICTATION_STATUS },
+  readAloudTimer: { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT },
 };
 
 function normalizeDesktopState(state: DesktopAppState): DesktopAppState {
