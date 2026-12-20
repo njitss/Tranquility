@@ -176,6 +176,7 @@ export class ReadingRoomReadAloudController {
   private pendingSpokenPlace: SaveSpokenPlaceInput | null = null;
   private spokenPlaceSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private spokenPlaceWriteInFlight: Promise<void> | null = null;
+  private spokenPlaceWriteEpoch = 0;
   private spokenPlaceNotice: string | null = null;
   private readonly hydrationPromise: Promise<void>;
 
@@ -278,12 +279,13 @@ export class ReadingRoomReadAloudController {
     }
     const port = this.spokenPlacePort;
     const pending = this.pendingSpokenPlace;
+    const writeEpoch = this.spokenPlaceWriteEpoch;
     this.pendingSpokenPlace = null;
     if (port && pending) {
       const bookId = this.bookId;
       await this.enqueueSpokenPlaceWrite(async () => {
         const saved = await port.saveSpokenPlace(bookId, pending);
-        if (!this.disposed) {
+        if (!this.disposed && this.spokenPlaceWriteEpoch === writeEpoch) {
           this.savedSpokenPlace = saved;
         }
       });
@@ -299,6 +301,7 @@ export class ReadingRoomReadAloudController {
       clearTimeout(this.spokenPlaceSaveTimer);
       this.spokenPlaceSaveTimer = null;
     }
+    const clearEpoch = ++this.spokenPlaceWriteEpoch;
     this.pendingSpokenPlace = null;
     this.savedSpokenPlace = null;
     this.resumePosition = null;
@@ -308,6 +311,9 @@ export class ReadingRoomReadAloudController {
       const bookId = this.bookId;
       void this.enqueueSpokenPlaceWrite(async () => {
         await port.clearSpokenPlace(bookId);
+        if (this.spokenPlaceWriteEpoch === clearEpoch) {
+          this.savedSpokenPlace = null;
+        }
       });
     }
   }

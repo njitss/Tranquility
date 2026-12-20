@@ -580,7 +580,7 @@ export function findSentenceIndexForCfiOrQuoteMatch(
     if (normalized) {
       const byQuote = sentences.findIndex((s) => {
         const raw = s.text.trim().replace(/\s+/g, " ");
-        return raw.includes(normalized) || normalized.includes(raw);
+        return raw === normalized;
       });
       if (byQuote !== -1) {
         return byQuote;

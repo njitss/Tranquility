@@ -172,15 +172,36 @@ function createFakeTtsPort() {
 
 class FakeSpokenPlacePort implements ReadAloudSpokenPlacePort {
   stored: SpokenPlace | null;
+  deferNextSave = false;
   readonly getCalls: string[] = [];
   readonly saveCalls: Array<{
     bookId: string;
     input: { cfi: EpubCfi; quote: string; sectionIndex: number };
   }> = [];
   readonly clearCalls: string[] = [];
+  private pendingSave: {
+    bookId: string;
+    input: { cfi: EpubCfi; quote: string; sectionIndex: number };
+    resolve: (record: SpokenPlace) => void;
+  } | null = null;
 
   constructor(initial: SpokenPlace | null = null) {
     this.stored = initial;
+  }
+
+  hasPendingSave(): boolean {
+    return this.pendingSave !== null;
+  }
+
+  resolvePendingSave(): void {
+    const pending = this.pendingSave;
+    this.pendingSave = null;
+    if (!pending) {
+      return;
+    }
+    const record: SpokenPlace = { id: pending.bookId, bookId: pending.bookId, ...pending.input };
+    this.stored = record;
+    pending.resolve(structuredClone(record));
   }
 
   async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {
@@ -193,6 +214,12 @@ class FakeSpokenPlacePort implements ReadAloudSpokenPlacePort {
     input: { cfi: EpubCfi; quote: string; sectionIndex: number },
   ): Promise<SpokenPlace> {
     this.saveCalls.push({ bookId, input: { ...input } });
+    if (this.deferNextSave) {
+      this.deferNextSave = false;
+      return new Promise<SpokenPlace>((resolve) => {
+        this.pendingSave = { bookId, input: { ...input }, resolve };
+      });
+    }
     this.stored = { id: bookId, bookId, ...input };
     return structuredClone(this.stored);
   }
@@ -390,6 +417,61 @@ describe("ReadingRoomReadAloudController persistent Spoken Place", () => {
       text: "Opening two.",
     });
     controller.dispose();
+  });
+
+  it("does not resolve stale partial quote substrings and shows the quiet fallback notice", async () => {
+    const reader = createFakeReaderPort([
+      {
+        html: "<p>Inhabited space transcends geometrical space. Every corner in a house shelters daydreaming.</p>",
+      },
+    ]);
+    reader.setVisibleRange(0, "Every corner in a house");
+    const tts = createFakeTtsPort();
+    const spokenPlace = new FakeSpokenPlacePort({
+      id: "book-1",
+      bookId: "book-1",
+      cfi: "epubcfi(/6/2!/4/missing)",
+      quote: "Inhabited space",
+      sectionIndex: 0,
+    });
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      spokenPlace,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+    await controller.hydrate();
+    await controller.play();
+    expect(tts.speakCalls[0]?.text).toBe("Every corner in a house shelters daydreaming.");
+    expect(controller.getSnapshot().spokenPlaceNotice).toBe(SPOKEN_PLACE_UNRESOLVED_NOTICE);
+    controller.dispose();
+
+    const reader2 = createFakeReaderPort([
+      { html: "<p>Inhabited space transcends geometrical space.</p>" },
+    ]);
+    const tts2 = createFakeTtsPort();
+    const spokenPlace2 = new FakeSpokenPlacePort({
+      id: "book-1",
+      bookId: "book-1",
+      cfi: "epubcfi(/6/2!/4/missing)",
+      quote: "Inhabited space transcends geometrical space. Every corner in a house.",
+      sectionIndex: 0,
+    });
+    const controller2 = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader2.port,
+      tts: tts2,
+      spokenPlace: spokenPlace2,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+    await controller2.hydrate();
+    await controller2.play();
+    expect(tts2.speakCalls[0]?.text).toBe("Inhabited space transcends geometrical space.");
+    expect(controller2.getSnapshot().spokenPlaceNotice).toBe(SPOKEN_PLACE_UNRESOLVED_NOTICE);
+    controller2.dispose();
   });
 
   it("falls back to the saved section's first sentence, then the current section, when no visible range is valid", async () => {
@@ -797,6 +879,56 @@ describe("ReadingRoomReadAloudController persistent Spoken Place", () => {
     expect(spokenPlace2.clearCalls).toEqual(["book-1"]);
     expect(spokenPlace2.stored).toBeNull();
     controller2.dispose();
+  });
+
+  it("does not restore stale hasSpokenPlace when an in-flight save resolves after natural-end clear", async () => {
+    vi.useFakeTimers();
+    const reader = createFakeReaderPort([{ html: "<p>End one.</p>" }]);
+    const tts = createFakeTtsPort();
+    const spokenPlace = new FakeSpokenPlacePort();
+    spokenPlace.deferNextSave = true;
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      spokenPlace,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+    await controller.play();
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-1",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(spokenPlace.saveCalls).toHaveLength(1);
+    expect(spokenPlace.hasPendingSave()).toBe(true);
+    expect(controller.getSnapshot().hasSpokenPlace).toBe(true);
+
+    controller.handleOverlayState(overlayState({ phase: "idle", sessionId: null }));
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "idle",
+      hasSpokenPlace: false,
+      resumeCfi: null,
+      spokenPlaceNotice: null,
+    });
+    expect(spokenPlace.clearCalls).toEqual([]);
+
+    spokenPlace.resolvePendingSave();
+    await controller.flushSpokenPlace();
+    expect(spokenPlace.clearCalls).toEqual(["book-1"]);
+    expect(spokenPlace.stored).toBeNull();
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "idle",
+      hasSpokenPlace: false,
+      resumeCfi: null,
+      spokenPlaceNotice: null,
+    });
+    controller.dispose();
   });
 
   it("persists across close/reopen/restart and only resumes when Play is pressed", async () => {
