@@ -923,4 +923,74 @@ describe("PronunciationLexiconCard", () => {
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
   });
+
+  it("renders the fallback delete error when book scope hides the confirmation fieldset but stale book entries remain", async () => {
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    const bookEntry = makeBookEntry("book-1", "Siobhan", "Sho-vawn");
+    const { rerender } = render(
+      <PronunciationLexiconCard
+        {...makeProps({
+          scope: "book",
+          selectedBookId: "book-1",
+          books: BOOKS,
+          bookEntries: [bookEntry],
+          onDeleteEntry,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(bookEntry.id);
+
+    // Library refresh fails or removes the selected book while stale bookEntries/confirmingId remain.
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          scope: "book",
+          selectedBookId: "book-1",
+          books: [],
+          bookEntries: [bookEntry],
+          onDeleteEntry,
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    // Active book missing while books remain is also covered by the same shared condition.
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          scope: "book",
+          selectedBookId: "book-1",
+          books: [BOOKS[1] as (typeof BOOKS)[number]],
+          bookEntries: [bookEntry],
+          onDeleteEntry,
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    await act(async () => {
+      releaseDelete?.(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
 });

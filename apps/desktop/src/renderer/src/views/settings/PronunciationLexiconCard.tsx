@@ -215,12 +215,16 @@ export function PronunciationLexiconCard({
 
   const busy = saving || submitting;
   const deleteInFlight = deletingId !== null;
-  const hasConfirmation =
-    confirmingId !== null && visibleEntries.some((entry) => entry.id === confirmingId);
   const atLimit = visibleEntries.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
   const showMockNote = isMockTts && (previewingDraft || previewingEntryId !== null);
   const hasSelectedBook = activeScope === "global" || activeBook !== null;
   const supportsEntries = activeScope === "global" || (books.length > 0 && activeBook !== null);
+  const showDeleteConfirmation =
+    !loading &&
+    !loadError &&
+    supportsEntries &&
+    confirmingId !== null &&
+    visibleEntries.some((entry) => entry.id === confirmingId);
 
   useEffect(() => {
     const request = focusRequest;
@@ -631,7 +635,7 @@ export function PronunciationLexiconCard({
           </p>
         ) : null}
 
-        {deleteError && !hasConfirmation ? (
+        {deleteError && !showDeleteConfirmation ? (
           <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
             {deleteError}
           </p>
@@ -657,7 +661,7 @@ export function PronunciationLexiconCard({
               className="list-none m-0 p-0 rounded-default border border-outline-variant/80 bg-surface-container-lowest divide-y divide-outline-variant/50"
             >
               {visibleEntries.map((entry) => {
-                const isConfirming = confirmingId === entry.id;
+                const isConfirming = showDeleteConfirmation && confirmingId === entry.id;
                 const isPreviewing = previewingEntryId === entry.id;
                 const isDeleting = deletingId === entry.id;
                 const overridesGlobal = activeScope === "book" && hasGlobalMatch(entry.phrase);
