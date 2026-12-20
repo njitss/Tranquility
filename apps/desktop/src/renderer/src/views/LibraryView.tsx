@@ -434,6 +434,10 @@ export function LibraryView({
     return previews;
   }, [allBooks, childCollections]);
 
+  const hasPopulatedChildCollection = childCollections.some(
+    (child) => (previewBooksByChildId.get(child.id)?.length ?? 0) > 0,
+  );
+
   const continueBook = useMemo(
     () => (activeCollectionId === null ? pickMostRecentlyReadBook(books) : null),
     [activeCollectionId, books],
@@ -623,13 +627,15 @@ export function LibraryView({
         ) : (
           <>
             {books.length === 0 ? (
-              <Card>
-                <Text variant="ui-md" tone="muted">
-                  {childCollections.length > 0
-                    ? "No books added directly to this Collection yet."
-                    : "No books in this Collection yet."}
-                </Text>
-              </Card>
+              hasPopulatedChildCollection ? null : (
+                <Card>
+                  <Text variant="ui-md" tone="muted">
+                    {childCollections.length > 0
+                      ? "No books added directly to this Collection yet."
+                      : "No books in this Collection yet."}
+                  </Text>
+                </Card>
+              )
             ) : (
               renderBookCollection(books)
             )}
