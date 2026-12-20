@@ -90,6 +90,17 @@ export function canMoveCollectionToParent(
   if (destinationParentId !== null && !effectiveParentIds.has(destinationParentId)) {
     return false;
   }
+  if (destinationParentId !== null) {
+    let ancestorId: string | null = destinationParentId;
+    const visited = new Set<string>();
+    while (ancestorId !== null && !visited.has(ancestorId)) {
+      if (ancestorId === collectionId) {
+        return false;
+      }
+      visited.add(ancestorId);
+      ancestorId = effectiveParentIds.get(ancestorId) ?? null;
+    }
+  }
   const destinationDepth =
     destinationParentId === null
       ? 0

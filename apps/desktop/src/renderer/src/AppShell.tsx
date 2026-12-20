@@ -21,7 +21,7 @@ import {
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
-import { LibrarySidebar } from "./components/LibrarySidebar.js";
+import { LibrarySidebar, type MoveCollectionOptions } from "./components/LibrarySidebar.js";
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { WebAudioPlaybackHost } from "./lib/web-audio-host.js";
@@ -368,12 +368,27 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleMoveCollection = async (collectionId: string, parentId: string | null) => {
+  const handleMoveCollection = async (
+    collectionId: string,
+    parentId: string | null,
+    options?: MoveCollectionOptions,
+  ) => {
     setLibraryFeedback(null);
-    const moved = await activeRepository.moveCollection(collectionId, { parentId });
-    setCollections((prev) =>
-      prev.map((collection) => (collection.id === moved.id ? moved : collection)),
-    );
+    try {
+      const moved = await activeRepository.moveCollection(collectionId, { parentId });
+      setCollections((prev) =>
+        prev.map((collection) => (collection.id === moved.id ? moved : collection)),
+      );
+    } catch (error) {
+      if (options?.surfaceFailureFeedback) {
+        setLibraryFeedback({
+          tone: "error",
+          badge: "Error",
+          message: "Unable to move Collection.",
+        });
+      }
+      throw error;
+    }
   };
 
   const handleDeleteCollection = async (collectionId: string) => {
