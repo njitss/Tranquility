@@ -125,7 +125,7 @@ function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
     openSettings,
     ...overrides,
   };
-  return { bridge, openSettings };
+  return { bridge, openSettings, desktopState };
 }
 
 async function makeEpubRepository(zenMode = false) {
@@ -210,6 +210,96 @@ describe("Reading Room Narration settings", () => {
       fireEvent.keyDown(document, { key: "Escape" });
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
       expect(trigger).toHaveFocus();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("shows quiet inline readiness copy for downloading, failed load, will-load-on-play, and hides it when ready", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+    const { bridge, desktopState } = createBridgeMock({
+      onStateChanged: vi.fn((listener) => {
+        stateListener = listener;
+        return () => {};
+      }),
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fab = await screen.findByTestId("read-aloud-fab");
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      const willLoadCopy = "This book’s Speech Engine will load when you press Play.";
+      await waitFor(() => expect(within(dialog).getByText(willLoadCopy)).toBeInTheDocument());
+
+      const emitState = (mutate: (state: DesktopAppState) => void) => {
+        const next = structuredClone(desktopState);
+        mutate(next);
+        act(() => {
+          stateListener?.(next);
+        });
+      };
+
+      emitState((state) => {
+        state.modelDownloads = {
+          "mock-tts:mock-tts-qwen-warm": {
+            type: "model_download_progress",
+            provider_id: "mock-tts",
+            model_id: "mock-tts-qwen-warm",
+            downloaded_bytes: 10,
+            total_bytes: 100,
+            percent: 10,
+            state: "downloading",
+          },
+        };
+      });
+      expect(
+        within(dialog).getByText(
+          "This book’s Speech Engine is downloading. Check Read-Aloud Settings.",
+        ),
+      ).toBeInTheDocument();
+
+      emitState((state) => {
+        state.modelDownloads = {};
+        if (state.workerHealth) {
+          state.workerHealth.active_tts = {
+            ...state.workerHealth.active_tts,
+            state: "error",
+            error_message: "Simulated load failure",
+          };
+        }
+      });
+      expect(
+        within(dialog).getByText(
+          "This book’s Speech Engine couldn’t load. Check Read-Aloud Settings.",
+        ),
+      ).toBeInTheDocument();
+
+      emitState((state) => {
+        if (state.workerHealth) {
+          state.workerHealth.active_tts = {
+            ...state.workerHealth.active_tts,
+            state: "unloaded",
+            error_message: null,
+          };
+        }
+      });
+      expect(within(dialog).getByText(willLoadCopy)).toBeInTheDocument();
+
+      emitState((state) => {
+        if (state.workerHealth) {
+          state.workerHealth.active_tts = {
+            ...state.workerHealth.active_tts,
+            state: "ready",
+            error_message: null,
+          };
+        }
+      });
+      expect(within(dialog).queryByText(/This book’s Speech Engine/)).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }

@@ -200,6 +200,13 @@ export const ReadAloudCommandMessageSchema = z.object({
 });
 export type ReadAloudCommandMessage = z.infer<typeof ReadAloudCommandMessageSchema>;
 
+export const ReadAloudStopRequestSchema = z
+  .object({
+    expectedSessionId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+export type ReadAloudStopRequest = z.infer<typeof ReadAloudStopRequestSchema>;
+
 export const TTSStreamAckSchema = z.object({
   type: z.literal("ack"),
   session_id: z.string().min(1),

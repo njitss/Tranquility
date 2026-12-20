@@ -90,6 +90,51 @@ describe("ReadAloudCommandDispatcher", () => {
     expect(harness.generic).toEqual([]);
   });
 
+  it("routes late Stop to the last owner and still lets generic terminal-error cleanup run", async () => {
+    const sent: Array<{ bookId: string; message: ReadAloudCommandMessage }> = [];
+    const generic: Array<{ command: ReadAloudCommand; expectedSessionId?: string }> = [];
+    const dispatcher = new ReadAloudCommandDispatcher({
+      getActivePlayback: () => ({ sessionId: null, ownerBookId: null }),
+      getLastOwnerPlayback: () => ({ sessionId: "sess-1", ownerBookId: "book-a" }),
+      sendToReadingRoomWindow: (bookId, message) => {
+        sent.push({ bookId, message });
+        return true;
+      },
+      dispatchGeneric: async (command, options) => {
+        generic.push({ command, expectedSessionId: options?.expectedSessionId });
+      },
+    });
+
+    await dispatcher.dispatch("stop", { expectedSessionId: "sess-1" });
+
+    expect(sent).toEqual([
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-1" } },
+    ]);
+    expect(generic).toEqual([{ command: "stop", expectedSessionId: "sess-1" }]);
+  });
+
+  it("blocks non-owner Reading Room requester stops from controlling another book's playback", async () => {
+    const harness = createDispatcherHarness({ sessionId: "sess-a", ownerBookId: "book-a" }, [
+      "book-a",
+      "book-b",
+    ]);
+
+    await harness.dispatcher.dispatch("stop", {
+      expectedSessionId: "sess-a",
+      requesterBookId: "book-b",
+    });
+    expect(harness.sent).toEqual([]);
+    expect(harness.generic).toEqual([]);
+
+    await harness.dispatcher.dispatch("stop", {
+      expectedSessionId: "sess-a",
+      requesterBookId: "book-a",
+    });
+    expect(harness.sent).toEqual([
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-a" } },
+    ]);
+  });
+
   it("falls back to generic controls when ownerBookId is missing or stale without an active session", async () => {
     const harness = createDispatcherHarness({ sessionId: "sess-mcp", ownerBookId: null }, [
       "book-a",
@@ -103,6 +148,33 @@ describe("ReadAloudCommandDispatcher", () => {
 
     expect(harness.sent).toEqual([]);
     expect(harness.generic).toEqual(["toggle_play_pause", "stop", "previous_sentence"]);
+  });
+
+  it("guards stop dispatch by expectedSessionId so stale or non-owner stops no-op", async () => {
+    const harness = createDispatcherHarness({ sessionId: "sess-new", ownerBookId: "book-a" }, [
+      "book-a",
+      "book-b",
+    ]);
+
+    await harness.dispatcher.dispatch("stop", { expectedSessionId: "sess-old" });
+    expect(harness.sent).toEqual([]);
+    expect(harness.generic).toEqual([]);
+
+    harness.setActive({ sessionId: "sess-new", ownerBookId: "book-a" });
+    await harness.dispatcher.dispatch("stop", { expectedSessionId: "sess-new" });
+    expect(harness.sent).toEqual([
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-new" } },
+    ]);
+
+    harness.setActive({ sessionId: "sess-mcp", ownerBookId: null });
+    await harness.dispatcher.dispatch("stop", { expectedSessionId: "sess-mcp" });
+    expect(harness.generic).toEqual(["stop"]);
+
+    // No active session: generic coordinator receives the expected id so it can dismiss a
+    // matching terminal error or safely no-op.
+    harness.setActive({ sessionId: null, ownerBookId: null });
+    await harness.dispatcher.dispatch("stop", { expectedSessionId: "sess-old" });
+    expect(harness.generic).toEqual(["stop", "stop"]);
   });
 
   it("falls back to generic controls when the owner window is closed or missing and when delivery throws", async () => {

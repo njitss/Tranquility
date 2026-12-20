@@ -695,6 +695,107 @@ describe("TTSQueueCoordinator", () => {
     coordinator.dispose();
   });
 
+  it("cancels pending Model preparation on manual Stop with no active session without issuing a worker cancel", async () => {
+    const { coordinator, overlays, workerClient, emitModelEvent } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("loading"));
+
+    const pending = coordinator.speakText({
+      text: "Pending Settings playback.",
+      policy: "interrupt",
+    });
+    await vi.waitFor(() =>
+      expect(overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      }),
+    );
+
+    // Settings Stop sends the owner-aware stop contract with no expected session while preparing.
+    await coordinator.handleReadAloudCommand("stop");
+    await expect(pending).resolves.toEqual({
+      session_id: "cancelled",
+      sentence_count: 0,
+      status: "queued",
+    });
+    expect(workerClient.controlSpeech).not.toHaveBeenCalled();
+    expect(overlays.at(-1)).toMatchObject({
+      phase: "idle",
+      sessionId: null,
+      ownerBookId: null,
+      errorMessage: null,
+    });
+
+    vi.mocked(workerClient.health).mockResolvedValue(makeHealth("ready"));
+    emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "ready",
+      error_message: null,
+    });
+    await flushPromises();
+    expect(workerClient.speak).not.toHaveBeenCalled();
+
+    // Duplicate/no-active Stop remains a true no-op.
+    const overlayCount = overlays.length;
+    await coordinator.handleReadAloudCommand("stop");
+    expect(workerClient.controlSpeech).not.toHaveBeenCalled();
+    expect(overlays).toHaveLength(overlayCount);
+
+    coordinator.dispose();
+  });
+
+  it("treats payload-free idle Stop as a no-op for background Model preload and pending selection capture", async () => {
+    const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness();
+    vi.mocked(workerClient.health).mockResolvedValueOnce(makeHealth("unloaded"));
+    let resolveLoad!: (response: ModelStateResponse) => void;
+    vi.mocked(workerClient.loadModel).mockImplementationOnce(
+      () =>
+        new Promise<ModelStateResponse>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const preload = coordinator.preloadSelectedModel();
+    await vi.waitFor(() => expect(resolveLoad).toBeDefined());
+    const overlayCountBeforeStop = overlays.length;
+    await coordinator.handleReadAloudCommand("stop");
+    await coordinator.handleReadAloudCommand("stop");
+    expect(overlays).toHaveLength(overlayCountBeforeStop);
+    expect(vi.mocked(workerClient.health)).toHaveBeenCalledTimes(1);
+
+    resolveLoad({
+      kind: "tts",
+      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
+      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      state: "ready",
+      error_message: null,
+    });
+    await expect(preload).resolves.toBeUndefined();
+    expect(workerClient.loadModel).toHaveBeenCalledTimes(1);
+    expect(overlays).toHaveLength(overlayCountBeforeStop);
+
+    let resolveCapture!: (text: string | null) => void;
+    vi.spyOn(adapters.selectionCapture, "captureSelectedText").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCapture = resolve;
+        }),
+    );
+    const selection = coordinator.speakSelection();
+    await flushPromises();
+    await coordinator.handleReadAloudCommand("stop");
+    resolveCapture("Selection captured after idle Stop.");
+    await expect(selection).resolves.toMatchObject({ session_id: "sess-1" });
+    expect(workerClient.speak).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Selection captured after idle Stop." }),
+    );
+
+    coordinator.dispose();
+  });
+
   it("cancels a Model-ready wait on dispose without further polls, timers, worker calls, or overlays", async () => {
     vi.useFakeTimers();
     const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness(undefined, {

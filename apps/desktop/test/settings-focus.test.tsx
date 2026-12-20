@@ -20,6 +20,14 @@ describe("SettingsView Read-Aloud focus request", () => {
     );
 
     const anchor = screen.getByTestId("read-aloud-settings-anchor");
+    expect(anchor.tagName).toBe("SECTION");
+    expect(anchor).toHaveAttribute("aria-label", "Read-Aloud");
+    expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toContain(anchor);
+    expect(anchor).toHaveClass(
+      "focus:outline-2",
+      "focus:outline-offset-2",
+      "focus:outline-primary",
+    );
     const readAloudTrigger = within(anchor).getByRole("button", { name: /^Read-Aloud$/i });
     expect(readAloudTrigger).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(readAloudTrigger);

@@ -1,4 +1,14 @@
-import { ArrowRight, Button, Icon, Info, Popover, Select, X, cn } from "@tranquility/design-system";
+import {
+  ArrowRight,
+  Button,
+  Icon,
+  Info,
+  Popover,
+  Select,
+  Slider,
+  X,
+  cn,
+} from "@tranquility/design-system";
 import {
   type NarrationSettings,
   type ProviderDescriptor,
@@ -12,7 +22,7 @@ import {
   listNarrationEngineOptions,
   makeNarrationEngineKey,
 } from "@tranquility/shared";
-import { type CSSProperties, type RefObject, useEffect, useId, useRef } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 
 export type NarrationReadinessState = "downloading" | "load-failed" | "will-load-on-play" | null;
 
@@ -163,15 +173,15 @@ export function NarrationPopover({
         globalEngine?.voices ??
         (globalProvider ? getNarrationEngineVoices(globalProvider, globalModel) : []);
       const storedVoiceId = overrides?.voiceId ?? null;
+      const globalVoiceCompatible = nextVoices.some((voice) => voice.id === globalTts.voiceId);
       let nextVoicePatch: { voiceId?: string | null } = {};
       if (storedVoiceId) {
         if (!nextVoices.some((voice) => voice.id === storedVoiceId)) {
-          nextVoicePatch = { voiceId: nextVoices[0]?.id ?? null };
+          nextVoicePatch = {
+            voiceId: globalVoiceCompatible ? null : (nextVoices[0]?.id ?? null),
+          };
         }
-      } else if (
-        nextVoices.length > 0 &&
-        !nextVoices.some((voice) => voice.id === globalTts.voiceId)
-      ) {
+      } else if (nextVoices.length > 0 && !globalVoiceCompatible) {
         nextVoicePatch = { voiceId: nextVoices[0]?.id ?? null };
       }
       onUpdateOverrides({
@@ -186,15 +196,15 @@ export function NarrationPopover({
       return;
     }
     const storedVoiceId = overrides?.voiceId ?? null;
+    const globalVoiceCompatible = matched.voices.some((voice) => voice.id === globalTts.voiceId);
     let nextVoicePatch: { voiceId?: string | null } = {};
     if (storedVoiceId) {
       if (!matched.voices.some((voice) => voice.id === storedVoiceId)) {
-        nextVoicePatch = { voiceId: matched.voices[0]?.id ?? null };
+        nextVoicePatch = {
+          voiceId: globalVoiceCompatible ? null : (matched.voices[0]?.id ?? null),
+        };
       }
-    } else if (
-      matched.voices.length > 0 &&
-      !matched.voices.some((voice) => voice.id === globalTts.voiceId)
-    ) {
+    } else if (matched.voices.length > 0 && !globalVoiceCompatible) {
       nextVoicePatch = { voiceId: matched.voices[0]?.id ?? null };
     }
     onUpdateOverrides({
@@ -341,47 +351,35 @@ export function NarrationPopover({
       </div>
 
       {effective.supportsExpressiveness ? (
-        <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <label
-                htmlFor={expressivenessInputId}
-                className="font-ui text-[13px] text-on-surface"
-              >
-                Expressiveness
-              </label>
-              <span className="font-mono text-[12px] tabular-nums text-primary">
-                {expressivenessPercent}%
-              </span>
-            </div>
-            {hasStoredExpressivenessOverride ? (
-              <Button
-                variant="utility"
-                size="sm"
-                className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
-                onClick={() => onUpdateOverrides({ expressiveness: null })}
-              >
-                Use global
-              </Button>
-            ) : (
-              <span className="font-label text-[11px] font-medium text-on-surface-variant">
-                Using global
-              </span>
-            )}
-          </div>
-          <input
+        <div className="tq-nested-card bg-surface-container-lowest/90 p-3">
+          <Slider
             id={expressivenessInputId}
-            type="range"
+            label="Expressiveness"
+            aria-label="Narration expressiveness"
             min={0}
             max={100}
             step={5}
             value={expressivenessPercent}
-            aria-label="Narration expressiveness"
+            displayValue={`${expressivenessPercent}%`}
+            headerAction={
+              hasStoredExpressivenessOverride ? (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
+                  onClick={() => onUpdateOverrides({ expressiveness: null })}
+                >
+                  Use global
+                </Button>
+              ) : (
+                <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                  Using global
+                </span>
+              )
+            }
             onChange={(event) =>
               onUpdateOverrides({ expressiveness: Number(event.target.value) / 100 })
             }
-            style={{ "--pct": `${expressivenessPercent}%` } as CSSProperties}
-            className="tq-slider w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           />
         </div>
       ) : showUnsupportedExpressivenessNote ? (

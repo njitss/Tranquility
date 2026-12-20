@@ -320,15 +320,16 @@ describe("NarrationPopover", () => {
     expect(onUpdate).toHaveBeenLastCalledWith({ voiceId: null });
     expect(voiceSelect).toHaveValue("inherit");
 
-    // Changing engine back to inherit clears the engine pair and reconciles an incompatible stored voice.
+    // Changing engine back to inherit clears the engine pair and inherits the compatible global voice.
     fireEvent.change(voiceSelect, { target: { value: "af_bella" } });
     fireEvent.change(engineSelect, { target: { value: "inherit" } });
     expect(onUpdate).toHaveBeenLastCalledWith({
       providerId: null,
       modelId: null,
-      voiceId: "alba-en",
+      voiceId: null,
     });
     expect(engineSelect).toHaveValue("inherit");
+    expect(voiceSelect).toHaveValue("inherit");
 
     // Reset clears all overrides and returns to disabled.
     fireEvent.change(voiceSelect, { target: { value: "stijn-nl" } });
@@ -338,6 +339,46 @@ describe("NarrationPopover", () => {
     expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeDisabled();
     expect(engineSelect).toHaveValue("inherit");
     expect(voiceSelect).toHaveValue("inherit");
+  });
+
+  it("clears an incompatible stored voice to inherit instead of copying a compatible global voice on engine change", () => {
+    const altProvider = makeProvider(
+      "alt-tts",
+      "Alt TTS",
+      "alt-model",
+      "Alt Model",
+      [
+        { id: "alba-en", name: "Alba (English)" },
+        { id: "alt-other", name: "Alt Other" },
+      ],
+      true,
+    );
+    const onUpdate = vi.fn();
+    render(
+      <NarrationHarness
+        providers={[MOCK_PROVIDER, altProvider]}
+        onUpdate={onUpdate}
+        initialOverrides={{
+          id: "book-1",
+          bookId: "book-1",
+          providerId: "mock-tts",
+          modelId: "mock-tts-qwen-warm",
+          voiceId: "stijn-nl",
+          speed: null,
+          expressiveness: null,
+        }}
+      />,
+    );
+    const { dialog } = openDialog();
+    fireEvent.change(within(dialog).getByLabelText("Speech Engine"), {
+      target: { value: "alt-tts::alt-model" },
+    });
+    expect(onUpdate).toHaveBeenLastCalledWith({
+      providerId: "alt-tts",
+      modelId: "alt-model",
+      voiceId: null,
+    });
+    expect(within(dialog).getByLabelText("Voice")).toHaveValue("inherit");
   });
 
   it("lists Custom Voices when present and keeps unavailable stored engine/voice choices visible", () => {

@@ -1,4 +1,10 @@
-import { type CSSProperties, type InputHTMLAttributes, useId, useState } from "react";
+import {
+  type CSSProperties,
+  type InputHTMLAttributes,
+  type ReactNode,
+  useId,
+  useState,
+} from "react";
 import { cn } from "../utils/cn.js";
 
 function computeSliderPct(value: number, min: number, max: number): string {
@@ -18,6 +24,7 @@ export interface SliderTick {
 export interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   label: string;
   displayValue?: string;
+  headerAction?: ReactNode;
   ticks?: SliderTick[];
 }
 
@@ -27,6 +34,7 @@ export interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
 export function Slider({
   label,
   displayValue,
+  headerAction,
   ticks,
   className,
   id,
@@ -58,28 +66,45 @@ export function Slider({
     }
   };
 
+  const labelElement = (
+    <label htmlFor={inputId} className="font-label text-label-md text-on-surface">
+      {label}
+    </label>
+  );
+  const valueElement =
+    displayValue !== undefined ? (
+      <span
+        className={cn(
+          "font-mono text-mono-md tabular-nums",
+          disabled ? "text-on-surface-variant" : "text-primary",
+        )}
+      >
+        {displayValue}
+      </span>
+    ) : null;
+
   return (
-    <label
-      htmlFor={inputId}
+    <div
       className={cn(
         "w-full flex flex-col gap-gutter-sm",
         disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-gutter-sm">
-        <span className="font-label text-label-md text-on-surface">{label}</span>
-        {displayValue !== undefined ? (
-          <span
-            className={cn(
-              "font-mono text-mono-md tabular-nums",
-              disabled ? "text-on-surface-variant" : "text-primary",
-            )}
-          >
-            {displayValue}
-          </span>
-        ) : null}
-      </div>
+      {headerAction ? (
+        <div className="flex items-center justify-between gap-gutter-sm">
+          <div className="flex items-center gap-gutter-sm min-w-0">
+            {labelElement}
+            {valueElement}
+          </div>
+          <div className="shrink-0">{headerAction}</div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-gutter-sm">
+          {labelElement}
+          {valueElement}
+        </div>
+      )}
       <input
         id={inputId}
         type="range"
@@ -108,7 +133,7 @@ export function Slider({
           ))}
         </datalist>
       ) : null}
-    </label>
+    </div>
   );
 }
 

@@ -32,7 +32,6 @@ import {
   type OverlayPhase,
   type PartialAppSettings,
   type ProviderDescriptor,
-  type TTSControlAction,
   formatNarrationEngineLabel,
   makeNarrationEngineKey,
 } from "@tranquility/shared";
@@ -60,7 +59,7 @@ export interface ReadAloudSectionProps {
   onCancelDownload: () => void;
   onDeleteCache: () => void;
   onSpeak: (text: string) => void;
-  onControlSpeech: (action: TTSControlAction) => void;
+  onStop: () => void;
 }
 
 const QWEN3_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
@@ -101,7 +100,7 @@ export function ReadAloudSection({
   onCancelDownload,
   onDeleteCache,
   onSpeak,
-  onControlSpeech,
+  onStop,
 }: ReadAloudSectionProps) {
   const [testText, setTestText] = useState("Tranquility reads aloud with calm local precision.");
 
@@ -566,7 +565,7 @@ export function ReadAloudSection({
                     title="Stop"
                     className="px-1.5 py-1"
                     disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                    onClick={() => onControlSpeech("cancel")}
+                    onClick={onStop}
                   >
                     <Icon icon={Square} size="xs" />
                   </Button>
