@@ -16,17 +16,36 @@ const providerFsWorkerPlugin: Plugin = {
   },
 };
 
+const GOOGLE_OAUTH_CLIENT_SECRET_ENV = "TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET";
+
 function nonEmpty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }
 
+export function resolveGoogleOAuthClientSecret(
+  mode: string,
+  envDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const fromProcess = nonEmpty(env[GOOGLE_OAUTH_CLIENT_SECRET_ENV]);
+  if (fromProcess) {
+    return fromProcess;
+  }
+  const previous = env[GOOGLE_OAUTH_CLIENT_SECRET_ENV];
+  delete env[GOOGLE_OAUTH_CLIENT_SECRET_ENV];
+  try {
+    const fileEnv = loadEnv(mode, envDir, "");
+    return nonEmpty(fileEnv[GOOGLE_OAUTH_CLIENT_SECRET_ENV]) ?? "";
+  } finally {
+    if (previous !== undefined) {
+      env[GOOGLE_OAUTH_CLIENT_SECRET_ENV] = previous;
+    }
+  }
+}
+
 export default defineConfig(({ mode }) => {
-  const fileEnv = loadEnv(mode, __dirname, "");
-  const googleOAuthClientSecret =
-    nonEmpty(process.env.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET) ??
-    nonEmpty(fileEnv.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET) ??
-    "";
+  const googleOAuthClientSecret = resolveGoogleOAuthClientSecret(mode, __dirname);
   return {
     main: {
       define: {

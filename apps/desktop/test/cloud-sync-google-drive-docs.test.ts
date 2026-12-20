@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { resolveGoogleOAuthClientSecret } from "../electron.vite.config.js";
 import { DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID } from "../src/main/core/google-drive-oauth.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -61,8 +63,8 @@ describe("Google Drive cloud sync documentation", () => {
   });
 
   it("wires build-time secret injection without committing a real secret", () => {
-    expect(viteConfig).toMatch(/loadEnv\(mode, __dirname, ""\)/);
-    expect(viteConfig).toMatch(/process\.env\.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(viteConfig).toMatch(/TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(viteConfig).toMatch(/loadEnv\(mode, envDir, ""\)/);
     expect(viteConfig).toMatch(/__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__/);
     expect(viteConfig).not.toMatch(/GOCSPX/);
 
@@ -80,6 +82,36 @@ describe("Google Drive cloud sync documentation", () => {
       /Missing TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret/,
     );
     expect(releaseWorkflow).not.toMatch(/GOCSPX/);
+  });
+
+  it("resolves build-time client secret with non-empty process env priority and .env.local fallback when shell env is blank", () => {
+    const envDir = mkdtempSync(join(tmpdir(), "tranquility-google-oauth-env-"));
+    const emptyDir = mkdtempSync(join(tmpdir(), "tranquility-google-oauth-empty-"));
+    const previous = process.env.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET;
+    try {
+      writeFileSync(
+        join(envDir, ".env.local"),
+        "TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET=fake-local-client-secret\n",
+      );
+
+      process.env.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET = "   ";
+      expect(resolveGoogleOAuthClientSecret("test", envDir)).toBe("fake-local-client-secret");
+
+      process.env.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET = "fake-env-client-secret";
+      expect(resolveGoogleOAuthClientSecret("test", envDir)).toBe("fake-env-client-secret");
+
+      Reflect.deleteProperty(process.env, "TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET");
+      expect(resolveGoogleOAuthClientSecret("test", envDir)).toBe("fake-local-client-secret");
+      expect(resolveGoogleOAuthClientSecret("test", emptyDir)).toBe("");
+    } finally {
+      if (previous === undefined) {
+        Reflect.deleteProperty(process.env, "TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET");
+      } else {
+        process.env.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET = previous;
+      }
+      rmSync(envDir, { recursive: true, force: true });
+      rmSync(emptyDir, { recursive: true, force: true });
+    }
   });
 
   it("documents safeStorage token handling, appDataFolder layout, and Drive API constraints", () => {
