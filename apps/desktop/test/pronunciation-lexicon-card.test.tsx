@@ -680,4 +680,23 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetryLoad).toHaveBeenCalledTimes(1);
   });
+  it(
+    "disables Add entry and shows the quiet limit only at 2,000 entries without truncating rows",
+    { timeout: 15_000 },
+    () => {
+      const entries = Array.from({ length: 2000 }, (_, index) => ({
+        id: pronunciationEntryId(null, `Term ${index}`),
+        bookId: null,
+        phrase: `Term ${index}`,
+        respelling: "Resp-a",
+        createdAt: "2026-12-10T09:30:00.000Z",
+        updatedAt: "2026-12-10T09:30:00.000Z",
+      }));
+      render(<PronunciationLexiconCard {...makeProps({ entries })} />);
+      expect(screen.getByText(PRONUNCIATION_LEXICON_LIMIT_COPY)).toBeVisible();
+      const addButton = screen.getByText("Add entry").closest("button");
+      expect(addButton).toBeDisabled();
+      expect(screen.getByText("Term 1999")).toBeInTheDocument();
+    },
+  );
 });
