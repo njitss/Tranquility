@@ -7,13 +7,13 @@ import {
   PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
   PRONUNCIATION_LEXICON_DESCRIPTION,
   PRONUNCIATION_LEXICON_EMPTY_COPY,
-  PRONUNCIATION_LEXICON_HONESTY_LINE,
   PRONUNCIATION_LEXICON_INFO_COPY,
   PRONUNCIATION_LEXICON_LIMIT_COPY,
   PRONUNCIATION_LEXICON_LOADING_COPY,
   PRONUNCIATION_LEXICON_LOAD_ERROR_COPY,
   PRONUNCIATION_LEXICON_MATCHING_HELPER,
   PRONUNCIATION_LEXICON_MOCK_NOTE,
+  PRONUNCIATION_LEXICON_PAGE_SIZE,
   PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
   PronunciationLexiconCard,
   type PronunciationLexiconCardProps,
@@ -77,31 +77,41 @@ describe("PronunciationLexiconCard", () => {
     cleanup();
   });
 
-  it("starts collapsed with description and info, then expands to compact progressive-disclosure content and rows", () => {
+  it("starts collapsed as its own flat card with description and info, then expands to compact progressive-disclosure content and rows", () => {
     const props = makeProps({ searchActive: false });
     render(<PronunciationLexiconCard {...props} />);
 
     const card = screen.getByTestId("pronunciation-lexicon-card");
+    expect(card).toHaveClass("rounded-shell");
     expect(card).not.toHaveClass("tq-nested-card");
-    expect(within(card).getByText("Pronunciation Lexicon")).toBeVisible();
+    expect(PRONUNCIATION_LEXICON_DESCRIPTION).toBe("Change how the TTS reader pronounces words");
+    expect(within(card).getByRole("heading", { name: "Pronunciation Lexicon" })).toBeVisible();
     expect(within(card).getByText(PRONUNCIATION_LEXICON_DESCRIPTION)).toBeVisible();
     expect(
       within(card).getByRole("button", { name: "About pronunciation respellings" }),
     ).toBeVisible();
     const headerToggle = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
     expect(headerToggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("table")).not.toBeInTheDocument();
 
     fireEvent.click(headerToggle);
     expect(headerToggle).toHaveAttribute("aria-expanded", "true");
-    expect(within(card).getByText(PRONUNCIATION_LEXICON_HONESTY_LINE)).toBeVisible();
-    expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Add pronunciation" })).toBeEnabled();
 
-    const list = within(card).getByRole("list", { name: "Global pronunciation entries" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(list).getByText("Siobhan")).toBeVisible();
-    expect(within(list).getAllByText("→")).toHaveLength(2);
-    expect(within(list).getByText("Shiv-awn")).toBeVisible();
+    const table = within(card).getByRole("table", { name: "Global pronunciation entries" });
+    expect(within(table).getByRole("columnheader", { name: "Phrase" })).toBeVisible();
+    expect(within(table).getByRole("columnheader", { name: "Respelling" })).toBeVisible();
+    expect(within(table).getByRole("columnheader", { name: "Scope" })).toBeVisible();
+    expect(within(table).getByRole("columnheader", { name: "Actions" })).toBeVisible();
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    const siobhanRow = within(table).getByTestId(
+      `pronunciation-row-${pronunciationEntryId(null, "Siobhan")}`,
+    );
+    expect(siobhanRow.tagName).toBe("TR");
+    expect(within(siobhanRow).getByRole("cell", { name: "Siobhan" })).toBeVisible();
+    expect(within(siobhanRow).getByRole("cell", { name: "Shiv-awn" })).toBeVisible();
+    expect(within(siobhanRow).getByRole("cell", { name: "Global" })).toBeVisible();
+    expect(within(siobhanRow).queryByText("→")).not.toBeInTheDocument();
 
     // Progressive disclosure: no form helper, validation, delete confirm, limit, or Mock notes initially.
     expect(within(card).queryByText(PRONUNCIATION_LEXICON_MATCHING_HELPER)).not.toBeInTheDocument();
@@ -123,9 +133,9 @@ describe("PronunciationLexiconCard", () => {
 
     fireEvent.click(headerToggle);
     expect(headerToggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("table")).not.toBeInTheDocument();
     fireEvent.click(headerToggle);
-    expect(within(card).getByRole("list")).toBeVisible();
+    expect(within(card).getByRole("table")).toBeVisible();
   });
 
   it("folds detailed respelling guidance into a keyboard-accessible info tooltip", () => {
@@ -136,11 +146,16 @@ describe("PronunciationLexiconCard", () => {
     const tooltip = screen.getByRole("tooltip");
     expect(infoButton).toHaveAttribute("aria-describedby");
     expect(infoButton.getAttribute("aria-describedby")).toBe(tooltip.id);
-    for (const copy of PRONUNCIATION_LEXICON_INFO_COPY) {
-      expect(within(tooltip).getByText(copy)).toBeInTheDocument();
-    }
-    expect(tooltip).toHaveTextContent(/Speech Engine, Voice, and language/i);
-    expect(tooltip).toHaveTextContent(/SSML|IPA/);
+    expect(PRONUNCIATION_LEXICON_INFO_COPY).toBe(
+      "Add pronunciations to words. Pronunciation varies by engine voice and language.",
+    );
+    expect(tooltip).toHaveTextContent(PRONUNCIATION_LEXICON_INFO_COPY);
+    expect(tooltip).toHaveTextContent(
+      "Add pronunciations to words. Pronunciation varies by engine voice and language.",
+    );
+    expect(tooltip.textContent).toBe(
+      "Add pronunciations to words. Pronunciation varies by engine voice and language.",
+    );
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     act(() => infoButton.focus());
@@ -153,7 +168,7 @@ describe("PronunciationLexiconCard", () => {
       <PronunciationLexiconCard {...makeProps({ loading: true, entries: [] })} />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(PRONUNCIATION_LEXICON_LOADING_COPY);
-    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add pronunciation/ })).not.toBeInTheDocument();
 
     rerender(
       <PronunciationLexiconCard {...makeProps({ loadError: true, entries: [], onRetryLoad })} />,
@@ -163,8 +178,9 @@ describe("PronunciationLexiconCard", () => {
     expect(onRetryLoad).toHaveBeenCalledTimes(1);
 
     rerender(<PronunciationLexiconCard {...makeProps({ entries: [] })} />);
+    expect(PRONUNCIATION_LEXICON_EMPTY_COPY).toBe("No global pronunciations yet.");
     expect(screen.getByText(PRONUNCIATION_LEXICON_EMPTY_COPY)).toBeVisible();
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("opens an inline add form with labels, placeholders, matching helper only in form, validation/duplicate errors, and busy save", async () => {
@@ -172,7 +188,7 @@ describe("PronunciationLexiconCard", () => {
     const { rerender } = render(<PronunciationLexiconCard {...makeProps({ onSaveEntry })} />);
     fireEvent.click(
       within(screen.getByTestId("pronunciation-lexicon-card")).getByRole("button", {
-        name: /Add entry/,
+        name: /Add pronunciation/,
       }),
     );
     const form = screen.getByRole("form", { name: "Add pronunciation entry" });
@@ -225,10 +241,10 @@ describe("PronunciationLexiconCard", () => {
         screen.queryByRole("form", { name: "Add pronunciation entry" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /Add pronunciation/ })).toHaveFocus();
 
     // Busy save exposes aria-busy and Saving… copy.
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     rerender(
       <PronunciationLexiconCard
         {...makeProps({ saving: true, saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY })}
@@ -276,7 +292,7 @@ describe("PronunciationLexiconCard", () => {
     const { rerender } = render(
       <PronunciationLexiconCard {...makeProps({ onPreviewDraft, onStopPreview })} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     let form = screen.getByRole("form");
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "  Siobhan " },
@@ -342,7 +358,7 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
 
     // Cancel without an active preview still clears stale error state.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     let form = screen.getByRole("form");
     await act(async () => {
       fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
@@ -352,7 +368,7 @@ describe("PronunciationLexiconCard", () => {
     expect(onClearPreviewError).toHaveBeenCalled();
 
     // Cancelling an active draft preview stops playback and closes the form.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     rerender(
       <PronunciationLexiconCard
         {...makeProps({
@@ -371,7 +387,7 @@ describe("PronunciationLexiconCard", () => {
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
 
     // Collapsing the card while a draft preview is active stops preview and clears errors.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     rerender(
       <PronunciationLexiconCard
         {...makeProps({
@@ -485,7 +501,9 @@ describe("PronunciationLexiconCard", () => {
       fireEvent.click(within(screen.getByRole("group")).getByRole("button", { name: "Remove" }));
     });
     expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
-    await waitFor(() => expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Add pronunciation/ })).toHaveFocus(),
+    );
 
     rerender(
       <PronunciationLexiconCard
@@ -531,16 +549,19 @@ describe("PronunciationLexiconCard", () => {
     ).toBeInTheDocument();
     expect(bookSelect).toHaveValue("");
     expect(screen.getByText("Choose a book to manage its overrides.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add pronunciation/ })).not.toBeInTheDocument();
 
     fireEvent.change(bookSelect, { target: { value: "book-1" } });
-    const list = screen.getByRole("list", { name: "The Poetics of Space pronunciation overrides" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    const table = screen.getByRole("table", {
+      name: "The Poetics of Space pronunciation overrides",
+    });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    const overrideRow = within(table).getByTestId(
+      `pronunciation-row-${pronunciationEntryId("book-1", "Siobhan")}`,
+    );
+    expect(overrideRow).toHaveTextContent("Overrides global");
     expect(
-      within(list).getByTestId(`pronunciation-row-${pronunciationEntryId("book-1", "Siobhan")}`),
-    ).toHaveTextContent("Overrides global");
-    expect(
-      within(list).getByTestId(`pronunciation-row-${pronunciationEntryId("book-1", "Bachelard")}`),
+      within(table).getByTestId(`pronunciation-row-${pronunciationEntryId("book-1", "Bachelard")}`),
     ).not.toHaveTextContent("Overrides global");
     expect(screen.getByRole("button", { name: "Preview “Siobhan”" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit “Siobhan”" })).toBeVisible();
@@ -548,7 +569,7 @@ describe("PronunciationLexiconCard", () => {
 
     // Global scope remains reachable by switching back.
     fireEvent.click(globalTab);
-    expect(screen.getByRole("list", { name: "Global pronunciation entries" })).toHaveTextContent(
+    expect(screen.getByRole("table", { name: "Global pronunciation entries" })).toHaveTextContent(
       "Siobhan",
     );
   });
@@ -564,12 +585,12 @@ describe("PronunciationLexiconCard", () => {
     expect(
       screen.getByText("No overrides for The Poetics of Space. Global pronunciations still apply."),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: /Add entry/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Add pronunciation/ })).toBeEnabled();
 
     rerender(<PronunciationLexiconCard {...makeProps({ books: [], bookEntries: [] })} />);
     fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
     expect(screen.getByText("No books in your Library yet.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add pronunciation/ })).not.toBeInTheDocument();
   });
 
   it("shows the matching-global replace hint only in per-book forms, allows cross-scope duplicates, and validates same-scope duplicates", async () => {
@@ -587,7 +608,7 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
       target: { value: "book-1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     let form = screen.getByRole("form", { name: "Add pronunciation entry" });
     const phraseInput = within(form).getByLabelText("Word or phrase");
     const respellingInput = within(form).getByLabelText("Phonetic respelling");
@@ -604,7 +625,7 @@ describe("PronunciationLexiconCard", () => {
     });
     expect(onSaveEntry).toHaveBeenCalledWith(null, { phrase: "SIOBHAN", respelling: "Sho-vawn" });
 
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     form = screen.getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "ONEIRIC" },
@@ -673,8 +694,103 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetryLoad).toHaveBeenCalledTimes(1);
   });
+  it("paginates the table with Previous/Next controls, accessible page status, and resets or clamps on scope, book, and entry changes", () => {
+    const entries = Array.from({ length: 23 }, (_, index) =>
+      makeEntry(`Term ${index}`, `Resp ${index}`),
+    );
+    const bookEntries = Array.from({ length: 12 }, (_, index) =>
+      makeBookEntry("book-1", `Book term ${index}`, `Book resp ${index}`),
+    );
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ entries, books: BOOKS, bookEntries })} />,
+    );
+
+    expect(PRONUNCIATION_LEXICON_PAGE_SIZE).toBeGreaterThanOrEqual(10);
+    expect(PRONUNCIATION_LEXICON_PAGE_SIZE).toBeLessThanOrEqual(20);
+    const globalTable = screen.getByRole("table", { name: "Global pronunciation entries" });
+    expect(within(globalTable).getAllByRole("row")).toHaveLength(
+      PRONUNCIATION_LEXICON_PAGE_SIZE + 1,
+    );
+    expect(within(globalTable).getByText("Term 0")).toBeVisible();
+    expect(within(globalTable).queryByText("Term 10")).not.toBeInTheDocument();
+
+    const pagination = screen.getByRole("navigation", {
+      name: "Pronunciation Lexicon pagination",
+    });
+    const status = within(pagination).getByRole("status");
+    expect(status).toHaveTextContent("Page 1 of 3");
+    const previous = within(pagination).getByRole("button", { name: "Previous" });
+    const next = within(pagination).getByRole("button", { name: "Next" });
+    expect(previous).toBeDisabled();
+    expect(next).toBeEnabled();
+
+    fireEvent.click(next);
+    expect(within(pagination).getByRole("status")).toHaveTextContent("Page 2 of 3");
+    expect(screen.getByRole("table", { name: "Global pronunciation entries" })).toHaveTextContent(
+      "Term 10",
+    );
+    expect(screen.queryByText("Term 0")).not.toBeInTheDocument();
+
+    fireEvent.click(next);
+    expect(within(pagination).getByRole("status")).toHaveTextContent("Page 3 of 3");
+    expect(screen.getByRole("table", { name: "Global pronunciation entries" })).toHaveTextContent(
+      "Term 20",
+    );
+    expect(within(pagination).getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(within(pagination).getByRole("button", { name: "Previous" })).toBeEnabled();
+
+    // Clamp to the last valid page when entries shrink.
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({ entries: entries.slice(0, 12), books: BOOKS, bookEntries })}
+      />,
+    );
+    expect(within(pagination).getByRole("status")).toHaveTextContent("Page 2 of 2");
+    expect(screen.getByRole("table", { name: "Global pronunciation entries" })).toHaveTextContent(
+      "Term 10",
+    );
+
+    // Switching scope and book resets pagination to page 1.
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("Page 1 of 2");
+    expect(
+      screen.getByRole("table", { name: "The Poetics of Space pronunciation overrides" }),
+    ).toHaveTextContent("Book term 0");
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+      ).getByRole("button", { name: "Next" }),
+    );
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("Page 2 of 2");
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-2" },
+    });
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("Page 1 of 2");
+    fireEvent.click(screen.getByRole("tab", { name: "Global" }));
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+      ).getByRole("status"),
+    ).toHaveTextContent("Page 1 of 2");
+  });
+
   it(
-    "disables Add entry and shows the quiet limit only at 2,000 entries without truncating rows",
+    "disables Add pronunciation and shows the quiet limit at 2,000 paginated entries",
     { timeout: 15_000 },
     () => {
       const entries = Array.from({ length: 2000 }, (_, index) => ({
@@ -687,9 +803,17 @@ describe("PronunciationLexiconCard", () => {
       }));
       render(<PronunciationLexiconCard {...makeProps({ entries })} />);
       expect(screen.getByText(PRONUNCIATION_LEXICON_LIMIT_COPY)).toBeVisible();
-      const addButton = screen.getByText("Add entry").closest("button");
+      const addButton = screen.getByText("Add pronunciation").closest("button");
       expect(addButton).toBeDisabled();
-      expect(screen.getByText("Term 1999")).toBeInTheDocument();
+      const table = screen.getByRole("table", { name: "Global pronunciation entries" });
+      expect(within(table).getAllByRole("row")).toHaveLength(PRONUNCIATION_LEXICON_PAGE_SIZE + 1);
+      expect(within(table).getByText("Term 0")).toBeInTheDocument();
+      expect(within(table).queryByText("Term 1999")).not.toBeInTheDocument();
+      expect(
+        within(
+          screen.getByRole("navigation", { name: "Pronunciation Lexicon pagination" }),
+        ).getByRole("status"),
+      ).toHaveTextContent(`Page 1 of ${2000 / PRONUNCIATION_LEXICON_PAGE_SIZE}`);
     },
   );
 
@@ -752,7 +876,7 @@ describe("PronunciationLexiconCard", () => {
     const stillRemoving = within(stillOpen).getByRole("button", { name: "Removing…" });
     expect(stillRemoving).toBeDisabled();
     expect(stillRemoving).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByRole("button", { name: /Add entry/ })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: /Add pronunciation/ })).not.toHaveFocus();
 
     await act(async () => {
       releaseSecondDelete?.(true);
@@ -817,7 +941,7 @@ describe("PronunciationLexiconCard", () => {
     );
 
     // Delete is unavailable while an Add/Edit form is open.
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     expect(screen.getByRole("form", { name: "Add pronunciation entry" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Delete “Siobhan”" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
@@ -832,7 +956,7 @@ describe("PronunciationLexiconCard", () => {
       ),
     );
     expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
-    const addButton = screen.getByRole("button", { name: /Add entry/ });
+    const addButton = screen.getByRole("button", { name: /Add pronunciation/ });
     expect(addButton).toBeDisabled();
     expect(screen.getByRole("button", { name: "Edit “oneiric”" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Preview “oneiric”" })).toBeDisabled();
@@ -850,7 +974,9 @@ describe("PronunciationLexiconCard", () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Add pronunciation/ })).toHaveFocus(),
+    );
   });
 
   it("preserves delete confirmation and failure alert when Add/Edit are attempted during an in-flight delete", async () => {
@@ -865,9 +991,9 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
     const confirmation = screen.getByRole("group", { name: "Confirm removal of “Siobhan”" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Remove" }));
-    expect(screen.getByRole("button", { name: /Add entry/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Add pronunciation/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Edit “oneiric”" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Add pronunciation/ }));
     fireEvent.click(screen.getByRole("button", { name: "Edit “oneiric”" }));
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
 

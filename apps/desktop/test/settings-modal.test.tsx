@@ -129,6 +129,29 @@ describe("Settings modal shell", () => {
     expect(screen.getByTestId("read-aloud-section")).toBeVisible();
   });
 
+  it("routes Pronunciation Lexicon search terms to Read-Aloud settings and expands the Pronunciation Lexicon card", () => {
+    renderModal();
+    const search = screen.getByLabelText("Search settings");
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    for (const term of [
+      "Pronunciation Lexicon",
+      "Change how the TTS reader pronounces words",
+      "Add pronunciation",
+    ]) {
+      fireEvent.change(search, { target: { value: term } });
+      expect(within(nav).getByRole("button", { name: "Read-Aloud (TTS)" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      const card = screen.getByTestId("pronunciation-lexicon-card");
+      expect(card).toHaveClass("rounded-shell");
+      expect(within(card).getByRole("button", { name: /Pronunciation Lexicon/ })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    }
+  });
+
   it("traps Tab focus inside the Settings dialog", () => {
     renderModal();
     const dialog = screen.getByRole("dialog", { name: "Settings" });

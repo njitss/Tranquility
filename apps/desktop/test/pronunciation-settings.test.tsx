@@ -22,8 +22,8 @@ function renderReadAloudSettings(ui: Parameters<typeof render>[0]) {
       name: "Read-Aloud (TTS)",
     }),
   );
-  const section = screen.getByTestId("read-aloud-section");
-  const disclosure = within(section).getByRole("button", { name: /Pronunciation Lexicon/ });
+  const card = screen.getByTestId("pronunciation-lexicon-card");
+  const disclosure = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
   if (disclosure.getAttribute("aria-expanded") !== "true") {
     fireEvent.click(disclosure);
   }
@@ -375,10 +375,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
 
     const card = await screen.findByTestId("pronunciation-lexicon-card");
+    expect(card).toHaveClass("rounded-shell");
     expect(card).not.toHaveClass("tq-nested-card");
-    expect(
-      within(card).getByText("Applies to Read-Aloud synthesis only; EPUB text is unchanged."),
-    ).toBeVisible();
+    expect(within(card).getByText("Change how the TTS reader pronounces words")).toBeVisible();
     const disclosure = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByText("Siobhan")).not.toBeVisible();
@@ -386,13 +385,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(disclosure).toHaveAttribute("aria-expanded", "true");
 
     await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    expect(within(card).getByRole("table", { name: "Global pronunciation entries" })).toBeVisible();
     const playbackCard = screen.getByTestId("test-playback-card");
     expect(playbackCard.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(
-      within(card).getByText(
-        "Respelling is sent as ordinary text; pronunciation varies by engine, voice, and language.",
-      ),
-    ).toBeVisible();
     expect(within(card).getByText("Shiv-awn")).toBeVisible();
     expect(
       within(card).getByRole("button", { name: "About pronunciation respellings" }),
@@ -412,6 +407,8 @@ describe("Settings Pronunciation Lexicon integration", () => {
       "Per-book",
       "Book override",
       "Preview",
+      "Change how the TTS reader pronounces words",
+      "Add pronunciation",
     ]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("read-aloud-section")).toBeVisible();
@@ -423,7 +420,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       ).toHaveAttribute("aria-current", "page");
       expect(disclosure).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByText("Siobhan")).toBeVisible();
-      expect(screen.getByRole("button", { name: /Add entry/ })).toBeVisible();
+      expect(screen.getByRole("button", { name: /Add pronunciation/ })).toBeVisible();
     }
 
     fireEvent.change(searchInput, { target: { value: "Dock" } });
@@ -474,15 +471,11 @@ describe("Settings Pronunciation Lexicon integration", () => {
 
     const card = await screen.findByTestId("pronunciation-lexicon-card");
     await waitFor(() =>
-      expect(
-        within(card).getByText(
-          "No global pronunciations yet. Add a word or phrase to change how Read-Aloud says it.",
-        ),
-      ).toBeVisible(),
+      expect(within(card).getByText("No global pronunciations yet.")).toBeVisible(),
     );
     const initialListCalls = list.mock.calls.length;
 
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     const form = within(card).getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Siobhan" },
@@ -536,11 +529,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       }),
     );
     await waitFor(() =>
-      expect(
-        within(card).getByText(
-          "No global pronunciations yet. Add a word or phrase to change how Read-Aloud says it.",
-        ),
-      ).toBeVisible(),
+      expect(within(card).getByText("No global pronunciations yet.")).toBeVisible(),
     );
   });
 
@@ -580,11 +569,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       fireEvent.click(within(card).getByRole("button", { name: "Try again" }));
     });
     await waitFor(() =>
-      expect(
-        within(card).getByText(
-          "No global pronunciations yet. Add a word or phrase to change how Read-Aloud says it.",
-        ),
-      ).toBeVisible(),
+      expect(within(card).getByText("No global pronunciations yet.")).toBeVisible(),
     );
     unmount();
 
@@ -607,9 +592,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
     const saveCard = await screen.findByTestId("pronunciation-lexicon-card");
     await waitFor(() =>
-      expect(within(saveCard).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+      expect(within(saveCard).getByRole("button", { name: /Add pronunciation/ })).toBeEnabled(),
     );
-    fireEvent.click(within(saveCard).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(saveCard).getByRole("button", { name: /Add pronunciation/ }));
     const form = within(saveCard).getByRole("form");
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Siobhan" },
@@ -627,7 +612,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     });
     expect(within(saveCard).queryByRole("alert")).not.toBeInTheDocument();
-    fireEvent.click(within(saveCard).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(saveCard).getByRole("button", { name: /Add pronunciation/ }));
     expect(within(saveCard).queryByRole("alert")).not.toBeInTheDocument();
     cleanup();
 
@@ -677,7 +662,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
 
     // Draft preview sends source phrase + temporary overlay with current effective settings.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     const form = within(card).getByRole("form");
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Bachelard" },
@@ -729,7 +714,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
 
     // Preview errors surface inline with role="alert" and never call Voice Design preview.
     rejectNextSpeak = true;
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     const errorForm = within(card).getByRole("form");
     fireEvent.change(within(errorForm).getByLabelText("Word or phrase"), {
       target: { value: "Oneiric" },
@@ -747,7 +732,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       fireEvent.click(within(errorForm).getByRole("button", { name: "Cancel" }));
     });
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
     expect(previewVoiceDesign).not.toHaveBeenCalled();
   });
@@ -863,7 +848,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
 
     // Inline add per-book with global replacement hint and bookId payload.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     let form = within(card).getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Siobhan" },
@@ -926,7 +911,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await waitFor(() => expect(within(card).queryByText("Sho-vawn")).not.toBeInTheDocument());
 
     // Draft Preview uses the selected book's effective Narration Settings and temporary overlay.
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     form = within(card).getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Bachelard" },
@@ -1002,7 +987,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
     await waitFor(() =>
-      expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+      expect(within(card).getByRole("button", { name: /Add pronunciation/ })).toBeEnabled(),
     );
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
@@ -1143,7 +1128,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
     await waitFor(() =>
-      expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+      expect(within(card).getByRole("button", { name: /Add pronunciation/ })).toBeEnabled(),
     );
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
@@ -1155,7 +1140,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     fireEvent.change(bookSelect, { target: { value: "book-1" } });
     await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
 
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     const form = within(card).getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Siobhan" },
@@ -1226,7 +1211,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
     await waitFor(() =>
-      expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+      expect(within(card).getByRole("button", { name: /Add pronunciation/ })).toBeEnabled(),
     );
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
@@ -1413,7 +1398,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
     await waitFor(() => expect(book1NarrationLookups).toBe(1));
 
-    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(within(card).getByRole("button", { name: /Add pronunciation/ }));
     const form = within(card).getByRole("form", { name: "Add pronunciation entry" });
     fireEvent.change(within(form).getByLabelText("Word or phrase"), {
       target: { value: "Bachelard" },

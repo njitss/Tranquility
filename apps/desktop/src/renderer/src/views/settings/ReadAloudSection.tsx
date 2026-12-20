@@ -101,6 +101,21 @@ const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
   { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
 ];
 
+export const PRONUNCIATION_LEXICON_SEARCH_TERMS = [
+  "Pronunciation Lexicon",
+  "Pronunciation",
+  "Lexicon",
+  "Pronounce",
+  "Respelling",
+  "Phonetic",
+  "Word or phrase",
+  "Per-book",
+  "Book override",
+  "Preview",
+  "Change how the TTS reader pronounces words",
+  "Add pronunciation",
+] as const;
+
 export const SLEEP_TIMER_SEARCH_TERMS = [
   "Sleep timer",
   "Sleep",
@@ -164,7 +179,7 @@ function statusBadge(slotState: ModelLifecycleState) {
 }
 
 /**
- * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, Sleep timer, and Pronunciation Lexicon subsections.
+ * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, Sleep timer, and its own Pronunciation Lexicon card.
  */
 export function ReadAloudSection({
   settings,
@@ -367,16 +382,7 @@ export function ReadAloudSection({
   const showPronunciationLexicon = shouldShowRow(
     searchQuery,
     sectionMatches,
-    "Pronunciation Lexicon",
-    "Pronunciation",
-    "Lexicon",
-    "Pronounce",
-    "Respelling",
-    "Phonetic",
-    "Word or phrase",
-    "Per-book",
-    "Book override",
-    "Preview",
+    ...PRONUNCIATION_LEXICON_SEARCH_TERMS,
   );
   const providerBodyOpen = providerExpanded || (isSearching && showProviderSubsection);
   const tuneBodyOpen = tuneExpanded || (isSearching && showTuneSubsection);
@@ -394,527 +400,529 @@ export function ReadAloudSection({
     shouldShowRow(searchQuery, providerTitleMatches, "Style Instruction", "instruct");
 
   return (
-    <Card variant="shell" data-testid="read-aloud-section">
-      <div className="flex flex-col gap-gutter-sm">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1.5 py-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Icon icon={AudioLines} size="sm" className="shrink-0 text-on-surface-variant" />
-            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-              Read-Aloud (TTS)
-            </h2>
-            {statusBadge(slotState)}
+    <div className="flex flex-col gap-gutter-sm">
+      <Card variant="shell" data-testid="read-aloud-section">
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1.5 py-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Icon icon={AudioLines} size="sm" className="shrink-0 text-on-surface-variant" />
+              <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+                Read-Aloud (TTS)
+              </h2>
+              {statusBadge(slotState)}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {slotState === "ready" ? (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  className="min-w-24"
+                  disabled={modelBusy}
+                  aria-busy={modelBusy || undefined}
+                  onClick={onUnloadModel}
+                >
+                  <Icon
+                    icon={modelBusy ? LoaderCircle : Power}
+                    size="xs"
+                    className={cn(modelBusy && "animate-spin")}
+                  />
+                  <span>Unload</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  className="min-w-24 text-primary hover:text-primary"
+                  disabled={loadBusy}
+                  aria-busy={loadBusy || undefined}
+                  onClick={onLoadModel}
+                >
+                  <Icon
+                    icon={loadBusy ? LoaderCircle : Zap}
+                    size="xs"
+                    className={cn(loadBusy && "animate-spin")}
+                  />
+                  <span>Load</span>
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {slotState === "ready" ? (
-              <Button
-                variant="utility"
-                size="sm"
-                className="min-w-24"
-                disabled={modelBusy}
-                aria-busy={modelBusy || undefined}
-                onClick={onUnloadModel}
-              >
-                <Icon
-                  icon={modelBusy ? LoaderCircle : Power}
-                  size="xs"
-                  className={cn(modelBusy && "animate-spin")}
-                />
-                <span>Unload</span>
-              </Button>
-            ) : (
-              <Button
-                variant="utility"
-                size="sm"
-                className="min-w-24 text-primary hover:text-primary"
-                disabled={loadBusy}
-                aria-busy={loadBusy || undefined}
-                onClick={onLoadModel}
-              >
-                <Icon
-                  icon={loadBusy ? LoaderCircle : Zap}
-                  size="xs"
-                  className={cn(loadBusy && "animate-spin")}
-                />
-                <span>Load</span>
-              </Button>
-            )}
-          </div>
-        </div>
 
-        <div className="flex flex-col gap-2.5">
-          {activeSlot?.error_message ? (
-            <Text variant="ui-md" className="px-2 text-status-err">
-              {activeSlot.error_message}
-            </Text>
-          ) : null}
+          <div className="flex flex-col gap-2.5">
+            {activeSlot?.error_message ? (
+              <Text variant="ui-md" className="px-2 text-status-err">
+                {activeSlot.error_message}
+              </Text>
+            ) : null}
 
-          {showProviderSubsection ? (
-            <div
-              data-testid="provider-voice-subsection"
-              className="flex flex-col gap-2 px-2 py-1.5"
-            >
-              <div className="flex flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-0.5 self-start">
-                  <button
-                    type="button"
-                    data-testid="provider-voice-disclosure"
-                    aria-expanded={providerBodyOpen}
-                    aria-controls="provider-voice-panel"
-                    onClick={() => setProviderExpanded((expanded) => !expanded)}
-                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon
-                      icon={Cpu}
-                      size="xs"
-                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
-                    />
-                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
-                      {PROVIDER_SUBSECTION_TITLE}
-                    </h3>
-                    <Icon
-                      icon={ChevronRight}
-                      size="xs"
-                      className={cn(
-                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
-                        providerBodyOpen && "rotate-90",
-                      )}
-                    />
-                  </button>
-                  <InfoTooltip label="About Provider and Voice">
-                    <span>
-                      Choose the local text-to-speech engine and narrator voice used for Read-Aloud.
-                    </span>
-                  </InfoTooltip>
-                </div>
-                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
-                  Select the speech model and narrator voice used for Read-Aloud.
-                </p>
-              </div>
-
+            {showProviderSubsection ? (
               <div
-                id="provider-voice-panel"
-                hidden={!providerBodyOpen}
-                data-testid="provider-voice-panel"
-                className="flex flex-col gap-2.5 pt-1"
+                data-testid="provider-voice-subsection"
+                className="flex flex-col gap-2 px-2 py-1.5"
               >
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {showEngineSelect ? (
-                    <Field>
-                      <FieldLabel htmlFor="tts-engine" className="inline-flex items-center gap-1">
-                        <Icon icon={Network} size="xs" />
-                        <span>Speech Engine</span>
-                      </FieldLabel>
-                      <Select
-                        id="tts-engine"
-                        className="py-1.5"
-                        value={selectedEngineKey}
-                        onChange={(e) => handleEngineChange(e.target.value)}
-                      >
-                        {engineOptions.some((opt) => opt.key === selectedEngineKey) ? null : (
-                          <option value={selectedEngineKey}>
-                            {NARRATION_ENGINE_LABELS[selectedEngineKey] ??
-                              (settings.tts.modelId || settings.tts.providerId)}
-                          </option>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-0.5 self-start">
+                    <button
+                      type="button"
+                      data-testid="provider-voice-disclosure"
+                      aria-expanded={providerBodyOpen}
+                      aria-controls="provider-voice-panel"
+                      onClick={() => setProviderExpanded((expanded) => !expanded)}
+                      className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Icon
+                        icon={Cpu}
+                        size="xs"
+                        className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
+                      />
+                      <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+                        {PROVIDER_SUBSECTION_TITLE}
+                      </h3>
+                      <Icon
+                        icon={ChevronRight}
+                        size="xs"
+                        className={cn(
+                          "shrink-0 text-on-surface-variant transition-transform duration-state-change",
+                          providerBodyOpen && "rotate-90",
                         )}
-                        {engineOptions.map((opt) => (
-                          <option key={opt.key} value={opt.key}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                  ) : null}
-
-                  {showVoiceSelect ? (
-                    <Field>
-                      <FieldLabel htmlFor="tts-voice" className="inline-flex items-center gap-1">
-                        <Icon icon={AudioLines} size="xs" />
-                        <span>Voice</span>
-                      </FieldLabel>
-                      <Select
-                        id="tts-voice"
-                        className="py-1.5"
-                        value={settings.tts.voiceId}
-                        onChange={(e) =>
-                          void onUpdateSettings({ tts: { voiceId: e.target.value } })
-                        }
-                      >
-                        {voices.length > 0 ? (
-                          voices.map((voice) => (
-                            <option key={voice.id} value={voice.id}>
-                              {voice.name}
-                            </option>
-                          ))
-                        ) : (
-                          <option value={settings.tts.voiceId}>{settings.tts.voiceId}</option>
-                        )}
-                      </Select>
-                    </Field>
-                  ) : null}
+                      />
+                    </button>
+                    <InfoTooltip label="About Provider and Voice">
+                      <span>
+                        Choose the local text-to-speech engine and narrator voice used for
+                        Read-Aloud.
+                      </span>
+                    </InfoTooltip>
+                  </div>
+                  <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                    Select the speech model and narrator voice used for Read-Aloud.
+                  </p>
                 </div>
 
-                {showDownloadProgress ? (
-                  <div className="rounded-default border border-outline-variant bg-surface-container-low p-gutter-sm flex items-center gap-gutter-sm">
-                    <ProgressBar
-                      value={downloadPercent}
-                      max={100}
-                      aria-label="Model download progress"
-                      label={`Downloading… ${downloadPercent}%`}
-                      displayValue={
-                        downloadProgress?.total_bytes
-                          ? `${formatBytes(downloadProgress.downloaded_bytes)} / ${formatBytes(downloadProgress.total_bytes)}`
-                          : undefined
-                      }
-                      className="flex-1 min-w-0"
-                    />
-                    <Button
-                      variant="utility"
-                      size="sm"
-                      disabled={!hasBridge}
-                      onClick={onCancelDownload}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                ) : null}
+                <div
+                  id="provider-voice-panel"
+                  hidden={!providerBodyOpen}
+                  data-testid="provider-voice-panel"
+                  className="flex flex-col gap-2.5 pt-1"
+                >
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {showEngineSelect ? (
+                      <Field>
+                        <FieldLabel htmlFor="tts-engine" className="inline-flex items-center gap-1">
+                          <Icon icon={Network} size="xs" />
+                          <span>Speech Engine</span>
+                        </FieldLabel>
+                        <Select
+                          id="tts-engine"
+                          className="py-1.5"
+                          value={selectedEngineKey}
+                          onChange={(e) => handleEngineChange(e.target.value)}
+                        >
+                          {engineOptions.some((opt) => opt.key === selectedEngineKey) ? null : (
+                            <option value={selectedEngineKey}>
+                              {NARRATION_ENGINE_LABELS[selectedEngineKey] ??
+                                (settings.tts.modelId || settings.tts.providerId)}
+                            </option>
+                          )}
+                          {engineOptions.map((opt) => (
+                            <option key={opt.key} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    ) : null}
 
-                {showCacheRow ? (
-                  <div className="flex items-center justify-between gap-gutter-sm">
-                    <Text variant="mono-sm" tone="muted">
-                      Cached {formatBytes(cachedSizeBytes ?? 0)}
-                    </Text>
-                    {canDeleteCache ? (
+                    {showVoiceSelect ? (
+                      <Field>
+                        <FieldLabel htmlFor="tts-voice" className="inline-flex items-center gap-1">
+                          <Icon icon={AudioLines} size="xs" />
+                          <span>Voice</span>
+                        </FieldLabel>
+                        <Select
+                          id="tts-voice"
+                          className="py-1.5"
+                          value={settings.tts.voiceId}
+                          onChange={(e) =>
+                            void onUpdateSettings({ tts: { voiceId: e.target.value } })
+                          }
+                        >
+                          {voices.length > 0 ? (
+                            voices.map((voice) => (
+                              <option key={voice.id} value={voice.id}>
+                                {voice.name}
+                              </option>
+                            ))
+                          ) : (
+                            <option value={settings.tts.voiceId}>{settings.tts.voiceId}</option>
+                          )}
+                        </Select>
+                      </Field>
+                    ) : null}
+                  </div>
+
+                  {showDownloadProgress ? (
+                    <div className="rounded-default border border-outline-variant bg-surface-container-low p-gutter-sm flex items-center gap-gutter-sm">
+                      <ProgressBar
+                        value={downloadPercent}
+                        max={100}
+                        aria-label="Model download progress"
+                        label={`Downloading… ${downloadPercent}%`}
+                        displayValue={
+                          downloadProgress?.total_bytes
+                            ? `${formatBytes(downloadProgress.downloaded_bytes)} / ${formatBytes(downloadProgress.total_bytes)}`
+                            : undefined
+                        }
+                        className="flex-1 min-w-0"
+                      />
                       <Button
                         variant="utility"
                         size="sm"
-                        aria-label="Delete Cache"
-                        title="Delete Cache"
-                        disabled={!hasBridge || cacheBusy}
-                        onClick={onDeleteCache}
+                        disabled={!hasBridge}
+                        onClick={onCancelDownload}
                       >
-                        <Icon icon={Trash2} size="xs" />
+                        Cancel
                       </Button>
+                    </div>
+                  ) : null}
+
+                  {showCacheRow ? (
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <Text variant="mono-sm" tone="muted">
+                        Cached {formatBytes(cachedSizeBytes ?? 0)}
+                      </Text>
+                      {canDeleteCache ? (
+                        <Button
+                          variant="utility"
+                          size="sm"
+                          aria-label="Delete Cache"
+                          title="Delete Cache"
+                          disabled={!hasBridge || cacheBusy}
+                          onClick={onDeleteCache}
+                        >
+                          <Icon icon={Trash2} size="xs" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {showStyleRow ? (
+                    <Field>
+                      <FieldLabel htmlFor="tts-style-instruction">Style Instruction</FieldLabel>
+                      <Input
+                        id="tts-style-instruction"
+                        className="py-1.5"
+                        value={
+                          typeof providerConfig.instruct === "string" ? providerConfig.instruct : ""
+                        }
+                        placeholder="Optional tone or pacing guidance."
+                        onChange={(e) => handleSchemaChange("instruct", e.target.value)}
+                      />
+                    </Field>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {showTuneSubsection ? (
+              <div
+                data-testid="tune-model-subsection"
+                className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
+              >
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-0.5 self-start">
+                    <button
+                      type="button"
+                      data-testid="tune-model-disclosure"
+                      aria-expanded={tuneBodyOpen}
+                      aria-controls="tune-model-panel"
+                      onClick={() => setTuneExpanded((expanded) => !expanded)}
+                      className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Icon
+                        icon={SlidersHorizontal}
+                        size="xs"
+                        className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
+                      />
+                      <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+                        Tune your model
+                      </h3>
+                      <Icon
+                        icon={ChevronRight}
+                        size="xs"
+                        className={cn(
+                          "shrink-0 text-on-surface-variant transition-transform duration-state-change",
+                          tuneBodyOpen && "rotate-90",
+                        )}
+                      />
+                    </button>
+                    <InfoTooltip label="About model tuning">
+                      <span>
+                        Adjust speech speed, pitch, expressiveness, sentence pauses, and background
+                        playback for Read-Aloud.
+                      </span>
+                    </InfoTooltip>
+                  </div>
+                  <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                    Adjust speed, pitch, expressiveness, sentence pauses, and background playback.
+                  </p>
+                </div>
+
+                <div
+                  id="tune-model-panel"
+                  hidden={!tuneBodyOpen}
+                  data-testid="tune-model-panel"
+                  className="flex flex-col gap-2.5 pt-1"
+                >
+                  <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+                    {showSpeed ? (
+                      <Slider
+                        id="tts-speed"
+                        label="Speed"
+                        aria-label="Speed"
+                        min={0.25}
+                        max={4.0}
+                        step={0.05}
+                        value={settings.tts.speed}
+                        displayValue={`${Math.round(settings.tts.speed * 100)}%`}
+                        onChange={(e) =>
+                          void onUpdateSettings({ tts: { speed: Number(e.target.value) } })
+                        }
+                      />
+                    ) : null}
+
+                    {showPitchRow ? (
+                      <Slider
+                        id="tts-pitch"
+                        label="Pitch"
+                        aria-label="Pitch"
+                        min={0.5}
+                        max={2.0}
+                        step={0.05}
+                        value={settings.tts.pitch}
+                        displayValue={`${Math.round(settings.tts.pitch * 100)}%`}
+                        onChange={(e) =>
+                          void onUpdateSettings({ tts: { pitch: Number(e.target.value) } })
+                        }
+                      />
+                    ) : null}
+
+                    {showVolume ? (
+                      <Slider
+                        id="tts-volume"
+                        label="Volume"
+                        aria-label="Volume"
+                        min={0.0}
+                        max={1.5}
+                        step={0.05}
+                        value={settings.tts.volume}
+                        displayValue={`${Math.round(settings.tts.volume * 100)}%`}
+                        onChange={(e) =>
+                          void onUpdateSettings({ tts: { volume: Number(e.target.value) } })
+                        }
+                      />
+                    ) : null}
+
+                    {showExpressivenessRow ? (
+                      <Slider
+                        id="tts-expressiveness"
+                        label="Expressiveness"
+                        aria-label="Expressiveness"
+                        min={0.0}
+                        max={1.0}
+                        step={0.05}
+                        value={settings.tts.expressiveness}
+                        displayValue={`${Math.round(settings.tts.expressiveness * 100)}%`}
+                        onChange={(e) =>
+                          void onUpdateSettings({ tts: { expressiveness: Number(e.target.value) } })
+                        }
+                      />
+                    ) : null}
+
+                    {showPause ? (
+                      <Slider
+                        id="tts-sentence-pause"
+                        label="Sentence Pause"
+                        aria-label="Sentence Pause"
+                        min={0}
+                        max={5000}
+                        step={100}
+                        value={settings.tts.sentencePauseMs}
+                        displayValue={`${(settings.tts.sentencePauseMs / 1000).toFixed(1)} s`}
+                        onChange={(e) =>
+                          void onUpdateSettings({
+                            tts: { sentencePauseMs: Number(e.target.value) },
+                          })
+                        }
+                      />
                     ) : null}
                   </div>
-                ) : null}
 
-                {showStyleRow ? (
-                  <Field>
-                    <FieldLabel htmlFor="tts-style-instruction">Style Instruction</FieldLabel>
-                    <Input
-                      id="tts-style-instruction"
-                      className="py-1.5"
-                      value={
-                        typeof providerConfig.instruct === "string" ? providerConfig.instruct : ""
-                      }
-                      placeholder="Optional tone or pacing guidance."
-                      onChange={(e) => handleSchemaChange("instruct", e.target.value)}
-                    />
-                  </Field>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {showTuneSubsection ? (
-            <div
-              data-testid="tune-model-subsection"
-              className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
-            >
-              <div className="flex flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-0.5 self-start">
-                  <button
-                    type="button"
-                    data-testid="tune-model-disclosure"
-                    aria-expanded={tuneBodyOpen}
-                    aria-controls="tune-model-panel"
-                    onClick={() => setTuneExpanded((expanded) => !expanded)}
-                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon
-                      icon={SlidersHorizontal}
-                      size="xs"
-                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
-                    />
-                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
-                      Tune your model
-                    </h3>
-                    <Icon
-                      icon={ChevronRight}
-                      size="xs"
-                      className={cn(
-                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
-                        tuneBodyOpen && "rotate-90",
-                      )}
-                    />
-                  </button>
-                  <InfoTooltip label="About model tuning">
-                    <span>
-                      Adjust speech speed, pitch, expressiveness, sentence pauses, and background
-                      playback for Read-Aloud.
-                    </span>
-                  </InfoTooltip>
-                </div>
-                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
-                  Adjust speed, pitch, expressiveness, sentence pauses, and background playback.
-                </p>
-              </div>
-
-              <div
-                id="tune-model-panel"
-                hidden={!tuneBodyOpen}
-                data-testid="tune-model-panel"
-                className="flex flex-col gap-2.5 pt-1"
-              >
-                <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
-                  {showSpeed ? (
-                    <Slider
-                      id="tts-speed"
-                      label="Speed"
-                      aria-label="Speed"
-                      min={0.25}
-                      max={4.0}
-                      step={0.05}
-                      value={settings.tts.speed}
-                      displayValue={`${Math.round(settings.tts.speed * 100)}%`}
-                      onChange={(e) =>
-                        void onUpdateSettings({ tts: { speed: Number(e.target.value) } })
-                      }
-                    />
-                  ) : null}
-
-                  {showPitchRow ? (
-                    <Slider
-                      id="tts-pitch"
-                      label="Pitch"
-                      aria-label="Pitch"
-                      min={0.5}
-                      max={2.0}
-                      step={0.05}
-                      value={settings.tts.pitch}
-                      displayValue={`${Math.round(settings.tts.pitch * 100)}%`}
-                      onChange={(e) =>
-                        void onUpdateSettings({ tts: { pitch: Number(e.target.value) } })
-                      }
-                    />
-                  ) : null}
-
-                  {showVolume ? (
-                    <Slider
-                      id="tts-volume"
-                      label="Volume"
-                      aria-label="Volume"
-                      min={0.0}
-                      max={1.5}
-                      step={0.05}
-                      value={settings.tts.volume}
-                      displayValue={`${Math.round(settings.tts.volume * 100)}%`}
-                      onChange={(e) =>
-                        void onUpdateSettings({ tts: { volume: Number(e.target.value) } })
-                      }
-                    />
-                  ) : null}
-
-                  {showExpressivenessRow ? (
-                    <Slider
-                      id="tts-expressiveness"
-                      label="Expressiveness"
-                      aria-label="Expressiveness"
-                      min={0.0}
-                      max={1.0}
-                      step={0.05}
-                      value={settings.tts.expressiveness}
-                      displayValue={`${Math.round(settings.tts.expressiveness * 100)}%`}
-                      onChange={(e) =>
-                        void onUpdateSettings({ tts: { expressiveness: Number(e.target.value) } })
-                      }
-                    />
-                  ) : null}
-
-                  {showPause ? (
-                    <Slider
-                      id="tts-sentence-pause"
-                      label="Sentence Pause"
-                      aria-label="Sentence Pause"
-                      min={0}
-                      max={5000}
-                      step={100}
-                      value={settings.tts.sentencePauseMs}
-                      displayValue={`${(settings.tts.sentencePauseMs / 1000).toFixed(1)} s`}
-                      onChange={(e) =>
-                        void onUpdateSettings({
-                          tts: { sentencePauseMs: Number(e.target.value) },
-                        })
-                      }
-                    />
-                  ) : null}
-                </div>
-
-                {Object.keys(remainingProperties).length > 0 ? (
-                  <div className="border-t border-outline-variant/60 pt-2.5">
-                    <SchemaConfigFields
-                      idPrefix="tts-schema"
-                      properties={remainingProperties}
-                      values={providerConfig}
-                      searchQuery={searchQuery}
-                      sectionMatches={providerTitleMatches}
-                      onChange={handleSchemaChange}
-                    />
-                  </div>
-                ) : null}
-
-                {showTestPlayback ? (
-                  <div
-                    data-testid="test-playback-card"
-                    className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2.5"
-                  >
-                    <label
-                      htmlFor="tts-test-text"
-                      className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface"
-                    >
-                      <Icon icon={Volume2} size="xs" className="text-on-surface-variant" />
-                      <span>Test Playback</span>
-                    </label>
-
-                    <div className="rounded-default border border-outline-variant bg-transparent px-2.5 py-1 flex items-center gap-2">
-                      <Input
-                        id="tts-test-text"
-                        value={testText}
-                        onChange={(e) => setTestText(e.target.value)}
-                        placeholder="Enter sample text to test playback…"
-                        className="flex-1 min-w-0 border-0 bg-transparent px-0 py-1 text-on-surface-variant focus:text-on-surface focus-visible:outline-none"
+                  {Object.keys(remainingProperties).length > 0 ? (
+                    <div className="border-t border-outline-variant/60 pt-2.5">
+                      <SchemaConfigFields
+                        idPrefix="tts-schema"
+                        properties={remainingProperties}
+                        values={providerConfig}
+                        searchQuery={searchQuery}
+                        sectionMatches={providerTitleMatches}
+                        onChange={handleSchemaChange}
                       />
-                      <span className="w-px h-4 bg-outline-variant shrink-0" aria-hidden="true" />
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <Button
-                          variant="utility"
-                          size="sm"
-                          aria-label="Play"
-                          title="Play"
-                          className="px-1.5 py-1 text-primary hover:text-primary"
-                          disabled={!hasBridge || playbackBusy || !testText.trim()}
-                          onClick={() => onSpeak(testText.trim())}
-                        >
-                          <Icon icon={Play} size="xs" />
-                        </Button>
-                        <Button
-                          variant="utility"
-                          size="sm"
-                          aria-label="Stop"
-                          title="Stop"
-                          className="px-1.5 py-1"
-                          disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                          onClick={onStop}
-                        >
-                          <Icon icon={Square} size="xs" />
-                        </Button>
+                    </div>
+                  ) : null}
+
+                  {showTestPlayback ? (
+                    <div
+                      data-testid="test-playback-card"
+                      className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2.5"
+                    >
+                      <label
+                        htmlFor="tts-test-text"
+                        className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface"
+                      >
+                        <Icon icon={Volume2} size="xs" className="text-on-surface-variant" />
+                        <span>Test Playback</span>
+                      </label>
+
+                      <div className="rounded-default border border-outline-variant bg-transparent px-2.5 py-1 flex items-center gap-2">
+                        <Input
+                          id="tts-test-text"
+                          value={testText}
+                          onChange={(e) => setTestText(e.target.value)}
+                          placeholder="Enter sample text to test playback…"
+                          className="flex-1 min-w-0 border-0 bg-transparent px-0 py-1 text-on-surface-variant focus:text-on-surface focus-visible:outline-none"
+                        />
+                        <span className="w-px h-4 bg-outline-variant shrink-0" aria-hidden="true" />
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <Button
+                            variant="utility"
+                            size="sm"
+                            aria-label="Play"
+                            title="Play"
+                            className="px-1.5 py-1 text-primary hover:text-primary"
+                            disabled={!hasBridge || playbackBusy || !testText.trim()}
+                            onClick={() => onSpeak(testText.trim())}
+                          >
+                            <Icon icon={Play} size="xs" />
+                          </Button>
+                          <Button
+                            variant="utility"
+                            size="sm"
+                            aria-label="Stop"
+                            title="Stop"
+                            className="px-1.5 py-1"
+                            disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
+                            onClick={onStop}
+                          >
+                            <Icon icon={Square} size="xs" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {showSleepTimerSubsection ? (
-            <div
-              data-testid="sleep-timer-subsection"
-              className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
-            >
-              <div className="flex flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-0.5 self-start">
-                  <button
-                    type="button"
-                    data-testid="sleep-timer-disclosure"
-                    aria-expanded={sleepTimerBodyOpen}
-                    aria-controls="sleep-timer-panel"
-                    onClick={() => setSleepTimerExpanded((expanded) => !expanded)}
-                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon
-                      icon={Clock}
-                      size="xs"
-                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
-                    />
-                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
-                      {SLEEP_TIMER_SUBSECTION_TITLE}
-                    </h3>
-                    <Icon
-                      icon={ChevronRight}
-                      size="xs"
-                      className={cn(
-                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
-                        sleepTimerBodyOpen && "rotate-90",
-                      )}
-                    />
-                  </button>
-                  <InfoTooltip label="About Sleep timer">
-                    <span>
-                      Stop Read-Aloud automatically after a set time or at the end of the chapter.
-                    </span>
-                  </InfoTooltip>
+                  ) : null}
                 </div>
-                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
-                  Stop Read-Aloud automatically after a set time or at the end of the chapter.
-                </p>
               </div>
+            ) : null}
 
+            {showSleepTimerSubsection ? (
               <div
-                id="sleep-timer-panel"
-                hidden={!sleepTimerBodyOpen}
-                data-testid="sleep-timer-panel"
-                className="flex flex-col gap-2.5 pt-1"
+                data-testid="sleep-timer-subsection"
+                className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
               >
-                {sleepTimer.mode !== "off" ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-ui text-[12px] text-on-surface-variant">
-                      Active timer
-                    </span>
-                    <span
-                      role="timer"
-                      aria-live="off"
-                      className="text-right font-mono text-[11px] tabular-nums text-primary"
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-0.5 self-start">
+                    <button
+                      type="button"
+                      data-testid="sleep-timer-disclosure"
+                      aria-expanded={sleepTimerBodyOpen}
+                      aria-controls="sleep-timer-panel"
+                      onClick={() => setSleepTimerExpanded((expanded) => !expanded)}
+                      className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
                     >
-                      {sleepTimer.mode === "end-of-chapter"
-                        ? "Stops at the end of this chapter."
-                        : `Stops in ${formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs)}.`}
-                    </span>
-                  </div>
-                ) : null}
-                <div className="grid grid-cols-3 gap-1">
-                  {SLEEP_TIMER_OPTIONS.map((option) => {
-                    const selected = sleepTimer.mode === option.mode;
-                    return (
-                      <button
-                        key={option.mode}
-                        type="button"
-                        aria-label={option.ariaLabel}
-                        aria-pressed={selected}
-                        disabled={!sleepTimer.available}
-                        onClick={() => onSelectSleepTimer?.(option.mode)}
+                      <Icon
+                        icon={Clock}
+                        size="xs"
+                        className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
+                      />
+                      <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+                        {SLEEP_TIMER_SUBSECTION_TITLE}
+                      </h3>
+                      <Icon
+                        icon={ChevronRight}
+                        size="xs"
                         className={cn(
-                          "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
-                          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                          "disabled:opacity-50 disabled:cursor-not-allowed",
-                          selected
-                            ? "bg-primary text-on-primary"
-                            : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                          "shrink-0 text-on-surface-variant transition-transform duration-state-change",
+                          sleepTimerBodyOpen && "rotate-90",
                         )}
+                      />
+                    </button>
+                    <InfoTooltip label="About Sleep timer">
+                      <span>
+                        Stop Read-Aloud automatically after a set time or at the end of the chapter.
+                      </span>
+                    </InfoTooltip>
+                  </div>
+                  <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                    Stop Read-Aloud automatically after a set time or at the end of the chapter.
+                  </p>
+                </div>
+
+                <div
+                  id="sleep-timer-panel"
+                  hidden={!sleepTimerBodyOpen}
+                  data-testid="sleep-timer-panel"
+                  className="flex flex-col gap-2.5 pt-1"
+                >
+                  {sleepTimer.mode !== "off" ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-ui text-[12px] text-on-surface-variant">
+                        Active timer
+                      </span>
+                      <span
+                        role="timer"
+                        aria-live="off"
+                        className="text-right font-mono text-[11px] tabular-nums text-primary"
                       >
-                        {option.label}
-                      </button>
-                    );
-                  })}
+                        {sleepTimer.mode === "end-of-chapter"
+                          ? "Stops at the end of this chapter."
+                          : `Stops in ${formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs)}.`}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-3 gap-1">
+                    {SLEEP_TIMER_OPTIONS.map((option) => {
+                      const selected = sleepTimer.mode === option.mode;
+                      return (
+                        <button
+                          key={option.mode}
+                          type="button"
+                          aria-label={option.ariaLabel}
+                          aria-pressed={selected}
+                          disabled={!sleepTimer.available}
+                          onClick={() => onSelectSleepTimer?.(option.mode)}
+                          className={cn(
+                            "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                            "disabled:opacity-50 disabled:cursor-not-allowed",
+                            selected
+                              ? "bg-primary text-on-primary"
+                              : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : null}
-
-          {showPronunciationLexicon ? (
-            <PronunciationLexiconCard {...pronunciationLexicon} searchActive={isSearching} />
-          ) : null}
+            ) : null}
+          </div>
         </div>
-      </div>
-    </Card>
+      </Card>
+      {showPronunciationLexicon ? (
+        <PronunciationLexiconCard {...pronunciationLexicon} searchActive={isSearching} />
+      ) : null}
+    </div>
   );
 }

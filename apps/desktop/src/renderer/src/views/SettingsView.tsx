@@ -67,7 +67,11 @@ import {
   type PronunciationLexiconDraft,
   type PronunciationLexiconScope,
 } from "./settings/PronunciationLexiconCard.js";
-import { ReadAloudSection, SLEEP_TIMER_SEARCH_TERMS } from "./settings/ReadAloudSection.js";
+import {
+  PRONUNCIATION_LEXICON_SEARCH_TERMS,
+  ReadAloudSection,
+  SLEEP_TIMER_SEARCH_TERMS,
+} from "./settings/ReadAloudSection.js";
 import { StorageSection } from "./settings/StorageSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
@@ -268,16 +272,7 @@ const SETTINGS_NAV_SECTIONS = [
       "Sample Playback",
       "Play",
       "Stop",
-      "Pronunciation Lexicon",
-      "Pronunciation",
-      "Lexicon",
-      "Pronounce",
-      "Respelling",
-      "Phonetic",
-      "Word or phrase",
-      "Per-book",
-      "Book override",
-      "Preview",
+      ...PRONUNCIATION_LEXICON_SEARCH_TERMS,
       ...SLEEP_TIMER_SEARCH_TERMS,
     ],
     icon: AudioLines,
