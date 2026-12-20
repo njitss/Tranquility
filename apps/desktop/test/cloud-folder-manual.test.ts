@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectSyncFolders } from "../src/main/core/cloud-folder-detector.js";
 import { ConnectedFolderTransport } from "../src/main/core/connected-folder-transport.js";
@@ -22,10 +23,17 @@ describe.skipIf(!enabled)("manual real cloud-provider check", () => {
       }
 
       if (folder) {
+        const userDataDir =
+          process.env.TRANQUILITY_USER_DATA_DIR ??
+          join(homedir(), "Library", "Application Support", "Tranquility");
+        const appBundlePath =
+          process.env.TRANQUILITY_APP_PATH ?? join(homedir(), "Applications", "Tranquility.app");
         const transport = new ConnectedFolderTransport({
           folderPath: folder,
           fs,
           homeDir,
+          userDataDir,
+          appBundlePath,
         });
         const result = await transport.validateFolder();
         expect(result.ok).toBe(true);

@@ -301,6 +301,7 @@ describe("ConnectedFolderTransport", () => {
         fs: lstatDenied,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({
       ok: false,
@@ -320,6 +321,7 @@ describe("ConnectedFolderTransport", () => {
         fs: mkdirDenied,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({
       ok: false,
@@ -339,6 +341,7 @@ describe("ConnectedFolderTransport", () => {
         fs: probeDenied,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({
       ok: false,
@@ -365,6 +368,7 @@ describe("ConnectedFolderTransport", () => {
         fs: missing,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({ ok: false, reason: "unavailable", code: "ENOENT" });
 
@@ -380,6 +384,7 @@ describe("ConnectedFolderTransport", () => {
         fs: ioError,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({ ok: false, reason: "unavailable", code: "EIO" });
 
@@ -395,6 +400,7 @@ describe("ConnectedFolderTransport", () => {
         fs: deadlock,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       }).validateFolder(),
     ).resolves.toMatchObject({ ok: false, reason: "timeout", code: "EDEADLK" });
 
@@ -410,6 +416,7 @@ describe("ConnectedFolderTransport", () => {
         fs: delayedHydration,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
         probeTimeoutMs: 1000,
       }).validateFolder(),
     ).resolves.toMatchObject({ ok: true });
@@ -426,6 +433,7 @@ describe("ConnectedFolderTransport", () => {
         fs: hangingWrite,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
         operationTimeoutMs: 100,
         probeTimeoutMs: 30,
       }).validateFolder(),
@@ -464,6 +472,7 @@ describe("ConnectedFolderTransport", () => {
           fs: failing,
           homeDir: join(root, "home"),
           userDataDir: join(root, "userData"),
+          appBundlePath: join(root, "TranquilityApp"),
           operationTimeoutMs: 1000,
           probeTimeoutMs: 1000,
         }).validateFolder(),
@@ -492,6 +501,7 @@ describe("ConnectedFolderTransport", () => {
       fs: failingRename,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
 
     await expect(transport.validateFolder()).resolves.toMatchObject({
@@ -703,6 +713,7 @@ describe("ConnectedFolderTransport", () => {
       fs: wrappedFs,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
     const validation = await transport.validateFolder();
     expect(validation.ok).toBe(true);
@@ -775,6 +786,7 @@ describe("ConnectedFolderTransport", () => {
       fs: failingFs,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
     const validation = await transport.validateFolder();
     expect(validation.ok).toBe(true);
@@ -809,6 +821,7 @@ describe("ConnectedFolderTransport", () => {
       fs: wrappedFs,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
     const validation = await transport.validateFolder();
     expect(validation.ok).toBe(true);
@@ -897,6 +910,7 @@ describe("ConnectedFolderTransport", () => {
       fs: wrappedFs,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
     const validation = await transport.validateFolder();
     expect(validation.ok).toBe(true);
@@ -968,6 +982,7 @@ describe("ConnectedFolderTransport", () => {
       fs: racingFs,
       homeDir: join(root, "home"),
       userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
     });
     const validation = await transport.validateFolder();
     expect(validation.ok).toBe(true);
@@ -1044,6 +1059,7 @@ describe("ConnectedFolderTransport", () => {
         fs: failingFs,
         homeDir: join(root, "home"),
         userDataDir: join(root, "userData"),
+        appBundlePath: join(root, "TranquilityApp"),
       });
       const validation = await transport.validateFolder();
       expect(validation.ok).toBe(true);
@@ -1071,10 +1087,151 @@ describe("ConnectedFolderTransport", () => {
         error: { kind, code },
       });
       expect(
-        failingFs.calls.every((call) => call.method === "readFile" || call.method === "readdir"),
+        failingFs.calls.every((call) => ["readFile", "readdir", "lstat"].includes(call.method)),
       ).toBe(true);
       expect(existsSync(join(validation.devicesPath, "device-a.json"))).toBe(true);
       expect(existsSync(join(validation.epubsPath, `${sha}.epub`))).toBe(true);
     }
+  });
+  it("rejects ..sync-like children of dangerous roots and allows genuine escapes", async () => {
+    const root = makeTempDir();
+    const homeDir = join(root, "home");
+    const libraryDir = join(homeDir, "Library");
+    const userDataDir = join(root, "userData");
+    const appBundlePath = join(root, "TranquilityApp");
+    const trickyPaths = [
+      join(libraryDir, "..sync"),
+      join(libraryDir, "..config"),
+      join(userDataDir, "..sync"),
+      join(appBundlePath, "..sync"),
+    ];
+    for (const dir of [libraryDir, userDataDir, appBundlePath, ...trickyPaths]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const validate = (folderPath: string, fs: ProviderFileSystem = baseFs) =>
+      new ConnectedFolderTransport({
+        folderPath,
+        fs,
+        homeDir,
+        userDataDir,
+        appBundlePath,
+      }).validateFolder();
+
+    for (const trickyPath of trickyPaths) {
+      await expect(validate(trickyPath)).resolves.toMatchObject({
+        ok: false,
+        reason: "invalid-layout",
+        detail: "dangerous-root",
+      });
+    }
+
+    const systemChildFs = new InterceptingProviderFs(baseFs, async (method, args, proceed) => {
+      if (String(args[0]) === "/System/..sync") {
+        if (method === "lstat" || method === "stat") {
+          return { isDirectory: true, isFile: false, isSymbolicLink: false, size: 0 };
+        }
+        if (method === "realpath") {
+          return "/System/..sync";
+        }
+      }
+      return proceed();
+    });
+    await expect(validate("/System/..sync", systemChildFs)).resolves.toMatchObject({
+      ok: false,
+      reason: "invalid-layout",
+      detail: "dangerous-root",
+    });
+
+    const escapedDrive = join(homeDir, "Drive");
+    mkdirSync(escapedDrive);
+    await expect(validate(join(libraryDir, "..", "Drive"))).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("rejects custom user-data descendants and dev app bundle ancestors even when not passed as the bundle path", async () => {
+    const root = makeTempDir();
+    const homeDir = join(root, "home");
+    const userDataDir = join(root, "custom-user-data");
+    const userDataChild = join(userDataDir, "Profiles", "..sync");
+    const appBundlePath = join(root, "OtherApp");
+    const devAppFolder = join(root, "TranquilityDev.app", "Contents", "Resources", "Drive");
+    for (const dir of [homeDir, userDataChild, appBundlePath, devAppFolder]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const makeTransport = (folderPath: string) =>
+      new ConnectedFolderTransport({
+        folderPath,
+        fs: baseFs,
+        homeDir,
+        userDataDir,
+        appBundlePath,
+      });
+
+    await expect(makeTransport(userDataChild).validateFolder()).resolves.toMatchObject({
+      ok: false,
+      reason: "invalid-layout",
+      detail: "dangerous-root",
+    });
+    await expect(makeTransport(devAppFolder).validateFolder()).resolves.toMatchObject({
+      ok: false,
+      reason: "invalid-layout",
+      detail: "package",
+    });
+  });
+
+  it("refuses to read snapshot or blob symlinks and non-regular files outside the provider layout", async () => {
+    const { createHash } = await import("node:crypto");
+    const root = makeTempDir();
+    const folderPath = join(root, "Drive");
+    mkdirSync(folderPath);
+    const wrappedFs = new InterceptingProviderFs(baseFs);
+    const transport = new ConnectedFolderTransport({
+      folderPath,
+      fs: wrappedFs,
+      homeDir: join(root, "home"),
+      userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "TranquilityApp"),
+    });
+    const validation = await transport.validateFolder();
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) {
+      return;
+    }
+    const outsideDir = join(root, "outside");
+    mkdirSync(outsideDir);
+    const outsideSecret = join(outsideDir, "secret.epub");
+    writeFileSync(outsideSecret, "outside-provider-folder-content");
+
+    const linkedSnapshot = join(validation.devicesPath, "linked-device.json");
+    symlinkSync(outsideSecret, linkedSnapshot);
+    const sha = createHash("sha256").update("outside-provider-folder-content").digest("hex");
+    const linkedBlob = join(validation.epubsPath, `${sha}.epub`);
+    symlinkSync(outsideSecret, linkedBlob);
+    const coverSha = "e".repeat(64);
+    mkdirSync(join(validation.coversPath, `${coverSha}.png`));
+    mkdirSync(join(validation.devicesPath, "folder-device.json"));
+    wrappedFs.calls.length = 0;
+
+    await expect(transport.readSnapshot("linked-device")).resolves.toEqual({
+      ok: false,
+      error: { kind: "invalid", code: "ELOOP" },
+    });
+    await expect(transport.readBlob({ kind: "epub", sha256: sha })).resolves.toEqual({
+      ok: false,
+      error: { kind: "invalid", code: "ELOOP" },
+    });
+    await expect(transport.readSnapshot("folder-device")).resolves.toEqual({
+      ok: false,
+      error: { kind: "invalid", code: "EINVAL" },
+    });
+    await expect(
+      transport.readBlob({ kind: "cover", sha256: coverSha, ext: "png" }),
+    ).resolves.toEqual({
+      ok: false,
+      error: { kind: "invalid", code: "EINVAL" },
+    });
+    expect(wrappedFs.calls.some((call) => call.method === "readFile")).toBe(false);
+    expect(readFileSync(outsideSecret, "utf-8")).toBe("outside-provider-folder-content");
   });
 });

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type ProviderFileSystem,
   ProviderFsError,
@@ -32,7 +32,7 @@ const BLOB_FILENAME_PATTERN = /^([a-f0-9]{64})\.([a-z0-9]+)$/;
 const COVER_EXTENSION_SET = new Set<string>(COVER_BLOB_EXTENSIONS);
 
 export type ProviderReadErrorKind = "pending" | "unavailable" | "permission" | "timeout";
-export type TransportErrorKind = ProviderReadErrorKind | "write-failed" | "corrupt";
+export type TransportErrorKind = ProviderReadErrorKind | "write-failed" | "corrupt" | "invalid";
 
 export interface ProviderErrorInfo {
   kind: TransportErrorKind;
@@ -302,8 +302,8 @@ export interface ConnectedFolderTransportOptions {
   folderPath: string;
   fs: ProviderFileSystem;
   homeDir?: string;
-  userDataDir?: string;
-  appBundlePath?: string;
+  userDataDir: string;
+  appBundlePath: string;
   operationTimeoutMs?: number;
   probeTimeoutMs?: number;
 }
@@ -372,7 +372,13 @@ function normalizeForCompare(path: string): string {
 
 function isSameOrInside(target: string, root: string): boolean {
   const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  if (rel === "") {
+    return true;
+  }
+  if (isAbsolute(rel)) {
+    return false;
+  }
+  return rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -388,8 +394,11 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 function isPackageLikePath(path: string): boolean {
-  const extension = extname(path).toLowerCase();
-  return extension.length > 0 && PACKAGE_EXTENSIONS.has(extension);
+  const segments = resolve(path).split(/[\\/]+/);
+  return segments.some((segment) => {
+    const extension = extname(segment).toLowerCase();
+    return extension.length > 0 && PACKAGE_EXTENSIONS.has(extension);
+  });
 }
 
 function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
@@ -434,8 +443,8 @@ export class ConnectedFolderTransport {
   private readonly inputFolderPath: string;
   private readonly fs: ProviderFileSystem;
   private readonly homeDir: string;
-  private readonly userDataDir?: string;
-  private readonly appBundlePath?: string;
+  private readonly userDataDir: string;
+  private readonly appBundlePath: string;
   private readonly operationTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private validated: ConnectedFolderValidationSuccess | null = null;
@@ -444,8 +453,8 @@ export class ConnectedFolderTransport {
     this.inputFolderPath = options.folderPath;
     this.fs = options.fs;
     this.homeDir = resolve(options.homeDir ?? homedir());
-    this.userDataDir = options.userDataDir ? resolve(options.userDataDir) : undefined;
-    this.appBundlePath = options.appBundlePath ? resolve(options.appBundlePath) : undefined;
+    this.userDataDir = resolve(options.userDataDir);
+    this.appBundlePath = resolve(options.appBundlePath);
     this.operationTimeoutMs = Math.max(
       1,
       options.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS,
@@ -611,19 +620,15 @@ export class ConnectedFolderTransport {
       }
     }
 
-    if (this.userDataDir) {
-      const userDataCompare = normalizeForCompare(await this.canonicalOrResolved(this.userDataDir));
-      if (isSameOrInside(target, userDataCompare)) {
-        return true;
-      }
+    const userDataCompare = normalizeForCompare(await this.canonicalOrResolved(this.userDataDir));
+    if (isSameOrInside(target, userDataCompare)) {
+      return true;
     }
-    if (this.appBundlePath) {
-      const appBundleCompare = normalizeForCompare(
-        await this.canonicalOrResolved(this.appBundlePath),
-      );
-      if (isSameOrInside(target, appBundleCompare)) {
-        return true;
-      }
+    const appBundleCompare = normalizeForCompare(
+      await this.canonicalOrResolved(this.appBundlePath),
+    );
+    if (isSameOrInside(target, appBundleCompare)) {
+      return true;
     }
     return false;
   }
@@ -811,12 +816,11 @@ export class ConnectedFolderTransport {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
     const targetPath = join(paths.devicesPath, filename);
-    try {
-      const bytes = await this.call(() => this.fs.readFile(targetPath));
-      return { ok: true, path: targetPath, filename, bytes };
-    } catch (error) {
-      return { ok: false, error: classifyProviderReadError(error) };
+    const read = await this.readRegularFile(targetPath);
+    if (!read.ok) {
+      return read;
     }
+    return { ok: true, path: targetPath, filename, bytes: read.bytes };
   }
 
   async putBlob(request: PutBlobRequest): Promise<BlobWriteResult> {
@@ -906,13 +910,11 @@ export class ConnectedFolderTransport {
     }
     const directory = descriptor.kind === "epub" ? paths.epubsPath : paths.coversPath;
     const targetPath = join(directory, descriptor.filename);
-    let bytes: Uint8Array;
-    try {
-      bytes = await this.call(() => this.fs.readFile(targetPath));
-    } catch (error) {
-      return { ok: false, error: classifyProviderReadError(error) };
+    const read = await this.readRegularFile(targetPath);
+    if (!read.ok) {
+      return read;
     }
-    const actualHash = createHash("sha256").update(bytes).digest("hex");
+    const actualHash = createHash("sha256").update(read.bytes).digest("hex");
     if (actualHash !== descriptor.sha256) {
       return { ok: false, error: { kind: "corrupt", code: "EHASHMISMATCH" } };
     }
@@ -923,8 +925,31 @@ export class ConnectedFolderTransport {
       ext: descriptor.ext,
       filename: descriptor.filename,
       path: targetPath,
-      bytes,
+      bytes: read.bytes,
     };
+  }
+
+  private async readRegularFile(
+    targetPath: string,
+  ): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: ProviderErrorInfo }> {
+    let stats: Awaited<ReturnType<ProviderFileSystem["lstat"]>>;
+    try {
+      stats = await this.call(() => this.fs.lstat(targetPath));
+    } catch (error) {
+      return { ok: false, error: classifyProviderReadError(error) };
+    }
+    if (stats.isSymbolicLink) {
+      return { ok: false, error: { kind: "invalid", code: "ELOOP" } };
+    }
+    if (!stats.isFile) {
+      return { ok: false, error: { kind: "invalid", code: "EINVAL" } };
+    }
+    try {
+      const bytes = await this.call(() => this.fs.readFile(targetPath));
+      return { ok: true, bytes };
+    } catch (error) {
+      return { ok: false, error: classifyProviderReadError(error) };
+    }
   }
 
   private async writeAtomicFile(
