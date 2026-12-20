@@ -118,6 +118,7 @@ const emptyRecords = (overrides: Partial<LibraryBackupRecords> = {}): LibraryBac
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
   narrationSettings: [],
   pronunciationEntries: [],
   spokenPlaces: [],
@@ -376,7 +377,23 @@ describe("SQLite Library restore transaction", () => {
     expect(afterRaw.book("book-seed")).toEqual(seedBookBefore);
     expect(afterRaw.highlight("hl-local-only-seed")).toEqual(seedHighlightBefore);
     expect(afterRaw.formatting()).toEqual(formattingBefore);
-    expect(repo.exportSyncRecords().highlightPalette).toEqual(paletteBefore);
+    const restoredPalette = repo.exportSyncRecords().highlightPalette;
+    expect(restoredPalette.map((entry) => entry.id).sort()).toEqual(
+      paletteBefore.map((entry) => entry.id).sort(),
+    );
+    for (const entry of restoredPalette) {
+      const prior = paletteBefore.find((candidate) => candidate.id === entry.id);
+      expect(entry).toMatchObject({
+        name: prior?.name,
+        color: prior?.color,
+        sortOrder: prior?.sortOrder,
+        createdAt: prior?.createdAt,
+        deviceId: repo.deviceId,
+      });
+      expect(entry.deletedAt).not.toBeNull();
+      expect(entry.deletedAt).toBe(entry.updatedAt);
+      expect(Date.parse(entry.updatedAt)).toBeGreaterThan(Date.parse(prior?.updatedAt ?? ""));
+    }
     const restoredPronunciation = repo
       .exportSyncRecords()
       .pronunciationEntries.find((entry) => entry.id === pronunciationBefore[0]?.id);
@@ -580,6 +597,8 @@ describe("SQLite Library restore transaction", () => {
       sectionIndex: 1,
     });
     const paletteBefore = repo.exportSyncRecords().highlightPalette;
+    const customPaletteBefore = paletteBefore.find((entry) => entry.name === "Restore Palette");
+    expect(customPaletteBefore).toBeDefined();
 
     const archiveMax = "2099-12-31T23:59:59.999Z";
     const archiveCreatedAt = "2025-05-01T00:00:00.000Z";
@@ -694,7 +713,16 @@ describe("SQLite Library restore transaction", () => {
       }
     }
     expect(new Set(restoredRows.map((row) => row.updatedAt)).size).toBe(restoredRows.length);
-    expect(records.highlightPalette).toEqual(paletteBefore);
+    expect(
+      records.highlightPalette.find((row) => row.id === customPaletteBefore?.id),
+    ).toMatchObject({
+      name: "Restore Palette",
+      color: "#123456",
+      deviceId: repo.deviceId,
+    });
+    expect(
+      records.highlightPalette.find((row) => row.id === customPaletteBefore?.id)?.deletedAt,
+    ).not.toBeNull();
 
     expect(records.narrationSettings.find((row) => row.id === "book-archive")).toMatchObject({
       providerId: "kokoro-tts",

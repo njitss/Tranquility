@@ -1,4 +1,10 @@
-import type { SyncRecords, SyncSnapshotRecords, SyncSnapshotRecordsV1 } from "@tranquility/shared";
+import type {
+  SyncRecords,
+  SyncSnapshotRecords,
+  SyncSnapshotRecordsV1,
+  SyncSnapshotRecordsV2,
+  SyncSnapshotRecordsV3,
+} from "@tranquility/shared";
 
 export interface SyncRecordMergeMetadata {
   readonly id: string;
@@ -91,7 +97,12 @@ function mergeEntityRecords<T extends SyncRecordMergeMetadata>(
  * Pure, deterministic, idempotent, convergent merge of sync record sets by id.
  * Records are stored independently; merges never synthesize cascading tombstones.
  */
-export type SyncMergeRecordSet = SyncRecords | SyncSnapshotRecords | SyncSnapshotRecordsV1;
+export type SyncMergeRecordSet =
+  | SyncRecords
+  | SyncSnapshotRecords
+  | SyncSnapshotRecordsV3
+  | SyncSnapshotRecordsV2
+  | SyncSnapshotRecordsV1;
 
 export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>): SyncRecords {
   const highlightPaletteRecordSets: Array<SyncRecords["highlightPalette"]> = [];

@@ -30,6 +30,7 @@ const emptySnapshotRecords = (): SyncSnapshotRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
   narrationSettings: [],
   pronunciationEntries: [],
   spokenPlaces: [],
@@ -37,8 +38,12 @@ const emptySnapshotRecords = (): SyncSnapshotRecords => ({
 
 const emptyRecords = (): SyncRecords => ({
   ...emptySnapshotRecords(),
-  highlightPalette: [],
 });
+
+const legacyV3SnapshotRecords = () => {
+  const { highlightPalette: _highlightPalette, ...records } = emptySnapshotRecords();
+  return records;
+};
 
 const makeBook = (
   overrides: Partial<SyncBookRecord> & Pick<SyncBookRecord, "id">,
@@ -96,7 +101,7 @@ const makeSnapshot = (
   overrides: Record<string, unknown> = {},
   records: Record<string, unknown> = {},
 ) => ({
-  formatVersion: 3,
+  formatVersion: 4,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",
@@ -203,7 +208,7 @@ describe("sync snapshot serialization and filenames", () => {
     expect(reorderedFields).toBe(fieldsReorderedReference);
 
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(3);
+    expect(parsed.formatVersion).toBe(4);
     expect(parsed.records.books.map((book) => book.id)).toEqual(["book-1", "book-2"]);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-1",
@@ -250,9 +255,31 @@ describe("sync snapshot serialization and filenames", () => {
     ).toThrow();
   });
 
-  it("serializes v3 Read-Aloud arrays and nested Collections deterministically with tombstones and omits highlight palette", () => {
+  it("serializes v4 Read-Aloud arrays, nested Collections, and Highlight palette deterministically with tombstones", () => {
     const createdAt = "2026-12-10T09:30:00.000Z";
     const records = emptyRecords();
+    records.highlightPalette = [
+      {
+        id: "hlc-zulu",
+        name: "Zulu Blue",
+        color: "#224466",
+        sortOrder: 6,
+        createdAt,
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: DEVICE_B,
+      },
+      {
+        id: "botanical-sage",
+        name: "Botanical Sage",
+        color: "#597D58",
+        sortOrder: 0,
+        createdAt: "2000-01-01T00:00:00.000Z",
+        updatedAt: "2000-01-01T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: "00000000-0000-0000-0000-000000000000",
+      },
+    ];
     records.narrationSettings = [
       {
         id: "book-b",
@@ -339,6 +366,7 @@ describe("sync snapshot serialization and filenames", () => {
       exportedAt: "2026-12-20T05:00:00.000Z",
       records: {
         ...records,
+        highlightPalette: [...records.highlightPalette].reverse(),
         narrationSettings: [...records.narrationSettings].reverse(),
         pronunciationEntries: [...records.pronunciationEntries].reverse(),
         spokenPlaces: [...records.spokenPlaces].reverse(),
@@ -346,8 +374,19 @@ describe("sync snapshot serialization and filenames", () => {
     });
     expect(reordered).toBe(first);
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(3);
+    expect(parsed.formatVersion).toBe(4);
     expect(parsed.records.books).toEqual([]);
+    expect(parsed.records.highlightPalette.map((record) => record.id)).toEqual([
+      "botanical-sage",
+      "hlc-zulu",
+    ]);
+    expect(parsed.records.highlightPalette[1]).toMatchObject({
+      name: "Zulu Blue",
+      color: "#224466",
+      sortOrder: 6,
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: DEVICE_B,
+    });
     expect(parsed.records.narrationSettings.map((record) => record.id)).toEqual([
       "book-a",
       "book-b",
@@ -361,7 +400,7 @@ describe("sync snapshot serialization and filenames", () => {
       "pronunciation::global::siobhan",
     ]);
     expect(parsed.records.spokenPlaces.map((record) => record.id)).toEqual(["book-a", "book-b"]);
-    expect(first).not.toContain("highlightPalette");
+    expect(first).toContain('"highlightPalette"');
   });
 
   it("builds exact device snapshot filenames and rejects temp or conflict copies", () => {
@@ -524,7 +563,7 @@ describe("sync snapshot validation and failure isolation", () => {
     });
   });
 
-  it("reads v1/v2 snapshots with missing Collection parentId as null and round-trips v2/v3 through SyncSnapshotSchema", () => {
+  it("reads v1/v2/v3 snapshots with legacy shapes and round-trips v4 through SyncSnapshotSchema", () => {
     const { parentId: _parentId, ...legacyCollection } = makeCollection({ id: "col-1" });
     const v1Snapshot = {
       formatVersion: 1,
@@ -606,7 +645,17 @@ describe("sync snapshot validation and failure isolation", () => {
       "records.narrationSettings",
     );
 
-    const parsedV3 = parseSyncSnapshotText(JSON.stringify(makeSnapshot()), {
+    const v3Snapshot = {
+      formatVersion: 3,
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...legacyV3SnapshotRecords(),
+        collections: [makeCollection({ id: "col-1" })],
+      },
+    };
+    const parsedV3 = parseSyncSnapshotText(JSON.stringify(v3Snapshot), {
       expectedWriterDeviceId: DEVICE_A,
     });
     expect(parsedV3.status).toBe("valid");
@@ -615,12 +664,27 @@ describe("sync snapshot validation and failure isolation", () => {
     }
     expect(parsedV3.snapshot.formatVersion).toBe(3);
     expect(parsedV3.snapshot.records.collections[0]?.parentId).toBeNull();
+    expect("highlightPalette" in parsedV3.snapshot.records).toBe(false);
     expect(SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV3.snapshot)))).toEqual(
       parsedV3.snapshot,
     );
+
+    const parsedV4 = parseSyncSnapshotText(JSON.stringify(makeSnapshot()), {
+      expectedWriterDeviceId: DEVICE_A,
+    });
+    expect(parsedV4.status).toBe("valid");
+    if (parsedV4.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(parsedV4.snapshot.formatVersion).toBe(4);
+    expect(parsedV4.snapshot.records.collections[0]?.parentId).toBeNull();
+    expect(parsedV4.snapshot.records.highlightPalette).toEqual([]);
+    expect(SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV4.snapshot)))).toEqual(
+      parsedV4.snapshot,
+    );
   });
 
-  it("round-trips raw stored Collection parentId including tombstones in v3 and rejects missing parentId in v3", () => {
+  it("round-trips raw stored Collection parentId including tombstones in v4 and skips records with missing parentId", () => {
     const records = emptyRecords();
     const tombstoneAt = "2026-12-11T09:30:00.000Z";
     records.collections = [
@@ -645,7 +709,7 @@ describe("sync snapshot validation and failure isolation", () => {
     if (parsed.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsed.snapshot.formatVersion).toBe(3);
+    expect(parsed.snapshot.formatVersion).toBe(4);
     expect(
       parsed.snapshot.records.collections.map(({ id, parentId, deletedAt }) => ({
         id,
@@ -659,21 +723,86 @@ describe("sync snapshot validation and failure isolation", () => {
     ]);
 
     const { parentId: _missing, ...missingParent } = makeCollection({ id: "col-missing" });
-    const v3Missing = makeSnapshot({}, { collections: [missingParent] });
-    const parsedMissing = parseSyncSnapshotText(JSON.stringify(v3Missing));
+    const v4Missing = makeSnapshot({}, { collections: [missingParent] });
+    const parsedMissing = parseSyncSnapshotText(JSON.stringify(v4Missing));
     expect(parsedMissing.status).toBe("valid");
     if (parsedMissing.status !== "valid") {
       throw new Error("Expected valid snapshot with skipped record");
     }
     expect(parsedMissing.snapshot.records.collections).toEqual([]);
     expect(parsedMissing.skippedRecordsByEntity).toEqual({ collections: 1 });
-    expect(SyncSnapshotSchema.safeParse(v3Missing).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse(v4Missing).success).toBe(false);
+
+    const missingPalette = makeSnapshot();
+    const { highlightPalette: _palette, ...recordsWithoutPalette } = missingPalette.records;
+    expect(
+      parseSyncSnapshotText(JSON.stringify({ ...missingPalette, records: recordsWithoutPalette })),
+    ).toMatchObject({ status: "invalid", reason: "invalid-schema" });
+
+    const malformedPalette = makeSnapshot(
+      {},
+      {
+        highlightPalette: [
+          {
+            id: "hlc-valid",
+            name: "Valid",
+            color: "#112233",
+            sortOrder: 6,
+            createdAt: tombstoneAt,
+            updatedAt: tombstoneAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+          {
+            id: "Bad Id",
+            name: "",
+            color: "#ABCDEF",
+            sortOrder: -1,
+            createdAt: tombstoneAt,
+            updatedAt: tombstoneAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+        ],
+      },
+    );
+    const parsedMalformedPalette = parseSyncSnapshotText(JSON.stringify(malformedPalette), {
+      expectedWriterDeviceId: DEVICE_A,
+    });
+    expect(parsedMalformedPalette.status).toBe("valid");
+    if (parsedMalformedPalette.status !== "valid") {
+      throw new Error("Expected valid snapshot with skipped palette record");
+    }
+    expect(parsedMalformedPalette.snapshot.records.highlightPalette.map(({ id }) => id)).toEqual([
+      "hlc-valid",
+    ]);
+    expect(parsedMalformedPalette.skippedRecordsByEntity).toEqual({ highlightPalette: 1 });
+
+    const overCapPalette = makeSnapshot(
+      {},
+      {
+        highlightPalette: Array.from({ length: 257 }, (_, index) => ({
+          id: `hlc-${String(index).padStart(3, "0")}`,
+          name: "Duplicate Name",
+          color: "#112233",
+          sortOrder: index,
+          createdAt: tombstoneAt,
+          updatedAt: tombstoneAt,
+          deletedAt: null,
+          deviceId: DEVICE_B,
+        })),
+      },
+    );
+    expect(parseSyncSnapshotText(JSON.stringify(overCapPalette))).toMatchObject({
+      status: "invalid",
+      reason: "record-cap",
+    });
   });
 
-  it("reads frozen v1/v2 snapshot fixtures with null Collection parentId and preserves frozen v3 nested and tombstoned parentId", () => {
+  it("reads frozen v1/v2/v3/v4 snapshot fixtures preserving legacy shapes and v4 palette records", () => {
     const readFixture = (name: string): string =>
       readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
-    for (const version of [1, 2] as const) {
+    for (const version of [1, 2, 3] as const) {
       const parsed = parseSyncSnapshotText(readFixture(`sync-snapshot-v${version}.json`), {
         expectedWriterDeviceId: "device-fixture",
       });
@@ -682,8 +811,45 @@ describe("sync snapshot validation and failure isolation", () => {
         throw new Error(`Expected valid frozen v${version} snapshot`);
       }
       expect(parsed.snapshot.formatVersion).toBe(version);
-      expect(parsed.snapshot.records.collections[0]?.parentId).toBeNull();
+      expect("highlightPalette" in parsed.snapshot.records).toBe(false);
+      if (version < 3) {
+        expect(parsed.snapshot.records.collections[0]?.parentId).toBeNull();
+      }
     }
+    const parsedV4 = parseSyncSnapshotText(readFixture("sync-snapshot-v4.json"), {
+      expectedWriterDeviceId: "device-fixture",
+    });
+    expect(parsedV4.status).toBe("valid");
+    if (parsedV4.status !== "valid") {
+      throw new Error("Expected valid frozen v4 snapshot");
+    }
+    expect(parsedV4.snapshot.formatVersion).toBe(4);
+    expect(
+      parsedV4.snapshot.records.highlightPalette.map(
+        ({ id, name, color, sortOrder, deletedAt }) => ({
+          id,
+          name,
+          color,
+          sortOrder,
+          deletedAt,
+        }),
+      ),
+    ).toEqual([
+      {
+        id: "botanical-sage",
+        name: "Botanical Sage",
+        color: "#597D58",
+        sortOrder: 0,
+        deletedAt: null,
+      },
+      {
+        id: "hlc-retired-rose",
+        name: "Retired Rose",
+        color: "#aa3344",
+        sortOrder: 5,
+        deletedAt: "2026-12-02T10:00:00.000Z",
+      },
+    ]);
     const parsedV3 = parseSyncSnapshotText(readFixture("sync-snapshot-v3.json"), {
       expectedWriterDeviceId: "device-fixture",
     });
@@ -998,13 +1164,13 @@ describe("sync snapshot validation and failure isolation", () => {
 
     const blocked = scanSyncSnapshots([
       { fileName: `${DEVICE_A}.json`, content: fileA },
-      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 4 }) },
+      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 5 }) },
     ]);
     expect(blocked.status).toBe("newer-format");
     if (blocked.status !== "newer-format") {
       throw new Error("Expected newer format block");
     }
-    expect(blocked.formatVersion).toBe(4);
+    expect(blocked.formatVersion).toBe(5);
 
     const noValidFiles = scanSyncSnapshots([
       { fileName: ".hidden.json", content: fileA },
@@ -1076,7 +1242,7 @@ describe("applying remote snapshots through the sync storage port", () => {
         {
           fileName: `${DEVICE_B}.json`,
           content: JSON.stringify({
-            formatVersion: 4,
+            formatVersion: 5,
             writerDeviceId: DEVICE_B,
             records: { books: "newer-layout" },
           }),
@@ -1088,7 +1254,7 @@ describe("applying remote snapshots through the sync storage port", () => {
         },
       },
     );
-    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 4 });
+    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 5 });
     expect(writes).toHaveLength(0);
     expect(committed).toBe(0);
   });
