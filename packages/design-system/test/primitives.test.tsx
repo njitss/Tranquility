@@ -12,6 +12,7 @@ import {
   CollapsibleSection,
   FabPill,
   Icon,
+  LoaderCircle,
   Modal,
   PilcrowLeft,
   PilcrowRight,
@@ -72,6 +73,15 @@ describe("@tranquility/design-system primitives", () => {
       "aria-hidden",
       "true",
     );
+  });
+
+  it("exports decorative LoaderCircle spinner icon for pending download states", () => {
+    const { container } = render(
+      <Icon icon={LoaderCircle} className="animate-spin" data-testid="pending-spinner" />,
+    );
+    const spinner = container.querySelector('[data-testid="pending-spinner"]');
+    expect(spinner).toHaveClass("animate-spin");
+    expect(spinner).toHaveAttribute("aria-hidden", "true");
   });
 
   it("renders Badge status, count, and NEW pill variants with semantic tones", () => {

@@ -83,6 +83,7 @@ export {
   iconSizes,
   Library,
   List,
+  LoaderCircle,
   type LucideIcon,
   type LucideProps,
   Maximize2,
