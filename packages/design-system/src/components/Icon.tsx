@@ -81,6 +81,7 @@ export {
   Languages,
   Library,
   List,
+  LoaderCircle,
   Maximize2,
   Menu,
   MessageSquare,
