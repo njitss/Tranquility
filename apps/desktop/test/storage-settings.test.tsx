@@ -46,8 +46,6 @@ function renderStorage(overrides?: Partial<StorageSectionProps>) {
   const props: StorageSectionProps = {
     open: true,
     onOpenChange: vi.fn(),
-    searchQuery: "",
-    sectionMatches: false,
     syncState: NOT_CONNECTED,
     candidates: [],
     connecting: false,
@@ -78,8 +76,14 @@ describe("StorageSection", () => {
       "aria-expanded",
       "true",
     );
+    expect(within(section).getByTestId("storage-status-badge")).toHaveTextContent("Not connected");
     const card = within(section).getByTestId("sync-backup-card");
     expect(within(card).getByText("Sync & Backup")).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Sync & Backup" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(card).getByText("Keep your Library in a local or synced folder.")).toBeVisible();
     expect(within(card).getByRole("button", { name: "About Sync and Backup" })).toBeVisible();
     expect(within(card).getByRole("status")).toHaveTextContent("Not connected");
     expect(
@@ -94,6 +98,14 @@ describe("StorageSection", () => {
     expect(within(card).queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
+
+    const toggle = within(card).getByRole("button", { name: "Sync & Backup" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).getByTestId("sync-backup-panel")).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(card).getByTestId("sync-backup-panel")).toBeVisible();
   });
 
   it("renders Synced status with localized last-synced copy, accessible folder path, pending counts, and enabled actions", () => {
@@ -117,6 +129,9 @@ describe("StorageSection", () => {
       onPause,
     });
 
+    expect(
+      within(screen.getByTestId("storage-section")).getByTestId("storage-status-badge"),
+    ).toHaveTextContent("Synced");
     const card = screen.getByTestId("sync-backup-card");
     expect(within(card).getByRole("status")).toHaveTextContent("Synced");
     expect(within(card).getByText(`Last synced at ${formatted}`)).toBeVisible();
@@ -306,7 +321,7 @@ describe("StorageSection", () => {
     expect(dialog).toHaveAttribute("aria-describedby");
     expect(
       within(dialog).getByText(
-        "Pick a folder in iCloud Drive, Google Drive, or another location. Tranquility creates the Tranquility folder inside it.",
+        "Select a synced folder on your Mac (such as iCloud Drive or Dropbox). Tranquility stores your Library directly inside it.",
       ),
     ).toBeVisible();
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -322,7 +337,7 @@ describe("StorageSection", () => {
     fireEvent.click(radios[1]);
     expect(radios[1]).toBeChecked();
 
-    const useSelected = within(dialog).getByRole("button", { name: "Use Selected Folder" });
+    const useSelected = within(dialog).getByRole("button", { name: "Use Folder" });
     expect(useSelected).toBeEnabled();
     fireEvent.click(useSelected);
 
@@ -363,7 +378,7 @@ describe("StorageSection", () => {
     expect(
       within(dialog).getByText("No suggested folders found. Choose a folder to continue."),
     ).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Use Selected Folder" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeDisabled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Choose Another Folder…" }));
     await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
@@ -407,7 +422,7 @@ describe("StorageSection", () => {
       const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
       expect(within(dialog).getByRole("alert")).toHaveTextContent(copy);
       expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
-      expect(within(dialog).getByRole("button", { name: "Use Selected Folder" })).toBeEnabled();
+      expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeEnabled();
 
       const second = within(dialog).getAllByRole("radio")[1];
       fireEvent.click(second);
@@ -501,6 +516,8 @@ describe("StorageSection", () => {
     expect(confirmButton).toBeDisabled();
     expect(confirmButton).toHaveAttribute("aria-busy", "true");
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(card).getByTestId("disconnect-confirm")).toBeInTheDocument();
 
     await act(async () => {
       resolveDisconnect();
@@ -538,7 +555,7 @@ describe("StorageSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
     let dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Selected Folder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
     await waitFor(() => {
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
         "That folder can’t be used for sync. Choose another folder.",
@@ -668,7 +685,11 @@ describe("SettingsView Storage integration", () => {
       />,
     );
 
-    await screen.findByText("Synced");
+    await waitFor(() => {
+      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
+        "Synced",
+      );
+    });
     const general = screen.getByTestId("general-section");
     const appearance = screen.getByTestId("appearance-section");
     const storage = screen.getByTestId("storage-section");
@@ -771,13 +792,15 @@ describe("SettingsView Storage integration", () => {
     await waitFor(() => expect(bridge.getSyncState).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
     expect(bridge.onSyncStateChanged).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("Not connected")).toBeVisible();
+    expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
+      "Not connected",
+    );
 
     // Connect flow through the modal with live busy state and state subscription on success.
     fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
     const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
     expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeChecked();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Selected Folder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
     expect(bridge.connectSyncFolder).toHaveBeenCalledWith(CANDIDATES[0].path);
     expect(await screen.findByRole("button", { name: "Connecting…" })).toBeVisible();
     expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
@@ -863,14 +886,14 @@ describe("SettingsView Storage integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
     const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
     await within(dialog).findByRole("radio", { name: /iCloud Drive/ });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Selected Folder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
     await waitFor(() => {
       expect(within(dialog).getByRole("alert")).toHaveTextContent(
         "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
       );
     });
     expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
-    expect(within(dialog).getByRole("button", { name: "Use Selected Folder" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeEnabled();
 
     // Update notification from the bridge keeps the card in sync.
     act(() => {
@@ -886,5 +909,59 @@ describe("SettingsView Storage integration", () => {
     expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
       "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
     );
+  });
+
+  it("keeps the inline disconnect confirmation busy and open until bridge disconnect resolves", async () => {
+    const connected: SyncStateSnapshot = {
+      phase: "synced",
+      connectedFolderPath: CANDIDATES[0].path,
+      lastSyncedAt: "2026-12-20T17:14:00.000Z",
+      pendingCount: 0,
+      errorReason: null,
+    };
+    let resolveDisconnect!: (state: SyncStateSnapshot) => void;
+    const disconnectSyncFolder = vi.fn(
+      () =>
+        new Promise<SyncStateSnapshot>((resolve) => {
+          resolveDisconnect = resolve;
+        }),
+    );
+    const { bridge } = createSyncBridgeMock({
+      getSyncState: vi.fn().mockResolvedValue(connected),
+      disconnectSyncFolder,
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
+        "Synced",
+      ),
+    );
+
+    const card = screen.getByTestId("sync-backup-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Disconnect" }));
+    const confirm = within(card).getByTestId("disconnect-confirm");
+    const confirmButton = within(confirm).getByRole("button", { name: "Disconnect" });
+    fireEvent.click(confirmButton);
+
+    expect(disconnectSyncFolder).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(confirmButton).toBeDisabled());
+    expect(confirmButton).toHaveAttribute("aria-busy", "true");
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(card).getByTestId("disconnect-confirm")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveDisconnect(NOT_CONNECTED);
+    });
+    await waitFor(() => {
+      expect(within(card).queryByTestId("disconnect-confirm")).not.toBeInTheDocument();
+      expect(within(card).getByRole("status")).toHaveTextContent("Not connected");
+    });
   });
 });

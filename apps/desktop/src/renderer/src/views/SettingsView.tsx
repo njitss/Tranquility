@@ -1092,8 +1092,6 @@ export function SettingsView({
         <StorageSection
           open={isSearching ? true : openSections.storage}
           onOpenChange={(open) => setSectionOpen("storage", open)}
-          searchQuery={searchQuery}
-          sectionMatches={storageTitleMatch}
           syncState={syncState}
           candidates={syncCandidates}
           connecting={syncConnecting}
@@ -1101,10 +1099,10 @@ export function SettingsView({
           onClearConnectError={() => setSyncConnectError(null)}
           onPickFolder={handlePickSyncFolder}
           onConnectFolder={handleConnectSyncFolder}
-          onSyncNow={() => void handleSyncNow()}
-          onPause={() => void handlePauseSync()}
-          onResume={() => void handleResumeSync()}
-          onDisconnect={() => void handleDisconnectSync()}
+          onSyncNow={handleSyncNow}
+          onPause={handlePauseSync}
+          onResume={handleResumeSync}
+          onDisconnect={handleDisconnectSync}
         />
       ) : null}
 
