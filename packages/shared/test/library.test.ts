@@ -24,7 +24,9 @@ import {
   MoveCollectionInputSchema,
   NoteSchema,
   ReaderFormattingSchema,
+  UpdateBookCoverInputSchema,
   UpdateCollectionInputSchema,
+  decodeBookCoverBase64,
   nextCoverTone,
   normalizeDefinitionTerm,
 } from "../src/index.js";
@@ -692,6 +694,38 @@ describe("Library domain schemas", () => {
         cover: { bytesBase64: Buffer.from(bytes).toString("base64"), ext: "png" },
       });
       expect(updated.coverSha256).toBe(createHash("sha256").update(bytes).digest("hex"));
+    }
+  });
+
+  it("validates and decodes large-ish cover uploads without overflowing base64 validation", () => {
+    const bytes = new Uint8Array(4 * 1024 * 1024);
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = (index * 31 + 7) & 0xff;
+    }
+    const bytesBase64 = Buffer.from(bytes).toString("base64");
+    expect(UpdateBookCoverInputSchema.parse({ bytesBase64, ext: "JPG" })).toEqual({
+      bytesBase64,
+      ext: "jpg",
+    });
+    const decoded = decodeBookCoverBase64(bytesBase64);
+    expect(decoded.length).toBe(bytes.length);
+    expect(createHash("sha256").update(decoded).digest("hex")).toBe(
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+    expect(
+      UpdateBookCoverInputSchema.safeParse({
+        bytesBase64: `${bytesBase64.slice(0, -1)}!`,
+        ext: "jpg",
+      }),
+    ).toMatchObject({ success: false });
+  });
+
+  it("rejects malformed base64 characters and padding edges", () => {
+    for (const bytesBase64 of ["AAAA", "AAA=", "AA=="]) {
+      expect(UpdateBookCoverInputSchema.safeParse({ bytesBase64, ext: "jpg" }).success).toBe(true);
+    }
+    for (const bytesBase64 of ["AAA!", "not-base64!", "A", "A===", "AAAA====", "AA=A"]) {
+      expect(UpdateBookCoverInputSchema.safeParse({ bytesBase64, ext: "jpg" }).success).toBe(false);
     }
   });
 

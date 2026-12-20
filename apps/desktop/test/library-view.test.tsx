@@ -1656,6 +1656,57 @@ describe("LibraryView", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("serializes a large-ish JPEG cover draft in Book Details and preserves metadata edits", async () => {
+    const { repository, spies } = createFakeRepository();
+    const book = await repository.getBook("book-sample-1");
+    if (!book) {
+      throw new Error("Expected fixture book-sample-1");
+    }
+    spies.updateBook.mockResolvedValueOnce({
+      ...book,
+      title: "Large Cover Title",
+      coverSha256: "b".repeat(64),
+      coverExt: "jpg",
+    });
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: /Edit Book Details/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+
+    const bytes = new Uint8Array(3_500_000);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    for (let index = 4; index < bytes.length; index += 1) {
+      bytes[index] = (index * 17 + 3) & 0xff;
+    }
+    const bytesBase64 = Buffer.from(bytes).toString("base64");
+    const largeJpeg = new File([bytes], "holy-bible.jpg", { type: "image/jpeg" });
+    fireEvent.change(within(dialog).getByLabelText("Choose cover image"), {
+      target: { files: [largeJpeg] },
+    });
+    expect(await within(dialog).findByTestId("book-details-cover-preview")).toHaveAttribute(
+      "src",
+      `data:image/jpeg;base64,${bytesBase64}`,
+    );
+    fireEvent.change(within(dialog).getByLabelText("Title"), {
+      target: { value: "Large Cover Title" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+    await vi.waitFor(() => {
+      expect(spies.updateBook).toHaveBeenCalledWith("book-sample-1", {
+        title: "Large Cover Title",
+        author: "Clara Vance",
+        category: "Essays",
+        cover: { bytesBase64, ext: "jpg" },
+      });
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Edit Book Details" })).not.toBeInTheDocument();
+    });
+  });
+
   it("keeps the book visible when switching to All Books while an unassign is pending", async () => {
     const { repository, spies } = createFakeRepository();
     const book = await repository.getBook("book-sample-1");

@@ -465,15 +465,31 @@ export const BookCoverExtensionSchema = z
   .pipe(z.enum(BOOK_COVER_EXTENSIONS));
 export type BookCoverExtension = z.infer<typeof BookCoverExtensionSchema>;
 
+function isCanonicalBase64(value: string): boolean {
+  if (value.length % 4 !== 0) {
+    return false;
+  }
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  const dataEnd = value.length - padding;
+  for (let index = 0; index < dataEnd; index += 1) {
+    const code = value.charCodeAt(index);
+    const isUppercase = code >= 65 && code <= 90;
+    const isLowercase = code >= 97 && code <= 122;
+    const isDigit = code >= 48 && code <= 57;
+    const isSymbol = code === 43 || code === 47;
+    if (!isUppercase && !isLowercase && !isDigit && !isSymbol) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const UpdateBookCoverInputSchema = z.object({
   bytesBase64: z
     .string()
     .min(1)
     .max(MAX_BOOK_COVER_BASE64_LENGTH)
-    .regex(
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
-      "Cover image must be valid base64",
-    ),
+    .refine(isCanonicalBase64, "Cover image must be valid base64"),
   ext: BookCoverExtensionSchema,
 });
 export type UpdateBookCoverInput = z.infer<typeof UpdateBookCoverInputSchema>;
@@ -488,7 +504,11 @@ export type UpdateBookInput = z.infer<typeof UpdateBookInputSchema>;
 
 export function decodeBookCoverBase64(bytesBase64: string): Uint8Array {
   const parsed = UpdateBookCoverInputSchema.shape.bytesBase64.parse(bytesBase64);
-  const bytes = Uint8Array.from(atob(parsed), (char) => char.charCodeAt(0));
+  const binary = atob(parsed);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
   if (bytes.length === 0) {
     throw new Error("Cover image cannot be empty.");
   }
