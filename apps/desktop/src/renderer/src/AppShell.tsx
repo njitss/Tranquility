@@ -349,6 +349,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
+  const handleMoveCollection = async (collectionId: string, parentId: string | null) => {
+    setLibraryFeedback(null);
+    const moved = await activeRepository.moveCollection(collectionId, { parentId });
+    setCollections((prev) =>
+      prev.map((collection) => (collection.id === moved.id ? moved : collection)),
+    );
+  };
+
   const handleDeleteCollection = async (collectionId: string) => {
     setLibraryFeedback(null);
     try {
@@ -405,6 +413,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
+        onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
         onOpenVoiceDesign={() => {
           setLibraryFeedback(null);
