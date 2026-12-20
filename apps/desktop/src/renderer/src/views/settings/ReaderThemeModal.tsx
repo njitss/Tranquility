@@ -230,6 +230,9 @@ function ReaderThemeModalContent({
   const hexErrorPrefix = useId();
 
   const previewFormatting = resolvePreviewFormatting(readerFormatting);
+  const previewFontFamily = previewFormatting.publisherFont
+    ? tokens.fontFamily.serif
+    : PREVIEW_FONT_FAMILIES[previewFormatting.fontFamily];
   const initialThemes = library.customThemes;
   const initialActiveId = initialThemes.some((theme) => theme.id === library.activeCustomThemeId)
     ? library.activeCustomThemeId
@@ -738,17 +741,17 @@ function ReaderThemeModalContent({
                 </span>
               ) : (
                 themes.map((theme) => {
-                  const isSelected = theme.id === selectedId;
+                  const isActive = theme.id === activeId;
                   const pageBackground = resolveColorsForTheme(theme).pageBackground;
                   return (
                     <button
                       key={theme.id}
                       type="button"
-                      aria-pressed={isSelected}
+                      aria-pressed={isActive}
                       onClick={() => handleSelectTheme(theme)}
                       className={cn(
                         "px-2.5 py-1 rounded-full border font-label text-label-md font-medium flex items-center gap-1.5 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                        isSelected
+                        isActive
                           ? "border-primary bg-primary/10 text-on-surface"
                           : "border-outline-variant/70 bg-surface-container-low text-on-surface-variant hover:text-on-surface",
                       )}
@@ -843,13 +846,14 @@ function ReaderThemeModalContent({
                 style={{
                   backgroundColor: resolvedColors.pageBackground,
                   color: resolvedColors.pageText,
-                  fontFamily: PREVIEW_FONT_FAMILIES[previewFormatting.fontFamily],
+                  fontFamily: previewFontFamily,
                 }}
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <h4
                     data-testid="reader-preview-heading"
-                    className="m-0 font-headline text-[15px] font-semibold"
+                    className="m-0 text-[15px] font-semibold"
+                    style={{ fontFamily: previewFontFamily }}
                   >
                     Chapter IV · Quiet Rooms
                   </h4>
@@ -863,8 +867,9 @@ function ReaderThemeModalContent({
                 </div>
                 <p
                   data-testid="reader-preview-paragraph"
-                  className="m-0 font-body"
+                  className="m-0"
                   style={{
+                    fontFamily: previewFontFamily,
                     fontSize: `${previewFormatting.fontSizePx}px`,
                     lineHeight: previewFormatting.lineHeight,
                     textAlign: previewFormatting.alignment,
@@ -882,13 +887,6 @@ function ReaderThemeModalContent({
                     Silence is the true threshold of daydreaming
                   </span>{" "}
                   when light softens across the page.
-                </p>
-                <p
-                  data-testid="reader-preview-supporting"
-                  className="m-0 font-headline text-[11px]"
-                  style={{ color: resolvedColors.mutedText }}
-                >
-                  The Poetics of Space · A quiet room by a north window
                 </p>
               </div>
 
