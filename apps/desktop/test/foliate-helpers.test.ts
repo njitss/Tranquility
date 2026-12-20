@@ -53,6 +53,23 @@ describe("foliate-helpers", () => {
     expect(narrowAttrs.maxColumnCount).toBe("1");
   });
 
+  it("injects resolved reader colors into iframe styles for current and future chapters", () => {
+    const css = buildFoliateStyles(DEFAULT_READER_FORMATTING, "light", {
+      pageBackground: "#f6efe0",
+      pageText: "#2a2620",
+      mutedText: "#827a6e",
+      selection: "#e2d9c5",
+    });
+    expect(css).toContain("--tq-reader-page-background: #f6efe0;");
+    expect(css).toContain("--tq-reader-page-text: #2a2620;");
+    expect(css).toContain("--tq-reader-muted-text: #827a6e;");
+    expect(css).toContain("--tq-reader-selection: #e2d9c5;");
+    expect(css).toContain("color: #2a2620 !important;");
+    expect(css).toContain("background: #f6efe0 !important;");
+    expect(css).toContain("::selection");
+    expect(css).toContain("background-color: #e2d9c5 !important;");
+  });
+
   it("maps nested foliate-js TOC items into 2-level TocPopover chapters", () => {
     const mapped = mapFoliateTocToChapters([
       {

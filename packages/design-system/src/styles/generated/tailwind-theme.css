@@ -34,6 +34,7 @@
   --color-surface-variant: var(--tq-surface-variant);
   --color-on-surface-variant: var(--tq-on-surface-variant);
   --color-on-surface-muted: var(--tq-on-surface-muted);
+  --color-selection: var(--tq-selection);
   --color-track: var(--tq-track);
   --color-switch-off: var(--tq-switch-off);
   --color-outline: var(--tq-outline);

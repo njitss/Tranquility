@@ -25,6 +25,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tranquility/shared": "workspace:*",
     "@fontsource/commissioner": "^5.2.5",
     "@fontsource/gelasio": "^5.2.5",
     "@fontsource/red-hat-mono": "^5.2.5",

@@ -7,7 +7,11 @@ import type {
   OverlayViewState,
   TranquilityBridge,
 } from "@tranquility/shared";
-import { DEFAULT_SETTINGS, DICTATION_ERROR_CODES, dictationErrorCopy } from "@tranquility/shared";
+import {
+  DEFAULT_APP_SETTINGS,
+  DICTATION_ERROR_CODES,
+  dictationErrorCopy,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayPill } from "../src/renderer/src/components/OverlayPill.js";
 import { OverlayApp } from "../src/renderer/src/overlay-main.js";
@@ -94,6 +98,8 @@ describe("OverlayPill & OverlayApp", () => {
   afterEach(() => {
     cleanup();
     (window as unknown as { tranquility?: TranquilityBridge }).tranquility = undefined;
+    delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
   });
 
   it("omits 'Tranquility ready' on idle and renders no control buttons during idle or Dictation", () => {
@@ -342,7 +348,7 @@ describe("OverlayPill & OverlayApp", () => {
       }),
     );
     mock.getState.mockResolvedValue(speakingState);
-    mock.getSettings.mockResolvedValue(DEFAULT_SETTINGS);
+    mock.getSettings.mockResolvedValue(DEFAULT_APP_SETTINGS);
     window.tranquility = mock.bridge;
 
     render(<OverlayApp />);
@@ -388,7 +394,7 @@ describe("OverlayPill & OverlayApp", () => {
           resolveInitialState = resolve;
         }),
     );
-    mock.getSettings.mockResolvedValue(DEFAULT_SETTINGS);
+    mock.getSettings.mockResolvedValue(DEFAULT_APP_SETTINGS);
     window.tranquility = mock.bridge;
 
     render(<OverlayApp />);
@@ -418,5 +424,52 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(
       "Live sentence arrived first.",
     );
+  });
+
+  it("applies and clears custom App Theme overrides on the overlay document root live", async () => {
+    const mock = createBridgeMock();
+    const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    customSettings.general.theme = "dark";
+    customSettings.appearance.appTheme = {
+      activeCustomThemeId: "overlay-theme",
+      customThemes: [
+        {
+          id: "overlay-theme",
+          name: "Overlay Theme",
+          baseMode: "standard",
+          colors: { accent: "#123456", background: "#f0f0f0", selection: "#eeeeee" },
+        },
+      ],
+    };
+    const presetSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    presetSettings.general.theme = "dark";
+    mock.getState.mockResolvedValue(makeAppState(makeOverlay({ phase: "idle" })));
+    mock.getSettings.mockResolvedValue(customSettings);
+    window.tranquility = mock.bridge;
+
+    const { unmount } = render(<OverlayApp />);
+    await vi.waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    });
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+    expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("#eeeeee");
+
+    act(() => {
+      mock.emitSettings(presetSettings);
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
+
+    act(() => {
+      mock.emitSettings(customSettings);
+    });
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    unmount();
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
   });
 });
