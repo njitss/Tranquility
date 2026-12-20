@@ -191,6 +191,23 @@ export const SyncNarrationSettingsRecordSchema = z
   });
 export type SyncNarrationSettingsRecord = z.infer<typeof SyncNarrationSettingsRecordSchema>;
 
+export const SyncSpokenPlaceRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    cfi: z.string().regex(/^epubcfi\(.+\)$/, "Must be a valid epubcfi(...) expression"),
+    quote: z.string().min(1),
+    sectionIndex: z.number().int().nonnegative(),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .refine((value) => value.id === value.bookId, {
+    message: "Spoken Place id must equal bookId",
+    path: ["id"],
+  });
+export type SyncSpokenPlaceRecord = z.infer<typeof SyncSpokenPlaceRecordSchema>;
+
 export const SyncHighlightPaletteRecordSchema = z
   .object({
     id: HighlightPaletteIdSchema,
