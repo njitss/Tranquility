@@ -3,8 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type NarrationSettings,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerSnapshot,
   type ResolvedNarrationSettings,
   SPOKEN_PLACE_RESUME_CAPTION,
   SPOKEN_PLACE_UNRESOLVED_NOTICE,
@@ -165,6 +167,8 @@ interface HarnessProps {
   onReset?: () => void;
   onOpenReadAloudSettings?: () => void;
   precomputedEffective?: ResolvedNarrationSettings;
+  initialSleepTimer?: ReadAloudSleepTimerSnapshot;
+  onSelectSleepTimer?: NarrationPopoverProps["onSelectSleepTimer"];
 }
 
 function NarrationHarness({
@@ -179,9 +183,12 @@ function NarrationHarness({
   onReset = vi.fn(),
   onOpenReadAloudSettings = vi.fn(),
   precomputedEffective,
+  initialSleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  onSelectSleepTimer = vi.fn(),
 }: HarnessProps) {
   const [open, setOpen] = useState(false);
   const [overrides, setOverrides] = useState<NarrationSettings | null>(initialOverrides);
+  const [sleepTimer, setSleepTimer] = useState<ReadAloudSleepTimerSnapshot>(initialSleepTimer);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const effective =
     precomputedEffective ??
@@ -194,6 +201,31 @@ function NarrationHarness({
   const handleReset = () => {
     onReset();
     setOverrides(null);
+  };
+  const handleSelectSleepTimer: NonNullable<NarrationPopoverProps["onSelectSleepTimer"]> = (
+    mode,
+  ) => {
+    onSelectSleepTimer?.(mode);
+    setSleepTimer((prev) => ({
+      ...prev,
+      mode,
+      remainingMs:
+        mode === "15m"
+          ? 15 * 60 * 1000
+          : mode === "30m"
+            ? 30 * 60 * 1000
+            : mode === "45m"
+              ? 45 * 60 * 1000
+              : mode === "60m"
+                ? 60 * 60 * 1000
+                : mode === "end-of-chapter"
+                  ? null
+                  : prev.remainingMs,
+      endOfChapter:
+        mode === "end-of-chapter" ? { chapterKey: "ch-1", isFinalChapter: false } : null,
+      lastChange: mode === "off" ? "cancelled" : "changed",
+      available: true,
+    }));
   };
 
   return (
@@ -219,6 +251,8 @@ function NarrationHarness({
         readiness={readiness}
         hasSpokenPlace={hasSpokenPlace}
         spokenPlaceNotice={spokenPlaceNotice}
+        sleepTimer={sleepTimer}
+        onSelectSleepTimer={handleSelectSleepTimer}
         onUpdateOverrides={handleUpdate}
         onResetOverrides={handleReset}
         onOpenReadAloudSettings={onOpenReadAloudSettings}
@@ -423,6 +457,13 @@ describe("NarrationPopover", () => {
       expect(select.parentElement).toHaveClass("flex", "flex-col");
     }
     expect(engineSelect.className).toBe(voiceSelect.className);
+
+    const providerGrid = engineSelect.closest('[data-testid="narration-provider-grid"]');
+    expect(providerGrid).toHaveClass("grid", "grid-cols-1", "gap-2.5", "sm:grid-cols-2");
+    expect(providerGrid).toContainElement(voiceSelect);
+    expect(engineSelect.parentElement?.parentElement).toBe(providerGrid);
+    expect(voiceSelect.parentElement?.parentElement).toBe(providerGrid);
+    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
   });
 
   it("lists Custom Voices when present and keeps unavailable stored engine/voice choices visible", () => {
@@ -653,118 +694,92 @@ describe("NarrationPopover", () => {
     ).toBeNull();
   });
 
-  it("shows Expressiveness slider with Use global/Using global semantics when supported", () => {
+  it("shows Expressiveness in the flat Settings-style slider grid with Use global/Using global semantics when supported", () => {
     const onUpdate = vi.fn();
     render(<NarrationHarness onUpdate={onUpdate} />);
     const { dialog } = openDialog();
     const slider = within(dialog).getByRole("slider", { name: "Narration expressiveness" });
-    const card = slider.closest(".tq-nested-card") as HTMLElement;
-    expect(card).toHaveClass("flex", "flex-col", "gap-2.5");
+    const control = slider.parentElement as HTMLElement;
+    const tuneGrid = slider.closest('[data-testid="narration-tune-grid"]');
+    expect(tuneGrid).toHaveClass("grid", "grid-cols-1", "gap-x-5", "gap-y-3", "sm:grid-cols-2");
+    expect(tuneGrid).toContainElement(
+      within(dialog).getByRole("slider", { name: "Book narration speed" }),
+    );
+    expect(control).toHaveClass("flex", "flex-col", "gap-gutter-sm");
+    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
     expect(slider).toHaveValue("35");
-    expect(within(card).getByText("35%")).toBeInTheDocument();
-    expect(within(card).getByText("Using global")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: "Use global" })).toBeNull();
+    expect(within(control).getByText("35%")).toBeInTheDocument();
+    expect(within(control).getByText("Using global")).toBeInTheDocument();
+    expect(within(control).queryByRole("button", { name: "Use global" })).toBeNull();
 
     fireEvent.change(slider, { target: { value: "80" } });
     expect(onUpdate).toHaveBeenCalledWith({ expressiveness: 0.8 });
-    expect(within(card).getByText("80%")).toBeInTheDocument();
-    const useGlobal = within(card).getByRole("button", { name: "Use global" });
-    expect(within(card).queryByText("Using global")).toBeNull();
+    expect(within(control).getByText("80%")).toBeInTheDocument();
+    const useGlobal = within(control).getByRole("button", { name: "Use global" });
+    expect(within(control).queryByText("Using global")).toBeNull();
 
     fireEvent.click(useGlobal);
     expect(onUpdate).toHaveBeenLastCalledWith({ expressiveness: null });
-    expect(within(card).getByText("Using global")).toBeInTheDocument();
-    expect(within(card).getByRole("slider", { name: "Narration expressiveness" })).toHaveValue(
+    expect(within(control).getByText("Using global")).toBeInTheDocument();
+    expect(within(control).getByRole("slider", { name: "Narration expressiveness" })).toHaveValue(
       "35",
     );
   });
 
-  it("shows Speed with slider, six presets, pressed state, explicit override, and field-only reset", () => {
+  it("shows Speed in the flat Settings-style slider grid with explicit override and field-only reset", () => {
     const onUpdate = vi.fn();
     render(<NarrationHarness onUpdate={onUpdate} />);
     const { dialog } = openDialog();
 
     expect(within(dialog).getByText("Speed")).toBeInTheDocument();
     const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
-    const card = slider.closest(".tq-nested-card") as HTMLElement;
-    expect(card).toHaveClass("flex", "flex-col", "gap-2.5");
+    const control = slider.parentElement as HTMLElement;
+    expect(control).toHaveClass("flex", "flex-col", "gap-gutter-sm");
+    expect(slider.closest('[data-testid="narration-tune-grid"]')).toBeInTheDocument();
+    expect(dialog.querySelector(".tq-nested-card")).toBeNull();
     expect(slider).toHaveAttribute("min", "0.25");
     expect(slider).toHaveAttribute("max", "4");
     expect(slider).toHaveAttribute("step", "0.05");
     expect(slider).toHaveValue("1");
-    expect(within(card).getByText("1.0×", { selector: "span" })).toBeInTheDocument();
-    expect(within(card).getByText("Using global")).toBeInTheDocument();
-    expect(within(card).queryByRole("button", { name: "Use global" })).toBeNull();
+    expect(within(control).getByText("1.0×", { selector: "span" })).toBeInTheDocument();
+    expect(within(control).getByText("Using global")).toBeInTheDocument();
+    expect(within(control).queryByRole("button", { name: "Use global" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^\d+(?:\.\d+)?×$/ })).toBeNull();
 
-    const presets = within(card).getAllByRole("button", { name: /^\d+(?:\.\d+)?×$/ });
-    expect(presets.map((button) => button.textContent)).toEqual([
-      "0.75×",
-      "1.0×",
-      "1.25×",
-      "1.5×",
-      "2.0×",
-      "2.5×",
-    ]);
-    expect(presets.map((button) => button.getAttribute("aria-pressed"))).toEqual([
-      "false",
-      "true",
-      "false",
-      "false",
-      "false",
-      "false",
-    ]);
-    for (const preset of presets) {
-      expect(preset.tagName).toBe("BUTTON");
-      expect(preset).toHaveAttribute("type", "button");
-    }
-
-    // Choosing the preset that equals the current global still creates an explicit override.
-    fireEvent.click(presets[1] as HTMLElement);
-    expect(onUpdate).toHaveBeenLastCalledWith({ speed: 1.0 });
-    expect(within(card).getByRole("button", { name: "Use global" })).toBeInTheDocument();
-    expect(within(card).queryByText("Using global")).toBeNull();
-
-    fireEvent.click(presets[2] as HTMLElement);
+    fireEvent.change(slider, { target: { value: "1.25" } });
     expect(onUpdate).toHaveBeenLastCalledWith({ speed: 1.25 });
     expect(slider).toHaveValue("1.25");
-    expect(within(card).getByText("1.25×", { selector: "span" })).toBeInTheDocument();
-    expect(presets[2]).toHaveAttribute("aria-pressed", "true");
-    expect(presets[1]).toHaveAttribute("aria-pressed", "false");
+    expect(within(control).getByText("1.25×", { selector: "span" })).toBeInTheDocument();
+    expect(within(control).getByRole("button", { name: "Use global" })).toBeInTheDocument();
+    expect(within(control).queryByText("Using global")).toBeNull();
 
     fireEvent.change(slider, { target: { value: "1.75" } });
     expect(onUpdate).toHaveBeenLastCalledWith({ speed: 1.75 });
-    expect(within(card).getByText("1.75×", { selector: "span" })).toBeInTheDocument();
-    expect(
-      within(card)
-        .getAllByRole("button", { name: /^\d+(?:\.\d+)?×$/ })
-        .every((button) => button.getAttribute("aria-pressed") === "false"),
-    ).toBe(true);
+    expect(within(control).getByText("1.75×", { selector: "span" })).toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole("button", { name: "Use global" }));
+    fireEvent.click(within(control).getByRole("button", { name: "Use global" }));
     expect(onUpdate).toHaveBeenLastCalledWith({ speed: null });
-    expect(within(card).getByText("Using global")).toBeInTheDocument();
+    expect(within(control).getByText("Using global")).toBeInTheDocument();
     expect(slider).toHaveValue("1");
 
     // Clearing speed leaves other per-book overrides intact.
     fireEvent.change(within(dialog).getByLabelText("Voice"), { target: { value: "stijn-nl" } });
-    fireEvent.click(presets[3] as HTMLElement);
+    fireEvent.change(slider, { target: { value: "1.5" } });
     expect(onUpdate).toHaveBeenLastCalledWith({ speed: 1.5 });
-    fireEvent.click(within(card).getByRole("button", { name: "Use global" }));
+    fireEvent.click(within(control).getByRole("button", { name: "Use global" }));
     expect(onUpdate).toHaveBeenLastCalledWith({ speed: null });
     expect(within(dialog).getByLabelText("Voice")).toHaveValue("stijn-nl");
     expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeEnabled();
   });
 
-  it("marks the inherited global speed preset as active before any book override exists", () => {
+  it("shows inherited global speed and formatting before any book override exists", () => {
     render(<NarrationHarness globalTts={{ ...BASE_GLOBAL, speed: 1.25 }} />);
     const { dialog } = openDialog();
     const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
-    const card = slider.closest(".tq-nested-card") as HTMLElement;
+    const control = slider.parentElement as HTMLElement;
     expect(slider).toHaveValue("1.25");
-    expect(within(card).getByText("1.25×", { selector: "span" })).toBeInTheDocument();
-    expect(within(card).getByText("Using global")).toBeInTheDocument();
-    const activePreset = within(card).getByRole("button", { name: "1.25×" });
-    expect(activePreset).toHaveAttribute("aria-pressed", "true");
+    expect(within(control).getByText("1.25×", { selector: "span" })).toBeInTheDocument();
+    expect(within(control).getByText("Using global")).toBeInTheDocument();
   });
 
   it("renders quiet inline fallback and readiness copy without modals or toasts", () => {
@@ -834,17 +849,105 @@ describe("NarrationPopover", () => {
     expect(screen.getByRole("dialog", { name: "Narration" })).toBeInTheDocument();
   });
 
-  it("keeps per-book Narration focused on Narration settings without duplicate Sleep timer controls", () => {
-    render(<NarrationHarness />);
+  it("always renders the flat Sleep timer section with all modes, disabled-when-unavailable, and selection wired", () => {
+    const onSelectSleepTimer = vi.fn();
+    render(
+      <NarrationHarness
+        initialSleepTimer={{
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          mode: "off",
+          available: false,
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
     const { dialog } = openDialog();
-    expect(within(dialog).queryByText("Sleep timer")).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole("timer")).not.toBeInTheDocument();
-    expect(
-      within(dialog).queryByRole("button", { name: "End of chapter" }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(dialog).queryByRole("button", { name: "15m — 15 minutes" }),
-    ).not.toBeInTheDocument();
+    const section = within(dialog).getByTestId("narration-sleep-timer-section");
+    expect(within(section).getByText("Sleep timer")).toBeInTheDocument();
+    expect(section.querySelector(".tq-nested-card")).toBeNull();
+    expect(within(section).queryByRole("timer")).not.toBeInTheDocument();
+    for (const name of [
+      "Off",
+      "End of chapter",
+      "15m — 15 minutes",
+      "30m — 30 minutes",
+      "45m — 45 minutes",
+      "60m — 60 minutes",
+    ]) {
+      const button = within(section).getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-pressed", name === "Off" ? "true" : "false");
+    }
+    fireEvent.click(within(section).getByRole("button", { name: "Off" }));
+    expect(onSelectSleepTimer).not.toHaveBeenCalled();
+  });
+
+  it("renders active Sleep timer status readout and dispatches every mode selection through the callback", () => {
+    const onSelectSleepTimer = vi.fn();
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const { unmount } = render(
+      <NarrationHarness initialSleepTimer={armed} onSelectSleepTimer={onSelectSleepTimer} />,
+    );
+    let { dialog } = openDialog();
+    let section = within(dialog).getByTestId("narration-sleep-timer-section");
+    const timer = within(section).getByRole("timer");
+    expect(timer).toHaveAttribute("aria-live", "off");
+    expect(timer).toHaveTextContent("Stops in 14:52.");
+    expect(within(section).getByRole("button", { name: "15m — 15 minutes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(within(section).getByRole("button", { name: "30m — 30 minutes" }));
+    expect(onSelectSleepTimer).toHaveBeenCalledWith("30m");
+    expect(within(section).getByRole("timer")).toHaveTextContent("Stops in 30:00.");
+    expect(within(section).getByRole("button", { name: "30m — 30 minutes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(within(section).getByRole("button", { name: "End of chapter" }));
+    expect(onSelectSleepTimer).toHaveBeenLastCalledWith("end-of-chapter");
+    expect(within(section).getByRole("timer")).toHaveTextContent(
+      "Stops at the end of this chapter.",
+    );
+
+    fireEvent.click(within(section).getByRole("button", { name: "Off" }));
+    expect(onSelectSleepTimer).toHaveBeenLastCalledWith("off");
+    expect(within(section).getByRole("button", { name: "Off" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    unmount();
+
+    render(
+      <NarrationHarness
+        initialSleepTimer={{
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          mode: "off",
+          available: true,
+        }}
+      />,
+    );
+    ({ dialog } = openDialog());
+    section = within(dialog).getByTestId("narration-sleep-timer-section");
+    expect(within(section).getByText("Sleep timer")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "End of chapter" })).toBeEnabled();
+    expect(within(section).getByRole("button", { name: "15m — 15 minutes" })).toBeEnabled();
+    expect(within(section).getByRole("button", { name: "Off" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(section).queryByRole("timer")).not.toBeInTheDocument();
   });
 
   it("shows the muted resume caption only when a spoken place exists and renders unresolved status inline", () => {

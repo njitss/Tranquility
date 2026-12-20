@@ -3,7 +3,7 @@ import {
   AudioLines,
   Bookmark,
   Button,
-  Card,
+  Clock,
   Cpu,
   Field,
   FieldLabel,
@@ -17,14 +17,18 @@ import {
   cn,
 } from "@tranquility/design-system";
 import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type NarrationSettings,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
+  type ReadAloudSleepTimerSnapshot,
   type ResolvedNarrationSettings,
   SPOKEN_PLACE_RESUME_CAPTION,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   formatNarrationEngineKeyLabel,
   formatNarrationEngineLabel,
+  formatReadAloudSleepTimerRemaining,
   getNarrationEngineVoices,
   hasNarrationOverrides,
   listNarrationEngineOptions,
@@ -32,11 +36,7 @@ import {
   narrationEngineSupportsExpressiveness,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useId, useRef } from "react";
-import {
-  NARRATION_SPEED_PRESETS,
-  formatNarrationSpeed,
-  isNarrationSpeedPresetActive,
-} from "./narration-speed.js";
+import { formatNarrationSpeed } from "./narration-speed.js";
 
 export type NarrationReadinessState = "downloading" | "load-failed" | "will-load-on-play" | null;
 
@@ -52,6 +52,8 @@ export interface NarrationPopoverProps {
   readiness?: NarrationReadinessState;
   hasSpokenPlace?: boolean;
   spokenPlaceNotice?: string | null;
+  sleepTimer?: ReadAloudSleepTimerSnapshot;
+  onSelectSleepTimer?: (mode: ReadAloudSleepTimerMode) => void;
   onUpdateOverrides: (patch: UpdateNarrationSettingsInput) => void;
   onResetOverrides: () => void;
   onOpenReadAloudSettings: () => void;
@@ -63,6 +65,19 @@ const NARRATION_POPOVER_CLASS = cn(
   "p-4 flex flex-col gap-3.5",
 );
 
+const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
+  mode: ReadAloudSleepTimerMode;
+  label: string;
+  ariaLabel?: string;
+}> = [
+  { mode: "off", label: "Off" },
+  { mode: "end-of-chapter", label: "End of chapter" },
+  { mode: "15m", label: "15m", ariaLabel: "15m — 15 minutes" },
+  { mode: "30m", label: "30m", ariaLabel: "30m — 30 minutes" },
+  { mode: "45m", label: "45m", ariaLabel: "45m — 45 minutes" },
+  { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
+];
+
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;
@@ -71,8 +86,9 @@ function clampPercent(value: number): number {
 }
 
 /**
- * "Narration — For this book" popover with Settings-consistent controls, per-book Speech Engine,
- * Voice, capability-gated Expressiveness, quiet fallback/readiness copy, and Settings utility.
+ * "Narration — For this book" flat popover matching Settings Read-Aloud fields and slider grid,
+ * with per-book Speech Engine, Voice, capability-gated Expressiveness, Sleep timer, quiet
+ * fallback/readiness copy, and Settings utility.
  */
 export function NarrationPopover({
   open,
@@ -86,6 +102,8 @@ export function NarrationPopover({
   readiness = null,
   hasSpokenPlace = false,
   spokenPlaceNotice = null,
+  sleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  onSelectSleepTimer,
   onUpdateOverrides,
   onResetOverrides,
   onOpenReadAloudSettings,
@@ -305,13 +323,16 @@ export function NarrationPopover({
         </div>
       </div>
 
-      <Card as="div" variant="nested" className="min-w-0 flex flex-col gap-2.5">
+      <div data-testid="narration-provider-section" className="min-w-0 flex flex-col gap-2.5">
         <span className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
           <Icon icon={Cpu} size="xs" className="text-on-surface-variant" />
           <span>Speech Engine &amp; Voice</span>
         </span>
 
-        <div className="grid grid-cols-1 gap-2.5">
+        <div
+          data-testid="narration-provider-grid"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        >
           <Field className="min-w-0">
             <FieldLabel htmlFor={engineSelectId} className="inline-flex items-center gap-1">
               <Icon icon={Network} size="xs" />
@@ -377,77 +398,32 @@ export function NarrationPopover({
             </Select>
           </Field>
         </div>
-      </Card>
+      </div>
 
-      <Card as="div" variant="nested" className="flex flex-col gap-2.5">
-        <Slider
-          id={speedInputId}
-          label="Speed"
-          aria-label="Book narration speed"
-          min={0.25}
-          max={4.0}
-          step={0.05}
-          value={speedValue}
-          displayValue={formatNarrationSpeed(speedValue)}
-          headerAction={
-            hasSpeedOverride ? (
-              <Button
-                variant="utility"
-                size="sm"
-                className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
-                onClick={() => onUpdateOverrides({ speed: null })}
-              >
-                Use global
-              </Button>
-            ) : (
-              <span className="font-label text-[11px] font-medium text-on-surface-variant">
-                Using global
-              </span>
-            )
-          }
-          onChange={(event) => onUpdateOverrides({ speed: Number(event.target.value) })}
-        />
-        <div className="grid grid-cols-6 gap-1">
-          {NARRATION_SPEED_PRESETS.map((preset) => {
-            const active = isNarrationSpeedPresetActive(speedValue, preset);
-            return (
-              <button
-                key={preset}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onUpdateOverrides({ speed: preset })}
-                className={cn(
-                  "py-1 rounded-sm font-mono text-[11px] tabular-nums transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                  active
-                    ? "bg-primary text-on-primary"
-                    : "bg-surface-container text-on-surface-variant hover:text-on-surface",
-                )}
-              >
-                {formatNarrationSpeed(preset)}
-              </button>
-            );
-          })}
-        </div>
-      </Card>
-
-      {effective.supportsExpressiveness ? (
-        <Card as="div" variant="nested" className="flex flex-col gap-2.5">
+      <div
+        data-testid="narration-tune-section"
+        className="flex flex-col gap-2.5 border-t border-outline-variant/60 pt-2.5"
+      >
+        <div
+          data-testid="narration-tune-grid"
+          className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2"
+        >
           <Slider
-            id={expressivenessInputId}
-            label="Expressiveness"
-            aria-label="Narration expressiveness"
-            min={0}
-            max={100}
-            step={5}
-            value={expressivenessPercent}
-            displayValue={`${expressivenessPercent}%`}
+            id={speedInputId}
+            label="Speed"
+            aria-label="Book narration speed"
+            min={0.25}
+            max={4.0}
+            step={0.05}
+            value={speedValue}
+            displayValue={formatNarrationSpeed(speedValue)}
             headerAction={
-              hasStoredExpressivenessOverride ? (
+              hasSpeedOverride ? (
                 <Button
                   variant="utility"
                   size="sm"
                   className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
-                  onClick={() => onUpdateOverrides({ expressiveness: null })}
+                  onClick={() => onUpdateOverrides({ speed: null })}
                 >
                   Use global
                 </Button>
@@ -457,17 +433,97 @@ export function NarrationPopover({
                 </span>
               )
             }
-            onChange={(event) =>
-              onUpdateOverrides({ expressiveness: Number(event.target.value) / 100 })
-            }
+            onChange={(event) => onUpdateOverrides({ speed: Number(event.target.value) })}
           />
-        </Card>
-      ) : showUnsupportedExpressivenessNote ? (
-        <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
-          <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
-          <span>Expressiveness isn’t supported by this Speech Engine.</span>
-        </p>
-      ) : null}
+
+          {effective.supportsExpressiveness ? (
+            <Slider
+              id={expressivenessInputId}
+              label="Expressiveness"
+              aria-label="Narration expressiveness"
+              min={0}
+              max={100}
+              step={5}
+              value={expressivenessPercent}
+              displayValue={`${expressivenessPercent}%`}
+              headerAction={
+                hasStoredExpressivenessOverride ? (
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
+                    onClick={() => onUpdateOverrides({ expressiveness: null })}
+                  >
+                    Use global
+                  </Button>
+                ) : (
+                  <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                    Using global
+                  </span>
+                )
+              }
+              onChange={(event) =>
+                onUpdateOverrides({ expressiveness: Number(event.target.value) / 100 })
+              }
+            />
+          ) : null}
+        </div>
+
+        {!effective.supportsExpressiveness && showUnsupportedExpressivenessNote ? (
+          <p className="m-0 flex items-start gap-2 font-ui text-[12px] leading-snug text-on-surface-variant">
+            <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
+            <span>Expressiveness isn’t supported by this Speech Engine.</span>
+          </p>
+        ) : null}
+      </div>
+
+      <div
+        data-testid="narration-sleep-timer-section"
+        className="flex flex-col gap-2.5 border-t border-outline-variant/60 pt-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+            <Icon icon={Clock} size="xs" className="text-on-surface-variant" />
+            <span>Sleep timer</span>
+          </span>
+          {sleepTimer.mode !== "off" ? (
+            <span
+              role="timer"
+              aria-live="off"
+              className="text-right font-mono text-[11px] tabular-nums text-primary"
+            >
+              {sleepTimer.mode === "end-of-chapter"
+                ? "Stops at the end of this chapter."
+                : `Stops in ${formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs)}.`}
+            </span>
+          ) : null}
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {SLEEP_TIMER_OPTIONS.map((option) => {
+            const selected = sleepTimer.mode === option.mode;
+            return (
+              <button
+                key={option.mode}
+                type="button"
+                aria-label={option.ariaLabel}
+                aria-pressed={selected}
+                disabled={!sleepTimer.available}
+                onClick={() => onSelectSleepTimer?.(option.mode)}
+                className={cn(
+                  "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  "disabled:opacity-50 disabled:cursor-not-allowed",
+                  selected
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {noticeEntries.length > 0 ? (
         <div className="flex flex-col gap-1.5">

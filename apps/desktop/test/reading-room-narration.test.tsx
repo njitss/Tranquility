@@ -220,9 +220,15 @@ describe("Reading Room Narration settings", () => {
       expect(canvas.innerHTML).toBe(canvasHtmlBefore);
       expect(trigger).toHaveAttribute("aria-expanded", "true");
       expect(within(dialog).getByText("For this book")).toBeInTheDocument();
+      const providerGrid = within(dialog).getByTestId("narration-provider-grid");
+      expect(providerGrid).toHaveClass("grid", "grid-cols-1", "gap-2.5", "sm:grid-cols-2");
+      expect(providerGrid).toContainElement(within(dialog).getByLabelText("Speech Engine"));
+      expect(providerGrid).toContainElement(within(dialog).getByLabelText("Voice"));
+      expect(dialog.querySelector(".tq-nested-card")).toBeNull();
       expect(
         within(dialog).getByRole("slider", { name: "Book narration speed" }),
       ).toBeInTheDocument();
+      expect(within(dialog).getByTestId("narration-sleep-timer-section")).toBeVisible();
 
       const voiceSelect = within(dialog).getByLabelText("Voice");
       fireEvent.change(voiceSelect, { target: { value: "alba-en" } });
@@ -288,7 +294,7 @@ describe("Reading Room Narration settings", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Use global" }));
       await waitFor(() => expect(slider).toHaveValue("1.5"));
       expect(
-        within(slider.closest(".tq-nested-card") as HTMLElement).getByText("Using global"),
+        within(slider.parentElement as HTMLElement).getByText("Using global"),
       ).toBeInTheDocument();
       await waitFor(() => expect(speedButton).toHaveTextContent("1.5×"));
       expect(await repository.getNarrationSettings(epubBook.id)).toBeNull();
@@ -352,7 +358,7 @@ describe("Reading Room Narration settings", () => {
     }
   });
 
-  it("creates an explicit speed override from presets and slider even when equal to global, clearing only speed", async () => {
+  it("creates an explicit speed override from the Settings-style slider and clears only speed", async () => {
     const { repository, epubBook } = await makeEpubRepository();
     const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
     globalSettings.tts.speed = 1.25;
@@ -373,14 +379,21 @@ describe("Reading Room Narration settings", () => {
       );
       fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
       const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      expect(dialog.querySelector(".tq-nested-card")).toBeNull();
       const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
+      expect(slider.closest('[data-testid="narration-tune-grid"]')).toHaveClass(
+        "grid",
+        "grid-cols-1",
+        "gap-x-5",
+        "gap-y-3",
+        "sm:grid-cols-2",
+      );
       await waitFor(() => expect(slider).toHaveValue("1.25"));
+      expect(within(dialog).queryByRole("button", { name: "1.25×" })).not.toBeInTheDocument();
 
-      const preset = within(dialog).getByRole("button", { name: "1.25×" });
-      expect(preset).toHaveAttribute("aria-pressed", "true");
-      fireEvent.click(preset);
+      fireEvent.change(slider, { target: { value: "1.5" } });
       await waitFor(async () =>
-        expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({ speed: 1.25 }),
+        expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({ speed: 1.5 }),
       );
       expect(within(dialog).getByRole("button", { name: "Use global" })).toBeInTheDocument();
 
@@ -397,7 +410,7 @@ describe("Reading Room Narration settings", () => {
         }),
       );
       expect(
-        within(slider.closest(".tq-nested-card") as HTMLElement).getByText("Using global"),
+        within(slider.parentElement as HTMLElement).getByText("Using global"),
       ).toBeInTheDocument();
       expect(within(dialog).getByLabelText("Voice")).toHaveValue("alba-en");
       expect(slider).toHaveValue("1.25");
@@ -724,6 +737,81 @@ describe("Reading Room Narration settings", () => {
       expect(openSettings).toHaveBeenCalledWith({ section: "read-aloud", focus: "sleep-timer" });
       expect(openSettings).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("renders the always-visible Sleep timer section in the Narration modal and dispatches selections through the bridge", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const offAvailable: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "off",
+      ownerBookId: epubBook.id,
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+    };
+    const setReadAloudSleepTimer = vi.fn(async (request: { mode: string }) => ({
+      ...offAvailable,
+      mode: request.mode as ReadAloudSleepTimerSnapshot["mode"],
+      remainingMs:
+        request.mode === "15m"
+          ? 15 * 60 * 1000
+          : request.mode === "30m"
+            ? 30 * 60 * 1000
+            : request.mode === "45m"
+              ? 45 * 60 * 1000
+              : request.mode === "60m"
+                ? 60 * 60 * 1000
+                : null,
+      endOfChapter:
+        request.mode === "end-of-chapter" ? { chapterKey: "ch-1", isFinalChapter: false } : null,
+      lastChange: request.mode === "off" ? "cancelled" : "changed",
+    }));
+    const { bridge, desktopState } = createBridgeMock({ setReadAloudSleepTimer });
+    desktopState.readAloudTimer = offAvailable;
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fab = await screen.findByTestId("read-aloud-fab");
+      expect(within(fab).queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      const section = within(dialog).getByTestId("narration-sleep-timer-section");
+      expect(within(section).getByText("Sleep timer")).toBeInTheDocument();
+      const offButton = within(section).getByRole("button", { name: "Off" });
+      await waitFor(() => expect(offButton).toBeEnabled());
+      expect(offButton).toHaveAttribute("aria-pressed", "true");
+      expect(within(section).queryByRole("timer")).not.toBeInTheDocument();
+
+      const fifteenMinutes = within(section).getByRole("button", { name: "15m — 15 minutes" });
+      fireEvent.click(fifteenMinutes);
+      expect(setReadAloudSleepTimer).toHaveBeenCalledWith({ mode: "15m" });
+      await waitFor(() =>
+        expect(within(section).getByRole("timer")).toHaveTextContent("Stops in 15:00."),
+      );
+      expect(fifteenMinutes).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(fab).getByRole("button", { name: "Sleep timer: 15:00 remaining" }),
+      ).toBeVisible();
+
+      fireEvent.click(within(section).getByRole("button", { name: "End of chapter" }));
+      expect(setReadAloudSleepTimer).toHaveBeenLastCalledWith({ mode: "end-of-chapter" });
+      await waitFor(() =>
+        expect(within(section).getByRole("timer")).toHaveTextContent(
+          "Stops at the end of this chapter.",
+        ),
+      );
+
+      fireEvent.click(offButton);
+      expect(setReadAloudSleepTimer).toHaveBeenLastCalledWith({ mode: "off" });
+      await waitFor(() => expect(within(section).queryByRole("timer")).not.toBeInTheDocument());
+      expect(offButton).toHaveAttribute("aria-pressed", "true");
+      expect(within(fab).queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }
