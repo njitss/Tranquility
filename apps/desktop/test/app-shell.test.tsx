@@ -1524,6 +1524,173 @@ describe("AppShell", () => {
     }
   });
 
+  it("reflects sidebar Move and Delete Collection actions in breadcrumbs, parent views, and child previews", async () => {
+    const collections: Collection[] = [
+      testCollection("col-philosophy", "Philosophy", null, "2026-11-01T10:00:00.000Z"),
+      testCollection(
+        "col-phenomenology",
+        "Phenomenology",
+        "col-philosophy",
+        "2026-11-02T10:00:00.000Z",
+      ),
+      testCollection(
+        "col-spatiality",
+        "Spatiality",
+        "col-phenomenology",
+        "2026-11-03T10:00:00.000Z",
+      ),
+      testCollection("col-aesthetics", "Aesthetics", "col-philosophy", "2026-11-04T10:00:00.000Z"),
+    ];
+    const books: Book[] = [
+      testBook("book-phil-1", "Direct Essays", ["col-philosophy"]),
+      testBook("book-phen-1", "Being and Time", ["col-phenomenology"]),
+      testBook("book-spatial-1", "Space and Place", ["col-spatiality"]),
+      testBook("book-aes-1", "Aesthetic Theory", ["col-aesthetics"]),
+    ];
+    const repository = createTestLibraryRepository({ collections, books });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const main = screen.getByRole("main");
+
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Phenomenology$/ }));
+      expect(
+        await within(main).findByRole("heading", { name: "Phenomenology" }),
+      ).toBeInTheDocument();
+      const initialBreadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+      expect(
+        within(initialBreadcrumb)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent?.trim()),
+      ).toEqual(["Philosophy", "Phenomenology"]);
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(within(main).getByText("Space and Place")).toBeInTheDocument();
+
+      const phenomRow = within(nav).getByRole("group", { name: "Collection Phenomenology" });
+      const { menu: movePhenomMenu } = await openCollectionOptions(phenomRow, "Phenomenology");
+      fireEvent.click(
+        within(movePhenomMenu).getByRole("button", { name: "Move Collection Phenomenology" }),
+      );
+      const moveDialog = await screen.findByRole("dialog", { name: /Move Collection/ });
+      fireEvent.click(within(moveDialog).getByRole("radio", { name: "Top level" }));
+      fireEvent.click(within(moveDialog).getByRole("button", { name: /^Move$/ }));
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: /Move Collection/ })).not.toBeInTheDocument();
+      });
+
+      await vi.waitFor(() => {
+        expect(within(main).getByRole("heading", { name: "Phenomenology" })).toBeInTheDocument();
+        expect(
+          within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+        ).not.toBeInTheDocument();
+      });
+      expect(await within(main).findByText("Being and Time")).toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(within(nav).getByRole("button", { name: /^Philosophy$/ }));
+      expect(await within(main).findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Aesthetics\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("heading", { name: /^Phenomenology\s/ }),
+      ).not.toBeInTheDocument();
+      expect(within(main).queryByText("Being and Time")).not.toBeInTheDocument();
+
+      const { menu: moveBackMenu } = await openCollectionOptions(
+        within(nav).getByRole("group", { name: "Collection Phenomenology" }),
+        "Phenomenology",
+      );
+      fireEvent.click(
+        within(moveBackMenu).getByRole("button", { name: "Move Collection Phenomenology" }),
+      );
+      const moveBackDialog = await screen.findByRole("dialog", { name: /Move Collection/ });
+      fireEvent.click(within(moveBackDialog).getByRole("radio", { name: "Philosophy" }));
+      fireEvent.click(within(moveBackDialog).getByRole("button", { name: /^Move$/ }));
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: /Move Collection/ })).not.toBeInTheDocument();
+      });
+      await vi.waitFor(() => {
+        expect(
+          within(main).getByRole("heading", { name: /^Phenomenology\s+1 book$/ }),
+        ).toBeInTheDocument();
+        expect(within(main).getByText("Being and Time")).toBeInTheDocument();
+        expect(
+          within(main).queryByRole("heading", { name: /^Spatiality\s/ }),
+        ).not.toBeInTheDocument();
+      });
+
+      fireEvent.click(within(nav).getByRole("button", { name: /^Phenomenology$/ }));
+      expect(
+        await within(main).findByRole("heading", { name: "Phenomenology" }),
+      ).toBeInTheDocument();
+      const nestedBreadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+      expect(
+        within(nestedBreadcrumb)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent?.trim()),
+      ).toEqual(["Philosophy", "Phenomenology"]);
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+
+      const { menu: deleteMenu } = await openCollectionOptions(
+        within(nav).getByRole("group", { name: "Collection Phenomenology" }),
+        "Phenomenology",
+      );
+      fireEvent.click(
+        within(deleteMenu).getByRole("button", { name: "Delete Collection Phenomenology" }),
+      );
+      const deleteDialog = await screen.findByRole("alertdialog", { name: /Delete Collection/i });
+      expect(deleteDialog).toHaveTextContent(
+        "This removes the Collection from your Library. Its child Collections move to “Philosophy”. Books and Annotations stay in your Library.",
+      );
+      fireEvent.click(within(deleteDialog).getByRole("button", { name: /^Delete$/ }));
+      await vi.waitFor(() => {
+        expect(within(main).getByRole("heading", { name: "All Books" })).toBeInTheDocument();
+        expect(
+          within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+        ).not.toBeInTheDocument();
+      });
+      expect(
+        within(nav).queryByRole("button", { name: /^Phenomenology$/ }),
+      ).not.toBeInTheDocument();
+      const philosophyItem = within(nav)
+        .getByRole("group", { name: "Collection Philosophy" })
+        .closest("li");
+      const promotedSpatiality = within(nav).getByRole("button", { name: /^Spatiality$/ });
+      expect(philosophyItem).toContainElement(promotedSpatiality.closest("li"));
+
+      fireEvent.click(within(nav).getByRole("button", { name: /^Philosophy$/ }));
+      expect(await within(main).findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Aesthetics\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(within(main).getByText("Space and Place")).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("heading", { name: /^Phenomenology\s/ }),
+      ).not.toBeInTheDocument();
+      expect(within(main).queryByText("Being and Time")).not.toBeInTheDocument();
+      expect(
+        (await repository.listCollections()).find((c) => c.id === "col-spatiality")?.parentId,
+      ).toBe("col-philosophy");
+    } finally {
+      restore();
+    }
+  });
+
   it("removes a book from an active Collection when unassigned and keeps it in All Books", async () => {
     const repository = createTestLibraryRepository();
     const { restore } = installBridgeMock();
