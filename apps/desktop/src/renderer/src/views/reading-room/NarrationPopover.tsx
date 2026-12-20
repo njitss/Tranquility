@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Bookmark,
   Button,
   Icon,
   Info,
@@ -13,6 +14,7 @@ import {
   type NarrationSettings,
   type ProviderDescriptor,
   type ResolvedNarrationSettings,
+  SPOKEN_PLACE_RESUME_CAPTION,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   formatNarrationEngineKeyLabel,
@@ -36,6 +38,8 @@ export interface NarrationPopoverProps {
   providers: readonly ProviderDescriptor[];
   customVoiceIds?: readonly string[];
   readiness?: NarrationReadinessState;
+  hasSpokenPlace?: boolean;
+  spokenPlaceNotice?: string | null;
   onUpdateOverrides: (patch: UpdateNarrationSettingsInput) => void;
   onResetOverrides: () => void;
   onOpenReadAloudSettings: () => void;
@@ -72,6 +76,8 @@ export function NarrationPopover({
   providers,
   customVoiceIds = [],
   readiness = null,
+  hasSpokenPlace = false,
+  spokenPlaceNotice = null,
   onUpdateOverrides,
   onResetOverrides,
   onOpenReadAloudSettings,
@@ -401,6 +407,20 @@ export function NarrationPopover({
             </p>
           ))}
         </div>
+      ) : null}
+
+      {hasSpokenPlace ? (
+        <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+          <Icon icon={Bookmark} size="xs" className="mt-0.5 shrink-0" />
+          <span>{SPOKEN_PLACE_RESUME_CAPTION}</span>
+        </p>
+      ) : null}
+
+      {spokenPlaceNotice ? (
+        <output className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+          <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
+          <span>{spokenPlaceNotice}</span>
+        </output>
       ) : null}
 
       <div className="flex items-center justify-center pt-1 border-t border-outline-variant/60">

@@ -64,6 +64,10 @@ import {
   SEED_COLLECTIONS,
   SEED_HIGHLIGHTS,
   SEED_NOTES,
+  type SaveSpokenPlaceInput,
+  SaveSpokenPlaceInputSchema,
+  type SpokenPlace,
+  SpokenPlaceSchema,
   type SyncRecords,
   SyncRecordsSchema,
   type UpdateBookInput,
@@ -240,6 +244,18 @@ interface PronunciationEntryRow {
   book_id: string | null;
   phrase: string;
   respelling: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
+interface SpokenPlaceRow {
+  id: string;
+  book_id: string;
+  cfi: string;
+  quote: string;
+  section_index: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -499,6 +515,7 @@ export class SqliteLibraryRepository
     const tables = [
       ...SYNC_ENTITY_REGISTRY.map((registration) => registration.tableName),
       "narration_settings",
+      "spoken_places",
     ];
     for (const tableName of tables) {
       const rows = this.db.prepare(`SELECT updated_at FROM ${tableName}`).all() as Array<{
@@ -1695,6 +1712,7 @@ export class SqliteLibraryRepository
         "notes",
         "bookmarks",
         "pronunciation_entries",
+        "spoken_places",
       ]) {
         this.db
           .prepare(
@@ -2591,6 +2609,86 @@ export class SqliteLibraryRepository
         UPDATE narration_settings
         SET provider_id = NULL, model_id = NULL, voice_id = NULL, speed = NULL,
             expressiveness = NULL, deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE book_id = ? AND deleted_at IS NULL
+      `)
+      .run(now, now, this.deviceId, bookId);
+  }
+
+  private toSpokenPlace(row: SpokenPlaceRow): SpokenPlace {
+    return SpokenPlaceSchema.parse({
+      id: row.id,
+      bookId: row.book_id,
+      cfi: row.cfi,
+      quote: row.quote,
+      sectionIndex: row.section_index,
+    });
+  }
+
+  private getActiveSpokenPlaceRow(bookId: string): SpokenPlaceRow | undefined {
+    return this.db
+      .prepare(`
+        SELECT sp.* FROM spoken_places sp
+        INNER JOIN books b ON b.id = sp.book_id AND b.deleted_at IS NULL
+        WHERE sp.book_id = ? AND sp.deleted_at IS NULL
+      `)
+      .get(bookId) as SpokenPlaceRow | undefined;
+  }
+
+  async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {
+    const row = this.getActiveSpokenPlaceRow(bookId);
+    return row ? this.toSpokenPlace(row) : null;
+  }
+
+  async saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace> {
+    const parsed = SaveSpokenPlaceInputSchema.parse(input);
+    this.requireActiveBookRow(bookId);
+    const existingRow = this.db.prepare("SELECT * FROM spoken_places WHERE id = ?").get(bookId) as
+      | SpokenPlaceRow
+      | undefined;
+    const now = this.nowIso();
+    if (existingRow) {
+      this.db
+        .prepare(`
+          UPDATE spoken_places
+          SET book_id = ?, cfi = ?, quote = ?, section_index = ?, updated_at = ?,
+              deleted_at = NULL, device_id = ?
+          WHERE id = ?
+        `)
+        .run(bookId, parsed.cfi, parsed.quote, parsed.sectionIndex, now, this.deviceId, bookId);
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO spoken_places (
+            id, book_id, cfi, quote, section_index, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          bookId,
+          bookId,
+          parsed.cfi,
+          parsed.quote,
+          parsed.sectionIndex,
+          now,
+          now,
+          this.deviceId,
+        );
+    }
+    return SpokenPlaceSchema.parse({
+      id: bookId,
+      bookId,
+      cfi: parsed.cfi,
+      quote: parsed.quote,
+      sectionIndex: parsed.sectionIndex,
+    });
+  }
+
+  async clearSpokenPlace(bookId: string): Promise<void> {
+    this.requireActiveBookRow(bookId);
+    const now = this.nowIso();
+    this.db
+      .prepare(`
+        UPDATE spoken_places
+        SET deleted_at = ?, updated_at = ?, device_id = ?
         WHERE book_id = ? AND deleted_at IS NULL
       `)
       .run(now, now, this.deviceId, bookId);
