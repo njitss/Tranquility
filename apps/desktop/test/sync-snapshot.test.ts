@@ -90,6 +90,7 @@ const makeCollection = (
 ): SyncCollectionRecord => ({
   name: "Field Notes",
   parentId: null,
+  icon: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -101,7 +102,7 @@ const makeSnapshot = (
   overrides: Record<string, unknown> = {},
   records: Record<string, unknown> = {},
 ) => ({
-  formatVersion: 4,
+  formatVersion: 5,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",
@@ -208,7 +209,7 @@ describe("sync snapshot serialization and filenames", () => {
     expect(reorderedFields).toBe(fieldsReorderedReference);
 
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(4);
+    expect(parsed.formatVersion).toBe(5);
     expect(parsed.records.books.map((book) => book.id)).toEqual(["book-1", "book-2"]);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-1",
@@ -255,7 +256,7 @@ describe("sync snapshot serialization and filenames", () => {
     ).toThrow();
   });
 
-  it("serializes v4 Read-Aloud arrays, nested Collections, and Highlight palette deterministically with tombstones", () => {
+  it("serializes Read-Aloud arrays, nested Collections, and Highlight palette deterministically with tombstones", () => {
     const createdAt = "2026-12-10T09:30:00.000Z";
     const records = emptyRecords();
     records.highlightPalette = [
@@ -374,7 +375,7 @@ describe("sync snapshot serialization and filenames", () => {
     });
     expect(reordered).toBe(first);
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(4);
+    expect(parsed.formatVersion).toBe(5);
     expect(parsed.records.books).toEqual([]);
     expect(parsed.records.highlightPalette.map((record) => record.id)).toEqual([
       "botanical-sage",
@@ -676,7 +677,7 @@ describe("sync snapshot validation and failure isolation", () => {
     if (parsedV4.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsedV4.snapshot.formatVersion).toBe(4);
+    expect(parsedV4.snapshot.formatVersion).toBe(5);
     expect(parsedV4.snapshot.records.collections[0]?.parentId).toBeNull();
     expect(parsedV4.snapshot.records.highlightPalette).toEqual([]);
     expect(SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV4.snapshot)))).toEqual(
@@ -684,7 +685,51 @@ describe("sync snapshot validation and failure isolation", () => {
     );
   });
 
-  it("round-trips raw stored Collection parentId including tombstones in v4 and skips records with missing parentId", () => {
+  it("round-trips Collection icons in v5 snapshots and leaves legacy fixture icons unset", () => {
+    const parsed = parseSyncSnapshotText(
+      JSON.stringify(
+        makeSnapshot(
+          {},
+          {
+            collections: [
+              makeCollection({
+                id: "col-lucide",
+                icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+              }),
+              makeCollection({
+                id: "col-emoji",
+                icon: { kind: "emoji", emoji: "📚" },
+              }),
+            ],
+          },
+        ),
+      ),
+      { expectedWriterDeviceId: DEVICE_A },
+    );
+    expect(parsed.status).toBe("valid");
+    if (parsed.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(parsed.snapshot.formatVersion).toBe(5);
+    expect(parsed.snapshot.records.collections.map((collection) => collection.icon)).toEqual([
+      { kind: "lucide", name: "book-open", color: "#3a7d44" },
+      { kind: "emoji", emoji: "📚" },
+    ]);
+
+    const legacy = parseSyncSnapshotText(
+      readFileSync(new URL("./fixtures/sync-snapshot-v4.json", import.meta.url), "utf8"),
+      {
+        expectedWriterDeviceId: "device-fixture",
+      },
+    );
+    expect(legacy.status).toBe("valid");
+    if (legacy.status !== "valid") {
+      throw new Error("Expected valid legacy snapshot");
+    }
+    expect(legacy.snapshot.records.collections[0]?.icon).toBeNull();
+  });
+
+  it("round-trips raw stored Collection parentId including tombstones in v5 and skips records with missing parentId", () => {
     const records = emptyRecords();
     const tombstoneAt = "2026-12-11T09:30:00.000Z";
     records.collections = [
@@ -709,7 +754,7 @@ describe("sync snapshot validation and failure isolation", () => {
     if (parsed.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsed.snapshot.formatVersion).toBe(4);
+    expect(parsed.snapshot.formatVersion).toBe(5);
     expect(
       parsed.snapshot.records.collections.map(({ id, parentId, deletedAt }) => ({
         id,
@@ -1164,13 +1209,13 @@ describe("sync snapshot validation and failure isolation", () => {
 
     const blocked = scanSyncSnapshots([
       { fileName: `${DEVICE_A}.json`, content: fileA },
-      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 5 }) },
+      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 6 }) },
     ]);
     expect(blocked.status).toBe("newer-format");
     if (blocked.status !== "newer-format") {
       throw new Error("Expected newer format block");
     }
-    expect(blocked.formatVersion).toBe(5);
+    expect(blocked.formatVersion).toBe(6);
 
     const noValidFiles = scanSyncSnapshots([
       { fileName: ".hidden.json", content: fileA },
@@ -1242,7 +1287,7 @@ describe("applying remote snapshots through the sync storage port", () => {
         {
           fileName: `${DEVICE_B}.json`,
           content: JSON.stringify({
-            formatVersion: 5,
+            formatVersion: 6,
             writerDeviceId: DEVICE_B,
             records: { books: "newer-layout" },
           }),
@@ -1254,7 +1299,7 @@ describe("applying remote snapshots through the sync storage port", () => {
         },
       },
     );
-    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 5 });
+    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 6 });
     expect(writes).toHaveLength(0);
     expect(committed).toBe(0);
   });

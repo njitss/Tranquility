@@ -184,6 +184,7 @@ const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords => ({
       id: "col-real",
       name: "Field Notes",
       parentId: null,
+      icon: null,
       createdAt: "2026-11-15T10:00:00.000Z",
       updatedAt: "2026-11-15T10:00:00.000Z",
       deletedAt: null,
@@ -338,7 +339,7 @@ describe("Library backup archive validation and staging security", () => {
     }
     expect(result.manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
-      formatVersion: 4,
+      formatVersion: 5,
       createdAt: "2026-12-20T10:00:00.000Z",
     });
     expect(result.records.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -354,12 +355,12 @@ describe("Library backup archive validation and staging security", () => {
       "newer.zip",
       entriesWithManifest(parts, {
         ...parts.manifest,
-        formatVersion: 5,
+        formatVersion: 6,
         futureField: true,
       }),
     );
     const newer = await validateLibraryBackupArchive(newerPath);
-    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 5 });
+    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 6 });
     if (newer.status === "newer-format") {
       expect(newer.message).toMatch(/newer version of Tranquility/i);
     }
@@ -422,7 +423,7 @@ describe("Library backup archive validation and staging security", () => {
     expect(v1.manifest.formatVersion).toBe(1);
     expect(v1.records).toEqual({
       ...v1ExpectedRecords,
-      collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
+      collections: [{ ...v1ExpectedRecords.collections[0], parentId: null, icon: null }],
       highlightPalette: legacyPalette,
       narrationSettings: [],
       pronunciationEntries: [],
@@ -463,7 +464,7 @@ describe("Library backup archive validation and staging security", () => {
       expect(v2MissingArrays.manifest.formatVersion).toBe(2);
       expect(v2MissingArrays.records).toEqual({
         ...v1ExpectedRecords,
-        collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
+        collections: [{ ...v1ExpectedRecords.collections[0], parentId: null, icon: null }],
         highlightPalette: legacyPalette,
         narrationSettings: [],
         pronunciationEntries: [],

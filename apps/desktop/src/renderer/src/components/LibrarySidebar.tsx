@@ -17,7 +17,7 @@ import {
   Text,
   cn,
 } from "@tranquility/design-system";
-import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
+import type { AppRoute, AppTheme, Book, Collection, CollectionIcon } from "@tranquility/shared";
 import {
   type DragEvent,
   type FormEvent,
@@ -33,6 +33,7 @@ import {
   canCreateCollectionInside,
   canMoveCollectionToParent,
 } from "../lib/collection-tree.js";
+import { CollectionIconPickerModal } from "./CollectionIconPickerModal.js";
 import { CollectionTree } from "./library/CollectionTree.js";
 import { DeleteCollectionDialog } from "./library/DeleteCollectionDialog.js";
 import { InlineCollectionComposer } from "./library/InlineCollectionComposer.js";
@@ -89,6 +90,10 @@ export interface LibrarySidebarProps {
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string, parentId?: string | null) => Promise<void> | void;
   onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
+  onUpdateCollectionIcon: (
+    collectionId: string,
+    icon: CollectionIcon | null,
+  ) => Promise<void> | void;
   onMoveCollection: (
     collectionId: string,
     parentId: string | null,
@@ -123,6 +128,7 @@ export function LibrarySidebar({
   onSelectCollection,
   onCreateCollection,
   onRenameCollection,
+  onUpdateCollectionIcon,
   onMoveCollection,
   onDeleteCollection,
   draggingBookIds = null,
@@ -142,6 +148,7 @@ export function LibrarySidebar({
   const [renaming, setRenaming] = useState(false);
   const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [iconPickerCollectionId, setIconPickerCollectionId] = useState<string | null>(null);
   const [movingCollection, setMovingCollection] = useState<Collection | null>(null);
   const [moveDestination, setMoveDestination] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
@@ -174,6 +181,13 @@ export function LibrarySidebar({
   );
 
   const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
+  const iconPickerCollection = useMemo(
+    () =>
+      iconPickerCollectionId === null
+        ? null
+        : (collections.find((collection) => collection.id === iconPickerCollectionId) ?? null),
+    [collections, iconPickerCollectionId],
+  );
   const collectionParents = useMemo(
     () => new Map(collections.map((collection) => [collection.id, collection.parentId])),
     [collections],
@@ -828,6 +842,7 @@ export function LibrarySidebar({
                         onRenameNameChange={setRenameName}
                         onRenameSubmit={handleRenameSubmit}
                         onCloseRenameForm={closeRenameForm}
+                        onOpenIconPicker={setIconPickerCollectionId}
                         onOpenRenameForm={openRenameForm}
                         onOpenCreationForm={openCreationForm}
                         onCloseCreationForm={closeCreationForm}
@@ -975,6 +990,16 @@ export function LibrarySidebar({
         onClose={() => setDeletingCollection(null)}
         onConfirm={() => void handleConfirmDelete()}
       />
+
+      {iconPickerCollection ? (
+        <CollectionIconPickerModal
+          key={iconPickerCollection.id}
+          collectionName={iconPickerCollection.name}
+          icon={iconPickerCollection.icon}
+          onApply={(icon) => onUpdateCollectionIcon(iconPickerCollection.id, icon)}
+          onClose={() => setIconPickerCollectionId(null)}
+        />
+      ) : null}
     </aside>
   );
 }

@@ -50,7 +50,7 @@ describe("Library backup shared contracts", () => {
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
     ).toBe(false);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(4);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(5);
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 1 }).success,
     ).toBe(true);
@@ -61,7 +61,13 @@ describe("Library backup shared contracts", () => {
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 3 }).success,
     ).toBe(true);
     expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 4 }).success,
+    ).toBe(true);
+    expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 5 }).success,
+    ).toBe(true);
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 6 }).success,
     ).toBe(false);
     expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
       false,

@@ -11,6 +11,7 @@ import {
   type AppThemeLibrary,
   type Book,
   type Collection,
+  type CollectionIcon,
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
@@ -377,7 +378,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const handleRenameCollection = async (collectionId: string, name: string) => {
     setLibraryFeedback(null);
     try {
-      const renamed = await activeRepository.renameCollection(collectionId, { name });
+      const renamed = await activeRepository.updateCollection(collectionId, { name });
       setCollections((prev) =>
         prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
       );
@@ -386,6 +387,23 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         tone: "error",
         badge: "Error",
         message: "Unable to rename Collection.",
+      });
+      throw error;
+    }
+  };
+
+  const handleUpdateCollectionIcon = async (collectionId: string, icon: CollectionIcon | null) => {
+    setLibraryFeedback(null);
+    try {
+      const updated = await activeRepository.updateCollection(collectionId, { icon });
+      setCollections((prev) =>
+        prev.map((collection) => (collection.id === updated.id ? updated : collection)),
+      );
+    } catch (error) {
+      setLibraryFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to update Collection icon.",
       });
       throw error;
     }
@@ -565,6 +583,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
+        onUpdateCollectionIcon={handleUpdateCollectionIcon}
         onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
         draggingBookIds={draggedBookIds}

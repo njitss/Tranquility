@@ -8,7 +8,7 @@ import {
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -198,6 +198,14 @@ CREATE TABLE IF NOT EXISTS spoken_places (
 CREATE INDEX IF NOT EXISTS idx_spoken_places_book ON spoken_places(book_id, deleted_at);
 `;
 
+/**
+ * Append-only migration 7 (v7 collection icons).
+ * Never edit after release; append a new migration instead.
+ */
+const COLLECTION_ICONS_V7_SCHEMA_SQL = `
+ALTER TABLE collections ADD COLUMN icon_json TEXT;
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -259,6 +267,17 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
     to: 6,
     up(db: Database.Database): void {
       db.exec(SPOKEN_PLACES_V6_SCHEMA_SQL);
+    },
+  }),
+  Object.freeze({
+    to: 7,
+    up(db: Database.Database): void {
+      const columns = db.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === "icon_json")) {
+        db.exec(COLLECTION_ICONS_V7_SCHEMA_SQL);
+      }
     },
   }),
 ]);

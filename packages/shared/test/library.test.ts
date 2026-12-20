@@ -336,16 +336,117 @@ describe("Library domain schemas", () => {
     ).toThrow();
   });
 
+  it("validates Collection icon variants and creates, updates, preserves, and clears icons", async () => {
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toBeNull();
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "emoji", emoji: "📚" });
+
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "  ", color: null },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "book-open", color: "green" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚📖" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚", color: "#3a7d44" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() => UpdateCollectionInputSchema.parse({})).toThrow();
+
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const lucideCollection = await repo.createCollection({
+      name: "Lucide Icon",
+      icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+    });
+    expect(lucideCollection.icon).toEqual({
+      kind: "lucide",
+      name: "book-open",
+      color: "#3a7d44",
+    });
+
+    const emojiCollection = await repo.createCollection({
+      name: "Emoji Icon",
+      icon: { kind: "emoji", emoji: "📚" },
+    });
+    expect(emojiCollection.icon).toEqual({ kind: "emoji", emoji: "📚" });
+
+    const renamed = await repo.updateCollection(lucideCollection.id, { name: "Renamed Icon" });
+    expect(renamed.icon).toEqual(lucideCollection.icon);
+    expect(renamed.name).toBe("Renamed Icon");
+
+    const iconUpdated = await repo.updateCollection(lucideCollection.id, {
+      icon: { kind: "lucide", name: "star", color: null },
+    });
+    expect(iconUpdated.icon).toEqual({ kind: "lucide", name: "star", color: null });
+
+    const cleared = await repo.updateCollection(emojiCollection.id, { icon: null });
+    expect(cleared.icon).toBeNull();
+    expect((await repo.listCollections()).find((c) => c.id === lucideCollection.id)?.icon).toEqual({
+      kind: "lucide",
+      name: "star",
+      color: null,
+    });
+  });
+
   it("renames, deletes, and unassigns Collections while preserving books and Annotations", async () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
 
-    const renamed = await repo.renameCollection("col-beta", { name: "  Studio Craft  " });
+    const renamed = await repo.updateCollection("col-beta", { name: "  Studio Craft  " });
     expect(renamed).toMatchObject({ id: "col-beta", name: "Studio Craft" });
     expect((await repo.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
       "Studio Craft",
     );
-    await expect(repo.renameCollection("col-beta", { name: "   " })).rejects.toThrow();
-    await expect(repo.renameCollection("missing-col", { name: "Nope" })).rejects.toThrow(
+    await expect(repo.updateCollection("col-beta", { name: "   " })).rejects.toThrow();
+    await expect(repo.updateCollection("missing-col", { name: "Nope" })).rejects.toThrow(
       /Collection not found/i,
     );
 
@@ -395,6 +496,7 @@ describe("Library domain schemas", () => {
       id: "col-1",
       name: "Field Notes",
       parentId: null,
+      icon: null,
       createdAt: "2026-12-10T10:00:00.000Z",
     });
     expect(
@@ -1097,14 +1199,36 @@ describe("Library domain schemas", () => {
 
     expect(
       LibraryRpcRequestSchema.parse({
-        method: "renameCollection",
+        method: "updateCollection",
         collectionId: "col-1",
         input: { name: "  Renamed  " },
       }),
     ).toEqual({
-      method: "renameCollection",
+      method: "updateCollection",
       collectionId: "col-1",
       input: { name: "Renamed" },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateCollection",
+        collectionId: "col-1",
+        input: { icon: { kind: "lucide", name: "book-open", color: null } },
+      }),
+    ).toEqual({
+      method: "updateCollection",
+      collectionId: "col-1",
+      input: { icon: { kind: "lucide", name: "book-open", color: null } },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateCollection",
+        collectionId: "col-1",
+        input: { icon: null },
+      }),
+    ).toEqual({
+      method: "updateCollection",
+      collectionId: "col-1",
+      input: { icon: null },
     });
     expect(
       LibraryRpcRequestSchema.parse({ method: "deleteCollection", collectionId: "col-1" }),
@@ -1124,7 +1248,7 @@ describe("Library domain schemas", () => {
     expect(() => LibraryRpcRequestSchema.parse({ method: "unknownMethod" })).toThrow();
     expect(() =>
       LibraryRpcRequestSchema.parse({
-        method: "renameCollection",
+        method: "updateCollection",
         collectionId: "col-1",
         input: { name: " " },
       }),

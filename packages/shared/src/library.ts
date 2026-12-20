@@ -182,10 +182,52 @@ export const DEFAULT_READER_FORMATTING: ReaderFormatting = ReaderFormattingSchem
 
 export const MAX_COLLECTION_DEPTH = 3;
 
+const COLLECTION_ICON_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+function isSingleGrapheme(value: string): boolean {
+  if (value.length === 0) {
+    return false;
+  }
+  if (typeof Intl.Segmenter === "function") {
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value);
+    return Array.from(segments).length === 1;
+  }
+  return Array.from(value).length === 1;
+}
+
+export const CollectionLucideIconSchema = z
+  .object({
+    kind: z.literal("lucide"),
+    name: z.string().trim().min(1),
+    color: z
+      .string()
+      .regex(COLLECTION_ICON_HEX_PATTERN, "Color must be a 6-digit hex color")
+      .transform((value) => value.toLowerCase())
+      .nullable()
+      .default(null),
+  })
+  .strict();
+
+export const CollectionEmojiIconSchema = z
+  .object({
+    kind: z.literal("emoji"),
+    emoji: z.string().trim().min(1).refine(isSingleGrapheme, "Emoji icon must be a single emoji"),
+  })
+  .strict();
+
+export const CollectionIconSchema = z.discriminatedUnion("kind", [
+  CollectionLucideIconSchema,
+  CollectionEmojiIconSchema,
+]);
+export type CollectionIcon = z.infer<typeof CollectionIconSchema>;
+export type CollectionLucideIcon = z.infer<typeof CollectionLucideIconSchema>;
+export type CollectionEmojiIcon = z.infer<typeof CollectionEmojiIconSchema>;
+
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
   parentId: z.string().min(1).nullable(),
+  icon: CollectionIconSchema.nullable().default(null),
   createdAt: z.string().min(1),
 });
 export type Collection = z.infer<typeof CollectionSchema>;
@@ -358,12 +400,18 @@ export type ListBooksQuery = z.infer<typeof ListBooksQuerySchema>;
 export const CreateCollectionInputSchema = z.object({
   name: z.string().trim().min(1),
   parentId: z.string().min(1).nullable().optional(),
+  icon: CollectionIconSchema.nullable().optional(),
 });
 export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
-export const UpdateCollectionInputSchema = z.object({
-  name: z.string().trim().min(1),
-});
+export const UpdateCollectionInputSchema = z
+  .object({
+    name: z.string().trim().min(1).optional(),
+    icon: CollectionIconSchema.nullable().optional(),
+  })
+  .refine((value) => value.name !== undefined || value.icon !== undefined, {
+    message: "At least one Collection field must be provided",
+  });
 export type UpdateCollectionInput = z.infer<typeof UpdateCollectionInputSchema>;
 
 export const MoveCollectionInputSchema = z.object({
@@ -669,7 +717,7 @@ export interface LibraryRepository {
   getBook(bookId: string): Promise<Book | null>;
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
-  renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
+  updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
   moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection>;
   deleteCollection(collectionId: string): Promise<void>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
@@ -744,7 +792,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("listCollections") }),
   z.object({ method: z.literal("createCollection"), input: CreateCollectionInputSchema }),
   z.object({
-    method: z.literal("renameCollection"),
+    method: z.literal("updateCollection"),
     collectionId: NonEmptyIdSchema,
     input: UpdateCollectionInputSchema,
   }),
@@ -1050,6 +1098,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       id: collection.id,
       name: collection.name,
       parentId: effectiveParents.get(collection.id) ?? null,
+      icon: collection.icon ? structuredClone(collection.icon) : null,
       createdAt: collection.createdAt,
     };
   }
@@ -1078,16 +1127,22 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       id: this.createId("col", this.collections),
       name: parsed.name,
       parentId,
+      icon: parsed.icon ?? null,
       createdAt: this.nowIso(),
     });
     this.collections.push(collection);
     return this.snapshotCollection(collection);
   }
 
-  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+  async updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
     const parsed = UpdateCollectionInputSchema.parse(input);
     const collection = requireById(this.collections, collectionId, "Collection");
-    collection.name = parsed.name;
+    if (parsed.name !== undefined) {
+      collection.name = parsed.name;
+    }
+    if (parsed.icon !== undefined) {
+      collection.icon = parsed.icon;
+    }
     return this.snapshotCollection(collection);
   }
 

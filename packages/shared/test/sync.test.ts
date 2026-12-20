@@ -80,6 +80,7 @@ const baseCollection = {
   id: "col-1",
   name: "Field Notes",
   parentId: null,
+  icon: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -272,6 +273,12 @@ describe("Sync record contracts", () => {
       deviceId: "device-local",
     });
     expect(SyncCollectionRecordSchema.parse(baseCollection)).toEqual(baseCollection);
+    expect(
+      SyncCollectionRecordSchema.parse({
+        ...baseCollection,
+        icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+      }).icon,
+    ).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
     expect(SyncBookCollectionRecordSchema.parse(baseBookCollection)).toEqual(baseBookCollection);
     expect(SyncHighlightRecordSchema.parse(baseHighlight)).toEqual(baseHighlight);
     expect(SyncNoteRecordSchema.parse(baseNote)).toEqual(baseNote);
@@ -712,7 +719,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 5 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 6 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(
