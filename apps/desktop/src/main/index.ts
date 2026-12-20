@@ -211,6 +211,7 @@ async function bootstrapApplication(): Promise<void> {
     settingsStore,
     customVoiceStore,
     narrationSettingsReader: libraryRepository,
+    previewBookReader: libraryRepository,
     workerClient,
     adapters,
     dictationEngine,

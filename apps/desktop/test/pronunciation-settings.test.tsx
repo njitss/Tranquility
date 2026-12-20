@@ -1187,4 +1187,81 @@ describe("Settings Pronunciation Lexicon integration", () => {
       ),
     ).toHaveLength(1);
   });
+
+  it("does not let a stale per-book preview narration lookup overwrite the newly selected book's Mock note state", async () => {
+    const globalKokoro = structuredClone(customizedSettings);
+    globalKokoro.tts.providerId = "kokoro-tts";
+    globalKokoro.tts.modelId = "mlx-community/Kokoro-82M-bf16";
+    globalKokoro.tts.voiceId = "af_heart";
+    const mockOverride: NarrationSettings = {
+      id: "book-1",
+      bookId: "book-1",
+      providerId: "mock-tts",
+      modelId: "mock-tts-qwen-warm",
+      voiceId: "alba-en",
+      speed: 1.0,
+      expressiveness: 0.4,
+    };
+    const base = createBridge({
+      initialEntries: [],
+      initialBookEntries: {
+        "book-1": [makeEntry("Siobhan", "Sho-vawn", "book-1")],
+        "book-2": [makeEntry("Oneiric", "oh-nye-rik", "book-2")],
+      },
+      books: [
+        { id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" },
+        { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
+      ],
+      narrationOverrides: { "book-1": mockOverride },
+      providersTts: TEST_PROVIDERS,
+    });
+    const defaultCall = base.bridge.libraryCall as (request: LibraryRpcRequest) => Promise<unknown>;
+    let book1NarrationLookups = 0;
+    let releaseStaleLookup: (() => void) | null = null;
+    let staleLookupRequested = false;
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "getNarrationSettings" && request.bookId === "book-1") {
+        book1NarrationLookups += 1;
+        if (book1NarrationLookups >= 2) {
+          staleLookupRequested = true;
+          await new Promise<void>((resolve) => {
+            releaseStaleLookup = resolve;
+          });
+        }
+      }
+      return defaultCall(request);
+    });
+    base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
+    render(
+      <SettingsView bridge={base.bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />,
+    );
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
+    const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
+    await waitFor(() =>
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
+    );
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
+    await waitFor(() => expect(staleLookupRequested).toBe(true));
+
+    fireEvent.change(bookSelect, { target: { value: "book-2" } });
+    await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Preview “Oneiric”" }));
+    });
+    expect(base.speak).toHaveBeenCalledTimes(1);
+    expect(within(card).queryByTestId("mock-tts-note")).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseStaleLookup?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(base.speak).toHaveBeenCalledTimes(1);
+    expect(within(card).queryByTestId("mock-tts-note")).not.toBeInTheDocument();
+  });
 });

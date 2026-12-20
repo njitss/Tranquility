@@ -185,12 +185,15 @@ export function PronunciationLexiconCard({
   const listHeadingRef = useRef<HTMLDivElement | null>(null);
   const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const previousScopeKeyRef = useRef<string | null>(null);
+  const deleteOperationTokenRef = useRef(0);
 
   const activeScope: PronunciationLexiconScope = scope ?? internalScope;
   const activeBookId = selectedBookId !== undefined ? selectedBookId : internalBookId;
   const activeBook = activeBookId ? (books.find((book) => book.id === activeBookId) ?? null) : null;
   const visibleEntries = activeScope === "global" ? entries : bookEntries;
   const activeScopeKey = `${activeScope}:${activeBookId ?? ""}`;
+  const activeScopeKeyRef = useRef(activeScopeKey);
+  activeScopeKeyRef.current = activeScopeKey;
 
   useEffect(() => {
     if (previousScopeKeyRef.current === null) {
@@ -201,6 +204,7 @@ export function PronunciationLexiconCard({
       return;
     }
     previousScopeKeyRef.current = activeScopeKey;
+    deleteOperationTokenRef.current += 1;
     setFormOpen(false);
     setEditingId(null);
     setDraft({ phrase: "", respelling: "" });
@@ -401,15 +405,25 @@ export function PronunciationLexiconCard({
     if (busy || deletingId !== null || disabled) {
       return;
     }
+    const operationToken = ++deleteOperationTokenRef.current;
+    const selectionKey = activeScopeKeyRef.current;
+    const isCurrentOperation = (): boolean =>
+      deleteOperationTokenRef.current === operationToken &&
+      activeScopeKeyRef.current === selectionKey;
     setDeletingId(entryId);
     try {
       const result = await onDeleteEntry(entryId);
+      if (!isCurrentOperation()) {
+        return;
+      }
       if (result !== false) {
         setConfirmingId(null);
         setFocusRequest({ type: "add" });
       }
     } finally {
-      setDeletingId(null);
+      if (isCurrentOperation()) {
+        setDeletingId(null);
+      }
     }
   };
 

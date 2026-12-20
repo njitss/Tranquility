@@ -498,13 +498,13 @@ export function SettingsView({
   }, [refreshPronunciationBookEntries, pronunciationScope, pronunciationSelectedBookId]);
 
   useEffect(() => {
+    setSelectedBookNarration(null);
     if (
       pronunciationScope !== "book" ||
       !pronunciationSelectedBookId ||
       !bridge ||
       typeof bridge.libraryCall !== "function"
     ) {
-      setSelectedBookNarration(null);
       return;
     }
     let active = true;
@@ -866,6 +866,7 @@ export function SettingsView({
     if (!bookId) {
       return buildSpeakRequest(text, pronunciationOverlay);
     }
+    const selectionKeyAtStart = currentPronunciationSelectionKey();
     let override: NarrationSettings | null = null;
     if (bridge && typeof bridge.libraryCall === "function") {
       try {
@@ -874,7 +875,9 @@ export function SettingsView({
           bookId,
         });
         override = (result as NarrationSettings | null) ?? null;
-        setSelectedBookNarration(override);
+        if (currentPronunciationSelectionKey() === selectionKeyAtStart) {
+          setSelectedBookNarration(override);
+        }
       } catch {
         override = null;
       }

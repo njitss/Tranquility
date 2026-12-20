@@ -31,6 +31,7 @@ export const TTS_MODEL_DOWNLOADING_MESSAGE =
   "Read-Aloud Model is downloading. Wait for it to finish in Settings.";
 export const TRANSIENT_OVERLAY_ERROR_MS = 2500;
 const TTS_MODEL_READY_POLL_MS = 500;
+const MAX_BOOK_PRONUNCIATION_CACHE_ENTRIES = 16;
 const PREPARING_SPEECH_SUBTITLE = "Preparing speech…";
 
 class TtsModelDownloadingError extends Error {
@@ -109,6 +110,10 @@ export interface NarrationSettingsReader {
   getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
 }
 
+export interface PreviewBookReader {
+  getBook(bookId: string): Promise<{ id: string } | null> | { id: string } | null;
+}
+
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
   workerClient: InferenceWorkerClientPort;
@@ -120,6 +125,7 @@ export interface TTSQueueCoordinatorDeps {
     bookId?: string | null,
   ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
   narrationSettingsReader?: NarrationSettingsReader;
+  previewBookReader?: PreviewBookReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
 }
 
@@ -1018,6 +1024,15 @@ export class TTSQueueCoordinator {
             lexicon: compilePronunciationLexicon(effectiveEntries),
           });
           if (this.pronunciationLexiconRevision === revision) {
+            if (
+              !this.bookPronunciationLexiconCache.has(ownerBookId) &&
+              this.bookPronunciationLexiconCache.size >= MAX_BOOK_PRONUNCIATION_CACHE_ENTRIES
+            ) {
+              const oldestKey = this.bookPronunciationLexiconCache.keys().next().value;
+              if (oldestKey !== undefined) {
+                this.bookPronunciationLexiconCache.delete(oldestKey);
+              }
+            }
             this.bookPronunciationLexiconCache.set(ownerBookId, cacheEntry);
           }
           if (this.bookPronunciationLexiconPromises.get(ownerBookId)?.revision === revision) {
@@ -1125,6 +1140,30 @@ export class TTSQueueCoordinator {
     if (this.disposed) {
       return createCancelledSpeakResponse();
     }
+    const previewBookId =
+      request.preview_book_id === undefined ? null : request.preview_book_id.trim();
+    if (previewBookId !== null) {
+      if (previewBookId.length === 0) {
+        throw new Error("Preview book id is required.");
+      }
+      if (ownerBookId !== null) {
+        throw new Error(
+          "Preview book scope cannot be combined with an owned Reading Room request.",
+        );
+      }
+      if (request.policy === "append") {
+        throw new Error("Preview book scope cannot be used with append speech.");
+      }
+      if (this.deps.previewBookReader) {
+        const book = await this.deps.previewBookReader.getBook(previewBookId);
+        if (!book) {
+          throw new Error(`Preview book not found: ${previewBookId}`);
+        }
+      }
+    }
+    if (this.disposed) {
+      return createCancelledSpeakResponse();
+    }
     const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
     if (pendingDictationCancel) {
       await pendingDictationCancel;
@@ -1161,7 +1200,6 @@ export class TTSQueueCoordinator {
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
 
     const effectiveOwnerBookId = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
-    const previewBookId = request.preview_book_id ?? null;
     const effectiveSettingsBookId = previewBookId ?? effectiveOwnerBookId;
     let effective: EffectiveSpeechSettings;
     try {

@@ -964,4 +964,55 @@ describe("registerIpcHandlers", () => {
     });
     expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
   });
+
+  it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {
+    const repo = createTestLibraryRepository();
+    const { controller } = createFakeController();
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      repo,
+      undefined,
+      {
+        resolveOwnerBookId: (webContentsId) => (webContentsId === 42 ? "book-sample-1" : null),
+      },
+    );
+    const speakHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_SPEAK);
+
+    await speakHandler?.(
+      { sender: { id: 99 } },
+      { text: "Hello preview.", preview_book_id: "book-sample-1" },
+    );
+    expect(controller.speak).toHaveBeenLastCalledWith({
+      text: "Hello preview.",
+      preview_book_id: "book-sample-1",
+    });
+
+    await expect(
+      speakHandler?.(
+        { sender: { id: 99 } },
+        { text: "Hello preview.", preview_book_id: "missing-book" },
+      ),
+    ).rejects.toThrow(/Preview book not found/i);
+    expect(controller.speak).toHaveBeenCalledTimes(1);
+
+    expect(() =>
+      speakHandler?.(
+        { sender: { id: 42 } },
+        { text: "Hello preview.", preview_book_id: "book-sample-1" },
+      ),
+    ).toThrow(/owned Reading Room request/i);
+    expect(() =>
+      speakHandler?.(
+        { sender: { id: 99 } },
+        {
+          text: "Hello preview.",
+          policy: "append",
+          session_id: "sess-1",
+          preview_book_id: "book-sample-1",
+        },
+      ),
+    ).toThrow(/append speech/i);
+    expect(controller.speak).toHaveBeenCalledTimes(1);
+  });
 });

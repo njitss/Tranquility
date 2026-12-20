@@ -493,22 +493,6 @@ describe("PronunciationLexiconCard", () => {
     expect(within(screen.getByRole("group")).getByRole("button", { name: "Remove" })).toBeVisible();
   });
 
-  it("disables Add entry and shows the quiet limit only at 2,000 entries without truncating rows", () => {
-    const entries = Array.from({ length: 2000 }, (_, index) => ({
-      id: pronunciationEntryId(null, `Term ${index}`),
-      bookId: null,
-      phrase: `Term ${index}`,
-      respelling: "Resp-a",
-      createdAt: "2026-12-10T09:30:00.000Z",
-      updatedAt: "2026-12-10T09:30:00.000Z",
-    }));
-    render(<PronunciationLexiconCard {...makeProps({ entries })} />);
-    expect(screen.getByText(PRONUNCIATION_LEXICON_LIMIT_COPY)).toBeVisible();
-    const addButton = screen.getByText("Add entry").closest("button");
-    expect(addButton).toBeDisabled();
-    expect(screen.getByText("Term 1999")).toBeInTheDocument();
-  });
-
   it("adds Global/Per-book scope tabs, Book selector, per-book rows with Overrides global, and exact empty states", () => {
     const props = makeProps({
       entries: [makeEntry("Siobhan", "Shiv-awn")],
@@ -699,4 +683,73 @@ describe("PronunciationLexiconCard", () => {
       expect(screen.getByText("Term 1999")).toBeInTheDocument();
     },
   );
+
+  it("ignores stale per-book delete completion after switching Book so new confirmations and busy states stay intact", async () => {
+    const bookOne = makeBookEntry("book-1", "Siobhan", "Sho-vawn");
+    const bookTwo = makeBookEntry("book-2", "Bachelard", "Bah-shuh-lar");
+    let releaseFirstDelete: ((value: boolean) => void) | null = null;
+    let releaseSecondDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn((entryId: string) => {
+      if (entryId === bookOne.id) {
+        return new Promise<boolean>((resolve) => {
+          releaseFirstDelete = resolve;
+        });
+      }
+      return new Promise<boolean>((resolve) => {
+        releaseSecondDelete = resolve;
+      });
+    });
+    render(
+      <PronunciationLexiconCard
+        {...makeProps({
+          entries: [],
+          books: BOOKS,
+          bookEntries: [bookOne, bookTwo],
+          onDeleteEntry,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(bookOne.id);
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Bachelard”" }));
+    const secondConfirmation = screen.getByRole("group", {
+      name: "Confirm removal of “Bachelard”",
+    });
+    fireEvent.click(within(secondConfirmation).getByRole("button", { name: "Remove" }));
+    expect(onDeleteEntry).toHaveBeenCalledWith(bookTwo.id);
+    expect(within(secondConfirmation).getByRole("button", { name: "Removing…" })).toBeDisabled();
+
+    await act(async () => {
+      releaseFirstDelete?.(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const stillOpen = screen.getByRole("group", { name: "Confirm removal of “Bachelard”" });
+    const stillRemoving = within(stillOpen).getByRole("button", { name: "Removing…" });
+    expect(stillRemoving).toBeDisabled();
+    expect(stillRemoving).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: /Add entry/ })).not.toHaveFocus();
+
+    await act(async () => {
+      releaseSecondDelete?.(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+  });
 });

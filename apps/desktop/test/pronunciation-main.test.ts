@@ -24,7 +24,10 @@ import { createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
 import { AppControllerSpeechAdapter } from "../src/main/core/mcp-speech-adapter.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
-import type { NarrationSettingsReader } from "../src/main/core/tts-coordinator.js";
+import type {
+  NarrationSettingsReader,
+  PreviewBookReader,
+} from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
@@ -237,6 +240,7 @@ describe("Main speech seam pronunciation rewrite", () => {
       ready?: boolean;
       providers?: ProviderDescriptor[];
       narrationSettingsReader?: NarrationSettingsReader;
+      previewBookReader?: PreviewBookReader;
     } = {},
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-pronunciation-main-"));
@@ -254,6 +258,7 @@ describe("Main speech seam pronunciation rewrite", () => {
       adapters,
       getPronunciationEntries,
       narrationSettingsReader: options.narrationSettingsReader,
+      previewBookReader: options.previewBookReader,
     });
     await controller.initialize();
     return {
@@ -600,7 +605,13 @@ describe("Main speech seam pronunciation rewrite", () => {
     };
     const { controller, workerClient } = await createHarness(
       [makeEntry("Siobhan", "Shiv-awn"), makeEntry("Siobhan", "Sho-vawn", { bookId: "book-1" })],
-      { providers: TEST_PROVIDERS, narrationSettingsReader },
+      {
+        providers: TEST_PROVIDERS,
+        narrationSettingsReader,
+        previewBookReader: {
+          getBook: vi.fn(async (bookId: string) => (bookId === "book-1" ? { id: bookId } : null)),
+        },
+      },
     );
 
     await controller.speak({
@@ -652,6 +663,50 @@ describe("Main speech seam pronunciation rewrite", () => {
       model_id: "mock-tts-qwen-warm",
       config: { expressiveness: 0.35 },
     });
+
+    // preview_book_id is rejected on owned requests, append requests, and unknown books.
+    await expect(
+      controller.speak({ text: "Siobhan", preview_book_id: "book-1" }, "book-1"),
+    ).rejects.toThrow(/owned Reading Room request/i);
+    const globalSession = await controller.speak({ text: "Global session." });
+    await expect(
+      controller.speak({
+        text: "Siobhan",
+        policy: "append",
+        session_id: globalSession.session_id,
+        preview_book_id: "book-1",
+      }),
+    ).rejects.toThrow(/append speech/i);
+    await expect(
+      controller.speak({ text: "Siobhan", preview_book_id: "missing-book" }),
+    ).rejects.toThrow(/Preview book not found/i);
+
+    await controller.dispose();
+  });
+
+  it("bounds per-book pronunciation lexicon cache entries", async () => {
+    const { controller, getPronunciationEntries } = await createHarness(
+      [makeEntry("Siobhan", "Shiv-awn")],
+      {
+        previewBookReader: {
+          getBook: vi.fn(async (bookId: string) => ({ id: bookId })),
+        },
+      },
+    );
+    const lookupsFor = (bookId: string): number =>
+      getPronunciationEntries.mock.calls.filter((call) => call[0] === bookId).length;
+
+    await controller.speak({ text: "Siobhan", preview_book_id: "book-cache-0" });
+    await controller.speak({ text: "Siobhan", preview_book_id: "book-cache-0" });
+    expect(lookupsFor("book-cache-0")).toBe(1);
+    for (let index = 1; index <= 16; index += 1) {
+      await controller.speak({
+        text: "Siobhan",
+        preview_book_id: `book-cache-${index}`,
+      });
+    }
+    await controller.speak({ text: "Siobhan", preview_book_id: "book-cache-0" });
+    expect(lookupsFor("book-cache-0")).toBe(2);
 
     await controller.dispose();
   });
