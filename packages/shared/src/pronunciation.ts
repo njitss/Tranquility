@@ -131,6 +131,7 @@ export const CreatePronunciationEntryInputSchema = z
   .object({
     phrase: PronunciationPhraseSchema,
     respelling: PronunciationRespellingSchema,
+    bookId: z.string().min(1).nullable().optional(),
   })
   .strict();
 export type CreatePronunciationEntryInput = z.infer<typeof CreatePronunciationEntryInputSchema>;
@@ -159,13 +160,15 @@ export function findDuplicatePronunciationEntry(
   entries: readonly Pick<PronunciationEntry, "id" | "phrase" | "bookId">[],
   phrase: string,
   excludeId?: string | null,
+  bookId?: string | null,
 ): Pick<PronunciationEntry, "id" | "phrase" | "bookId"> | undefined {
   const key = normalizePronunciationKey(phrase);
+  const scope = bookId ?? null;
   return entries.find(
     (entry) =>
       entry.id !== excludeId &&
       normalizePronunciationKey(entry.phrase) === key &&
-      (entry.bookId ?? null) === null,
+      (entry.bookId ?? null) === scope,
   );
 }
 
@@ -178,6 +181,7 @@ export function validatePronunciationDraft(
   draft: { phrase: string; respelling: string },
   entries: readonly Pick<PronunciationEntry, "id" | "phrase" | "bookId">[] = [],
   editingId?: string | null,
+  bookId?: string | null,
 ): PronunciationValidationErrors {
   const errors: PronunciationValidationErrors = {};
   const phraseError = validatePronunciationPhrase(draft.phrase);
@@ -185,7 +189,7 @@ export function validatePronunciationDraft(
     errors.phrase = phraseError;
   } else {
     const normalizedPhrase = normalizePronunciationPhrase(draft.phrase);
-    if (findDuplicatePronunciationEntry(entries, normalizedPhrase, editingId)) {
+    if (findDuplicatePronunciationEntry(entries, normalizedPhrase, editingId, bookId)) {
       errors.phrase = duplicatePronunciationMessage(normalizedPhrase);
     }
   }

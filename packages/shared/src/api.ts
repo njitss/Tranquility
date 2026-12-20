@@ -132,6 +132,7 @@ export const TTSSpeakRequestSchema = z
     text: z.string().trim().min(1, "Text to speak cannot be empty"),
     display_text: z.string().trim().min(1).optional(),
     pronunciation_overlay: PronunciationDraftSchema.optional(),
+    preview_book_id: z.string().trim().min(1).max(256).optional(),
     voice_id: z.string().min(1).optional(),
     speed: z.number().min(0.25).max(4.0).optional(),
     pitch: z.number().min(0.5).max(2.0).optional(),

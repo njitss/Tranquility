@@ -8,7 +8,7 @@ import {
   pronunciationEntryId,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
@@ -696,6 +696,186 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
         deviceId: "remote-device-b",
       }),
     ]);
+  });
+
+  it("supports per-book scopes with deterministic IDs, override coexistence, key-edit tombstones, cascade, orphans, and seed exclusion", async () => {
+    const { repo, userDataDir } = await openRepo();
+
+    const global = await repo.createPronunciationEntry({
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+    const bookOverride = await repo.createPronunciationEntry({
+      phrase: "SIOBHAN",
+      respelling: "Sho-vawn",
+      bookId: "book-sample-1",
+    });
+    expect(bookOverride).toMatchObject({
+      id: "pronunciation::book:book-sample-1::siobhan",
+      bookId: "book-sample-1",
+      phrase: "SIOBHAN",
+      respelling: "Sho-vawn",
+    });
+    expect("deviceId" in bookOverride).toBe(false);
+    expect("deletedAt" in bookOverride).toBe(false);
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+    expect(await repo.listPronunciationEntries(null)).toEqual([global]);
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([bookOverride]);
+
+    await expect(
+      repo.createPronunciationEntry({
+        phrase: "siobhan",
+        respelling: "Sho-vawn",
+        bookId: "book-sample-1",
+      }),
+    ).rejects.toThrow("“siobhan” already has a respelling here. Edit the existing entry instead.");
+    await expect(
+      repo.createPronunciationEntry({
+        phrase: "Orphan",
+        respelling: "Or-fan",
+        bookId: "missing-book",
+      }),
+    ).rejects.toThrow(/not found/i);
+
+    const renamed = await repo.updatePronunciationEntry(bookOverride.id, {
+      phrase: "Siobhan Ní Bhriain",
+      respelling: "Sho-vawn nee vree-an",
+    });
+    expect(renamed.id).toBe(pronunciationEntryId("book-sample-1", "Siobhan Ní Bhriain"));
+    expect(renamed.bookId).toBe("book-sample-1");
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([renamed]);
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const oldRow = inspectDb
+        .prepare("SELECT deleted_at FROM pronunciation_entries WHERE id = ?")
+        .get(bookOverride.id) as { deleted_at: string | null };
+      expect(oldRow.deleted_at).not.toBeNull();
+      const newRow = inspectDb
+        .prepare("SELECT deleted_at, book_id FROM pronunciation_entries WHERE id = ?")
+        .get(renamed.id) as { deleted_at: string | null; book_id: string | null };
+      expect(newRow).toEqual({ deleted_at: null, book_id: "book-sample-1" });
+    } finally {
+      inspectDb.close();
+    }
+
+    // Deleting a per-book override leaves the global entry live.
+    await repo.deletePronunciationEntry(renamed.id);
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([]);
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+
+    // Deleting global leaves per-book overrides live.
+    const otherBook = await repo.createPronunciationEntry({
+      phrase: "Oneiric",
+      respelling: "oh-nye-rik",
+      bookId: "book-sample-2",
+    });
+    const globalOneiric = await repo.createPronunciationEntry({
+      phrase: "Oneiric",
+      respelling: "OH-nye-rik",
+    });
+    await repo.deletePronunciationEntry(globalOneiric.id);
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+    expect(await repo.listPronunciationEntries("book-sample-2")).toEqual([otherBook]);
+
+    // Seeded synthetic books stay device-local and excluded from sync export/merge.
+    expect(
+      repo
+        .exportSyncRecords()
+        .pronunciationEntries.some((entry) => entry.bookId === "book-sample-2"),
+    ).toBe(false);
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      rawDb
+        .prepare("UPDATE books SET epub_sha256 = ? WHERE id = ?")
+        .run("b".repeat(64), "book-sample-2");
+      rawDb
+        .prepare(`
+          INSERT INTO pronunciation_entries (
+            id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          pronunciationEntryId("orphan-book", "Hidden"),
+          "orphan-book",
+          "Hidden",
+          "Hid-den",
+          "2026-12-10T09:30:00.000Z",
+          "2026-12-10T09:30:00.000Z",
+          "local-device",
+        );
+    } finally {
+      rawDb.close();
+    }
+    expect(await repo.listPronunciationEntries("orphan-book")).toEqual([]);
+    await expect(
+      repo.updatePronunciationEntry(pronunciationEntryId("orphan-book", "Hidden"), {
+        respelling: "Hid-dun",
+      }),
+    ).rejects.toThrow(/not found/i);
+    const exported = SyncRecordsSchema.parse(repo.exportSyncRecords());
+    expect(
+      exported.pronunciationEntries.find((entry) => entry.bookId === "book-sample-2")?.id,
+    ).toBe(otherBook.id);
+    expect(exported.pronunciationEntries.some((entry) => entry.bookId === "orphan-book")).toBe(
+      false,
+    );
+
+    // Book deletion cascades local tombstones for book-scoped entries.
+    await repo.removeBook("book-sample-2");
+    expect(await repo.listPronunciationEntries("book-sample-2")).toEqual([]);
+    const afterDeleteDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const tombstone = afterDeleteDb
+        .prepare("SELECT deleted_at FROM pronunciation_entries WHERE id = ?")
+        .get(otherBook.id) as { deleted_at: string | null };
+      expect(tombstone.deleted_at).not.toBeNull();
+    } finally {
+      afterDeleteDb.close();
+    }
+  });
+
+  it("supports per-book list/create/update/delete through the shared RPC and preload seams", async () => {
+    const { repo } = await openRepo();
+    const events: Array<{ kind: string; bookId?: string }> = [];
+    const libraryCall = async (request: unknown) =>
+      dispatchLibraryRpc(repo, request, (event) => events.push(event));
+    const bridgeRepo = createIpcLibraryRepository({
+      libraryCall: libraryCall as never,
+    });
+
+    const created = await bridgeRepo.createPronunciationEntry({
+      phrase: "Bachelard",
+      respelling: "Bah-shuh-lar",
+      bookId: "book-sample-1",
+    });
+    expect(created).toMatchObject({
+      id: "pronunciation::book:book-sample-1::bachelard",
+      bookId: "book-sample-1",
+    });
+    expect(await bridgeRepo.listPronunciationEntries("book-sample-1")).toEqual([created]);
+    const updated = await bridgeRepo.updatePronunciationEntry(created.id, {
+      respelling: "Bah-shuh-lard",
+    });
+    expect(updated.respelling).toBe("Bah-shuh-lard");
+    await bridgeRepo.deletePronunciationEntry(created.id);
+    expect(await bridgeRepo.listPronunciationEntries("book-sample-1")).toEqual([]);
+    expect(events).toEqual([
+      { kind: "pronunciation" },
+      { kind: "pronunciation" },
+      { kind: "pronunciation" },
+    ]);
+
+    const rawCall = vi.fn(async () => []);
+    const ipcRepo = createIpcLibraryRepository({ libraryCall: rawCall as never });
+    await ipcRepo.listPronunciationEntries();
+    expect(rawCall).toHaveBeenCalledWith({ method: "listPronunciationEntries" });
+    await ipcRepo.listPronunciationEntries("book-1");
+    expect(rawCall).toHaveBeenLastCalledWith({
+      method: "listPronunciationEntries",
+      bookId: "book-1",
+    });
   });
 
   it("exposes only clean CRUD RPC/preload seams without raw sync metadata", async () => {
