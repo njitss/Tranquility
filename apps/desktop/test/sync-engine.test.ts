@@ -60,6 +60,9 @@ const emptyRecords = (): SyncRecords => ({
   notes: [],
   bookmarks: [],
   highlightPalette: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
 });
 
 const makeCollection = (
@@ -161,11 +164,11 @@ const makeBookmark = (id: string, bookId: string): SyncBookmarkRecord => ({
 function makeSnapshotText(
   writerDeviceId: string,
   records: SyncRecords,
-  formatVersion = 1,
+  formatVersion = 2,
   appVersion = "0.1.0",
   exportedAt = "2026-12-20T04:00:00.000Z",
 ): string {
-  if (formatVersion !== 1) {
+  if (formatVersion !== 2) {
     return JSON.stringify({
       formatVersion,
       writerDeviceId,
@@ -431,7 +434,7 @@ class FakeSyncWorld {
     return map;
   }
 
-  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 1) {
+  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 2) {
     this.folderSnapshots(folderPath).set(
       deviceId,
       makeSnapshotText(deviceId, records, formatVersion),
@@ -651,6 +654,92 @@ describe("SyncEngine lifecycle", () => {
     ).toHaveLength(1);
   });
 
+  it("upgrades an unchanged v1 own snapshot to formatVersion 2 and merges v1 and v2 remote records", async () => {
+    const local = emptyRecords();
+    const localCollection = makeCollection("col-local", "Local", { deviceId: DEVICE_ID });
+    local.collections = [localCollection];
+    const harness = createHarness({ localRecords: local });
+    harness.world.putRawSnapshot(
+      FOLDER,
+      DEVICE_ID,
+      JSON.stringify({
+        formatVersion: 1,
+        writerDeviceId: DEVICE_ID,
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T04:00:00.000Z",
+        records: {
+          books: [],
+          collections: [localCollection],
+          bookCollections: [],
+          highlights: [],
+          notes: [],
+          bookmarks: [],
+        },
+      }),
+    );
+    const v1Remote = emptyRecords();
+    v1Remote.collections = [makeCollection("col-v1-remote", "Legacy Remote")];
+    harness.world.putRawSnapshot(
+      FOLDER,
+      REMOTE_DEVICE,
+      JSON.stringify({
+        formatVersion: 1,
+        writerDeviceId: REMOTE_DEVICE,
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T04:00:00.000Z",
+        records: {
+          books: [],
+          collections: v1Remote.collections,
+          bookCollections: [],
+          highlights: [],
+          notes: [],
+          bookmarks: [],
+        },
+      }),
+    );
+
+    const v2Remote = emptyRecords();
+    v2Remote.collections = [makeCollection("col-v2-remote", "Current Remote")];
+    harness.world.putRawSnapshot(
+      FOLDER,
+      "device-v2",
+      JSON.stringify({
+        formatVersion: 2,
+        writerDeviceId: "device-v2",
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T04:00:00.000Z",
+        records: {
+          books: [],
+          collections: v2Remote.collections,
+          bookCollections: [],
+          highlights: [],
+          notes: [],
+          bookmarks: [],
+          narrationSettings: [],
+          pronunciationEntries: [],
+          spokenPlaces: [],
+        },
+      }),
+    );
+
+    const state = await harness.engine.syncNow();
+    expect(state.phase).toBe("synced");
+    expect(harness.world.ops("write")).toHaveLength(1);
+    const ownContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
+    const parsed = SyncSnapshotSchema.parse(JSON.parse(ownContent));
+    expect(parsed.formatVersion).toBe(2);
+    expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
+      "col-local",
+      "col-v1-remote",
+      "col-v2-remote",
+    ]);
+    expect(parsed.records).toMatchObject({
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    });
+  });
+
   it("blocks writes and merges for a newer snapshot format and clears the notice on a later read-only recheck", async () => {
     const local = emptyRecords();
     local.collections = [makeCollection("col-local", "Local", { deviceId: DEVICE_ID })];
@@ -660,7 +749,7 @@ describe("SyncEngine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 2);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 3);
 
     await harness.engine.syncNow();
     expect(harness.engine.getSyncState()).toEqual({
@@ -931,7 +1020,7 @@ describe("SyncEngine lifecycle", () => {
     const remote = emptyRecords();
     remote.collections = [makeCollection("col-remote", "Remote")];
     const harness = createHarness({ folderPath: null, localRecords: local });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 2);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 3);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -983,7 +1072,7 @@ describe("SyncEngine lifecycle", () => {
     const previousState = harness.engine.getSyncState();
     const writesBefore = harness.world.ops("write").length;
     const blobCallsBefore = harness.blobPass.mock.calls.length;
-    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 2);
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 3);
 
     await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
       status: "error",
@@ -1005,7 +1094,7 @@ describe("SyncEngine lifecycle", () => {
     const harness = createHarness();
     await harness.engine.syncNow();
     const writesBefore = harness.world.ops("write").length;
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 2);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 3);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1028,16 +1117,23 @@ describe("SyncEngine lifecycle", () => {
     local.collections = [makeCollection("col-valid", "Valid", { deviceId: DEVICE_ID })];
     const harness = createHarness({ localRecords: local });
     const damagedOwn = JSON.stringify({
-      formatVersion: 1,
+      formatVersion: 2,
       writerDeviceId: DEVICE_ID,
       appVersion: "0.1.0",
       exportedAt: "2026-12-20T04:00:00.000Z",
       records: {
-        ...emptyRecords(),
+        books: [],
         collections: [
           makeCollection("col-valid", "Valid", { deviceId: DEVICE_ID }),
           { id: "col-bad", name: "", parentId: null, createdAt: "bad" },
         ],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
       },
     });
     harness.world.putRawSnapshot(FOLDER, DEVICE_ID, damagedOwn);

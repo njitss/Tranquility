@@ -18,10 +18,12 @@ import {
   SyncFolderPickResultSchema,
   SyncHighlightPaletteRecordSchema,
   SyncHighlightRecordSchema,
+  SyncNarrationSettingsRecordSchema,
   SyncNoteRecordSchema,
   SyncPronunciationEntryRecordSchema,
   SyncRecordsSchema,
   SyncSnapshotSchema,
+  SyncSpokenPlaceRecordSchema,
   SyncStateSnapshotSchema,
   pronunciationEntryId,
 } from "../src/index.js";
@@ -142,6 +144,8 @@ describe("Sync record contracts", () => {
       "bookmarks",
       "highlightPalette",
       "pronunciationEntries",
+      "narrationSettings",
+      "spokenPlaces",
     ]);
   });
 
@@ -223,6 +227,18 @@ describe("Sync record contracts", () => {
       },
     };
     expect(SyncSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        formatVersion: 2,
+        records: {
+          ...snapshot.records,
+          narrationSettings: [],
+          pronunciationEntries: [],
+          spokenPlaces: [],
+        },
+      }).success,
+    ).toBe(true);
     expect(
       SyncSnapshotSchema.safeParse({
         ...snapshot,
@@ -358,6 +374,124 @@ describe("Sync record contracts", () => {
     }
   });
 
+  it("validates Read-Aloud Maturity sync records and snapshot format v2 arrays", () => {
+    const base = {
+      createdAt: "2026-12-10T09:30:00.000Z",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deletedAt: null,
+      deviceId: "device-local",
+    };
+    const narration = {
+      id: "book-1",
+      bookId: "book-1",
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+      speed: 1.25,
+      expressiveness: null,
+      ...base,
+    };
+    const pronunciation = {
+      id: "pronunciation::global::siobhan",
+      bookId: null,
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+      ...base,
+    };
+    const spokenPlace = {
+      id: "book-1",
+      bookId: "book-1",
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "A quiet desk.",
+      sectionIndex: 3,
+      ...base,
+    };
+    const parsedRecords = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      narrationSettings: [narration],
+      pronunciationEntries: [pronunciation],
+      spokenPlaces: [spokenPlace],
+    });
+    expect(parsedRecords.narrationSettings).toEqual([narration]);
+    expect(parsedRecords.pronunciationEntries).toEqual([pronunciation]);
+    expect(parsedRecords.spokenPlaces).toEqual([spokenPlace]);
+
+    for (const invalid of [
+      { ...narration, id: "other-book" },
+      { ...narration, modelId: null },
+      { ...narration, providerId: null },
+      { ...narration, speed: 4.01 },
+      { ...narration, expressiveness: 1.1 },
+      { ...narration, extra: true },
+    ]) {
+      expect(SyncNarrationSettingsRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+    for (const invalid of [
+      { ...spokenPlace, id: "other-book" },
+      { ...spokenPlace, cfi: "not-a-cfi" },
+      { ...spokenPlace, sectionIndex: -1 },
+      { ...spokenPlace, deletedAt: undefined },
+    ]) {
+      expect(SyncSpokenPlaceRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+
+    const v2Snapshot = {
+      formatVersion: 2,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        narrationSettings: [narration],
+        pronunciationEntries: [pronunciation],
+        spokenPlaces: [
+          {
+            ...spokenPlace,
+            deletedAt: base.updatedAt,
+          },
+        ],
+      },
+    };
+    expect(
+      SyncSnapshotSchema.parse({
+        ...v2Snapshot,
+        records: {
+          books: [],
+          collections: [],
+          bookCollections: [],
+          highlights: [],
+          notes: [],
+          bookmarks: [],
+        },
+      }),
+    ).toMatchObject({
+      formatVersion: 2,
+      records: {
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      },
+    });
+    expect(SyncSnapshotSchema.parse(v2Snapshot)).toEqual(v2Snapshot);
+    expect(SyncSnapshotSchema.safeParse({ ...v2Snapshot, formatVersion: 3 }).success).toBe(false);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v2Snapshot,
+        records: { ...v2Snapshot.records, highlightPalette: [] },
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects seed/local-only books, malformed hashes, inconsistent covers, and raw fields", () => {
     expect(() => SyncBookRecordSchema.parse({ ...baseBook, epubSha256: null })).toThrow();
     expect(() => SyncBookRecordSchema.parse({ ...baseBook, epubSha256: "not-a-sha" })).toThrow();
@@ -490,7 +624,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 2 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 3 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(

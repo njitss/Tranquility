@@ -47,8 +47,12 @@ describe("Library backup shared contracts", () => {
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
     ).toBe(false);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(2);
     expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 2 }).success,
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 1 }).success,
+    ).toBe(true);
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 3 }).success,
     ).toBe(false);
     expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
       false,
@@ -143,6 +147,9 @@ describe("Library backup shared contracts", () => {
       highlights: [],
       notes: [],
       bookmarks: [],
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
     });
     expect(
       LibraryBackupRecordsSchema.safeParse({
@@ -176,7 +183,7 @@ describe("Library backup shared contracts", () => {
         bookmarks: [],
         pronunciationEntries: [],
       }).success,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("validates preview summaries and discriminated export results", () => {

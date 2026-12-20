@@ -1,8 +1,9 @@
-import type {
-  SyncConnectErrorReason,
-  SyncConnectResult,
-  SyncErrorReason,
-  SyncStateSnapshot,
+import {
+  SYNC_SNAPSHOT_FORMAT_VERSION,
+  type SyncConnectErrorReason,
+  type SyncConnectResult,
+  type SyncErrorReason,
+  type SyncStateSnapshot,
 } from "@tranquility/shared";
 import type {
   BlobReadResult,
@@ -203,6 +204,9 @@ function ownSnapshotMatches(
     return false;
   }
   if (parsed.skippedRecordCount > 0) {
+    return false;
+  }
+  if (parsed.snapshot.formatVersion !== SYNC_SNAPSHOT_FORMAT_VERSION) {
     return false;
   }
   if (parsed.snapshot.writerDeviceId !== writerDeviceId) {

@@ -29,6 +29,9 @@ const emptySnapshotRecords = (): SyncSnapshotRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  narrationSettings: [],
+  pronunciationEntries: [],
+  spokenPlaces: [],
 });
 
 const emptyRecords = (): SyncRecords => ({
@@ -89,10 +92,10 @@ const makeCollection = (
 });
 
 const makeSnapshot = (
-  overrides: Partial<SyncSnapshot> = {},
-  records: Partial<SyncSnapshotRecords> = {},
-): SyncSnapshot => ({
-  formatVersion: 1,
+  overrides: Record<string, unknown> = {},
+  records: Record<string, unknown> = {},
+) => ({
+  formatVersion: 2,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",
@@ -245,6 +248,120 @@ describe("sync snapshot serialization and filenames", () => {
     ).toThrow();
   });
 
+  it("serializes v2 Read-Aloud arrays deterministically with tombstones and omits highlight palette", () => {
+    const createdAt = "2026-12-10T09:30:00.000Z";
+    const records = emptyRecords();
+    records.narrationSettings = [
+      {
+        id: "book-b",
+        bookId: "book-b",
+        providerId: "kokoro-tts",
+        modelId: "mlx-community/Kokoro-82M-bf16",
+        voiceId: "af_heart",
+        speed: 1.25,
+        expressiveness: null,
+        createdAt,
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: DEVICE_B,
+      },
+      {
+        id: "book-a",
+        bookId: "book-a",
+        providerId: null,
+        modelId: null,
+        voiceId: null,
+        speed: null,
+        expressiveness: null,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: DEVICE_A,
+      },
+    ];
+    records.pronunciationEntries = [
+      {
+        id: "pronunciation::global::siobhan",
+        bookId: null,
+        phrase: "Siobhan",
+        respelling: "Shiv-awn",
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: DEVICE_A,
+      },
+      {
+        id: "pronunciation::book:book-a::siobhan",
+        bookId: "book-a",
+        phrase: "Siobhan",
+        respelling: "Shiv-ahn",
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: DEVICE_A,
+      },
+    ];
+    records.spokenPlaces = [
+      {
+        id: "book-b",
+        bookId: "book-b",
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Second book.",
+        sectionIndex: 2,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: DEVICE_A,
+      },
+      {
+        id: "book-a",
+        bookId: "book-a",
+        cfi: "epubcfi(/6/2!/4/2/1:0)",
+        quote: "First book.",
+        sectionIndex: 1,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: DEVICE_A,
+      },
+    ];
+    const first = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records,
+    });
+    const reordered = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...records,
+        narrationSettings: [...records.narrationSettings].reverse(),
+        pronunciationEntries: [...records.pronunciationEntries].reverse(),
+        spokenPlaces: [...records.spokenPlaces].reverse(),
+      },
+    });
+    expect(reordered).toBe(first);
+    const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
+    expect(parsed.formatVersion).toBe(2);
+    expect(parsed.records.books).toEqual([]);
+    expect(parsed.records.narrationSettings.map((record) => record.id)).toEqual([
+      "book-a",
+      "book-b",
+    ]);
+    expect(parsed.records.narrationSettings[1]).toMatchObject({
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: DEVICE_B,
+    });
+    expect(parsed.records.pronunciationEntries.map((record) => record.id)).toEqual([
+      "pronunciation::book:book-a::siobhan",
+      "pronunciation::global::siobhan",
+    ]);
+    expect(parsed.records.spokenPlaces.map((record) => record.id)).toEqual(["book-a", "book-b"]);
+    expect(first).not.toContain("highlightPalette");
+  });
+
   it("builds exact device snapshot filenames and rejects temp or conflict copies", () => {
     expect(deviceSnapshotFileName(DEVICE_A)).toBe(`${DEVICE_A}.json`);
     expect(parseDeviceSnapshotFileName(`${DEVICE_A}.json`)).toBe(DEVICE_A);
@@ -300,15 +417,134 @@ describe("sync snapshot validation and failure isolation", () => {
     expect(parsed.skippedRecordsByEntity).toEqual({ books: 2, collections: 1 });
   });
 
-  it("returns v1 snapshot records without a seventh key and round-trips through SyncSnapshotSchema", () => {
-    const parsed = parseSyncSnapshotText(JSON.stringify(makeSnapshot()), {
-      expectedWriterDeviceId: DEVICE_A,
+  it("skips invalid v2 Read-Aloud records individually while retaining valid ones", () => {
+    const createdAt = "2026-12-10T09:30:00.000Z";
+    const snapshot = makeSnapshot(
+      { writerDeviceId: DEVICE_B },
+      {
+        books: [],
+        collections: [],
+        narrationSettings: [
+          {
+            id: "book-valid",
+            bookId: "book-valid",
+            providerId: null,
+            modelId: null,
+            voiceId: null,
+            speed: 1.25,
+            expressiveness: null,
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+          {
+            id: "mismatch",
+            bookId: "book-invalid",
+            providerId: "kokoro-tts",
+            modelId: null,
+            voiceId: null,
+            speed: 1.25,
+            expressiveness: null,
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+        ],
+        pronunciationEntries: [
+          {
+            id: "pronunciation::global::siobhan",
+            bookId: null,
+            phrase: "Siobhan",
+            respelling: "Shiv-awn",
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+          {
+            id: "wrong-id",
+            bookId: null,
+            phrase: "Aoife",
+            respelling: "Ee-fa",
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+        ],
+        spokenPlaces: [
+          {
+            id: "book-valid",
+            bookId: "book-valid",
+            cfi: "epubcfi(/6/4!/4/2/1:0)",
+            quote: "Valid sentence.",
+            sectionIndex: 1,
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+          {
+            id: "book-invalid",
+            bookId: "book-invalid",
+            cfi: "not-a-cfi",
+            quote: "Invalid sentence.",
+            sectionIndex: 1,
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+            deviceId: DEVICE_B,
+          },
+        ],
+      },
+    );
+    const parsed = parseSyncSnapshotText(JSON.stringify(snapshot), {
+      expectedWriterDeviceId: DEVICE_B,
     });
     expect(parsed.status).toBe("valid");
     if (parsed.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(Object.keys(parsed.snapshot.records).sort()).toEqual([
+    expect(parsed.snapshot.records.narrationSettings.map((record) => record.id)).toEqual([
+      "book-valid",
+    ]);
+    expect(parsed.snapshot.records.pronunciationEntries.map((record) => record.id)).toEqual([
+      "pronunciation::global::siobhan",
+    ]);
+    expect(parsed.snapshot.records.spokenPlaces.map((record) => record.id)).toEqual(["book-valid"]);
+    expect(parsed.skippedRecordCount).toBe(3);
+    expect(parsed.skippedRecordsByEntity).toEqual({
+      narrationSettings: 1,
+      pronunciationEntries: 1,
+      spokenPlaces: 1,
+    });
+  });
+
+  it("reads v1 snapshots without new v2 keys while round-tripping v2 through SyncSnapshotSchema", () => {
+    const v1Snapshot = {
+      formatVersion: 1,
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        books: [makeBook({ id: "book-1" })],
+        collections: [makeCollection({ id: "col-1" })],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+    };
+    const parsedV1 = parseSyncSnapshotText(JSON.stringify(v1Snapshot), {
+      expectedWriterDeviceId: DEVICE_A,
+    });
+    expect(parsedV1.status).toBe("valid");
+    if (parsedV1.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(Object.keys(parsedV1.snapshot.records).sort()).toEqual([
       "bookCollections",
       "bookmarks",
       "books",
@@ -316,12 +552,37 @@ describe("sync snapshot validation and failure isolation", () => {
       "highlights",
       "notes",
     ]);
-    expect("pronunciationEntries" in parsed.snapshot.records).toBe(false);
-    const roundTripped = SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed.snapshot)));
-    expect(roundTripped).toEqual(parsed.snapshot);
+    expect("pronunciationEntries" in parsedV1.snapshot.records).toBe(false);
+    const v1RoundTripped = SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV1.snapshot)));
+    expect(v1RoundTripped).toEqual(parsedV1.snapshot);
     expect(
-      SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed.snapshot))),
+      SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV1.snapshot))),
     ).not.toHaveProperty("records.pronunciationEntries");
+
+    const parsedV2 = parseSyncSnapshotText(JSON.stringify(makeSnapshot()), {
+      expectedWriterDeviceId: DEVICE_A,
+    });
+    expect(parsedV2.status).toBe("valid");
+    if (parsedV2.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(parsedV2.snapshot.formatVersion).toBe(2);
+    expect(Object.keys(parsedV2.snapshot.records).sort()).toEqual([
+      "bookCollections",
+      "bookmarks",
+      "books",
+      "collections",
+      "highlights",
+      "narrationSettings",
+      "notes",
+      "pronunciationEntries",
+      "spokenPlaces",
+    ]);
+    const roundTripped = SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV2.snapshot)));
+    expect(roundTripped).toEqual(parsedV2.snapshot);
+    expect(SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV2.snapshot)))).toHaveProperty(
+      "records.narrationSettings",
+    );
   });
 
   it("detects newer format versions before full validation and ignores malformed or mismatched files", () => {
@@ -605,13 +866,13 @@ describe("sync snapshot validation and failure isolation", () => {
 
     const blocked = scanSyncSnapshots([
       { fileName: `${DEVICE_A}.json`, content: fileA },
-      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 2 }) },
+      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 3 }) },
     ]);
     expect(blocked.status).toBe("newer-format");
     if (blocked.status !== "newer-format") {
       throw new Error("Expected newer format block");
     }
-    expect(blocked.formatVersion).toBe(2);
+    expect(blocked.formatVersion).toBe(3);
 
     const noValidFiles = scanSyncSnapshots([
       { fileName: ".hidden.json", content: fileA },
@@ -621,7 +882,7 @@ describe("sync snapshot validation and failure isolation", () => {
     if (noValidFiles.status !== "ready") {
       throw new Error("Expected ready scan");
     }
-    expect(noValidFiles.records).toEqual({ ...emptyRecords(), pronunciationEntries: [] });
+    expect(noValidFiles.records).toEqual(emptyRecords());
   });
 });
 

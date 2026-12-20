@@ -288,7 +288,8 @@ describe("Spoken Place SQLite migration, repository, and IPC seams", () => {
     });
 
     const exported = repo.exportSyncRecords();
-    expect("spokenPlaces" in exported).toBe(false);
+    expect("spokenPlaces" in exported).toBe(true);
+    expect(exported.spokenPlaces.some((record) => record.bookId === seedBook.id)).toBe(false);
     expect(JSON.stringify(exported)).not.toContain("Seed book sentence.");
     expect(JSON.stringify(exported)).not.toContain(seedBook.id);
 

@@ -19,6 +19,9 @@ const emptyRecords = (): SyncRecords => ({
   notes: [],
   bookmarks: [],
   highlightPalette: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
 });
 
 const makeBook = (
@@ -366,6 +369,105 @@ describe("pure sync record merge", () => {
     expect(mergeSyncRecords([mergeSyncRecords(sets), ...rest])).toEqual(merged);
   });
 
+  it("merges Read-Aloud Maturity entities with whole-record LWW and treats absent v1 arrays as empty", () => {
+    const createdAt = "2026-12-10T09:30:00.000Z";
+    const local = emptyRecords();
+    local.narrationSettings = [
+      {
+        id: "book-1",
+        bookId: "book-1",
+        providerId: "kokoro-tts",
+        modelId: "mlx-community/Kokoro-82M-bf16",
+        voiceId: "af_heart",
+        speed: 1.25,
+        expressiveness: null,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+    ];
+    local.pronunciationEntries = [
+      {
+        id: "pronunciation::global::siobhan",
+        bookId: null,
+        phrase: "Siobhan",
+        respelling: "Shiv-awn",
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+    ];
+    local.spokenPlaces = [
+      {
+        id: "book-1",
+        bookId: "book-1",
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "A quiet desk.",
+        sectionIndex: 2,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+    ];
+
+    const remote = emptyRecords();
+    remote.narrationSettings = [
+      {
+        ...(local.narrationSettings[0] as NonNullable<(typeof local.narrationSettings)[0]>),
+        speed: 1.75,
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: "device-b",
+      },
+    ];
+    remote.pronunciationEntries = [
+      {
+        ...(local.pronunciationEntries[0] as NonNullable<(typeof local.pronunciationEntries)[0]>),
+        respelling: "SHIV-awn",
+        updatedAt: createdAt,
+        deviceId: "zzzzzz",
+      },
+    ];
+    remote.spokenPlaces = [
+      {
+        ...(local.spokenPlaces[0] as NonNullable<(typeof local.spokenPlaces)[0]>),
+        updatedAt: "2026-12-09T09:30:00.000Z",
+        deviceId: "device-b",
+      },
+    ];
+
+    const merged = mergeSyncRecords([remote, local]);
+    expect(merged.narrationSettings[0]).toMatchObject({
+      speed: 1.75,
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: "device-b",
+    });
+    expect(merged.pronunciationEntries[0]).toMatchObject({
+      respelling: "SHIV-awn",
+      deviceId: "zzzzzz",
+    });
+    expect(merged.spokenPlaces[0]).toEqual(local.spokenPlaces[0]);
+
+    const v1Records = {
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    expect(mergeSyncRecords([v1Records])).toEqual({
+      ...v1Records,
+      highlightPalette: [],
+      pronunciationEntries: [],
+      narrationSettings: [],
+      spokenPlaces: [],
+    });
+  });
+
   it("stores orphaned records independently while sorting each entity by id", () => {
     const orphanSet = emptyRecords();
     orphanSet.bookCollections = [
@@ -382,7 +484,6 @@ describe("pure sync record merge", () => {
     const merged = mergeSyncRecords([orphanSet]);
     expect(merged).toEqual({
       ...orphanSet,
-      pronunciationEntries: [],
       bookCollections: [...orphanSet.bookCollections].sort((a, b) => (a.id < b.id ? -1 : 1)),
     });
     expect(merged.books).toEqual([]);

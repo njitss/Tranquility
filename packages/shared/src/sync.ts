@@ -31,6 +31,8 @@ export const SYNC_ENTITY_NAMES = [
   "bookmarks",
   "highlightPalette",
   "pronunciationEntries",
+  "narrationSettings",
+  "spokenPlaces",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
@@ -236,6 +238,23 @@ export const SyncPronunciationEntryRecordSchema = z
   });
 export type SyncPronunciationEntryRecord = z.infer<typeof SyncPronunciationEntryRecordSchema>;
 
+function exceedsPronunciationScopeCap(
+  entries: readonly Pick<SyncPronunciationEntryRecord, "bookId" | "deletedAt">[],
+): boolean {
+  const activeByScope = new Map<string | null, number>();
+  for (const entry of entries) {
+    if (entry.deletedAt !== null) {
+      continue;
+    }
+    const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+    if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      return true;
+    }
+    activeByScope.set(entry.bookId, count);
+  }
+  return false;
+}
+
 export const SyncRecordsSchema = z
   .object({
     books: z.array(SyncBookRecordSchema),
@@ -249,36 +268,29 @@ export const SyncRecordsSchema = z
       .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
       .default([]),
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
   })
   .strict()
   .superRefine((value, ctx) => {
-    const activeByScope = new Map<string | null, number>();
-    for (const entry of value.pronunciationEntries) {
-      if (entry.deletedAt !== null) {
-        continue;
-      }
-      const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
-      if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: PRONUNCIATION_ERROR_COPY.limit,
-          path: ["pronunciationEntries"],
-        });
-        return;
-      }
-      activeByScope.set(entry.bookId, count);
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
     }
   });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 2;
 
 /**
- * Snapshot format v1 stays on the original six Library entities; Highlight
- * Palette and Pronunciation Lexicon join the snapshot contract in a later
- * formatVersion revision.
+ * Snapshot format v1 stays on the original six Library entities. New apps
+ * still read and merge v1 records, treating the Read-Aloud Maturity arrays
+ * as empty.
  */
-export const SyncSnapshotRecordsSchema = z
+export const SyncSnapshotRecordsV1Schema = z
   .object({
     books: z.array(SyncBookRecordSchema),
     collections: z.array(SyncCollectionRecordSchema),
@@ -288,17 +300,62 @@ export const SyncSnapshotRecordsSchema = z
     bookmarks: z.array(SyncBookmarkRecordSchema),
   })
   .strict();
+export type SyncSnapshotRecordsV1 = z.infer<typeof SyncSnapshotRecordsV1Schema>;
+
+/**
+ * Snapshot format v2 adds the explicit Read-Aloud Maturity arrays. Missing
+ * new arrays are treated as empty so older v1-shaped records remain readable.
+ */
+export const SyncSnapshotRecordsSchema = z
+  .object({
+    books: z.array(SyncBookRecordSchema),
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: z.array(SyncBookCollectionRecordSchema),
+    highlights: z.array(SyncHighlightRecordSchema),
+    notes: z.array(SyncNoteRecordSchema),
+    bookmarks: z.array(SyncBookmarkRecordSchema),
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
+    }
+  });
 export type SyncSnapshotRecords = z.infer<typeof SyncSnapshotRecordsSchema>;
 
-export const SyncSnapshotSchema = z
+export const SyncSnapshotV1Schema = z
   .object({
-    formatVersion: z.literal(SYNC_SNAPSHOT_FORMAT_VERSION),
+    formatVersion: z.literal(1),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsV1Schema,
+  })
+  .strict();
+export type SyncSnapshotV1 = z.infer<typeof SyncSnapshotV1Schema>;
+
+export const SyncSnapshotV2Schema = z
+  .object({
+    formatVersion: z.literal(2),
     writerDeviceId: SyncDeviceIdSchema,
     appVersion: z.string().min(1),
     exportedAt: SyncTimestampSchema,
     records: SyncSnapshotRecordsSchema,
   })
   .strict();
+export type SyncSnapshotV2 = z.infer<typeof SyncSnapshotV2Schema>;
+
+export const SyncSnapshotSchema = z.discriminatedUnion("formatVersion", [
+  SyncSnapshotV1Schema,
+  SyncSnapshotV2Schema,
+]);
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 
 export const SyncPhaseSchema = z.enum(["not-connected", "syncing", "synced", "paused", "error"]);
