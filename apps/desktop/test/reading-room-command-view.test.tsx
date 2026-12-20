@@ -149,10 +149,10 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
       expect(controller?.stop).toHaveBeenCalledTimes(2);
       expect(stopReadAloud).toHaveBeenCalledTimes(1);
 
-      // Loading/Preparing FAB Stop cancels the pending preparation through the same stop contract.
+      // Loading/Preparing FAB Stop lets the owner-aware stop command drive reset and cancel.
       controller?.getSnapshot.mockReturnValue({ status: "loading" });
       fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(3);
+      expect(controller?.stop).toHaveBeenCalledTimes(2);
       expect(stopReadAloud).toHaveBeenLastCalledWith({});
 
       unmount();

@@ -441,7 +441,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
     }
   });
 
-  it.each(["Overlay Pill", "Settings", "media-session", "tray"])(
+  it.each(["Overlay Pill", "Settings", "media-session", "tray", "FAB"])(
     "cancels the worker and prevents playback when %s Stop fires during Reading Room loading with a buffered overlay session",
     async (surface) => {
       const harness = await createStopHarness();
@@ -466,6 +466,8 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         if (surface === "tray") {
           await harness.dispatcher.dispatch("stop");
           await harness.flushDeliveries();
+        } else if (surface === "FAB") {
+          await harness.invokeStop();
         } else {
           await harness.invokeStop({ expectedSessionId: "sess-1" });
         }

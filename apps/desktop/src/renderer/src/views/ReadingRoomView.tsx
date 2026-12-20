@@ -1456,14 +1456,20 @@ export function ReadingRoomView({
     }
     const snapshot = controller.getSnapshot();
     const expectedSessionId = controller.getActiveSessionId();
-    void controller.stop();
-    if (typeof window.tranquility?.stopReadAloud !== "function") {
+    if (snapshot.status === "loading") {
+      if (typeof window.tranquility?.stopReadAloud === "function") {
+        // Let the owner-aware stop command drive the loading controller reset and immediate cancel.
+        void window.tranquility.stopReadAloud({}).catch(() => {
+          void controller.stop();
+        });
+        return;
+      }
+      void controller.stop();
       return;
     }
-    if (expectedSessionId) {
+    void controller.stop();
+    if (expectedSessionId && typeof window.tranquility?.stopReadAloud === "function") {
       void window.tranquility.stopReadAloud({ expectedSessionId }).catch(() => {});
-    } else if (snapshot.status === "loading") {
-      void window.tranquility.stopReadAloud({}).catch(() => {});
     }
   };
 

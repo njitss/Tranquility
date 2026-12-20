@@ -217,10 +217,22 @@ export class ReadingRoomReadAloudController {
     if (!pending) {
       return true;
     }
-    return (
-      pending.sessionId === expectedSessionId &&
-      (pending.ownerBookId == null || pending.ownerBookId === this.bookId)
-    );
+    return pending.sessionId === expectedSessionId && pending.ownerBookId === this.bookId;
+  }
+
+  private pendingOwnedLoadingSessionId(): string | null {
+    if (this.status !== "loading") {
+      return null;
+    }
+    const pending = this.pendingOverlayDuringLoad;
+    if (
+      !pending ||
+      pending.ownerBookId !== this.bookId ||
+      (pending.phase !== "speaking" && pending.phase !== "paused")
+    ) {
+      return null;
+    }
+    return pending.sessionId;
   }
 
   async handleReadAloudCommand(message: ReadAloudCommandMessage): Promise<void> {
@@ -826,7 +838,11 @@ export class ReadingRoomReadAloudController {
     ) {
       return;
     }
-    const loadingSessionId = matchesLoading ? expectedSessionId : null;
+    const loadingSessionId = matchesLoading
+      ? expectedSessionId
+      : expectedSessionId === undefined
+        ? this.pendingOwnedLoadingSessionId()
+        : null;
     const sessionId = this.activeSessionId ?? loadingSessionId;
     this.resetToIdle(true);
     if (loadingSessionId) {
