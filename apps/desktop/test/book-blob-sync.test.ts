@@ -527,7 +527,7 @@ describe("Book blob propagation", () => {
       }
       if (request.sha256 === coverPathSha) {
         return readSuccess("cover", coverPathSha, "png", new Uint8Array(coverPathBytes), {
-          path: "/sync/evil/other.png",
+          path: `/sync/evil/${coverPathSha}.png`,
         });
       }
       return { ok: false, error: { kind: "pending", code: "ENOENT" } };

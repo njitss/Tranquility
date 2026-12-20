@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { resolve } from "node:path";
 import type { SyncBookRecord } from "@tranquility/shared";
 import type { BookBlobStore } from "./book-blob-store.js";
 import {
@@ -61,6 +61,7 @@ function isValidReadResult(
   kind: BlobKind,
   sha256: string,
   ext: string,
+  folderPath: string,
 ): boolean {
   if (kind === "cover" && !COVER_EXTENSION_SET.has(ext)) {
     return false;
@@ -69,7 +70,17 @@ function isValidReadResult(
     return false;
   }
   const filename = kind === "epub" ? `${sha256}.epub` : `${sha256}.${ext}`;
-  return result.filename === filename && basename(result.path) === filename;
+  if (result.filename !== filename) {
+    return false;
+  }
+  const expectedPath = resolve(
+    folderPath,
+    "Tranquility",
+    "blobs",
+    kind === "epub" ? "epubs" : "covers",
+    filename,
+  );
+  return resolve(result.path) === expectedPath;
 }
 
 /**
@@ -79,7 +90,7 @@ function isValidReadResult(
  */
 export function createBookBlobPass(blobStore: BookBlobStore): SyncBlobPassHook {
   return async (context: SyncBlobPassContext): Promise<SyncBlobPassResult> => {
-    const { transport, storage, signal } = context;
+    const { transport, storage, folderPath, signal } = context;
     const records = storage.exportSyncRecords();
     const activeBooks = records.books.filter(isActiveRealBook);
     const countPending = (): number =>
@@ -139,7 +150,7 @@ export function createBookBlobPass(blobStore: BookBlobStore): SyncBlobPassHook {
         if (!result || signal.aborted || !result.ok) {
           return;
         }
-        if (!isValidReadResult(result, kind, sha256, ext)) {
+        if (!isValidReadResult(result, kind, sha256, ext, folderPath)) {
           return;
         }
         if (sha256Hex(result.bytes) !== sha256) {
