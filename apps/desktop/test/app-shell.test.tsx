@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import {
   type AppRoute,
   type AppSettings,
@@ -39,6 +47,31 @@ function testCollection(
   createdAt: string,
 ): Collection {
   return { id, name, parentId, createdAt };
+}
+
+function createDragDataTransfer(): DataTransfer {
+  const store = new Map<string, string>();
+  return {
+    dropEffect: "none",
+    effectAllowed: "all",
+    setData: (format: string, value: string) => {
+      store.set(format, value);
+    },
+    getData: (format: string) => store.get(format) ?? "",
+    clearData: () => {
+      store.clear();
+    },
+    setDragImage: () => {},
+    files: [],
+    items: [],
+    types: [],
+  } as unknown as DataTransfer;
+}
+
+function dispatchDragOver(element: Element, dataTransfer: DataTransfer): Event {
+  const event = createEvent.dragOver(element, { dataTransfer });
+  fireEvent(element, event);
+  return event;
 }
 
 function testBook(
@@ -707,6 +740,506 @@ describe("AppShell", () => {
       }
       expect(within(dialog).getByRole("radio", { name: "Level 1" }).closest("ul")).not.toHaveClass(
         "pl-gutter-md",
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("reparents a Collection by dragging its sidebar row onto another Collection row", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", "col-beta", "2026-11-20T10:00:00.000Z"),
+        testCollection("col-glaze", "Glaze", "col-ceramics", "2026-11-21T10:00:00.000Z"),
+        testCollection("col-plates", "Plates", "col-alpha", "2026-11-22T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+      const dataTransfer = createDragDataTransfer();
+
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(dispatchDragOver(targetRow, dataTransfer).defaultPrevented).toBe(true);
+      expect(targetRow).toHaveAttribute("data-drop-target", "valid");
+      expect(targetRow.firstElementChild).toHaveClass("ring-2");
+      expect(dataTransfer.dropEffect).toBe("move");
+
+      fireEvent.drop(targetRow, { dataTransfer });
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        const fieldRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+        const ceramicsRow = within(nav).getByRole("group", { name: "Collection Ceramics" });
+        expect(fieldRow.closest("li")).toContainElement(ceramicsRow);
+      });
+
+      expect(targetRow).not.toHaveAttribute("data-drop-target");
+      expect(
+        (await repository.listCollections()).find((collection) => collection.id === "col-ceramics")
+          ?.parentId,
+      ).toBe("col-alpha");
+      const ceramicsButton = within(nav).getByRole("button", { name: /^Ceramics$/ });
+      const glazeButton = within(nav).getByRole("button", { name: /^Glaze$/ });
+      const platesButton = within(nav).getByRole("button", { name: /^Plates$/ });
+      expect(ceramicsButton.closest("li")).toContainElement(glazeButton.closest("li"));
+      expect(ceramicsButton.closest("ul")).toBe(platesButton.closest("ul"));
+      expect(
+        ceramicsButton.compareDocumentPosition(platesButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      expect(
+        within(nav)
+          .getByRole("button", { name: /^Studio$/ })
+          .closest("ul"),
+      ).toBe(craftRow.closest("li")?.querySelector("ul"));
+    } finally {
+      restore();
+    }
+  });
+
+  it("promotes a dragged Collection to the top level through the compact Top level drop target", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", "col-beta", "2026-11-20T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const dataTransfer = createDragDataTransfer();
+      expect(
+        within(nav).queryByRole("group", { name: "Top level drop target" }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      const topLevelTarget = within(nav).getByRole("group", {
+        name: "Top level drop target",
+      });
+      expect(topLevelTarget).toHaveTextContent("Top level");
+      const rootList = within(nav).getByRole("list", { name: "Collections" });
+      expect(
+        topLevelTarget.compareDocumentPosition(rootList) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      expect(dispatchDragOver(topLevelTarget, dataTransfer).defaultPrevented).toBe(true);
+      expect(topLevelTarget).toHaveAttribute("data-drop-target", "valid");
+      expect(dataTransfer.dropEffect).toBe("move");
+      fireEvent.drop(topLevelTarget, { dataTransfer });
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        expect(
+          within(nav)
+            .getByRole("button", { name: /^Ceramics$/ })
+            .closest("ul"),
+        ).toBe(rootList);
+      });
+      expect(
+        within(nav).queryByRole("group", { name: "Top level drop target" }),
+      ).not.toBeInTheDocument();
+      expect(
+        (await repository.listCollections()).find((collection) => collection.id === "col-ceramics")
+          ?.parentId,
+      ).toBeNull();
+      const rootButtons = within(rootList).getAllByRole("button", {
+        name: /^(Field Notes|Craft & Design|Ceramics)$/,
+      });
+      expect(rootButtons.map((button) => button.textContent)).toEqual([
+        "Field Notes",
+        "Craft & Design",
+        "Ceramics",
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("auto-expands a collapsed Collection after a brief hover during drag without changing selection", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-philosophy", "Philosophy", null, "2026-11-20T10:00:00.000Z"),
+        testCollection("col-inner", "Aesthetics", "col-philosophy", "2026-11-21T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Ceramics$/ }));
+      expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+
+      const philosophyRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
+      fireEvent.click(within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }));
+      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+
+      const sourceRow = within(nav).getByRole("group", { name: "Collection Ceramics" });
+      const dataTransfer = createDragDataTransfer();
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+      expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
+      expect(
+        within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /^Ceramics$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      await vi.waitFor(
+        () => {
+          expect(
+            within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }),
+          ).toHaveAttribute("aria-expanded", "true");
+          expect(within(nav).getByRole("button", { name: /^Aesthetics$/ })).toBeInTheDocument();
+        },
+        { timeout: 1500 },
+      );
+      expect(screen.getByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /^Ceramics$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      const childRow = within(nav).getByRole("group", { name: "Collection Aesthetics" });
+      expect(dispatchDragOver(childRow, dataTransfer).defaultPrevented).toBe(true);
+      expect(childRow).toHaveAttribute("data-drop-target", "valid");
+      fireEvent.drop(childRow, { dataTransfer });
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        expect(
+          within(nav).getByRole("group", { name: "Collection Philosophy" }).closest("li"),
+        ).toContainElement(
+          within(nav).getByRole("group", { name: "Collection Ceramics" }).closest("li"),
+        );
+      });
+      expect(
+        (await repository.listCollections()).find((collection) => collection.id === "col-ceramics")
+          ?.parentId,
+      ).toBe("col-inner");
+    } finally {
+      restore();
+    }
+  });
+
+  it("rejects self, descendant, and depth-cap-violating Collection drops with an invalid target indication", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-glaze", "Glaze", "col-ceramics", "2026-11-20T10:00:00.000Z"),
+        testCollection("col-philosophy", "Philosophy", null, "2026-11-21T10:00:00.000Z"),
+        testCollection("col-inner", "Aesthetics", "col-philosophy", "2026-11-22T10:00:00.000Z"),
+      ],
+    });
+    const moveSpy = vi.spyOn(repository, "moveCollection");
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const currentParentRow = within(nav).getByRole("group", {
+        name: "Collection Craft & Design",
+      });
+      const descendantRow = within(nav).getByRole("group", { name: "Collection Glaze" });
+      const depthTargetRow = within(nav).getByRole("group", { name: "Collection Aesthetics" });
+      const dataTransfer = createDragDataTransfer();
+
+      for (const invalidTarget of [sourceRow, currentParentRow, descendantRow, depthTargetRow]) {
+        fireEvent.dragStart(sourceRow, { dataTransfer });
+        expect(dispatchDragOver(invalidTarget, dataTransfer).defaultPrevented).toBe(false);
+        expect(invalidTarget).toHaveAttribute("data-drop-target", "invalid");
+        expect(invalidTarget.firstElementChild).toHaveClass("ring-error/60");
+        expect(dataTransfer.dropEffect).toBe("none");
+        fireEvent.drop(invalidTarget, { dataTransfer });
+        fireEvent.dragEnd(sourceRow, { dataTransfer });
+        expect(invalidTarget).not.toHaveAttribute("data-drop-target");
+      }
+
+      expect(moveSpy).not.toHaveBeenCalled();
+      expect(
+        (await repository.listCollections()).find((collection) => collection.id === "col-ceramics")
+          ?.parentId,
+      ).toBe("col-beta");
+      expect(
+        within(nav).getByRole("group", { name: "Collection Craft & Design" }).closest("li"),
+      ).toContainElement(
+        within(nav).getByRole("group", { name: "Collection Ceramics" }).closest("li"),
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("leaves the Collection hierarchy unchanged and shows non-blocking feedback when a dragged move fails", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", "col-beta", "2026-11-20T10:00:00.000Z"),
+      ],
+    });
+    const moveSpy = vi
+      .spyOn(repository, "moveCollection")
+      .mockRejectedValueOnce(new Error("Disk write failed"));
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+      const dataTransfer = createDragDataTransfer();
+
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(dispatchDragOver(targetRow, dataTransfer).defaultPrevented).toBe(true);
+      fireEvent.drop(targetRow, { dataTransfer });
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Unable to move Collection.");
+      expect(moveSpy).toHaveBeenCalledWith("col-ceramics", { parentId: "col-alpha" });
+      expect(
+        within(nav).queryByRole("group", { name: "Top level drop target" }),
+      ).not.toBeInTheDocument();
+      expect(targetRow).not.toHaveAttribute("data-drop-target");
+      expect(
+        (await repository.listCollections()).find((collection) => collection.id === "col-ceramics")
+          ?.parentId,
+      ).toBe("col-beta");
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      const ceramicsButton = within(nav).getByRole("button", { name: /^Ceramics$/ });
+      const studioButton = within(nav).getByRole("button", { name: /^Studio$/ });
+      expect(craftRow.closest("li")).toContainElement(ceramicsButton.closest("li"));
+      expect(
+        ceramicsButton.compareDocumentPosition(studioButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps the active Collection selected and refreshes breadcrumbs and child previews after dragged moves", async () => {
+    const collections: Collection[] = [
+      testCollection("col-philosophy", "Philosophy", null, "2026-11-01T10:00:00.000Z"),
+      testCollection(
+        "col-phenomenology",
+        "Phenomenology",
+        "col-philosophy",
+        "2026-11-02T10:00:00.000Z",
+      ),
+      testCollection(
+        "col-spatiality",
+        "Spatiality",
+        "col-phenomenology",
+        "2026-11-03T10:00:00.000Z",
+      ),
+      testCollection("col-ethics", "Ethics", null, "2026-11-04T10:00:00.000Z"),
+    ];
+    const books: Book[] = [
+      testBook("book-phen-1", "Being and Time", ["col-phenomenology"]),
+      testBook("book-spatial-1", "Space and Place", ["col-spatiality"]),
+    ];
+    const repository = createTestLibraryRepository({ collections, books });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const main = screen.getByRole("main");
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Phenomenology$/ }));
+      expect(
+        await within(main).findByRole("heading", { name: "Phenomenology" }),
+      ).toBeInTheDocument();
+      const initialBreadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+      expect(
+        within(initialBreadcrumb)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent?.trim()),
+      ).toEqual(["Philosophy", "Phenomenology"]);
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+
+      const dataTransfer = createDragDataTransfer();
+      const phenomRow = within(nav).getByRole("group", { name: "Collection Phenomenology" });
+      const ethicsRow = within(nav).getByRole("group", { name: "Collection Ethics" });
+      fireEvent.dragStart(phenomRow, { dataTransfer });
+      expect(dispatchDragOver(ethicsRow, dataTransfer).defaultPrevented).toBe(true);
+      fireEvent.drop(ethicsRow, { dataTransfer });
+      fireEvent.dragEnd(phenomRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        const breadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+        expect(
+          within(breadcrumb)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent?.trim()),
+        ).toEqual(["Ethics", "Phenomenology"]);
+      });
+      expect(within(nav).getByRole("button", { name: /^Phenomenology$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(
+        within(main).getByRole("heading", { name: /^Spatiality\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(nav).getByRole("group", { name: "Collection Ethics" }).closest("li"),
+      ).toContainElement(
+        within(nav).getByRole("group", { name: "Collection Phenomenology" }).closest("li"),
+      );
+
+      const spatialityRow = within(nav).getByRole("group", { name: "Collection Spatiality" });
+      const philosophyRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
+      fireEvent.dragStart(spatialityRow, { dataTransfer });
+      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+      fireEvent.drop(philosophyRow, { dataTransfer });
+      fireEvent.dragEnd(spatialityRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        expect(
+          within(nav).getByRole("group", { name: "Collection Philosophy" }).closest("li"),
+        ).toContainElement(
+          within(nav).getByRole("group", { name: "Collection Spatiality" }).closest("li"),
+        );
+      });
+      expect(
+        await within(main).findByRole("heading", { name: "Phenomenology" }),
+      ).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("heading", { name: /^Spatiality\s/ }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(within(nav).getByRole("button", { name: /^Ethics$/ }));
+      expect(await within(main).findByRole("heading", { name: "Ethics" })).toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Phenomenology\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(within(main).getByText("Being and Time")).toBeInTheDocument();
+      expect(within(main).queryByText("Space and Place")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("cancels hover auto-expand and clears drag state when a drag ends without dropping", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-philosophy", "Philosophy", null, "2026-11-20T10:00:00.000Z"),
+        testCollection("col-inner", "Aesthetics", "col-philosophy", "2026-11-21T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const philosophyRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
+      fireEvent.click(within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }));
+      const dataTransfer = createDragDataTransfer();
+
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(within(nav).getByRole("group", { name: "Top level drop target" })).toBeInTheDocument();
+      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+      expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
+
+      fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
+      expect(philosophyRow).not.toHaveAttribute("data-drop-target");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 650));
+      });
+      expect(
+        within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+      expect(
+        within(nav).queryByRole("group", { name: "Top level drop target" }),
+      ).not.toBeInTheDocument();
+      expect(sourceRow.firstElementChild).not.toHaveClass("opacity-50");
+    } finally {
+      restore();
+    }
+  });
+
+  it("blocks new drags while a dragged Collection move is in flight", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const originalMove = repository.moveCollection.bind(repository);
+    let resolveMove: (() => Promise<void>) | undefined;
+    vi.spyOn(repository, "moveCollection").mockImplementationOnce(
+      (collectionId, input) =>
+        new Promise<Collection>((resolve) => {
+          resolveMove = async () => {
+            resolve(await originalMove(collectionId, input));
+          };
+        }),
+    );
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
+      const dataTransfer = createDragDataTransfer();
+
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(dispatchDragOver(targetRow, dataTransfer).defaultPrevented).toBe(true);
+      fireEvent.drop(targetRow, { dataTransfer });
+      fireEvent.dragEnd(sourceRow, { dataTransfer });
+
+      await vi.waitFor(() => {
+        expect(sourceRow).toHaveAttribute("draggable", "false");
+      });
+      fireEvent.dragStart(sourceRow, { dataTransfer });
+      expect(
+        within(nav).queryByRole("group", { name: "Top level drop target" }),
+      ).not.toBeInTheDocument();
+
+      await act(async () => {
+        await resolveMove?.();
+      });
+      await vi.waitFor(() => {
+        expect(within(nav).getByRole("group", { name: "Collection Ceramics" })).toHaveAttribute(
+          "draggable",
+          "true",
+        );
+      });
+      expect(
+        within(nav).getByRole("group", { name: "Collection Field Notes" }).closest("li"),
+      ).toContainElement(
+        within(nav).getByRole("group", { name: "Collection Ceramics" }).closest("li"),
       );
     } finally {
       restore();

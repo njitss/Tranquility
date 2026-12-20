@@ -30,6 +30,7 @@ import {
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
 import {
+  type DragEvent,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -60,6 +61,12 @@ const THEME_ICONS = {
   dark: Moon,
 } as const;
 
+type CollectionDragTarget =
+  | { kind: "collection"; collectionId: string; valid: boolean }
+  | { kind: "top-level"; valid: boolean };
+
+const COLLECTION_HOVER_EXPAND_DELAY_MS = 500;
+
 function collectAncestorIds(
   collectionId: string,
   parents: ReadonlyMap<string, string | null>,
@@ -73,6 +80,10 @@ function collectAncestorIds(
     parentId = parents.get(parentId) ?? null;
   }
   return ancestors;
+}
+
+export interface MoveCollectionOptions {
+  surfaceFailureFeedback?: boolean;
 }
 
 export interface LibrarySidebarProps {
@@ -89,7 +100,11 @@ export interface LibrarySidebarProps {
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string, parentId?: string | null) => Promise<void> | void;
   onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
-  onMoveCollection: (collectionId: string, parentId: string | null) => Promise<void> | void;
+  onMoveCollection: (
+    collectionId: string,
+    parentId: string | null,
+    options?: MoveCollectionOptions,
+  ) => Promise<void> | void;
   onDeleteCollection: (collectionId: string) => Promise<void> | void;
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
@@ -243,8 +258,15 @@ export function LibrarySidebar({
   const [collapsedCollectionIds, setCollapsedCollectionIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [draggingCollectionId, setDraggingCollectionId] = useState<string | null>(null);
+  const [dragTarget, setDragTarget] = useState<CollectionDragTarget | null>(null);
+  const [dragMoveInFlight, setDragMoveInFlight] = useState(false);
   const creationInputRef = useRef<HTMLInputElement | null>(null);
   const collectionTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const hoverExpandTimerRef = useRef<{
+    collectionId: string;
+    timeoutId: ReturnType<typeof setTimeout>;
+  } | null>(null);
 
   const registerCollectionTrigger = useCallback(
     (collectionId: string, node: HTMLButtonElement | null) => {
@@ -457,6 +479,239 @@ export function LibrarySidebar({
     }
   };
 
+  const cancelHoverExpand = () => {
+    const pending = hoverExpandTimerRef.current;
+    if (pending) {
+      clearTimeout(pending.timeoutId);
+      hoverExpandTimerRef.current = null;
+    }
+  };
+
+  useEffect(
+    () => () => {
+      const pending = hoverExpandTimerRef.current;
+      if (pending) {
+        clearTimeout(pending.timeoutId);
+      }
+    },
+    [],
+  );
+
+  const clearCollectionDrag = () => {
+    cancelHoverExpand();
+    setDraggingCollectionId(null);
+    setDragTarget(null);
+  };
+
+  const moveCollectionFromDrag = async (collectionId: string, parentId: string | null) => {
+    if (dragMoveInFlight) {
+      return;
+    }
+    const sourceCollection = collections.find((collection) => collection.id === collectionId);
+    if ((sourceCollection?.parentId ?? null) === parentId) {
+      return;
+    }
+    setDragMoveInFlight(true);
+    try {
+      await onMoveCollection(collectionId, parentId, { surfaceFailureFeedback: true });
+      if (parentId !== null) {
+        expandCollection(parentId);
+      }
+    } catch {
+      // Caller surfaces non-blocking error feedback.
+    } finally {
+      setDragMoveInFlight(false);
+    }
+  };
+
+  const handleCollectionDragStart = (
+    event: DragEvent<HTMLFieldSetElement>,
+    collectionId: string,
+  ) => {
+    if (movingCollection || moving || dragMoveInFlight) {
+      return;
+    }
+    event.stopPropagation();
+    cancelHoverExpand();
+    setDraggingCollectionId(collectionId);
+    setDragTarget(null);
+    const dataTransfer = event.dataTransfer;
+    if (dataTransfer) {
+      dataTransfer.effectAllowed = "move";
+      dataTransfer.setData("text/plain", collectionId);
+    }
+  };
+
+  const handleCollectionDragOver = (
+    event: DragEvent<HTMLFieldSetElement>,
+    collectionId: string,
+    hasChildren: boolean,
+    expanded: boolean,
+  ) => {
+    if (!draggingCollectionId || dragMoveInFlight) {
+      return;
+    }
+    event.stopPropagation();
+    const sourceCollection = collections.find(
+      (collection) => collection.id === draggingCollectionId,
+    );
+    const allowed =
+      sourceCollection !== undefined &&
+      collectionId !== draggingCollectionId &&
+      collectionId !== (sourceCollection.parentId ?? null) &&
+      canMoveCollectionToParent(collections, draggingCollectionId, collectionId);
+    if (!allowed) {
+      cancelHoverExpand();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "none";
+      }
+      setDragTarget((prev) =>
+        prev?.kind === "collection" && prev.collectionId === collectionId && !prev.valid
+          ? prev
+          : { kind: "collection", collectionId, valid: false },
+      );
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+    setDragTarget((prev) =>
+      prev?.kind === "collection" && prev.collectionId === collectionId && prev.valid
+        ? prev
+        : { kind: "collection", collectionId, valid: true },
+    );
+    if (hasChildren && !expanded) {
+      if (hoverExpandTimerRef.current?.collectionId === collectionId) {
+        return;
+      }
+      cancelHoverExpand();
+      const timeoutId = setTimeout(() => {
+        hoverExpandTimerRef.current = null;
+        setCollapsedCollectionIds((prev) => {
+          if (!prev.has(collectionId)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(collectionId);
+          return next;
+        });
+      }, COLLECTION_HOVER_EXPAND_DELAY_MS);
+      hoverExpandTimerRef.current = { collectionId, timeoutId };
+    } else {
+      cancelHoverExpand();
+    }
+  };
+
+  const handleCollectionDragLeave = (
+    event: DragEvent<HTMLFieldSetElement>,
+    collectionId: string,
+  ) => {
+    if (!draggingCollectionId) {
+      return;
+    }
+    event.stopPropagation();
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+    cancelHoverExpand();
+    setDragTarget((prev) =>
+      prev?.kind === "collection" && prev.collectionId === collectionId ? null : prev,
+    );
+  };
+
+  const handleCollectionDrop = (event: DragEvent<HTMLFieldSetElement>, destinationId: string) => {
+    if (!draggingCollectionId || dragMoveInFlight) {
+      return;
+    }
+    event.stopPropagation();
+    event.preventDefault();
+    const sourceId = draggingCollectionId;
+    const sourceCollection = collections.find((collection) => collection.id === sourceId);
+    clearCollectionDrag();
+    const allowed =
+      sourceCollection !== undefined &&
+      destinationId !== sourceId &&
+      destinationId !== (sourceCollection.parentId ?? null) &&
+      canMoveCollectionToParent(collections, sourceId, destinationId);
+    if (!allowed) {
+      return;
+    }
+    void moveCollectionFromDrag(sourceId, destinationId);
+  };
+
+  const handleCollectionDragEnd = (event: DragEvent<HTMLFieldSetElement>) => {
+    event.stopPropagation();
+    clearCollectionDrag();
+  };
+
+  const canDropDraggedCollectionOnTopLevel = () => {
+    if (!draggingCollectionId) {
+      return false;
+    }
+    const sourceCollection = collections.find(
+      (collection) => collection.id === draggingCollectionId,
+    );
+    if (!sourceCollection) {
+      return false;
+    }
+    return (
+      (sourceCollection.parentId ?? null) !== null &&
+      canMoveCollectionToParent(collections, sourceCollection.id, null)
+    );
+  };
+
+  const handleTopLevelDragOver = (event: DragEvent<HTMLFieldSetElement>) => {
+    if (!draggingCollectionId || dragMoveInFlight) {
+      return;
+    }
+    event.stopPropagation();
+    if (!canDropDraggedCollectionOnTopLevel()) {
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "none";
+      }
+      setDragTarget((prev) =>
+        prev?.kind === "top-level" && !prev.valid ? prev : { kind: "top-level", valid: false },
+      );
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+    setDragTarget((prev) =>
+      prev?.kind === "top-level" && prev.valid ? prev : { kind: "top-level", valid: true },
+    );
+  };
+
+  const handleTopLevelDragLeave = (event: DragEvent<HTMLFieldSetElement>) => {
+    if (!draggingCollectionId) {
+      return;
+    }
+    event.stopPropagation();
+    const relatedTarget = event.relatedTarget;
+    if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
+      return;
+    }
+    setDragTarget((prev) => (prev?.kind === "top-level" ? null : prev));
+  };
+
+  const handleTopLevelDrop = (event: DragEvent<HTMLFieldSetElement>) => {
+    if (!draggingCollectionId || dragMoveInFlight) {
+      return;
+    }
+    event.stopPropagation();
+    event.preventDefault();
+    const sourceId = draggingCollectionId;
+    const allowed = canDropDraggedCollectionOnTopLevel();
+    clearCollectionDrag();
+    if (!allowed) {
+      return;
+    }
+    void moveCollectionFromDrag(sourceId, null);
+  };
+
   const renderDestinationNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
     nodes.map((node) => {
       const { collection, children } = node;
@@ -541,16 +796,38 @@ export function LibrarySidebar({
       const canCreateInside = depth < MAX_COLLECTION_DEPTH - 1;
       const hasChildren = children.length > 0;
       const expanded = !collapsedCollectionIds.has(collection.id);
+      const isDragging = draggingCollectionId === collection.id;
+      const dropState =
+        draggingCollectionId !== null &&
+        dragTarget?.kind === "collection" &&
+        dragTarget.collectionId === collection.id
+          ? dragTarget.valid
+            ? "valid"
+            : "invalid"
+          : null;
       return (
         <li key={collection.id} className="min-w-0">
           <fieldset
             aria-label={`Collection ${collection.name}`}
+            data-drop-target={dropState ?? undefined}
+            draggable={!isRenaming && !movingCollection && !moving && !dragMoveInFlight}
+            onDragStart={(event) => handleCollectionDragStart(event, collection.id)}
+            onDragOver={(event) =>
+              handleCollectionDragOver(event, collection.id, hasChildren, expanded)
+            }
+            onDragLeave={(event) => handleCollectionDragLeave(event, collection.id)}
+            onDrop={(event) => handleCollectionDrop(event, collection.id)}
+            onDragEnd={handleCollectionDragEnd}
             className="flex flex-col border-0 p-0 m-0 min-w-0"
           >
             {isRenaming ? (
               <form
                 onSubmit={(event) => void handleRenameSubmit(event, collection.id)}
-                className="flex flex-col gap-gutter-xs px-gutter-xs py-0.5"
+                className={cn(
+                  "flex flex-col gap-gutter-xs px-gutter-xs py-0.5 rounded-sm",
+                  dropState === "valid" && "ring-2 ring-primary/60 bg-primary/10",
+                  dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
+                )}
               >
                 <Input
                   aria-label="Collection name"
@@ -586,7 +863,14 @@ export function LibrarySidebar({
                 </div>
               </form>
             ) : (
-              <div className="group flex items-center gap-0.5">
+              <div
+                className={cn(
+                  "group flex items-center gap-0.5 rounded-sm",
+                  isDragging && "opacity-50",
+                  dropState === "valid" && "ring-2 ring-primary/60 bg-primary/10",
+                  dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
+                )}
+              >
                 {hasChildren ? (
                   <button
                     type="button"
@@ -708,6 +992,12 @@ export function LibrarySidebar({
     moveDestination === currentMoveParentId ||
     canMoveCollectionToParent(collections, movingCollection.id, moveDestination);
   const topLevelMoveDisabled = moving || !canMoveToTopLevel;
+  const topLevelDropState =
+    draggingCollectionId !== null && dragTarget?.kind === "top-level"
+      ? dragTarget.valid
+        ? "valid"
+        : "invalid"
+      : null;
 
   return (
     <aside
@@ -840,6 +1130,31 @@ export function LibrarySidebar({
                         Add
                       </button>
                     </div>
+                  ) : null}
+
+                  {draggingCollectionId ? (
+                    <fieldset
+                      aria-label="Top level drop target"
+                      data-drop-target={topLevelDropState ?? undefined}
+                      onDragOver={handleTopLevelDragOver}
+                      onDragLeave={handleTopLevelDragLeave}
+                      onDrop={handleTopLevelDrop}
+                      className={cn(
+                        "m-0 min-w-0 px-gutter-sm py-1 rounded-sm border border-dashed flex items-center gap-gutter-sm font-label text-label-md transition-colors duration-state-change",
+                        topLevelDropState === "valid"
+                          ? "border-primary bg-primary/10 text-on-surface"
+                          : topLevelDropState === "invalid"
+                            ? "border-error/50 bg-error-container/40 text-on-surface-variant"
+                            : "border-outline-variant text-on-surface-variant",
+                      )}
+                    >
+                      <Icon
+                        icon={Folder}
+                        size="xs"
+                        className={topLevelDropState === "valid" ? "text-primary" : undefined}
+                      />
+                      <span className="truncate">Top level</span>
+                    </fieldset>
                   ) : null}
 
                   {collectionTree.length > 0 ? (

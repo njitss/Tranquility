@@ -96,4 +96,15 @@ describe("collection-tree depth helpers", () => {
     expect(canMoveCollectionToParent(nestedCollections, "level-3", null)).toBe(true);
     expect(canMoveCollectionToParent(nestedCollections, "level-4", null)).toBe(true);
   });
+
+  it("rejects self and descendant destinations", () => {
+    const collections = [
+      collection("root-a", null, "2026-01-01T00:00:00.000Z"),
+      collection("child-a", "root-a", "2026-01-02T00:00:00.000Z"),
+    ];
+
+    expect(canMoveCollectionToParent(collections, "root-a", "root-a")).toBe(false);
+    expect(canMoveCollectionToParent(collections, "root-a", "child-a")).toBe(false);
+    expect(canMoveCollectionToParent(collections, "child-a", "child-a")).toBe(false);
+  });
 });
