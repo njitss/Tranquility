@@ -1,0 +1,137 @@
+import type {
+  GoogleDriveConnectErrorReason,
+  GoogleDriveRemoteFilesErrorReason,
+  LibraryBackupPreview,
+  SyncConnectErrorReason,
+  SyncStateSnapshot,
+} from "@tranquility/shared";
+
+export const STORAGE_SYNC_TOOLTIP_COPY =
+  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you. Tranquility saves unencrypted Library data in the sync folder. Your cloud provider finishes uploading changes in the background, and anyone with access to the folder can see those files.";
+
+export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
+
+export const LIBRARY_BACKUP_DESCRIPTION =
+  "Save a portable copy of your Library, or restore a backup file. Restoring replaces your current Library.";
+
+export const RESTORE_LIBRARY_BACKUP_WARNING =
+  "This replaces your current Library on this Mac and cannot be undone. Open Reading Room windows will close. If sync is active, the restored Library will sync afterward.";
+
+export const BACKUP_EXPORT_PENDING_COPY =
+  "Some book files are still downloading. Finish downloading them before backing up.";
+export const BACKUP_EXPORT_FAILED_COPY = "Couldn’t save the Library backup. Try again.";
+export const BACKUP_SAVED_COPY = "Library backup saved.";
+export const RESTORE_NEWER_BACKUP_COPY =
+  "This backup was made by a newer version of Tranquility. Update Tranquility to restore it.";
+export const RESTORE_FAILED_COPY = "Couldn’t restore this backup. It may be damaged or incomplete.";
+export const LIBRARY_RESTORED_COPY = "Library restored.";
+
+export const ICLOUD_DRIVE_OPTION_DESCRIPTION =
+  "Sync with a folder in iCloud Drive. Tranquility creates the folder for you.";
+
+export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
+  "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";
+
+export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
+  "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
+
+export const GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION =
+  "Read-only list of Library snapshots and book files Tranquility saved in Google Drive’s hidden app data folder.";
+export const GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY = "Loading remote files…";
+export const GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY =
+  "No remote files yet. After Tranquility syncs, your Library snapshots and book files appear here from Google Drive’s hidden app data folder.";
+export const GOOGLE_DRIVE_REMOTE_FILES_ERROR_COPY: Record<
+  GoogleDriveRemoteFilesErrorReason,
+  string
+> = {
+  disconnected: "Google Drive isn’t connected. Connect Google Drive to view remote files.",
+  cancelled: "Loading remote files was cancelled. Try again.",
+  auth: "Google Drive sign-in is no longer valid. Disconnect and reconnect Google Drive, then try again.",
+  permission:
+    "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
+  offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  timeout: "Google Drive took too long to respond. Try again.",
+  error: "Couldn’t load remote files from Google Drive. Try again.",
+};
+
+export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
+  "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
+  "state-mismatch": "Google Drive sign-in couldn’t be verified. Try again.",
+  "authorization-failed": "Couldn’t connect to Google Drive. Try again.",
+  offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  "token-storage-failed": "Couldn’t store Google Drive sign-in securely in Keychain. Try again.",
+  "folder-unavailable":
+    "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  "permission-denied":
+    "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
+  "newer-format":
+    "This Google Drive sync data was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote": "Some files in Google Drive couldn’t be read. Try again.",
+  "write-failed": "Couldn’t save changes to Google Drive. Your Library is safe on this Mac.",
+  "sync-failed": "Google Drive isn’t connected. Couldn’t finish setting up sync. Try again.",
+};
+
+export const GOOGLE_DRIVE_DENIED_COPY =
+  "Google Drive access was denied. Tranquility needs access to its app data folder to sync. Try again if you change your mind.";
+export const GOOGLE_DRIVE_CANCELLED_COPY =
+  "Google Drive sign-in was cancelled. Try again when you’re ready.";
+export const GOOGLE_DRIVE_TIMEOUT_COPY = "Google Drive sign-in timed out. Try again.";
+export const GOOGLE_DRIVE_CONNECTING_COPY = "Connecting to Google Drive…";
+export const GOOGLE_DRIVE_WAITING_COPY = "Waiting for you to finish signing in with your browser…";
+
+export const SYNC_CONNECT_ERROR_COPY: Record<SyncConnectErrorReason, string> = {
+  "invalid-folder": "That folder can’t be used for sync. Choose another folder.",
+  "permission-denied":
+    "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
+  "folder-unavailable": "Can’t use that folder right now. Choose another folder.",
+  "provider-timeout": "Can’t use that folder right now. Choose another folder.",
+  "newer-format":
+    "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote": "Can’t use that folder right now. Choose another folder.",
+  "write-failed": "Can’t use that folder right now. Choose another folder.",
+};
+
+export const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"]>, string> = {
+  "folder-unavailable": "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+  "provider-timeout": "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+  "permission-denied":
+    "Tranquility can’t access the sync folder. Check Files and Folders permission in System Settings or choose another folder.",
+  "newer-format":
+    "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in the sync folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
+};
+
+export const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<
+  NonNullable<SyncStateSnapshot["errorReason"]>,
+  string
+> = {
+  "folder-unavailable": "Can’t reach Google Drive right now. Your Library is safe on this Mac.",
+  "provider-timeout": "Can’t reach Google Drive right now. Your Library is safe on this Mac.",
+  "permission-denied":
+    "Tranquility can’t access Google Drive. Disconnect and reconnect Google Drive, or try again.",
+  "newer-format":
+    "This Google Drive sync data was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in Google Drive couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed": "Couldn’t save changes to Google Drive. Your Library is safe on this Mac.",
+};
+
+export const ICON_ACTION_CLASS =
+  "w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary";
+
+export function formatLastSynced(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+export function formatBackupCount(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+export function formatBackupCounts(summary: LibraryBackupPreview): string {
+  return `${formatBackupCount(summary.books, "book", "books")} · ${formatBackupCount(summary.collections, "collection", "collections")} · ${formatBackupCount(summary.annotations, "annotation", "annotations")}`;
+}

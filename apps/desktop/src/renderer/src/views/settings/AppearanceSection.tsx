@@ -38,6 +38,7 @@ import {
   HighlightColorsSection,
 } from "./HighlightColorsSection.js";
 import { ReaderThemeModal } from "./ReaderThemeModal.js";
+import { SettingsSubsectionHeader } from "./SettingsSubsectionHeader.js";
 import { shouldShowRow } from "./search.js";
 
 export interface AppearanceSectionProps {
@@ -685,44 +686,23 @@ export function AppearanceSection({
               data-testid="app-appearance-subsection"
               className="flex flex-col gap-2 px-2 py-1.5"
             >
-              <div className="flex flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-0.5 self-start">
-                  <button
-                    type="button"
-                    data-testid="app-appearance-disclosure"
-                    aria-expanded={appSubsectionExpanded}
-                    aria-controls="app-appearance-panel"
-                    onClick={() => setAppExpanded((prev) => !prev)}
-                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon
-                      icon={Palette}
-                      size="xs"
-                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
-                    />
-                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
-                      App Appearance
-                    </h3>
-                    <Icon
-                      icon={ChevronRight}
-                      size="xs"
-                      className={cn(
-                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
-                        appSubsectionExpanded && "rotate-90",
-                      )}
-                    />
-                  </button>
+              <SettingsSubsectionHeader
+                title="App Appearance"
+                icon={Palette}
+                expanded={appSubsectionExpanded}
+                panelId="app-appearance-panel"
+                onToggle={() => setAppExpanded((prev) => !prev)}
+                description="Set the window theme, custom presets, and interface colors."
+                buttonTestId="app-appearance-disclosure"
+                info={
                   <InfoTooltip label="About App Appearance">
                     <span>
                       Choose Light, Dark, System, or a custom app theme for Tranquility’s windows
                       and controls.
                     </span>
                   </InfoTooltip>
-                </div>
-                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
-                  Set the window theme, custom presets, and interface colors.
-                </p>
-              </div>
+                }
+              />
 
               <div
                 id="app-appearance-panel"
@@ -893,43 +873,22 @@ export function AppearanceSection({
               data-testid="reader-appearance-subsection"
               className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
             >
-              <div className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 min-w-0 self-start">
-                  <button
-                    type="button"
-                    data-testid="reader-appearance-disclosure"
-                    aria-expanded={readerSubsectionExpanded}
-                    aria-controls="reader-appearance-panel"
-                    onClick={() => setReaderExpanded((prev) => !prev)}
-                    className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary group min-w-0"
-                  >
-                    <Icon
-                      icon={BookOpenText}
-                      size="xs"
-                      className="text-on-surface-variant group-hover:text-primary transition-colors duration-state-change shrink-0"
-                    />
-                    <h3 className="m-0 font-label text-[12px] leading-tight font-semibold text-on-surface truncate">
-                      E-Reader Appearance
-                    </h3>
-                    <Icon
-                      icon={ChevronRight}
-                      size="xs"
-                      className={cn(
-                        "text-on-surface-variant transition-transform duration-state-change shrink-0",
-                        readerSubsectionExpanded && "rotate-90",
-                      )}
-                    />
-                  </button>
+              <SettingsSubsectionHeader
+                title="E-Reader Appearance"
+                icon={BookOpenText}
+                expanded={readerSubsectionExpanded}
+                panelId="reader-appearance-panel"
+                onToggle={() => setReaderExpanded((prev) => !prev)}
+                description="Set the reading canvas theme, custom presets, and page contrast."
+                buttonTestId="reader-appearance-disclosure"
+                info={
                   <InfoTooltip label="About E-Reader Appearance">
                     <span>
                       Choose the default paper, night, or custom reading theme for EPUB chapters.
                     </span>
                   </InfoTooltip>
-                </div>
-                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
-                  Set the reading canvas theme, custom presets, and page contrast.
-                </p>
-              </div>
+                }
+              />
 
               {readerSubsectionExpanded ? (
                 <div id="reader-appearance-panel" className="flex flex-col gap-2 pt-1">

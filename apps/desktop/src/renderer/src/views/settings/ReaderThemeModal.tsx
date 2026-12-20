@@ -31,6 +31,14 @@ import {
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CreateThemeForm } from "./CreateThemeForm.js";
+import { ThemeConfirmView } from "./ThemeConfirmView.js";
+import { ThemeEditorFooter } from "./ThemeEditorFooter.js";
+import { ThemeLibraryPicker } from "./ThemeLibraryPicker.js";
+import { ThemeModalHeader } from "./ThemeModalHeader.js";
+import { ThemeNameBaseEditor } from "./ThemeNameBaseEditor.js";
+import { ThemeRoleColorList } from "./ThemeRoleColorList.js";
+import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 export const READER_THEME_NAME_ERRORS = {
   empty: "Enter a theme name.",
@@ -188,15 +196,6 @@ export function readerFormattingPresetLabel(formatting: ReaderFormatting): strin
       return "Paper";
   }
 }
-
-const compactGhostButtonClass =
-  "inline-flex items-center justify-center gap-1 rounded-full border-0 bg-transparent px-3 py-1.5 font-label text-label-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
-
-const compactNameInputClass =
-  "flex-1 min-w-[160px] rounded-default border border-outline-variant bg-surface-container-low px-3 py-1.5 font-ui text-ui-md text-on-surface placeholder:text-outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary";
-
-const compactHexInputClass =
-  "w-16 bg-transparent border-0 p-0 text-right font-mono text-mono-sm uppercase text-on-surface-variant focus:text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 
 export interface ReaderThemeModalProps {
   open: boolean;
@@ -815,94 +814,47 @@ function ReaderThemeModalContent({
       className={modalClassName}
     >
       {confirmMode === "reset" && selectedTheme ? (
-        <div className="flex flex-col gap-gutter-sm">
-          <Text as="h2" id={confirmTitleId} variant="title-md">
-            {`Reset “${selectedTheme.name}” to base colors?`}
-          </Text>
-          <Text id={confirmDescriptionId} variant="ui-md" tone="muted">
-            {`This restores the default ${selectedTheme.baseMode} palette for this theme.`}
-          </Text>
-          {saveError ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {saveError}
-            </p>
-          ) : null}
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              ref={confirmCancelRef}
-              type="button"
-              disabled={resetting}
-              className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface-container-high px-3 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              onClick={cancelConfirm}
-            >
-              Cancel
-            </button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={resetting}
-              onClick={() => void handleConfirmReset()}
-            >
-              Reset
-            </Button>
-          </div>
-        </div>
+        <ThemeConfirmView
+          variant="reset"
+          themeName={selectedTheme.name}
+          baseMode={selectedTheme.baseMode}
+          description=""
+          error={saveError}
+          busy={resetting}
+          confirmLabel="Reset"
+          confirmTitleId={confirmTitleId}
+          confirmDescriptionId={confirmDescriptionId}
+          confirmCancelRef={confirmCancelRef}
+          onCancel={cancelConfirm}
+          onConfirm={() => void handleConfirmReset()}
+        />
       ) : null}
 
       {confirmMode === "delete" && selectedTheme ? (
-        <div className="flex flex-col gap-gutter-sm">
-          <Text as="h2" id={confirmTitleId} variant="title-md">
-            {`Delete “${selectedTheme.name}”?`}
-          </Text>
-          <Text id={confirmDescriptionId} variant="ui-md" tone="muted">
-            {deleteConfirmDescription}
-          </Text>
-          {deleteError ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {deleteError}
-            </p>
-          ) : null}
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              ref={confirmCancelRef}
-              type="button"
-              disabled={deleting}
-              className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface-container-high px-3 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              onClick={cancelConfirm}
-            >
-              Cancel
-            </button>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={deleting}
-              onClick={() => void handleConfirmDelete()}
-            >
-              {deleting ? "Deleting…" : "Delete"}
-            </Button>
-          </div>
-        </div>
+        <ThemeConfirmView
+          variant="delete"
+          themeName={selectedTheme.name}
+          baseMode={selectedTheme.baseMode}
+          description={deleteConfirmDescription}
+          error={deleteError}
+          busy={deleting}
+          confirmLabel={deleting ? "Deleting…" : "Delete"}
+          confirmTitleId={confirmTitleId}
+          confirmDescriptionId={confirmDescriptionId}
+          confirmCancelRef={confirmCancelRef}
+          onCancel={cancelConfirm}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       ) : null}
 
       {!confirmMode ? (
         <>
-          <div className="flex items-center justify-between gap-2">
-            <h2
-              id={titleId}
-              className="m-0 font-label text-[15px] leading-snug font-semibold text-on-surface truncate"
-            >
-              E-Reader Themes
-            </h2>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close E-Reader Themes"
-              title="Close E-Reader Themes"
-              className="w-7 h-7 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <Icon icon={X} size="sm" />
-            </button>
-          </div>
+          <ThemeModalHeader
+            titleId={titleId}
+            title="E-Reader Themes"
+            closeLabel="Close E-Reader Themes"
+            onClose={onClose}
+          />
 
           {selectionMode === "pair" ? (
             <p
@@ -913,111 +865,43 @@ function ReaderThemeModalContent({
             </p>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <fieldset
-              data-testid="reader-theme-library"
-              aria-label="Custom E-Reader Themes"
-              className="border-0 p-0 m-0 min-w-0 flex flex-wrap items-center gap-1.5"
-            >
-              {themes.length === 0 ? (
-                <span className="font-ui text-label-md text-on-surface-variant">
-                  No custom Reader Themes yet.
-                </span>
-              ) : (
-                themes.map((theme) => {
-                  const isActive = isThemeActive(theme);
-                  const pageBackground = resolveColorsForTheme(theme).pageBackground;
-                  return (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      onClick={() => handleSelectTheme(theme)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-full border font-label text-label-md font-medium flex items-center gap-1.5 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                        isActive
-                          ? "border-primary bg-primary/10 text-on-surface"
-                          : "border-outline-variant/70 bg-surface-container-low text-on-surface-variant hover:text-on-surface",
-                      )}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full border border-outline-variant/80 shrink-0"
-                        style={{ backgroundColor: pageBackground }}
-                        aria-hidden="true"
-                      />
-                      <span>{theme.name}</span>
-                    </button>
-                  );
-                })
-              )}
-            </fieldset>
-            <button
-              ref={newThemeButtonRef}
-              type="button"
-              onClick={openNewThemeForm}
-              title="Create new E-Reader Theme"
-              className="inline-flex items-center gap-1 rounded-full border-0 bg-transparent px-2.5 py-1 font-label text-label-md font-medium text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <Icon icon={Plus} size="xs" />
-              <span>New Theme</span>
-            </button>
-          </div>
+          <ThemeLibraryPicker
+            dataTestId="reader-theme-library"
+            ariaLabel="Custom E-Reader Themes"
+            emptyCopy="No custom Reader Themes yet."
+            newThemeButtonTitle="Create new E-Reader Theme"
+            themes={themes}
+            isPressed={(theme) => isThemeActive(theme)}
+            colorFor={(theme) => resolveColorsForTheme(theme).pageBackground}
+            onSelect={handleSelectTheme}
+            newThemeButtonRef={newThemeButtonRef}
+            onNewTheme={openNewThemeForm}
+          />
 
           {creating ? (
-            <form
-              onSubmit={(event) => void handleCreateTheme(event)}
-              className="rounded-default bg-surface-container-low border border-outline-variant p-2.5 flex flex-col gap-2"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={createNameRef}
-                  type="text"
-                  placeholder="Theme name"
-                  aria-label="New Reader Theme name"
-                  aria-invalid={createError ? true : undefined}
-                  aria-describedby={createError ? createErrorId : undefined}
-                  value={createName}
-                  onChange={(event) => {
-                    setCreateName(event.target.value);
-                    if (createError) {
-                      setCreateError(null);
-                    }
-                  }}
-                  className="flex-1 min-w-[140px] rounded-default border border-outline-variant bg-surface-container-low px-2.5 py-1 font-ui text-label-md text-on-surface placeholder:text-outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
-                />
-                <SegmentedControl
-                  aria-label="New Reader Theme base"
-                  size="sm"
-                  options={THEME_BASE_OPTIONS}
-                  value={createBase}
-                  onChange={(value) => {
-                    setCreateBase(value);
-                    if (createError) {
-                      setCreateError(null);
-                    }
-                  }}
-                  className="rounded-default"
-                />
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={cancelNewThemeForm}
-                    disabled={createBusy}
-                    className={compactGhostButtonClass}
-                  >
-                    Cancel
-                  </button>
-                  <Button type="submit" variant="primary" size="sm" disabled={createBusy}>
-                    Create
-                  </Button>
-                </div>
-              </div>
-              {createError ? (
-                <p id={createErrorId} role="alert" className="m-0 font-ui text-label-md text-error">
-                  {createError}
-                </p>
-              ) : null}
-            </form>
+            <CreateThemeForm
+              kindLabel="Reader"
+              createName={createName}
+              createBase={createBase}
+              createError={createError}
+              createErrorId={createErrorId}
+              createBusy={createBusy}
+              createNameRef={createNameRef}
+              onNameChange={(value) => {
+                setCreateName(value);
+                if (createError) {
+                  setCreateError(null);
+                }
+              }}
+              onBaseChange={(value) => {
+                setCreateBase(value);
+                if (createError) {
+                  setCreateError(null);
+                }
+              }}
+              onCancel={cancelNewThemeForm}
+              onSubmit={handleCreateTheme}
+            />
           ) : null}
 
           {selectedTheme && resolvedColors ? (
@@ -1075,121 +959,34 @@ function ReaderThemeModalContent({
               </div>
 
               <div data-testid="reader-theme-editor" className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <input
-                    ref={editNameRef}
-                    type="text"
-                    value={nameDraft}
-                    aria-label="Theme name"
-                    placeholder="Theme name"
-                    aria-invalid={nameError ? true : undefined}
-                    aria-describedby={nameError ? nameErrorId : undefined}
-                    onChange={(event) => {
-                      manuallySelectedRef.current = true;
-                      setNameDraft(event.target.value);
-                      if (nameError) {
-                        setNameError(null);
-                      }
-                    }}
-                    onBlur={submitRename}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        submitRename();
-                      }
-                    }}
-                    className={compactNameInputClass}
-                  />
-                  <SegmentedControl
-                    aria-label="Base"
-                    size="sm"
-                    options={THEME_BASE_OPTIONS}
-                    value={selectedTheme.baseMode}
-                    onChange={handleBaseChange}
-                  />
-                </div>
-                {nameError ? (
-                  <p id={nameErrorId} role="alert" className="m-0 font-ui text-label-md text-error">
-                    {nameError}
-                  </p>
-                ) : null}
-
-                <div className="rounded-default bg-surface-container-low/70 border border-outline-variant/60 divide-y divide-outline-variant/50 px-3">
-                  {READER_ROLE_ROWS.map((role) => {
-                    const roleWarnings = contrastWarnings[role.key] ?? [];
-                    const descriptionId = `${hexErrorPrefix}-desc-${role.key}`;
-                    const errorId = `${hexErrorPrefix}-error-${role.key}`;
-                    const hexError = hexErrors[role.key];
-                    return (
-                      <div
-                        key={role.key}
-                        data-testid={`reader-role-${role.key}`}
-                        className="py-2 flex flex-col gap-1"
-                        title={role.description}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-label text-label-md font-medium text-on-surface">
-                              {role.label}
-                            </span>
-                            <span id={descriptionId} className="sr-only">
-                              {role.description}
-                            </span>
-                            {roleWarnings.length > 0 ? (
-                              <output
-                                aria-live="polite"
-                                title={roleWarnings.join(" ")}
-                                data-testid={`reader-theme-warning-${role.key}`}
-                                className="inline-flex items-center text-status-warn cursor-help"
-                              >
-                                <Icon icon={AlertCircle} size="xs" />
-                                <span className="sr-only">{roleWarnings.join(" ")}</span>
-                              </output>
-                            ) : null}
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <input
-                              type="text"
-                              value={hexDrafts[role.key]}
-                              aria-label={`${role.label} hex color`}
-                              aria-invalid={hexError ? true : undefined}
-                              aria-describedby={
-                                hexError ? `${descriptionId} ${errorId}` : descriptionId
-                              }
-                              onChange={(event) =>
-                                handleRoleColorChange(role.key, event.target.value)
-                              }
-                              className={compactHexInputClass}
-                            />
-                            <label
-                              className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-                              style={{ backgroundColor: resolvedColors[role.key] }}
-                            >
-                              <input
-                                type="color"
-                                value={resolvedColors[role.key].toLowerCase()}
-                                aria-label={`${role.label} color picker`}
-                                onChange={(event) =>
-                                  handlePickerColorChange(role.key, event.target.value)
-                                }
-                                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-                              />
-                            </label>
-                          </div>
-                        </div>
-                        {hexError ? (
-                          <p
-                            id={errorId}
-                            role="alert"
-                            className="m-0 font-ui text-label-md text-error"
-                          >
-                            {hexError}
-                          </p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+                <ThemeNameBaseEditor
+                  editNameRef={editNameRef}
+                  nameDraft={nameDraft}
+                  nameError={nameError}
+                  nameErrorId={nameErrorId}
+                  baseMode={selectedTheme.baseMode}
+                  onNameChange={(value) => {
+                    manuallySelectedRef.current = true;
+                    setNameDraft(value);
+                    if (nameError) {
+                      setNameError(null);
+                    }
+                  }}
+                  onNameBlur={submitRename}
+                  onNameEnter={submitRename}
+                  onBaseChange={handleBaseChange}
+                />
+                <ThemeRoleColorList
+                  prefix="reader"
+                  rows={READER_ROLE_ROWS}
+                  hexDrafts={hexDrafts}
+                  hexErrors={hexErrors}
+                  contrastWarnings={contrastWarnings}
+                  resolvedColors={resolvedColors}
+                  hexErrorPrefix={hexErrorPrefix}
+                  onRoleColorChange={handleRoleColorChange}
+                  onPickerColorChange={handlePickerColorChange}
+                />
               </div>
             </>
           ) : null}
@@ -1200,31 +997,15 @@ function ReaderThemeModalContent({
             </p>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1">
-              <button
-                ref={resetButtonRef}
-                type="button"
-                disabled={!selectedTheme || !hasColorOverrides(selectedTheme)}
-                onClick={openResetConfirm}
-                className={compactGhostButtonClass}
-              >
-                Reset
-              </button>
-              <button
-                ref={deleteButtonRef}
-                type="button"
-                disabled={!selectedTheme}
-                onClick={openDeleteConfirm}
-                className={cn(compactGhostButtonClass, "text-error hover:text-error")}
-              >
-                Delete
-              </button>
-            </div>
-            <Button variant="primary" size="sm" onClick={onClose}>
-              Done
-            </Button>
-          </div>
+          <ThemeEditorFooter
+            resetButtonRef={resetButtonRef}
+            deleteButtonRef={deleteButtonRef}
+            canReset={Boolean(selectedTheme && hasColorOverrides(selectedTheme))}
+            canDelete={Boolean(selectedTheme)}
+            onReset={openResetConfirm}
+            onDelete={openDeleteConfirm}
+            onDone={onClose}
+          />
         </>
       ) : null}
     </Modal>

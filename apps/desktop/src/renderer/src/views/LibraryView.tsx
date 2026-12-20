@@ -1,14 +1,4 @@
-import {
-  Button,
-  Card,
-  ChevronRight,
-  Icon,
-  Library,
-  List,
-  Plus,
-  Text,
-  cn,
-} from "@tranquility/design-system";
+import { Card, Text } from "@tranquility/design-system";
 import type {
   Book,
   BookSortBy,
@@ -20,9 +10,11 @@ import type {
 import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
-import { BookGridCard } from "./library/BookGridCard.js";
-import { BookListRow } from "./library/BookListRow.js";
+import { BookCollection } from "./library/BookCollection.js";
+import { ChildCollectionSection } from "./library/ChildCollectionSection.js";
+import { CollectionBreadcrumb } from "./library/CollectionBreadcrumb.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
+import { LibraryToolbar, type LibraryViewMode } from "./library/LibraryToolbar.js";
 
 export interface LibraryViewProps {
   repository: LibraryRepository;
@@ -31,19 +23,6 @@ export interface LibraryViewProps {
   onSelectCollection?: (collectionId: string) => void;
   collections?: readonly Collection[];
   onLibraryMutated?: () => Promise<void> | void;
-}
-
-type ViewMode = "grid" | "list";
-
-const SORT_OPTIONS: ReadonlyArray<{ value: BookSortBy; label: string }> = [
-  { value: "recent", label: "Recent" },
-  { value: "title", label: "Title" },
-  { value: "author", label: "Author" },
-  { value: "progress", label: "Progress" },
-];
-
-function formatDirectBookCount(count: number): string {
-  return `${count} ${count === 1 ? "book" : "books"}`;
 }
 
 function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
@@ -85,7 +64,7 @@ export function LibraryView({
   const [loadedCollections, setLoadedCollections] = useState<Collection[]>([]);
   const collections = collectionsProp ?? loadedCollections;
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [viewMode, setViewMode] = useState<LibraryViewMode>("grid");
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
@@ -448,51 +427,16 @@ export function LibraryView({
     [activeCollectionId, books],
   );
 
-  const renderBookCollection = (collectionBooks: readonly Book[]) =>
-    viewMode === "grid" ? (
-      <section
-        aria-label="Book covers"
-        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-gutter-md gap-y-gutter-lg"
-      >
-        {collectionBooks.map((book) => (
-          <BookGridCard
-            key={book.id}
-            book={book}
-            collections={collections}
-            onOpenBook={onOpenBook}
-            onAssignCollection={handleAssignCollection}
-            onUnassignCollection={handleUnassignCollection}
-            onCreateCollection={handleCreateCollection}
-            onUpdateBook={handleUpdateBook}
-            onRemoveBook={handleRemoveBook}
-          />
-        ))}
-      </section>
-    ) : (
-      <section
-        aria-label="Book list"
-        className="rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant overflow-visible"
-      >
-        <ul
-          aria-label="Editorial list"
-          className="m-0 p-0 list-none divide-y divide-outline-variant/60"
-        >
-          {collectionBooks.map((book) => (
-            <BookListRow
-              key={book.id}
-              book={book}
-              collections={collections}
-              onOpenBook={onOpenBook}
-              onAssignCollection={handleAssignCollection}
-              onUnassignCollection={handleUnassignCollection}
-              onCreateCollection={handleCreateCollection}
-              onUpdateBook={handleUpdateBook}
-              onRemoveBook={handleRemoveBook}
-            />
-          ))}
-        </ul>
-      </section>
-    );
+  const bookCollectionProps = {
+    viewMode,
+    collections,
+    onOpenBook,
+    onAssignCollection: handleAssignCollection,
+    onUnassignCollection: handleUnassignCollection,
+    onCreateCollection: handleCreateCollection,
+    onUpdateBook: handleUpdateBook,
+    onRemoveBook: handleRemoveBook,
+  } as const;
 
   return (
     <section
@@ -500,35 +444,7 @@ export function LibraryView({
       className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg"
     >
       <header className="flex flex-col gap-2">
-        {breadcrumb.length > 1 ? (
-          <nav aria-label="Breadcrumb" className="min-w-0">
-            <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-1.5 font-label text-label-md text-on-surface-variant">
-              {breadcrumb.map((collection, index) => {
-                const isCurrent = index === breadcrumb.length - 1;
-                return (
-                  <li key={collection.id} className="inline-flex items-center gap-1.5 min-w-0">
-                    {isCurrent ? (
-                      <span aria-current="page" className="font-semibold text-on-surface truncate">
-                        {collection.name}
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCollection?.(collection.id)}
-                          className="min-w-0 truncate rounded-sm hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                        >
-                          {collection.name}
-                        </button>
-                        <Icon icon={ChevronRight} size="xs" />
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
-        ) : null}
+        <CollectionBreadcrumb breadcrumb={breadcrumb} onSelectCollection={onSelectCollection} />
         <Text as="h1" variant="headline-md">
           {activeCollectionName}
         </Text>
@@ -538,70 +454,15 @@ export function LibraryView({
         <ContinueReadingCard book={continueBook} onResume={onOpenBook} />
       ) : null}
 
-      <div className="flex items-center justify-end gap-gutter-sm">
-        <select
-          aria-label="Sort books"
-          value={sortBy}
-          onChange={(event) => setSortBy(event.target.value as BookSortBy)}
-          className="px-2 py-1 rounded-sm bg-transparent text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface font-label text-label-md border-0 cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          {SORT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-
-        <div
-          role="radiogroup"
-          aria-label="Library view mode"
-          className="inline-flex items-center p-0.5 rounded-default bg-surface-container-low border border-outline-variant/70"
-        >
-          {(
-            [
-              { value: "grid", label: "Cover grid view", icon: Library },
-              { value: "list", label: "Editorial list view", icon: List },
-            ] as const
-          ).map((option) => {
-            const selected = viewMode === option.value;
-            return (
-              <label
-                key={option.value}
-                className={cn(
-                  "inline-flex items-center justify-center w-7 h-6 rounded-sm transition-colors duration-state-change cursor-pointer focus-within:outline-2 focus-within:outline-primary",
-                  selected
-                    ? "bg-surface-container-lowest dark:bg-surface-container-high text-on-surface shadow-sm"
-                    : "text-on-surface-variant hover:text-on-surface",
-                )}
-              >
-                <input
-                  type="radio"
-                  name={viewModeGroupName}
-                  value={option.value}
-                  checked={selected}
-                  aria-label={option.label}
-                  onChange={() => setViewMode(option.value)}
-                  className="sr-only"
-                />
-                <Icon icon={option.icon} size="sm" />
-              </label>
-            );
-          })}
-        </div>
-
-        <Button
-          variant="utility"
-          size="sm"
-          aria-label="Import EPUB"
-          title="Import EPUB"
-          onClick={() => void handleImportEpub()}
-          disabled={importing}
-          className="gap-gutter-xs px-2 py-1 text-primary hover:bg-surface-container-low"
-        >
-          <Icon icon={Plus} size="sm" />
-          <span>Import</span>
-        </Button>
-      </div>
+      <LibraryToolbar
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        viewMode={viewMode}
+        viewModeGroupName={viewModeGroupName}
+        onViewModeChange={setViewMode}
+        importing={importing}
+        onImport={() => void handleImportEpub()}
+      />
 
       <div className="flex flex-col gap-gutter-lg">
         {feedback ? (
@@ -627,7 +488,7 @@ export function LibraryView({
               </Text>
             </Card>
           ) : (
-            renderBookCollection(books)
+            <BookCollection books={books} {...bookCollectionProps} />
           )
         ) : (
           <>
@@ -642,47 +503,21 @@ export function LibraryView({
                 </Card>
               )
             ) : (
-              renderBookCollection(books)
+              <BookCollection books={books} {...bookCollectionProps} />
             )}
 
             {childCollections.map((child) => {
               const childPreviewBooks = previewBooksByChildId.get(child.id) ?? [];
               const headingId = `${childSectionIdPrefix}-child-${child.id}`;
               return (
-                <section
+                <ChildCollectionSection
                   key={child.id}
-                  aria-labelledby={headingId}
-                  className="flex flex-col gap-gutter-md"
-                >
-                  <div className="flex flex-wrap items-center gap-gutter-sm">
-                    <Text
-                      as="h2"
-                      id={headingId}
-                      variant="label-md"
-                      className="flex flex-wrap items-center gap-gutter-sm"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectCollection?.(child.id)}
-                        className="px-2.5 py-0.5 rounded-full bg-transparent border border-outline-variant/60 hover:bg-surface-container font-label text-label-md font-normal text-on-surface-variant hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                      >
-                        {child.name}
-                      </button>{" "}
-                      <span className="font-label text-label-md font-normal text-on-surface-variant">
-                        {formatDirectBookCount(childPreviewBooks.length)}
-                      </span>
-                    </Text>
-                  </div>
-                  {childPreviewBooks.length === 0 ? (
-                    <Card>
-                      <Text variant="ui-md" tone="muted">
-                        No books added directly to this Collection yet.
-                      </Text>
-                    </Card>
-                  ) : (
-                    renderBookCollection(childPreviewBooks)
-                  )}
-                </section>
+                  child={child}
+                  headingId={headingId}
+                  books={childPreviewBooks}
+                  onSelectCollection={onSelectCollection}
+                  {...bookCollectionProps}
+                />
               );
             })}
           </>

@@ -1,21 +1,13 @@
 import {
-  Button,
   Card,
   ChevronRight,
   Icon,
-  Input,
   Languages,
-  PenLine,
-  Play,
-  Plus,
   Select,
-  Square,
   Tab,
   TabList,
   TabPanel,
   Tabs,
-  Text,
-  Trash2,
   cn,
 } from "@tranquility/design-system";
 import {
@@ -29,29 +21,37 @@ import {
   validatePronunciationPhrase,
   validatePronunciationRespelling,
 } from "@tranquility/shared";
-import { type FormEvent, Fragment, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
+import { PronunciationLexiconManager } from "./PronunciationLexiconManager.js";
+import {
+  PRONUNCIATION_LEXICON_CHOOSE_BOOK_COPY,
+  PRONUNCIATION_LEXICON_DESCRIPTION,
+  PRONUNCIATION_LEXICON_EMPTY_COPY,
+  PRONUNCIATION_LEXICON_INFO_COPY,
+  PRONUNCIATION_LEXICON_OVERRIDES_GLOBAL_COPY,
+  PRONUNCIATION_LEXICON_PAGE_SIZE,
+  perBookEmptyCopy,
+  perBookRemovalCopy,
+} from "./pronunciationCopy.js";
 
-export const PRONUNCIATION_LEXICON_DESCRIPTION = "Change how the TTS reader pronounces words";
-export const PRONUNCIATION_LEXICON_EMPTY_COPY = "No global pronunciations yet.";
-export const PRONUNCIATION_LEXICON_CHOOSE_BOOK_COPY = "Choose a book to manage its overrides.";
-export const PRONUNCIATION_LEXICON_NO_BOOKS_COPY = "No books in your Library yet.";
-export const PRONUNCIATION_LEXICON_REPLACE_GLOBAL_HINT =
-  "This will replace the global respelling for this book.";
-export const PRONUNCIATION_LEXICON_OVERRIDES_GLOBAL_COPY = "Overrides global";
-export const PRONUNCIATION_LEXICON_LOADING_COPY = "Loading Pronunciation Lexicon…";
-export const PRONUNCIATION_LEXICON_LOAD_ERROR_COPY =
-  "Couldn’t load the Pronunciation Lexicon. Try again.";
-export const PRONUNCIATION_LEXICON_SAVE_ERROR_COPY = "Couldn’t save this entry. Try again.";
-export const PRONUNCIATION_LEXICON_DELETE_ERROR_COPY = "Couldn’t remove this entry. Try again.";
-export const PRONUNCIATION_LEXICON_LIMIT_COPY = "2,000 entry limit reached.";
-export const PRONUNCIATION_LEXICON_MOCK_NOTE =
-  "Mock TTS plays a tone instead of spoken pronunciation.";
-export const PRONUNCIATION_LEXICON_MATCHING_HELPER =
-  "Whole words and phrases match regardless of case; the longest matching phrase wins.";
-export const PRONUNCIATION_LEXICON_INFO_COPY =
-  "Add pronunciations to words. Pronunciation varies by engine voice and language.";
-export const PRONUNCIATION_LEXICON_PAGE_SIZE = 10;
+export {
+  PRONUNCIATION_LEXICON_CHOOSE_BOOK_COPY,
+  PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+  PRONUNCIATION_LEXICON_DESCRIPTION,
+  PRONUNCIATION_LEXICON_EMPTY_COPY,
+  PRONUNCIATION_LEXICON_INFO_COPY,
+  PRONUNCIATION_LEXICON_LIMIT_COPY,
+  PRONUNCIATION_LEXICON_LOADING_COPY,
+  PRONUNCIATION_LEXICON_LOAD_ERROR_COPY,
+  PRONUNCIATION_LEXICON_MATCHING_HELPER,
+  PRONUNCIATION_LEXICON_MOCK_NOTE,
+  PRONUNCIATION_LEXICON_NO_BOOKS_COPY,
+  PRONUNCIATION_LEXICON_OVERRIDES_GLOBAL_COPY,
+  PRONUNCIATION_LEXICON_PAGE_SIZE,
+  PRONUNCIATION_LEXICON_REPLACE_GLOBAL_HINT,
+  PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+} from "./pronunciationCopy.js";
 
 export type PronunciationLexiconScope = "global" | "book";
 
@@ -106,20 +106,6 @@ type FocusRequest =
   | { type: "phrase" }
   | { type: "add" }
   | { type: "heading" };
-
-function globalRemovalCopy(phrase: string): string {
-  return `Remove “${phrase}” from the global Pronunciation Lexicon? Per-book overrides for this phrase will stay.`;
-}
-
-function perBookRemovalCopy(phrase: string, bookTitle: string, hasGlobalMatch: boolean): string {
-  return hasGlobalMatch
-    ? `Remove “${phrase}” from ${bookTitle}? The global respelling will apply again.`
-    : `Remove “${phrase}” from ${bookTitle}?`;
-}
-
-function perBookEmptyCopy(bookTitle: string): string {
-  return `No overrides for ${bookTitle}. Global pronunciations still apply.`;
-}
 
 /**
  * Progressive-disclosure Global/Per-book Pronunciation Lexicon card in Read-Aloud Settings.
@@ -497,437 +483,74 @@ export function PronunciationLexiconCard({
         ? perBookEmptyCopy(activeBook.title)
         : PRONUNCIATION_LEXICON_CHOOSE_BOOK_COPY;
 
-  const renderManager = () => {
-    if (loading) {
-      return (
-        <output className="block font-ui text-ui-sm text-on-surface-variant m-0">
-          {PRONUNCIATION_LEXICON_LOADING_COPY}
-        </output>
-      );
-    }
-    if (loadError) {
-      return (
-        <div role="alert" className="flex flex-wrap items-center gap-2">
-          <Text variant="ui-md" className="text-status-err">
-            {PRONUNCIATION_LEXICON_LOAD_ERROR_COPY}
-          </Text>
-          <Button variant="utility" size="sm" onClick={onRetryLoad}>
-            Try again
-          </Button>
-        </div>
-      );
-    }
-
-    const showReplaceHint =
+  const managerProps = {
+    loading,
+    loadError,
+    onRetryLoad,
+    activeScope,
+    activeBook,
+    activeBookTitle: activeBook?.title ?? "",
+    booksCount: books.length,
+    draft,
+    errors,
+    formOpen,
+    editingId,
+    busy,
+    disabled,
+    previewingDraft,
+    previewBusy,
+    previewingEntryId,
+    deleteInFlight,
+    saving,
+    saveError,
+    previewError,
+    deleteError,
+    showMockNote,
+    confirmingId,
+    deletingId,
+    showDeleteConfirmation,
+    paginationLocked,
+    atLimit,
+    supportsEntries,
+    isEmpty: visibleEntries.length === 0,
+    emptyCopy,
+    listLabel,
+    pagedEntries,
+    currentPage,
+    totalPages,
+    hasGlobalMatch,
+    showReplaceHint:
       activeScope === "book" &&
       activeBook !== null &&
       draft.phrase.trim().length > 0 &&
-      hasGlobalMatch(draft.phrase);
-
-    return (
-      <>
-        {formOpen ? (
-          <form
-            aria-label={editingId ? "Edit pronunciation entry" : "Add pronunciation entry"}
-            aria-busy={busy || undefined}
-            onSubmit={(event) => void handleSave(event)}
-            className="flex flex-col gap-2 rounded-default border border-outline-variant/80 bg-surface-container-low/60 p-2.5"
-          >
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor={phraseInputId}
-                className="font-label text-label-md text-on-surface-variant"
-              >
-                Word or phrase
-              </label>
-              <Input
-                ref={phraseInputRef}
-                id={phraseInputId}
-                className="py-1.5"
-                value={draft.phrase}
-                placeholder="e.g. Siobhan"
-                aria-invalid={Boolean(errors.phrase) || undefined}
-                aria-describedby={cn(helperId, errors.phrase ? phraseErrorId : undefined)}
-                disabled={busy || disabled}
-                onChange={(event) => {
-                  onClearSaveError?.();
-                  onClearPreviewError?.();
-                  setDraft((prev) => ({ ...prev, phrase: event.target.value }));
-                  if (errors.phrase) {
-                    setErrors((prev) => ({ ...prev, phrase: undefined }));
-                  }
-                }}
-              />
-              {errors.phrase ? (
-                <p
-                  id={phraseErrorId}
-                  role="alert"
-                  className="font-ui text-ui-sm text-status-err m-0"
-                >
-                  {errors.phrase}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor={respellingInputId}
-                className="font-label text-label-md text-on-surface-variant"
-              >
-                Phonetic respelling
-              </label>
-              <Input
-                id={respellingInputId}
-                className="py-1.5"
-                value={draft.respelling}
-                placeholder="e.g. Shiv-awn"
-                aria-invalid={Boolean(errors.respelling) || undefined}
-                aria-describedby={cn(helperId, errors.respelling ? respellingErrorId : undefined)}
-                disabled={busy || disabled}
-                onChange={(event) => {
-                  onClearSaveError?.();
-                  onClearPreviewError?.();
-                  setDraft((prev) => ({ ...prev, respelling: event.target.value }));
-                  if (errors.respelling) {
-                    setErrors((prev) => ({ ...prev, respelling: undefined }));
-                  }
-                }}
-              />
-              {errors.respelling ? (
-                <p
-                  id={respellingErrorId}
-                  role="alert"
-                  className="font-ui text-ui-sm text-status-err m-0"
-                >
-                  {errors.respelling}
-                </p>
-              ) : null}
-            </div>
-
-            {showReplaceHint ? (
-              <p className="font-ui text-ui-sm text-on-surface-variant m-0">
-                {PRONUNCIATION_LEXICON_REPLACE_GLOBAL_HINT}
-              </p>
-            ) : null}
-
-            <p id={helperId} className="font-ui text-ui-sm text-on-surface-variant m-0">
-              {PRONUNCIATION_LEXICON_MATCHING_HELPER}
-            </p>
-
-            {saveError ? (
-              <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
-                {saveError}
-              </p>
-            ) : null}
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                variant="utility"
-                size="sm"
-                aria-busy={previewBusy || undefined}
-                disabled={disabled || busy || previewBusy}
-                onClick={() => void handlePreviewDraft()}
-              >
-                <Icon icon={previewingDraft ? Square : Play} size="xs" />
-                <span>{previewingDraft ? "Stop" : "Preview"}</span>
-              </Button>
-              <Button
-                type="submit"
-                variant="secondary"
-                size="sm"
-                aria-busy={busy || undefined}
-                disabled={disabled || busy}
-              >
-                {busy ? "Saving…" : "Save"}
-              </Button>
-              <Button
-                variant="utility"
-                size="sm"
-                disabled={disabled || busy}
-                onClick={() => void handleCancelForm()}
-              >
-                Cancel
-              </Button>
-            </div>
-
-            {showMockNote ? (
-              <p
-                data-testid="mock-tts-note"
-                className="font-ui text-ui-sm text-on-surface-variant m-0"
-              >
-                {PRONUNCIATION_LEXICON_MOCK_NOTE}
-              </p>
-            ) : null}
-            {previewError ? (
-              <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
-                {previewError}
-              </p>
-            ) : null}
-          </form>
-        ) : null}
-
-        {previewError && !formOpen ? (
-          <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
-            {previewError}
-          </p>
-        ) : null}
-
-        {deleteError && !showDeleteConfirmation ? (
-          <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
-            {deleteError}
-          </p>
-        ) : null}
-
-        {activeScope === "book" && books.length === 0 ? (
-          <p className="font-ui text-ui-md text-on-surface-variant m-0">
-            {PRONUNCIATION_LEXICON_NO_BOOKS_COPY}
-          </p>
-        ) : activeScope === "book" && activeBook === null ? (
-          <p className="font-ui text-ui-md text-on-surface-variant m-0">
-            {PRONUNCIATION_LEXICON_CHOOSE_BOOK_COPY}
-          </p>
-        ) : visibleEntries.length === 0 ? (
-          <p className="font-ui text-ui-md text-on-surface-variant m-0">{emptyCopy}</p>
-        ) : (
-          <>
-            <div ref={listHeadingRef} tabIndex={-1} className="sr-only">
-              {listLabel}
-            </div>
-            <div className="overflow-x-auto rounded-default border border-outline-variant/80 bg-surface-container-lowest">
-              <table aria-label={listLabel} className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-outline-variant/70">
-                    <th
-                      scope="col"
-                      className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
-                    >
-                      Phrase
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
-                    >
-                      Respelling
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
-                    >
-                      Scope
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-2.5 py-1.5 text-right font-label text-[11px] font-semibold text-on-surface-variant"
-                    >
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-variant/50">
-                  {pagedEntries.map((entry) => {
-                    const isConfirming = showDeleteConfirmation && confirmingId === entry.id;
-                    const isPreviewing = previewingEntryId === entry.id;
-                    const isDeleting = deletingId === entry.id;
-                    const overridesGlobal = activeScope === "book" && hasGlobalMatch(entry.phrase);
-                    const removalCopy =
-                      activeScope === "book"
-                        ? perBookRemovalCopy(
-                            entry.phrase,
-                            activeBook?.title ?? "",
-                            hasGlobalMatch(entry.phrase),
-                          )
-                        : globalRemovalCopy(entry.phrase);
-                    const scopeLabel = overridesGlobal
-                      ? PRONUNCIATION_LEXICON_OVERRIDES_GLOBAL_COPY
-                      : activeScope === "global"
-                        ? "Global"
-                        : "Per-book";
-                    return (
-                      <Fragment key={entry.id}>
-                        <tr
-                          data-testid={`pronunciation-row-${entry.id}`}
-                          className="transition-colors duration-state-change hover:bg-surface-container-low/60"
-                        >
-                          <td className="px-2.5 py-1.5 align-middle font-ui text-ui-md font-medium text-on-surface">
-                            {entry.phrase}
-                          </td>
-                          <td className="px-2.5 py-1.5 align-middle font-mono text-label-md text-on-surface-variant">
-                            {entry.respelling}
-                          </td>
-                          <td className="px-2.5 py-1.5 align-middle font-label text-label-md text-on-surface-variant">
-                            {scopeLabel}
-                          </td>
-                          <td className="px-2.5 py-1.5 align-middle">
-                            <div className="flex items-center justify-end gap-0.5">
-                              <button
-                                type="button"
-                                aria-label={
-                                  isPreviewing
-                                    ? `Stop “${entry.phrase}”`
-                                    : `Preview “${entry.phrase}”`
-                                }
-                                title={
-                                  isPreviewing
-                                    ? `Stop “${entry.phrase}”`
-                                    : `Preview “${entry.phrase}”`
-                                }
-                                aria-busy={isPreviewing && previewBusy ? true : undefined}
-                                disabled={
-                                  disabled ||
-                                  busy ||
-                                  previewBusy ||
-                                  deleteInFlight ||
-                                  (saving && !isPreviewing)
-                                }
-                                onClick={() => void handlePreviewEntry(entry)}
-                                className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
-                              >
-                                <Icon icon={isPreviewing ? Square : Play} size="xs" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Edit “${entry.phrase}”`}
-                                title={`Edit “${entry.phrase}”`}
-                                disabled={disabled || busy || deleteInFlight}
-                                onClick={() => handleOpenEdit(entry)}
-                                className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
-                              >
-                                <Icon icon={PenLine} size="xs" />
-                              </button>
-                              <button
-                                ref={(node) => {
-                                  deleteButtonRefs.current.set(entry.id, node);
-                                }}
-                                type="button"
-                                aria-label={`Delete “${entry.phrase}”`}
-                                title={`Delete “${entry.phrase}”`}
-                                disabled={disabled || busy || deleteInFlight || formOpen}
-                                onClick={() => handleStartDelete(entry)}
-                                className="w-7 h-7 rounded-default inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
-                              >
-                                <Icon icon={Trash2} size="xs" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        {isConfirming ? (
-                          <tr data-testid={`pronunciation-confirm-row-${entry.id}`}>
-                            <td colSpan={4} className="px-2.5 pb-2.5 pt-0">
-                              <fieldset
-                                aria-label={`Confirm removal of “${entry.phrase}”`}
-                                className="min-w-0 rounded-default border border-outline-variant/80 bg-surface-container-low p-2 flex flex-col gap-1.5"
-                              >
-                                <p className="font-ui text-ui-sm text-on-surface m-0">
-                                  {removalCopy}
-                                </p>
-                                {deleteError ? (
-                                  <p
-                                    role="alert"
-                                    className="font-ui text-ui-sm text-status-err m-0"
-                                  >
-                                    {deleteError}
-                                  </p>
-                                ) : null}
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    ref={cancelRef}
-                                    type="button"
-                                    disabled={busy || isDeleting}
-                                    onClick={() => handleCancelDelete(entry.id)}
-                                    className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-busy={isDeleting || undefined}
-                                    disabled={busy || isDeleting}
-                                    onClick={() => void handleConfirmDelete(entry.id)}
-                                    className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-status-err hover:bg-surface-container disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                                  >
-                                    {isDeleting ? "Removing…" : "Remove"}
-                                  </button>
-                                </div>
-                              </fieldset>
-                            </td>
-                          </tr>
-                        ) : null}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {totalPages > 1 ? (
-              <nav
-                aria-label="Pronunciation Lexicon pagination"
-                className="flex flex-wrap items-center justify-between gap-2"
-              >
-                <output
-                  aria-live="polite"
-                  className="m-0 font-ui text-ui-sm text-on-surface-variant"
-                >
-                  {`Page ${currentPage} of ${totalPages}`}
-                </output>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={paginationLocked || currentPage <= 1}
-                    onClick={() => setPage(currentPage - 1)}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={paginationLocked || currentPage >= totalPages}
-                    onClick={() => setPage(currentPage + 1)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </nav>
-            ) : null}
-          </>
-        )}
-
-        {showMockNote && !formOpen ? (
-          <p data-testid="mock-tts-note" className="font-ui text-ui-sm text-on-surface-variant m-0">
-            {PRONUNCIATION_LEXICON_MOCK_NOTE}
-          </p>
-        ) : null}
-
-        {!formOpen && supportsEntries ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              ref={addButtonRef}
-              type="button"
-              disabled={disabled || atLimit || busy || deleteInFlight}
-              onClick={handleOpenAdd}
-              className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container-high px-2.5 py-1 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <Icon icon={Plus} size="xs" />
-              <span>Add pronunciation</span>
-            </button>
-            {atLimit ? (
-              <p className="font-ui text-ui-sm text-on-surface-variant m-0">
-                {PRONUNCIATION_LEXICON_LIMIT_COPY}
-              </p>
-            ) : null}
-          </div>
-        ) : !formOpen && atLimit ? (
-          <p className="font-ui text-ui-sm text-on-surface-variant m-0">
-            {PRONUNCIATION_LEXICON_LIMIT_COPY}
-          </p>
-        ) : formOpen && atLimit ? (
-          <p className="font-ui text-ui-sm text-on-surface-variant m-0">
-            {PRONUNCIATION_LEXICON_LIMIT_COPY}
-          </p>
-        ) : null}
-      </>
-    );
-  };
+      hasGlobalMatch(draft.phrase),
+    phraseInputId,
+    respellingInputId,
+    phraseErrorId,
+    respellingErrorId,
+    helperId,
+    phraseInputRef,
+    listHeadingRef,
+    addButtonRef,
+    cancelRef,
+    onPhraseChange: (value: string) => setDraft((prev) => ({ ...prev, phrase: value })),
+    onRespellingChange: (value: string) => setDraft((prev) => ({ ...prev, respelling: value })),
+    onClearSaveError: () => onClearSaveError?.(),
+    onClearPreviewError: () => onClearPreviewError?.(),
+    onSubmit: handleSave,
+    onPreviewDraft: () => void handlePreviewDraft(),
+    onCancelForm: () => void handleCancelForm(),
+    onOpenAdd: handleOpenAdd,
+    onPreviewEntry: (entry: PronunciationEntry) => void handlePreviewEntry(entry),
+    onOpenEdit: handleOpenEdit,
+    onStartDelete: handleStartDelete,
+    onCancelDelete: handleCancelDelete,
+    onConfirmDelete: (entryId: string) => void handleConfirmDelete(entryId),
+    onSetPage: setPage,
+    registerDeleteButton: (entryId: string, node: HTMLButtonElement | null) => {
+      deleteButtonRefs.current.set(entryId, node);
+    },
+  } as const;
 
   return (
     <Card variant="shell" data-testid="pronunciation-lexicon-card">
@@ -998,7 +621,7 @@ export function PronunciationLexiconCard({
             </div>
 
             <TabPanel value="global" className="flex flex-col gap-2.5">
-              {renderManager()}
+              <PronunciationLexiconManager {...managerProps} />
             </TabPanel>
 
             <TabPanel value="book" className="flex flex-col gap-2.5">
@@ -1017,7 +640,7 @@ export function PronunciationLexiconCard({
                   </option>
                 ))}
               </Select>
-              {renderManager()}
+              <PronunciationLexiconManager {...managerProps} />
             </TabPanel>
           </Tabs>
         </section>
