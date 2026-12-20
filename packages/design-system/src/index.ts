@@ -77,6 +77,7 @@ export {
   Highlighter,
   Icon,
   Info,
+  Languages,
   type IconProps,
   type IconSize,
   iconSizes,
