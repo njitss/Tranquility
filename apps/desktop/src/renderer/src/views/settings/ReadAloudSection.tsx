@@ -31,7 +31,6 @@ import type {
   OverlayPhase,
   PartialAppSettings,
   ProviderDescriptor,
-  TTSControlAction,
 } from "@tranquility/shared";
 import { useState } from "react";
 import {
@@ -61,7 +60,7 @@ export interface ReadAloudSectionProps {
   onCancelDownload: () => void;
   onDeleteCache: () => void;
   onSpeak: (text: string) => void;
-  onControlSpeech: (action: TTSControlAction) => void;
+  onStop: () => void;
   pronunciationLexicon: PronunciationLexiconCardProps;
 }
 
@@ -134,7 +133,7 @@ export function ReadAloudSection({
   onCancelDownload,
   onDeleteCache,
   onSpeak,
-  onControlSpeech,
+  onStop,
   pronunciationLexicon,
 }: ReadAloudSectionProps) {
   const [testText, setTestText] = useState("Tranquility reads aloud with calm local precision.");
@@ -612,7 +611,7 @@ export function ReadAloudSection({
                     title="Stop"
                     className="px-1.5 py-1"
                     disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                    onClick={() => onControlSpeech("cancel")}
+                    onClick={onStop}
                   >
                     <Icon icon={Square} size="xs" />
                   </Button>

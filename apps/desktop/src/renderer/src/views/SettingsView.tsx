@@ -11,7 +11,6 @@ import {
   type PlaybackStatus,
   type PronunciationEntry,
   STOPPED_MCP_SERVER_STATUS,
-  type TTSControlAction,
   type TTSSpeakRequest,
   type TranquilityBridge,
   type UpdateStateSnapshot,
@@ -37,6 +36,8 @@ export interface SettingsViewProps {
 }
 
 type SettingsSectionKey = "general" | "tts" | "stt";
+
+type PreviewTarget = { kind: "draft" } | { kind: "entry"; entryId: string };
 
 const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   workerConnected: false,
@@ -109,9 +110,7 @@ export function SettingsView({
   const [pronunciationSaving, setPronunciationSaving] = useState(false);
   const [pronunciationSaveError, setPronunciationSaveError] = useState<string | null>(null);
   const [pronunciationDeleteError, setPronunciationDeleteError] = useState<string | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<
-    { kind: "draft" } | { kind: "entry"; entryId: string } | null
-  >(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -608,16 +607,19 @@ export function SettingsView({
     }
   };
 
-  const handlePreviewDraft = async (draft: PronunciationLexiconDraft) => {
+  const runPreviewRequest = async (
+    request: TTSSpeakRequest,
+    target: PreviewTarget,
+  ): Promise<void> => {
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
     }
     const seq = ++previewRequestSeq.current;
     setPreviewError(null);
-    setPreviewTarget({ kind: "draft" });
+    setPreviewTarget(target);
     setPlaybackBusy(true);
     try {
-      const response = await bridge.speak(buildSpeakRequest(draft.phrase, draft));
+      const response = await bridge.speak(request);
       if (!response) {
         return;
       }
@@ -641,38 +643,14 @@ export function SettingsView({
     }
   };
 
-  const handlePreviewEntry = async (entry: PronunciationEntry) => {
-    if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
-      return;
-    }
-    const seq = ++previewRequestSeq.current;
-    setPreviewError(null);
-    setPreviewTarget({ kind: "entry", entryId: entry.id });
-    setPlaybackBusy(true);
-    try {
-      const response = await bridge.speak(buildSpeakRequest(entry.phrase));
-      if (!response) {
-        return;
-      }
-      if (seq !== previewRequestSeq.current) {
-        void bridge
-          .controlSpeech?.({ action: "cancel", session_id: response.session_id })
-          .catch(() => {});
-        return;
-      }
-      setLocalPlayback({
-        phase: "speaking",
-        sessionId: response.session_id,
-      });
-    } catch (error) {
-      if (seq === previewRequestSeq.current) {
-        setPreviewTarget(null);
-        setPreviewError(error instanceof Error ? error.message : String(error));
-      }
-    } finally {
-      setPlaybackBusy(false);
-    }
-  };
+  const handlePreviewDraft = (draft: PronunciationLexiconDraft): Promise<void> =>
+    runPreviewRequest(buildSpeakRequest(draft.phrase, draft), { kind: "draft" });
+
+  const handlePreviewEntry = (entry: PronunciationEntry): Promise<void> =>
+    runPreviewRequest(buildSpeakRequest(entry.phrase), {
+      kind: "entry",
+      entryId: entry.id,
+    });
 
   const handleStopPreview = async () => {
     previewRequestSeq.current += 1;
@@ -698,28 +676,14 @@ export function SettingsView({
     }
   };
 
-  const handleControlSpeech = async (action: TTSControlAction) => {
-    if (!bridge || typeof bridge.controlSpeech !== "function" || playbackBusy) {
+  const handleStopSpeech = async () => {
+    if (!bridge || typeof bridge.stopReadAloud !== "function" || playbackBusy) {
       return;
     }
     setPlaybackBusy(true);
     try {
-      const response = await bridge.controlSpeech({
-        action,
-        ...(activeSessionId ? { session_id: activeSessionId } : {}),
-      });
-      if (response) {
-        const nextPhase = playbackStatusToPhase(response.status);
-        setLocalPlayback({
-          phase: nextPhase,
-          sessionId: nextPhase === "idle" ? null : response.session_id,
-        });
-      }
-      if (action === "cancel") {
-        previewRequestSeq.current += 1;
-        setPreviewTarget(null);
-        setPreviewError(null);
-      }
+      await bridge.stopReadAloud(activeSessionId ? { expectedSessionId: activeSessionId } : {});
+      setLocalPlayback({ phase: "idle", sessionId: null });
     } catch {
       // Main process remains authoritative via onStateChanged.
     } finally {
@@ -904,7 +868,7 @@ export function SettingsView({
           onCancelDownload={() => void handleCancelDownload()}
           onDeleteCache={() => void handleDeleteCache()}
           onSpeak={(text) => void handleSpeak(text)}
-          onControlSpeech={(action) => void handleControlSpeech(action)}
+          onStop={() => void handleStopSpeech()}
           pronunciationLexicon={{
             entries: pronunciationEntries,
             loading: pronunciationLoading,

@@ -293,6 +293,30 @@ describe("sync snapshot validation and failure isolation", () => {
     expect(parsed.skippedRecordsByEntity).toEqual({ books: 2, collections: 1 });
   });
 
+  it("returns v1 snapshot records without a seventh key and round-trips through SyncSnapshotSchema", () => {
+    const parsed = parseSyncSnapshotText(JSON.stringify(makeSnapshot()), {
+      expectedWriterDeviceId: DEVICE_A,
+    });
+    expect(parsed.status).toBe("valid");
+    if (parsed.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(Object.keys(parsed.snapshot.records).sort()).toEqual([
+      "bookCollections",
+      "bookmarks",
+      "books",
+      "collections",
+      "highlights",
+      "notes",
+    ]);
+    expect("pronunciationEntries" in parsed.snapshot.records).toBe(false);
+    const roundTripped = SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed.snapshot)));
+    expect(roundTripped).toEqual(parsed.snapshot);
+    expect(
+      SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed.snapshot))),
+    ).not.toHaveProperty("records.pronunciationEntries");
+  });
+
   it("detects newer format versions before full validation and ignores malformed or mismatched files", () => {
     const newer = JSON.stringify({
       formatVersion: 7,

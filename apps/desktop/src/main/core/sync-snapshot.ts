@@ -16,8 +16,8 @@ import {
   type SyncNoteRecord,
   SyncNoteRecordSchema,
   type SyncRecords,
-  SyncRecordsSchema,
   type SyncSnapshot,
+  SyncSnapshotRecordsSchema,
   SyncSnapshotSchema,
   SyncTimestampSchema,
 } from "@tranquility/shared";
@@ -337,7 +337,7 @@ export function parseSyncSnapshotText(
     0,
   );
 
-  const records: SyncRecords = SyncRecordsSchema.parse({
+  const records = SyncSnapshotRecordsSchema.parse({
     books: books.records,
     collections: collections.records,
     bookCollections: bookCollections.records,

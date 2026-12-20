@@ -110,7 +110,10 @@ export class TTSQueueCoordinator {
   private activeSessionId: string | null = null;
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
+  private lastOwnerPlayback: { sessionId: string; ownerBookId: string } | null = null;
   private lastErrorSessionId: string | null = null;
+  private lastErrorOwnerBookId: string | null = null;
+  private pendingInterruptSeq: number | null = null;
   private speakSeq = 0;
   private selectionSeq = 0;
   private lastSubtitle: string | null = null;
@@ -152,6 +155,53 @@ export class TTSQueueCoordinator {
     return this.activeSessionId;
   }
 
+  getLastOwnerPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.lastOwnerPlayback ? { ...this.lastOwnerPlayback } : null;
+  }
+
+  getTerminalErrorPlayback(): { sessionId: string; ownerBookId: string } | null {
+    if (
+      this.activeSessionId === null &&
+      this.lastErrorSessionId !== null &&
+      this.lastErrorOwnerBookId !== null
+    ) {
+      return {
+        sessionId: this.lastErrorSessionId,
+        ownerBookId: this.lastErrorOwnerBookId,
+      };
+    }
+    return null;
+  }
+
+  private rememberCompletedOwnerForLateStop(): void {
+    if (this.activeSessionId && this.activeOwnerBookId) {
+      this.lastOwnerPlayback = {
+        sessionId: this.activeSessionId,
+        ownerBookId: this.activeOwnerBookId,
+      };
+    } else {
+      this.lastOwnerPlayback = null;
+    }
+  }
+
+  private cancelPendingSpeechPreparation(requesterBookId?: string): void {
+    const hadPendingSpeech = this.pendingInterruptSeq !== null || this.pendingOwnerBookId !== null;
+    if (!hadPendingSpeech) {
+      return;
+    }
+    if (requesterBookId !== undefined && this.pendingOwnerBookId !== requesterBookId) {
+      return;
+    }
+    this.speakSeq += 1;
+    this.selectionSeq += 1;
+    this.pendingOwnerBookId = null;
+    this.pendingInterruptSeq = null;
+    this.lastOwnerPlayback = null;
+    this.cancelActiveModelOperations();
+    this.clearSessionCache();
+    this.updateOverlay(createIdleOverlay());
+  }
+
   isActivelySpeakingOrPaused(): boolean {
     return this.activeSessionId !== null || this.pendingReadAloudStarts > 0;
   }
@@ -185,6 +235,7 @@ export class TTSQueueCoordinator {
     this.activeSessionId = null;
     this.activeOwnerBookId = null;
     this.lastErrorSessionId = null;
+    this.lastErrorOwnerBookId = null;
     this.lastSubtitle = null;
     this.lastSentenceIndex = null;
     this.lastTotalSentences = null;
@@ -260,8 +311,11 @@ export class TTSQueueCoordinator {
 
   private reportError(err: unknown, sessionId: string | null = null): void {
     const message = err instanceof Error ? err.message : String(err);
+    const ownerBookId = this.activeOwnerBookId;
+    this.lastOwnerPlayback = null;
     this.clearSessionCache();
     this.lastErrorSessionId = sessionId;
+    this.lastErrorOwnerBookId = ownerBookId;
     this.updateOverlay({
       phase: "error",
       subtitle: null,
@@ -413,8 +467,8 @@ export class TTSQueueCoordinator {
         });
         break;
       case "completed":
-      case "cancelled":
         this.recordSessionState(event.session_id, "terminal");
+        this.rememberCompletedOwnerForLateStop();
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -427,10 +481,28 @@ export class TTSQueueCoordinator {
           errorMessage: null,
         });
         break;
-      case "error":
+      case "cancelled":
         this.recordSessionState(event.session_id, "terminal");
+        this.lastOwnerPlayback = null;
+        this.clearSessionCache();
+        this.updateOverlay({
+          phase: "idle",
+          subtitle: null,
+          sessionId: null,
+          ownerBookId: null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+        break;
+      case "error": {
+        this.recordSessionState(event.session_id, "terminal");
+        const ownerBookId = this.activeOwnerBookId;
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.lastErrorSessionId = event.session_id;
+        this.lastErrorOwnerBookId = ownerBookId;
         this.updateOverlay({
           phase: "error",
           subtitle: null,
@@ -442,6 +514,7 @@ export class TTSQueueCoordinator {
           errorMessage: event.message,
         });
         break;
+      }
     }
   }
 
@@ -850,12 +923,19 @@ export class TTSQueueCoordinator {
       if (selectionToken === null) {
         this.selectionSeq += 1;
       }
+      this.lastOwnerPlayback = null;
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId;
+      this.pendingInterruptSeq = seq;
       if (hadPreviousOverlayState) {
         this.updateOverlay(createIdleOverlay());
       }
     }
+    const finishPendingInterrupt = (): void => {
+      if (!isAppend && this.pendingInterruptSeq === seq) {
+        this.pendingInterruptSeq = null;
+      }
+    };
     const isSuperseded = (): boolean =>
       !isAppend &&
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
@@ -877,6 +957,7 @@ export class TTSQueueCoordinator {
         });
       });
     } catch (error) {
+      finishPendingInterrupt();
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
       }
@@ -887,6 +968,7 @@ export class TTSQueueCoordinator {
     }
 
     if (this.disposed || isSuperseded()) {
+      finishPendingInterrupt();
       return createCancelledSpeakResponse();
     }
 
@@ -921,6 +1003,7 @@ export class TTSQueueCoordinator {
         },
       });
     } catch (error) {
+      finishPendingInterrupt();
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
       }
@@ -931,9 +1014,12 @@ export class TTSQueueCoordinator {
     }
 
     if (this.disposed) {
+      finishPendingInterrupt();
+      this.pendingOwnerBookId = null;
       return createCancelledSpeakResponse();
     }
     if (isSuperseded()) {
+      finishPendingInterrupt();
       this.recordSessionState(response.session_id, "terminal");
       // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
       if (this.activeSessionId === null) {
@@ -948,6 +1034,7 @@ export class TTSQueueCoordinator {
     if (!isAppend) {
       this.pendingOwnerBookId = null;
     }
+    finishPendingInterrupt();
 
     const streamState = this.handledSessions.get(response.session_id);
     if (streamState === "terminal") {
@@ -1121,6 +1208,10 @@ export class TTSQueueCoordinator {
       this.pendingOwnerBookId = null;
       owned = true;
     }
+    if (this.lastOwnerPlayback?.ownerBookId === bookId) {
+      this.lastOwnerPlayback = null;
+      owned = true;
+    }
     if (this.activeOwnerBookId !== bookId) {
       return owned;
     }
@@ -1206,6 +1297,13 @@ export class TTSQueueCoordinator {
       this.selectionSeq += 1;
       this.pendingOwnerBookId = null;
       this.cancelActiveModelOperations();
+      if (
+        this.lastOwnerPlayback &&
+        (request.session_id === undefined ||
+          request.session_id === this.lastOwnerPlayback.sessionId)
+      ) {
+        this.lastOwnerPlayback = null;
+      }
     }
     const targetSessionId = request.session_id ?? this.activeSessionId ?? undefined;
     let res: TTSControlResponse;
@@ -1216,6 +1314,7 @@ export class TTSQueueCoordinator {
       });
     } catch (err) {
       if (request.action === "cancel" && this.shouldClearCancelledState(targetSessionId)) {
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -1273,6 +1372,7 @@ export class TTSQueueCoordinator {
         this.recordSessionState(res.session_id, "terminal");
       }
       if (this.shouldClearCancelledState(targetSessionId, res.session_id)) {
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.updateOverlay(createIdleOverlay());
       }
@@ -1280,10 +1380,34 @@ export class TTSQueueCoordinator {
     return res;
   }
 
-  handleReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+  handleReadAloudCommand(
+    command: ReadAloudCommand,
+    expectedSessionId?: string,
+    requesterBookId?: string,
+  ): Promise<void> {
     const sessionId = this.activeSessionId;
     const run = async (): Promise<void> => {
+      if (expectedSessionId !== undefined && this.activeSessionId !== expectedSessionId) {
+        if (command === "stop" && this.activeSessionId === null) {
+          if (
+            expectedSessionId === this.lastErrorSessionId &&
+            (requesterBookId === undefined || requesterBookId === this.lastErrorOwnerBookId)
+          ) {
+            await this.control({ action: "cancel", session_id: expectedSessionId });
+            return;
+          }
+          this.cancelPendingSpeechPreparation(requesterBookId);
+        }
+        return;
+      }
       if (!sessionId || this.activeSessionId !== sessionId) {
+        if (
+          command === "stop" &&
+          this.activeSessionId === null &&
+          expectedSessionId === undefined
+        ) {
+          this.cancelPendingSpeechPreparation(requesterBookId);
+        }
         return;
       }
       switch (command) {
@@ -1375,6 +1499,8 @@ export class TTSQueueCoordinator {
     this.disposed = true;
     this.speakSeq += 1;
     this.selectionSeq += 1;
+    this.pendingInterruptSeq = null;
+    this.lastOwnerPlayback = null;
     this.cancelTransientErrorTimer();
     this.unsubHotkey?.();
     this.unsubHotkey = null;
