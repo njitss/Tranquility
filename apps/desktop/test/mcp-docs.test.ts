@@ -40,7 +40,7 @@ describe("MCP documentation", () => {
     expect(readme).toMatch(/bearer_token_env_var/);
     expect(readme).toMatch(/gemini mcp add --transport http/);
     expect(readme).toMatch(/Authorization: Bearer <token>/);
-    expect(readme).toMatch(/Do not paste literal tokens into shared or committed configs/i);
+    expect(readme).toMatch(/Do not paste the token into shared or committed configuration files/i);
   });
 
   it("documents the cloud connector loopback limitation and platform file permission caveats", () => {
