@@ -1,23 +1,19 @@
 import type { UpdateCheckOutcome, UpdateReleaseMetadata } from "@tranquility/shared";
 import type { UpdateReleaseChecker } from "../core/update-release-checker.js";
+import {
+  type StableSemVer,
+  compareStableSemVer,
+  parseStableSemVer,
+  validateUpdateReleaseUrl,
+} from "../core/update-release-validation.js";
 
 const RELEASES_API_URL = "https://api.github.com/repos/njitss/Tranquility/releases?per_page=30";
 const GITHUB_API_VERSION = "2026-03-10";
 const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_NOTES_CODE_POINTS = 2_000;
-const FALLBACK_RELEASE_URL = "https://github.com/njitss/Tranquility/releases";
-const STABLE_SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-
-interface SemVer {
-  major: bigint;
-  minor: bigint;
-  patch: bigint;
-  normalized: string;
-}
 
 interface CandidateRelease {
-  semver: SemVer;
+  semver: StableSemVer;
   publishedAt: string | null;
   publishedTime: number;
   metadata: UpdateReleaseMetadata;
@@ -25,37 +21,6 @@ interface CandidateRelease {
 
 export interface GitHubReleasesCheckerOptions {
   fetchFn?: typeof fetch;
-}
-
-function parseStableSemVer(raw: string): SemVer | null {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return null;
-  }
-  const candidate = /^[vV]/.test(trimmed) ? trimmed.slice(1) : trimmed;
-  const match = STABLE_SEMVER_PATTERN.exec(candidate);
-  if (!match) {
-    return null;
-  }
-  return {
-    major: BigInt(match[1] as string),
-    minor: BigInt(match[2] as string),
-    patch: BigInt(match[3] as string),
-    normalized: candidate,
-  };
-}
-
-function compareSemVer(a: SemVer, b: SemVer): number {
-  if (a.major !== b.major) {
-    return a.major > b.major ? 1 : -1;
-  }
-  if (a.minor !== b.minor) {
-    return a.minor > b.minor ? 1 : -1;
-  }
-  if (a.patch !== b.patch) {
-    return a.patch > b.patch ? 1 : -1;
-  }
-  return 0;
 }
 
 function stripControlCharacters(text: string): string {
@@ -85,33 +50,6 @@ function normalizeReleaseNotes(body: unknown): string {
     .slice(0, MAX_NOTES_CODE_POINTS - 1)
     .join("")
     .trimEnd()}…`;
-}
-
-function validateReleaseUrl(url: unknown): string {
-  if (typeof url !== "string") {
-    return FALLBACK_RELEASE_URL;
-  }
-  const trimmed = url.trim();
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return FALLBACK_RELEASE_URL;
-  }
-  if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") {
-    return FALLBACK_RELEASE_URL;
-  }
-  if (parsed.port !== "" || parsed.username !== "" || parsed.password !== "") {
-    return FALLBACK_RELEASE_URL;
-  }
-  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#\\]*)/.exec(trimmed)?.[1];
-  if (!authority || authority.toLowerCase() !== "github.com") {
-    return FALLBACK_RELEASE_URL;
-  }
-  if (!parsed.pathname.startsWith("/njitss/Tranquility/releases/")) {
-    return FALLBACK_RELEASE_URL;
-  }
-  return trimmed;
 }
 
 function parsePublishedAt(value: unknown): { publishedAt: string | null; time: number } {
@@ -153,7 +91,7 @@ function toCandidateRelease(entry: unknown): CandidateRelease | null {
       tag,
       title,
       notes: normalizeReleaseNotes(record.body),
-      releaseUrl: validateReleaseUrl(record.html_url),
+      releaseUrl: validateUpdateReleaseUrl(record.html_url),
       publishedAt,
     },
   };
@@ -239,7 +177,7 @@ export class GitHubReleasesChecker implements UpdateReleaseChecker {
           best = candidate;
           continue;
         }
-        const comparison = compareSemVer(candidate.semver, best.semver);
+        const comparison = compareStableSemVer(candidate.semver, best.semver);
         if (comparison > 0 || (comparison === 0 && candidate.publishedTime > best.publishedTime)) {
           best = candidate;
         }
@@ -248,7 +186,7 @@ export class GitHubReleasesChecker implements UpdateReleaseChecker {
       if (!best) {
         return { status: "unavailable", reason: "malformed-response" };
       }
-      if (compareSemVer(best.semver, current) > 0) {
+      if (compareStableSemVer(best.semver, current) > 0) {
         return { status: "update-available", release: best.metadata };
       }
       return { status: "up-to-date" };

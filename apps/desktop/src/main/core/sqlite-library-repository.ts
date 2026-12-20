@@ -39,6 +39,8 @@ import {
   SEED_COLLECTIONS,
   SEED_HIGHLIGHTS,
   SEED_NOTES,
+  type SyncRecords,
+  SyncRecordsSchema,
   type UpdateBookInput,
   UpdateBookInputSchema,
   type UpdateBookmarkInput,
@@ -68,6 +70,8 @@ import {
   readUserVersion,
   runPendingMigrations,
 } from "./sqlite-migrations.js";
+import { SYNC_ENTITY_REGISTRY, assertSyncEntityRegistrySchema } from "./sync-registry.js";
+import type { SyncMergeWriteOptions, SyncStoragePort } from "./sync-storage-port.js";
 import { createWordNetDictionary } from "./wordnet-dictionary.js";
 
 export { CURRENT_SCHEMA_VERSION } from "./sqlite-migrations.js";
@@ -99,13 +103,28 @@ interface BookRow {
   chapters_json: string;
   added_at: string;
   last_opened_at: string | null;
+  updated_at: string;
   deleted_at: string | null;
+  device_id: string;
 }
 
 interface CollectionRow {
   id: string;
   name: string;
   created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
+interface BookCollectionRow {
+  id: string;
+  book_id: string;
+  collection_id: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
 }
 
 interface HighlightRow {
@@ -115,6 +134,8 @@ interface HighlightRow {
   color: string;
   created_at: string;
   updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
 }
 
 interface NoteRow {
@@ -124,6 +145,8 @@ interface NoteRow {
   body: string;
   created_at: string;
   updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
 }
 
 interface BookmarkRow {
@@ -132,6 +155,9 @@ interface BookmarkRow {
   anchor_json: string;
   label: string | null;
   created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
 }
 
 function hashFileSha256(filePath: string): Promise<string> {
@@ -147,10 +173,10 @@ function hashFileSha256(filePath: string): Promise<string> {
 /**
  * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
  */
-export class SqliteLibraryRepository implements LibraryRepository {
+export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePort {
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
-  private readonly deviceId: string;
+  readonly deviceId: string;
   private readonly pickEpubFile?: () => Promise<string | null>;
   private readonly seed?: LibrarySeedData;
   private readonly dictionary: DefinitionDictionary;
@@ -193,6 +219,7 @@ export class SqliteLibraryRepository implements LibraryRepository {
         }
         prunePreMigrationBackups(backupsDir, 3, backupPath);
       }
+      assertSyncEntityRegistrySchema(db);
       return new SqliteLibraryRepository(options, db);
     } catch (error) {
       try {
@@ -211,11 +238,363 @@ export class SqliteLibraryRepository implements LibraryRepository {
     this.dictionary = options.dictionary ?? createWordNetDictionary();
     this.db = db;
     this.deviceId = this.ensureDeviceId();
+    this.initializeTimestampClock();
     this.seedIfNeeded();
+  }
+
+  private initializeTimestampClock(): void {
+    let maxMs = this.lastTimestampMs;
+    for (const registration of SYNC_ENTITY_REGISTRY) {
+      const rows = this.db
+        .prepare(`SELECT updated_at FROM ${registration.tableName}`)
+        .all() as Array<{ updated_at: string }>;
+      for (const row of rows) {
+        const parsed = Date.parse(row.updated_at);
+        if (Number.isFinite(parsed)) {
+          maxMs = Math.max(maxMs, parsed);
+        }
+      }
+    }
+    this.lastTimestampMs = maxMs;
   }
 
   close(): void {
     this.db.close();
+  }
+
+  exportSyncRecords(): SyncRecords {
+    const bookRows = this.db
+      .prepare("SELECT * FROM books WHERE epub_sha256 IS NOT NULL ORDER BY id ASC")
+      .all() as BookRow[];
+    const collectionRows = this.db
+      .prepare("SELECT * FROM collections ORDER BY id ASC")
+      .all() as CollectionRow[];
+    const bookCollectionRows = this.db
+      .prepare(`
+        SELECT * FROM book_collections
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as BookCollectionRow[];
+    const highlightRows = this.db
+      .prepare(`
+        SELECT * FROM highlights
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as HighlightRow[];
+    const noteRows = this.db
+      .prepare(`
+        SELECT * FROM notes
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as NoteRow[];
+    const bookmarkRows = this.db
+      .prepare(`
+        SELECT * FROM bookmarks
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as BookmarkRow[];
+
+    return SyncRecordsSchema.parse({
+      books: bookRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        author: row.author,
+        category: row.category,
+        coverTone: row.cover_tone,
+        epubSha256: row.epub_sha256,
+        coverSha256: row.cover_sha256,
+        coverExt: row.cover_ext,
+        totalPages: row.total_pages,
+        currentPage: row.current_page,
+        progressPercent: row.progress_percent,
+        currentChapterId: row.current_chapter_id,
+        currentCfi: row.current_cfi,
+        ...(row.resume_quote !== null ? { resumeQuote: row.resume_quote } : {}),
+        chapters: JSON.parse(row.chapters_json) as unknown,
+        addedAt: row.added_at,
+        lastOpenedAt: row.last_opened_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      collections: collectionRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      bookCollections: bookCollectionRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        collectionId: row.collection_id,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      highlights: highlightRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        color: row.color,
+        anchor: JSON.parse(row.anchor_json) as unknown,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      notes: noteRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        highlightId: row.highlight_id,
+        body: row.body,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      bookmarks: bookmarkRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        anchor: JSON.parse(row.anchor_json) as unknown,
+        label: row.label,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+    });
+  }
+
+  writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): void {
+    const parsedRecords = SyncRecordsSchema.parse(input);
+    const localSeedBookIds = new Set(
+      (
+        this.db.prepare("SELECT id FROM books WHERE epub_sha256 IS NULL").all() as Array<{
+          id: string;
+        }>
+      ).map((row) => row.id),
+    );
+    const records: SyncRecords = {
+      books: parsedRecords.books.filter((book) => !localSeedBookIds.has(book.id)),
+      collections: parsedRecords.collections,
+      bookCollections: parsedRecords.bookCollections.filter(
+        (bookCollection) => !localSeedBookIds.has(bookCollection.bookId),
+      ),
+      highlights: parsedRecords.highlights.filter(
+        (highlight) => !localSeedBookIds.has(highlight.bookId),
+      ),
+      notes: parsedRecords.notes.filter((note) => !localSeedBookIds.has(note.bookId)),
+      bookmarks: parsedRecords.bookmarks.filter(
+        (bookmark) => !localSeedBookIds.has(bookmark.bookId),
+      ),
+    };
+    const maxUpdatedAtMs = this.findMaxUpdatedAtMs(records);
+
+    const upsertBook = this.db.prepare(`
+      INSERT INTO books (
+        id, title, author, category, cover_tone, epub_sha256, cover_sha256, cover_ext,
+        total_pages, current_page, progress_percent, current_chapter_id, current_cfi,
+        resume_quote, chapters_json, added_at, last_opened_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        author = excluded.author,
+        category = excluded.category,
+        cover_tone = excluded.cover_tone,
+        epub_sha256 = excluded.epub_sha256,
+        cover_sha256 = excluded.cover_sha256,
+        cover_ext = excluded.cover_ext,
+        total_pages = excluded.total_pages,
+        current_page = excluded.current_page,
+        progress_percent = excluded.progress_percent,
+        current_chapter_id = excluded.current_chapter_id,
+        current_cfi = excluded.current_cfi,
+        resume_quote = excluded.resume_quote,
+        chapters_json = excluded.chapters_json,
+        added_at = excluded.added_at,
+        last_opened_at = excluded.last_opened_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertCollection = this.db.prepare(`
+      INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertBookCollection = this.db.prepare(`
+      INSERT INTO book_collections (
+        id, book_id, collection_id, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        collection_id = excluded.collection_id,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertHighlight = this.db.prepare(`
+      INSERT INTO highlights (
+        id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        anchor_json = excluded.anchor_json,
+        color = excluded.color,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertNote = this.db.prepare(`
+      INSERT INTO notes (
+        id, book_id, highlight_id, body, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        highlight_id = excluded.highlight_id,
+        body = excluded.body,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertBookmark = this.db.prepare(`
+      INSERT INTO bookmarks (
+        id, book_id, anchor_json, label, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        anchor_json = excluded.anchor_json,
+        label = excluded.label,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+
+    const tx = this.db.transaction(() => {
+      for (const book of records.books) {
+        upsertBook.run(
+          book.id,
+          book.title,
+          book.author,
+          book.category,
+          book.coverTone,
+          book.epubSha256,
+          book.coverSha256,
+          book.coverExt,
+          book.totalPages,
+          book.currentPage,
+          book.progressPercent,
+          book.currentChapterId,
+          book.currentCfi,
+          book.resumeQuote ?? null,
+          JSON.stringify(book.chapters),
+          book.addedAt,
+          book.lastOpenedAt,
+          book.updatedAt,
+          book.deletedAt,
+          book.deviceId,
+        );
+      }
+      for (const collection of records.collections) {
+        upsertCollection.run(
+          collection.id,
+          collection.name,
+          collection.createdAt,
+          collection.updatedAt,
+          collection.deletedAt,
+          collection.deviceId,
+        );
+      }
+      for (const bookCollection of records.bookCollections) {
+        upsertBookCollection.run(
+          bookCollection.id,
+          bookCollection.bookId,
+          bookCollection.collectionId,
+          bookCollection.createdAt,
+          bookCollection.updatedAt,
+          bookCollection.deletedAt,
+          bookCollection.deviceId,
+        );
+      }
+      for (const highlight of records.highlights) {
+        upsertHighlight.run(
+          highlight.id,
+          highlight.bookId,
+          JSON.stringify(highlight.anchor),
+          highlight.color,
+          highlight.createdAt,
+          highlight.updatedAt,
+          highlight.deletedAt,
+          highlight.deviceId,
+        );
+      }
+      for (const note of records.notes) {
+        upsertNote.run(
+          note.id,
+          note.bookId,
+          note.highlightId,
+          note.body,
+          note.createdAt,
+          note.updatedAt,
+          note.deletedAt,
+          note.deviceId,
+        );
+      }
+      for (const bookmark of records.bookmarks) {
+        upsertBookmark.run(
+          bookmark.id,
+          bookmark.bookId,
+          JSON.stringify(bookmark.anchor),
+          bookmark.label ?? null,
+          bookmark.createdAt,
+          bookmark.updatedAt,
+          bookmark.deletedAt,
+          bookmark.deviceId,
+        );
+      }
+    });
+    tx();
+
+    if (maxUpdatedAtMs !== null) {
+      this.lastTimestampMs = Math.max(this.lastTimestampMs, maxUpdatedAtMs);
+    }
+    options.onCommitted?.();
+  }
+
+  private findMaxUpdatedAtMs(records: SyncRecords): number | null {
+    let maxUpdatedAtMs: number | null = null;
+    const recordGroups = [
+      records.books,
+      records.collections,
+      records.bookCollections,
+      records.highlights,
+      records.notes,
+      records.bookmarks,
+    ];
+    for (const group of recordGroups) {
+      for (const record of group) {
+        const parsed = Date.parse(record.updatedAt);
+        if (Number.isFinite(parsed) && (maxUpdatedAtMs === null || parsed > maxUpdatedAtMs)) {
+          maxUpdatedAtMs = parsed;
+        }
+      }
+    }
+    return maxUpdatedAtMs;
   }
 
   private nowIso(): string {
