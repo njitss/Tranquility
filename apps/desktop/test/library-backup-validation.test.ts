@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -325,7 +333,7 @@ describe("Library backup archive validation and staging security", () => {
     }
     expect(result.manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
-      formatVersion: 2,
+      formatVersion: 3,
       createdAt: "2026-12-20T10:00:00.000Z",
     });
     expect(result.records.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -341,12 +349,12 @@ describe("Library backup archive validation and staging security", () => {
       "newer.zip",
       entriesWithManifest(parts, {
         ...parts.manifest,
-        formatVersion: 3,
+        formatVersion: 4,
         futureField: true,
       }),
     );
     const newer = await validateLibraryBackupArchive(newerPath);
-    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 3 });
+    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 4 });
     if (newer.status === "newer-format") {
       expect(newer.message).toMatch(/newer version of Tranquility/i);
     }
@@ -369,15 +377,21 @@ describe("Library backup archive validation and staging security", () => {
     });
   });
 
-  it("reads v1 archives and v2 archives with missing Read-Aloud arrays as empty, and rejects duplicate new records", async () => {
+  it("reads v1/v2 archives with missing Collection parentId as null and missing Read-Aloud arrays as empty, requires v3 parentId, and rejects duplicate new records", async () => {
     const dir = createTempDir();
     const parts = makeParts();
     const {
       narrationSettings: _narrationSettings,
       pronunciationEntries: _pronunciationEntries,
       spokenPlaces: _spokenPlaces,
-      ...v1Records
+      ...v1ExpectedRecords
     } = parts.records;
+    const v1Records = {
+      ...v1ExpectedRecords,
+      collections: v1ExpectedRecords.collections.map(({ parentId: _parentId, ...collection }) => ({
+        ...collection,
+      })),
+    };
     const v1RecordsBytes = Buffer.from(JSON.stringify(v1Records), "utf8");
     const v1Manifest = {
       ...parts.manifest,
@@ -400,11 +414,13 @@ describe("Library backup archive validation and staging security", () => {
     }
     expect(v1.manifest.formatVersion).toBe(1);
     expect(v1.records).toEqual({
-      ...v1Records,
+      ...v1ExpectedRecords,
+      collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
     });
+    expect(v1.records.collections[0]?.parentId).toBeNull();
     expect(v1.summary).toEqual({
       createdAt: "2026-12-20T10:00:00.000Z",
       books: 1,
@@ -412,22 +428,50 @@ describe("Library backup archive validation and staging security", () => {
       annotations: 2,
     });
 
-    const v2MissingArraysPath = writeArchive(
-      dir,
-      "v2-missing-read-aloud.zip",
-      entriesWithRecords(parts, v1RecordsBytes),
-    );
+    const v2MissingArraysManifest = {
+      ...parts.manifest,
+      formatVersion: 2,
+      records: {
+        path: "records.json",
+        bytes: v1RecordsBytes.length,
+        sha256: sha256(v1RecordsBytes),
+      },
+    };
+    const v2MissingArraysPath = writeArchive(dir, "v2-missing-read-aloud.zip", [
+      { name: "manifest.json", data: Buffer.from(JSON.stringify(v2MissingArraysManifest), "utf8") },
+      { name: "records.json", data: v1RecordsBytes },
+      ...parts.entries.slice(2),
+    ]);
     const v2MissingArrays = await validateLibraryBackupArchive(v2MissingArraysPath);
     expect(v2MissingArrays.status).toBe("valid");
     if (v2MissingArrays.status === "valid") {
       expect(v2MissingArrays.manifest.formatVersion).toBe(2);
       expect(v2MissingArrays.records).toEqual({
-        ...v1Records,
+        ...v1ExpectedRecords,
+        collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
       });
+      expect(v2MissingArrays.records.collections[0]?.parentId).toBeNull();
     }
+
+    const v3MissingParentIdBytes = Buffer.from(
+      JSON.stringify({
+        ...parts.records,
+        collections: v1Records.collections,
+      }),
+      "utf8",
+    );
+    const v3MissingParentIdPath = writeArchive(
+      dir,
+      "v3-missing-parent-id.zip",
+      entriesWithRecords(parts, v3MissingParentIdBytes),
+    );
+    await expect(validateLibraryBackupArchive(v3MissingParentIdPath)).resolves.toMatchObject({
+      status: "invalid",
+      reason: "invalid-records",
+    });
 
     const duplicateNarration = makeParts({
       records: makeRecords({
@@ -466,6 +510,56 @@ describe("Library backup archive validation and staging security", () => {
       status: "invalid",
       reason: "duplicate-record",
     });
+  });
+
+  it("validates frozen v1/v2/v3 backup records fixtures with legacy null parentId and v3 nested/tombstoned hierarchy", async () => {
+    const dir = createTempDir();
+    for (const version of [1, 2, 3] as const) {
+      const recordsBytes = readFileSync(
+        new URL(`./fixtures/library-backup-v${version}-records.json`, import.meta.url),
+      );
+      const manifest = {
+        format: LIBRARY_BACKUP_FORMAT,
+        formatVersion: version,
+        createdAt: "2026-12-20T10:00:00.000Z",
+        appVersion: "0.1.0",
+        records: {
+          path: "records.json",
+          bytes: recordsBytes.length,
+          sha256: sha256(recordsBytes),
+        },
+        blobs: [],
+      };
+      const archivePath = writeArchive(dir, `frozen-v${version}.zip`, [
+        { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest), "utf8") },
+        { name: "records.json", data: recordsBytes },
+      ]);
+      const result = await validateLibraryBackupArchive(archivePath);
+      expect(result.status).toBe("valid");
+      if (result.status !== "valid") {
+        throw new Error(`Expected valid frozen v${version} archive`);
+      }
+      expect(result.manifest.formatVersion).toBe(version);
+      if (version < 3) {
+        expect(result.records.collections[0]?.parentId).toBeNull();
+      } else {
+        expect(
+          result.records.collections.map(({ id, parentId, deletedAt }) => ({
+            id,
+            parentId,
+            deletedAt,
+          })),
+        ).toEqual([
+          { id: "col-root", parentId: null, deletedAt: null },
+          { id: "col-child", parentId: "col-root", deletedAt: null },
+          {
+            id: "col-deleted-child",
+            parentId: "col-root",
+            deletedAt: "2026-12-02T10:00:00.000Z",
+          },
+        ]);
+      }
+    }
   });
 
   it("rejects corrupt/truncated zips, invalid JSON or schemas, duplicate records, and manifest mismatches", async () => {

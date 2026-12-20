@@ -25,6 +25,7 @@ import {
   type LibraryBackupRecords,
   LibraryBackupRecordsSchema,
   LibraryBackupRecordsV1Schema,
+  LibraryBackupRecordsV2Schema,
   type SyncRecords,
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
@@ -866,7 +867,7 @@ function parseManifestBuffer(buffer: Buffer):
   return { kind: "valid", manifest: parsed.data };
 }
 
-function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2): LibraryBackupRecords {
+function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
   try {
@@ -886,6 +887,12 @@ function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2): LibraryBackup
       pronunciationEntries: [],
       spokenPlaces: [],
     };
+  } else if (formatVersion === 2) {
+    const parsed = LibraryBackupRecordsV2Schema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = parsed.data;
   } else {
     const parsed = LibraryBackupRecordsSchema.safeParse(raw);
     if (!parsed.success) {

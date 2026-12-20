@@ -114,6 +114,17 @@ export const SyncCollectionRecordSchema = z
   .strict();
 export type SyncCollectionRecord = z.infer<typeof SyncCollectionRecordSchema>;
 
+/**
+ * Legacy v1/v2 Collection record projection: those formats predate nested
+ * Collections, so a missing parentId reads as a top-level Collection.
+ */
+export const SyncCollectionRecordV1Schema = z
+  .object({
+    ...SyncCollectionRecordSchema.shape,
+    parentId: z.string().min(1).nullable().default(null),
+  })
+  .strict();
+
 export const SyncBookCollectionRecordSchema = z
   .object({
     id: z.string().min(1),
@@ -283,37 +294,46 @@ export const SyncRecordsSchema = z
   });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 2;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 3;
+
+const snapshotEntitySchemas = {
+  books: z.array(SyncBookRecordSchema),
+  bookCollections: z.array(SyncBookCollectionRecordSchema),
+  highlights: z.array(SyncHighlightRecordSchema),
+  notes: z.array(SyncNoteRecordSchema),
+  bookmarks: z.array(SyncBookmarkRecordSchema),
+} as const;
 
 /**
  * Snapshot format v1 stays on the original six Library entities. New apps
- * still read and merge v1 records, treating the Read-Aloud Maturity arrays
- * as empty.
+ * still read and merge v1 records, treating Legacy Collections without a
+ * parentId as top-level and the Read-Aloud Maturity arrays as empty.
  */
 export const SyncSnapshotRecordsV1Schema = z
   .object({
-    books: z.array(SyncBookRecordSchema),
-    collections: z.array(SyncCollectionRecordSchema),
-    bookCollections: z.array(SyncBookCollectionRecordSchema),
-    highlights: z.array(SyncHighlightRecordSchema),
-    notes: z.array(SyncNoteRecordSchema),
-    bookmarks: z.array(SyncBookmarkRecordSchema),
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordV1Schema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
   })
   .strict();
 export type SyncSnapshotRecordsV1 = z.infer<typeof SyncSnapshotRecordsV1Schema>;
 
 /**
  * Snapshot format v2 adds the explicit Read-Aloud Maturity arrays. Missing
- * new arrays are treated as empty so older v1-shaped records remain readable.
+ * new arrays are treated as empty so older v1-shaped records remain readable,
+ * and missing Legacy Collection parentId values default to null.
  */
-export const SyncSnapshotRecordsSchema = z
+export const SyncSnapshotRecordsV2Schema = z
   .object({
-    books: z.array(SyncBookRecordSchema),
-    collections: z.array(SyncCollectionRecordSchema),
-    bookCollections: z.array(SyncBookCollectionRecordSchema),
-    highlights: z.array(SyncHighlightRecordSchema),
-    notes: z.array(SyncNoteRecordSchema),
-    bookmarks: z.array(SyncBookmarkRecordSchema),
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordV1Schema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
     narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
     spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
@@ -328,7 +348,37 @@ export const SyncSnapshotRecordsSchema = z
       });
     }
   });
-export type SyncSnapshotRecords = z.infer<typeof SyncSnapshotRecordsSchema>;
+export type SyncSnapshotRecordsV2 = z.infer<typeof SyncSnapshotRecordsV2Schema>;
+
+/**
+ * Snapshot format v3 keeps the v2 entity arrays unchanged and requires the
+ * nullable raw stored Collection parentId on every Collection record.
+ */
+export const SyncSnapshotRecordsV3Schema = z
+  .object({
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
+    }
+  });
+export type SyncSnapshotRecordsV3 = z.infer<typeof SyncSnapshotRecordsV3Schema>;
+export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV3Schema;
+export type SyncSnapshotRecords = SyncSnapshotRecordsV3;
 
 export const SyncSnapshotV1Schema = z
   .object({
@@ -347,14 +397,26 @@ export const SyncSnapshotV2Schema = z
     writerDeviceId: SyncDeviceIdSchema,
     appVersion: z.string().min(1),
     exportedAt: SyncTimestampSchema,
-    records: SyncSnapshotRecordsSchema,
+    records: SyncSnapshotRecordsV2Schema,
   })
   .strict();
 export type SyncSnapshotV2 = z.infer<typeof SyncSnapshotV2Schema>;
 
+export const SyncSnapshotV3Schema = z
+  .object({
+    formatVersion: z.literal(3),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsV3Schema,
+  })
+  .strict();
+export type SyncSnapshotV3 = z.infer<typeof SyncSnapshotV3Schema>;
+
 export const SyncSnapshotSchema = z.discriminatedUnion("formatVersion", [
   SyncSnapshotV1Schema,
   SyncSnapshotV2Schema,
+  SyncSnapshotV3Schema,
 ]);
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 

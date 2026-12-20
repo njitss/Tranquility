@@ -811,6 +811,206 @@ describe("SQLite Library restore transaction", () => {
     );
   });
 
+  it("preserves v3 stored Collection parentId with fresh stamps/current device and nulls legacy v1-v2 missing parentId", async () => {
+    const { userDataDir, repo } = await openSeededRepo({
+      books: [],
+      collections: [
+        {
+          id: "col-local-parent",
+          name: "Local Parent",
+          parentId: null,
+          createdAt: "2026-11-08T10:00:00.000Z",
+        },
+        {
+          id: "col-local-child",
+          name: "Local Child",
+          parentId: "col-local-parent",
+          createdAt: "2026-11-09T10:00:00.000Z",
+        },
+      ],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    const archiveMax = "2099-12-31T23:59:59.999Z";
+    const archiveCreatedAt = "2025-05-01T00:00:00.000Z";
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        collections: [
+          makeArchiveCollection("col-parent", {
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+          }),
+          makeArchiveCollection("col-child", {
+            parentId: "col-parent",
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+          }),
+          makeArchiveCollection("col-tombstone-child", {
+            parentId: "col-parent",
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: archiveMax,
+          }),
+        ],
+      }),
+    );
+
+    const restored = repo.exportSyncRecords().collections;
+    for (const row of restored) {
+      expect(row.deviceId).toBe(repo.deviceId);
+      expect(Date.parse(row.updatedAt)).toBeGreaterThan(Date.parse(archiveMax));
+      if (row.deletedAt !== null) {
+        expect(row.deletedAt).toBe(row.updatedAt);
+      }
+    }
+    expect(new Set(restored.map((row) => row.updatedAt)).size).toBe(restored.length);
+    expect(restored.find((row) => row.id === "col-parent")).toMatchObject({
+      parentId: null,
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+    });
+    expect(restored.find((row) => row.id === "col-child")).toMatchObject({
+      parentId: "col-parent",
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+    });
+    expect(restored.find((row) => row.id === "col-tombstone-child")).toMatchObject({
+      parentId: "col-parent",
+      updatedAt: restored.find((row) => row.id === "col-tombstone-child")?.updatedAt,
+      deletedAt: restored.find((row) => row.id === "col-tombstone-child")?.updatedAt,
+    });
+    expect(restored.find((row) => row.id === "col-local-parent")).toMatchObject({
+      parentId: null,
+    });
+    expect(restored.find((row) => row.id === "col-local-parent")?.deletedAt).not.toBeNull();
+    expect(restored.find((row) => row.id === "col-local-child")).toMatchObject({
+      parentId: "col-local-parent",
+    });
+    expect(restored.find((row) => row.id === "col-local-child")?.deletedAt).not.toBeNull();
+    expect(readRawRows(userDataDir).collection("col-child")?.parent_id).toBe("col-parent");
+    expect(readRawRows(userDataDir).collection("col-tombstone-child")?.parent_id).toBe(
+      "col-parent",
+    );
+    expect(readRawRows(userDataDir).collection("col-local-child")).toMatchObject({
+      parent_id: "col-local-parent",
+    });
+    expect(readRawRows(userDataDir).collection("col-local-child")?.deleted_at).not.toBeNull();
+    expect((await repo.listCollections()).map(({ id, parentId }) => ({ id, parentId }))).toEqual(
+      expect.arrayContaining([
+        { id: "col-parent", parentId: null },
+        { id: "col-child", parentId: "col-parent" },
+      ]),
+    );
+
+    const legacyArchive = {
+      books: [],
+      collections: [
+        {
+          id: "col-v2-legacy",
+          name: "Legacy Flat Collection",
+          createdAt: archiveCreatedAt,
+          updatedAt: archiveMax,
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+        {
+          id: "col-child",
+          name: "Legacy Replaced Child",
+          createdAt: archiveCreatedAt,
+          updatedAt: archiveMax,
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+      ],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    };
+    repo.restoreLibraryBackup(legacyArchive as unknown as LibraryBackupRecords);
+    const afterLegacy = repo.exportSyncRecords().collections;
+    const legacyRow = afterLegacy.find((row) => row.id === "col-v2-legacy");
+    expect(legacyRow).toMatchObject({
+      parentId: null,
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    expect(Date.parse(legacyRow?.updatedAt ?? "")).toBeGreaterThan(Date.parse(archiveMax));
+    expect(readRawRows(userDataDir).collection("col-v2-legacy")?.parent_id).toBeNull();
+    expect(
+      (await repo.listCollections()).find((collection) => collection.id === "col-v2-legacy")
+        ?.parentId,
+    ).toBeNull();
+    expect(afterLegacy.find((row) => row.id === "col-child")).toMatchObject({
+      name: "Legacy Replaced Child",
+      parentId: null,
+      deletedAt: null,
+    });
+    expect(readRawRows(userDataDir).collection("col-child")?.parent_id).toBeNull();
+    expect(
+      (await repo.listCollections()).find((collection) => collection.id === "col-child")?.parentId,
+    ).toBeNull();
+  });
+
+  it("projects restored orphan and cycle stored Collection parentId deterministically without rewriting stored rows", async () => {
+    const { userDataDir, repo } = await openSeededRepo({
+      books: [],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    const createdAt = "2025-05-01T00:00:00.000Z";
+    const updatedAt = "2099-12-31T23:59:59.999Z";
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        collections: [
+          makeArchiveCollection("col-cycle-b", {
+            parentId: "col-cycle-a",
+            createdAt,
+            updatedAt,
+          }),
+          makeArchiveCollection("col-cycle-a", {
+            parentId: "col-cycle-b",
+            createdAt,
+            updatedAt,
+          }),
+          makeArchiveCollection("col-orphan", {
+            parentId: "col-missing-parent",
+            createdAt,
+            updatedAt,
+          }),
+        ],
+      }),
+    );
+
+    const raw = repo.exportSyncRecords().collections;
+    expect(raw.find((row) => row.id === "col-cycle-a")?.parentId).toBe("col-cycle-b");
+    expect(raw.find((row) => row.id === "col-cycle-b")?.parentId).toBe("col-cycle-a");
+    expect(raw.find((row) => row.id === "col-orphan")?.parentId).toBe("col-missing-parent");
+    expect(readRawRows(userDataDir).collection("col-cycle-a")?.parent_id).toBe("col-cycle-b");
+    expect(readRawRows(userDataDir).collection("col-cycle-b")?.parent_id).toBe("col-cycle-a");
+    expect(readRawRows(userDataDir).collection("col-orphan")?.parent_id).toBe("col-missing-parent");
+
+    const effective = await repo.listCollections();
+    expect(
+      effective
+        .map(({ id, parentId }) => ({ id, parentId }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    ).toEqual([
+      { id: "col-cycle-a", parentId: null },
+      { id: "col-cycle-b", parentId: "col-cycle-a" },
+      { id: "col-orphan", parentId: null },
+    ]);
+  });
+
   it("stages archive blobs locally and removes only old local blobs unreferenced after commit", async () => {
     const sharedEpubBytes = Buffer.from("shared-epub-local-and-restored");
     const sharedEpubSha = sha256(sharedEpubBytes);

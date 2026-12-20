@@ -297,7 +297,7 @@ describe("Library backup archive core", () => {
     const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
     expect(manifest).toMatchObject({
       format: "tranquility-library-backup",
-      formatVersion: 2,
+      formatVersion: 3,
       createdAt: "2026-12-20T10:00:00.000Z",
       appVersion: "0.1.0",
       records: {
@@ -423,6 +423,44 @@ describe("Library backup archive core", () => {
     expect(DEFAULT_LIBRARY_BACKUP_ARCHIVE_LIMITS.maxManifestBytes).toBeGreaterThanOrEqual(
       1024 * 1024,
     );
+  });
+
+  it("round-trips v3 nullable Collection parentId including tombstones and raw stored parent values", async () => {
+    const { repo } = await createSeededRepository();
+    const parent = await repo.createCollection({ name: "Parent Collection" });
+    const child = await repo.createCollection({ name: "Child Collection", parentId: parent.id });
+    await repo.createCollection({ name: "Grandchild Collection", parentId: child.id });
+    await repo.deleteCollection(child.id);
+
+    const exportDir = createTempDir();
+    const archivePath = join(exportDir, "nested-collections.zip");
+    await expect(
+      exportLibraryBackup({
+        source: repo,
+        documentsDir: join(exportDir, "Documents"),
+        appVersion: "0.1.0",
+        now: () => new Date("2026-12-20T10:00:00.000Z"),
+        pickSavePath: async () => archivePath,
+      }),
+    ).resolves.toEqual({ status: "exported" });
+
+    const validated = await validateLibraryBackupArchive(archivePath);
+    expect(validated.status).toBe("valid");
+    if (validated.status !== "valid") {
+      throw new Error("Expected valid archive");
+    }
+    expect(validated.manifest.formatVersion).toBe(3);
+    const exportedCollections = repo.exportSyncRecords().collections;
+    expect(validated.records.collections).toEqual(exportedCollections);
+    const restoredParent = validated.records.collections.find((item) => item.id === parent.id);
+    const restoredChild = validated.records.collections.find((item) => item.id === child.id);
+    expect(restoredParent).toMatchObject({ parentId: null, deletedAt: null });
+    expect(restoredChild).toMatchObject({ parentId: parent.id });
+    expect(restoredChild?.deletedAt).not.toBeNull();
+    const restoredGrandchild = validated.records.collections.find(
+      (item) => item.name === "Grandchild Collection",
+    );
+    expect(restoredGrandchild).toMatchObject({ parentId: parent.id, deletedAt: null });
   });
 
   it("aborts export with pending-blobs when an active book's local blob is missing", async () => {

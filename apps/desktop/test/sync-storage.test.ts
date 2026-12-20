@@ -863,6 +863,10 @@ describe("SQLite sync storage port", () => {
       expect(registration.tableName).not.toBe("reader_formatting");
       expect(registration.tableName).not.toBe("meta");
     }
+    expect(
+      SYNC_ENTITY_REGISTRY.find((registration) => registration.entity === "collections")
+        ?.requiredColumns,
+    ).toEqual(["id", "created_at", "parent_id", "updated_at", "deleted_at", "device_id"]);
   });
 
   it("keeps raw sync metadata and tombstones out of renderer-facing Library seams", async () => {
