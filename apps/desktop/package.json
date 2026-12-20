@@ -49,8 +49,5 @@
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vitest": "^3.0.0"
-  },
-  "build": {
-    "asarUnpack": ["**/node_modules/better-sqlite3/**"]
   }
 }

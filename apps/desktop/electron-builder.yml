@@ -4,14 +4,17 @@ directories:
   output: dist
 files:
   - out/**
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
 beforePack: ./scripts/before-pack.cjs
 extraResources:
   - from: resources/tray
     to: tray
 mac:
   category: public.app-category.productivity
-  hardenedRuntime: true
-  notarize: true
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
   extraResources:
     - from: native/macos/build/tranquility-macos-helper
       to: native/macos/tranquility-macos-helper
