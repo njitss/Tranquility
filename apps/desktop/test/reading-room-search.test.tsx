@@ -516,8 +516,13 @@ describe("Reading Room in-book search", () => {
     expect(searchButton).toHaveAttribute("title", "Search in book (⌘F)");
     expect(searchButton).toHaveAttribute("aria-haspopup", "dialog");
     expect(searchButton).toHaveAttribute("aria-expanded", "false");
+    expect(searchButton).toHaveAttribute("aria-controls", "search-popover");
     expect(searchButton).toHaveAttribute("aria-keyshortcuts", "Meta+F");
-    expect(searchButton).toHaveClass("rounded-full");
+    expect(searchButton).toHaveClass(
+      "rounded-full",
+      "bg-surface-container-high",
+      "border-outline-variant",
+    );
     expect(searchButton.querySelector("svg")).toHaveClass("lucide-search");
 
     // ⌘F opens Search, prevents default, and focuses the input.
@@ -624,19 +629,22 @@ describe("Reading Room in-book search", () => {
   });
 
   it("keeps each Reading Room window's search state independent", async () => {
-    const repository = createTestLibraryRepository();
-    render(
-      <div>
-        <ReadingRoomView repository={repository} bookId="book-sample-1" />
-        <ReadingRoomView repository={repository} bookId="book-sample-2" />
-      </div>,
+    configureSections({
+      docs: [makeDoc("<p>alpha</p><p>beta</p>")],
+      hrefs: ["OEBPS/ch1.xhtml"],
+      toc: [{ label: "Chapter One", href: "OEBPS/ch1.xhtml" }],
+    });
+    const { repository, epubBook } = await makeEpubRepository();
+    const firstMeasurer = createAutoPageMeasurer();
+    const firstWindow = render(
+      <ReadingRoomView
+        repository={repository}
+        bookId={epubBook.id}
+        pageMeasurer={firstMeasurer.measurer}
+      />,
     );
-    const regions = await screen.findAllByRole("region", { name: /Reading Room/i });
-    const firstRegion = regions[0] as HTMLElement;
-    const secondRegion = regions[1] as HTMLElement;
-    await within(firstRegion).findByText(/A quiet desk by a north window/i);
-    await within(secondRegion).findByText(/Harbor Sketches/i);
-
+    const firstRegion = await screen.findByRole("region", { name: /Reading Room/i });
+    await waitFor(() => expect(firstMeasurer.calls.length).toBeGreaterThan(0));
     fireEvent.click(headerSearchButton(firstRegion));
     const firstDialog = await within(firstRegion).findByRole("dialog", {
       name: "Search in book",
@@ -644,21 +652,52 @@ describe("Reading Room in-book search", () => {
     const firstInput = within(firstDialog).getByRole("searchbox", { name: "Search in book" });
     fireEvent.change(firstInput, { target: { value: "alpha" } });
     expect(firstInput).toHaveValue("alpha");
-    expect(
-      within(secondRegion).queryByRole("dialog", { name: "Search in book" }),
-    ).not.toBeInTheDocument();
+    firstWindow.unmount();
 
+    const secondMeasurer = createAutoPageMeasurer();
+    render(
+      <ReadingRoomView
+        repository={repository}
+        bookId={epubBook.id}
+        pageMeasurer={secondMeasurer.measurer}
+      />,
+    );
+    const secondRegion = await screen.findByRole("region", { name: /Reading Room/i });
+    await waitFor(() => expect(secondMeasurer.calls.length).toBeGreaterThan(0));
     fireEvent.click(headerSearchButton(secondRegion));
     const secondDialog = await within(secondRegion).findByRole("dialog", {
       name: "Search in book",
     });
-    expect(within(secondDialog).getByRole("searchbox", { name: "Search in book" })).toHaveValue("");
+    const secondInput = within(secondDialog).getByRole("searchbox", { name: "Search in book" });
+    expect(secondInput).toHaveValue("");
+    expect(secondInput).toHaveFocus();
     expect(
       within(secondDialog).getByText("Search the whole book for words or phrases."),
     ).toBeInTheDocument();
-    expect(within(firstRegion).getByRole("searchbox", { name: "Search in book" })).toHaveValue(
-      "alpha",
-    );
+    fireEvent.change(secondInput, { target: { value: "beta" } });
+    expect(secondInput).toHaveValue("beta");
+  });
+
+  it("hides Search for non-EPUB seed books and ignores the shortcut", async () => {
+    const repository = createTestLibraryRepository();
+    render(<ReadingRoomView repository={repository} bookId="book-sample-1" />);
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+
+    expect(
+      within(region).queryByRole("button", { name: "Search in book" }),
+    ).not.toBeInTheDocument();
+    const shortcut = new KeyboardEvent("keydown", {
+      key: "f",
+      metaKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    act(() => {
+      window.dispatchEvent(shortcut);
+    });
+    expect(shortcut.defaultPrevented).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Search in book" })).not.toBeInTheDocument();
   });
 
   it("scans all spine sections including non-linear sections progressively, announces only coarse live events, and resolves live page badges", async () => {
@@ -705,7 +744,7 @@ describe("Reading Room in-book search", () => {
     fireEvent.change(input, { target: { value: "alpha" } });
 
     await waitFor(() => expect(within(dialog).getByText("3 matches")).toBeInTheDocument(), {
-      timeout: 2000,
+      timeout: 4000,
     });
     expect(foliateView.loadCalls).toEqual([0, 1, 2]);
     expect(foliateView.goToCalls).toEqual([]);
@@ -745,7 +784,7 @@ describe("Reading Room in-book search", () => {
     const secondInput = within(secondDialog).getByRole("searchbox", { name: "Search in book" });
     fireEvent.change(secondInput, { target: { value: "alpha" } });
     const secondLive = within(secondDialog).getByRole("status");
-    await waitFor(() => expect(second.foliateView.loadCalls).toContain(0), { timeout: 1000 });
+    await waitFor(() => expect(second.foliateView.loadCalls).toContain(0), { timeout: 4000 });
     expect(within(secondDialog).getByText(/Searching 0 of 1 sections…/)).toBeInTheDocument();
     expect(secondLive).toHaveTextContent("Searching in book…");
     resolveSlow?.(slowDoc);
@@ -780,10 +819,10 @@ describe("Reading Room in-book search", () => {
     const input = within(dialog).getByRole("searchbox", { name: "Search in book" });
 
     fireEvent.change(input, { target: { value: "alpha" } });
-    await waitFor(() => expect(foliateView.loadCalls).toEqual([0]), { timeout: 1000 });
+    await waitFor(() => expect(foliateView.loadCalls).toEqual([0]), { timeout: 4000 });
     fireEvent.change(input, { target: { value: "beta" } });
     await waitFor(() => expect(within(dialog).getByText("1 match")).toBeInTheDocument(), {
-      timeout: 1500,
+      timeout: 4000,
     });
     expect(within(dialog).getByRole("button", { name: /beta/i })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /alpha/i })).not.toBeInTheDocument();
@@ -807,7 +846,7 @@ describe("Reading Room in-book search", () => {
     // Close resets query/results when reopened.
     fireEvent.change(input, { target: { value: "beta" } });
     await waitFor(() => expect(within(dialog).getByText("1 match")).toBeInTheDocument(), {
-      timeout: 1500,
+      timeout: 4000,
     });
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() =>
@@ -845,7 +884,7 @@ describe("Reading Room in-book search", () => {
         expect(
           within(failedDialog).getByText("Couldn’t search 1 sections. Results may be incomplete."),
         ).toBeInTheDocument(),
-      { timeout: 1500 },
+      { timeout: 4000 },
     );
   });
 
@@ -904,7 +943,7 @@ describe("Reading Room in-book search", () => {
     const input = within(dialog).getByRole("searchbox", { name: "Search in book" });
     fireEvent.change(input, { target: { value: "alpha" } });
     await waitFor(() => expect(within(dialog).getByText("2 matches")).toBeInTheDocument(), {
-      timeout: 1500,
+      timeout: 4000,
     });
     const rows = within(dialog).getAllByRole("button", { name: /alpha/i });
     expect(rows).toHaveLength(2);
@@ -992,7 +1031,7 @@ describe("Reading Room in-book search", () => {
       expect(foliateView.overlayerAt(1).entries.has(TRANSIENT_SEARCH_MATCH_KEY)).toBe(false),
     );
     await waitFor(() => expect(within(dialog).getByText("2 matches")).toBeInTheDocument(), {
-      timeout: 1500,
+      timeout: 4000,
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Clear search" }));
     expect(

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Icon, Search, X, cn } from "@tranquility/design-system";
+import { ChevronDown, ChevronUp, Icon, Popover, Search, X, cn } from "@tranquility/design-system";
 import {
   type ChangeEvent,
   type CompositionEvent as ReactCompositionEvent,
@@ -32,7 +32,6 @@ export interface ReaderSearchPopoverProps {
   onClearSearch: () => void;
 }
 
-const SEARCH_DIALOG_ROLE = "dialog" as const;
 const SEARCH_STATUS_ROLE = "status" as const;
 const SEARCH_GROUP_ROLE = "group" as const;
 
@@ -91,11 +90,8 @@ export function ReaderSearchPopover({
   onStepMatch,
   onClearSearch,
 }: ReaderSearchPopoverProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wasOpenRef = useRef(false);
-  const pointerDownInsideRef = useRef(false);
-  const dismissedOnPointerDownRef = useRef(false);
   const composingRef = useRef(false);
   const [searchingAnnouncement, setSearchingAnnouncement] = useState<string | null>(null);
   const announcedStartKeyRef = useRef<string | null>(null);
@@ -138,73 +134,6 @@ export function ReaderSearchPopover({
   }, [open, focusRequest]);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const rootSection = panelRef.current?.closest('[aria-label="Reading Room"]') ?? null;
-    const isInside = (target: EventTarget | null) => {
-      if (!(target instanceof Node)) {
-        return false;
-      }
-      return Boolean(panelRef.current?.contains(target) || anchorRef.current?.contains(target));
-    };
-    const isInAnotherReadingRoom = (target: EventTarget | null) => {
-      if (!rootSection || !(target instanceof Element)) {
-        return false;
-      }
-      const targetSection = target.closest('[aria-label="Reading Room"]');
-      return Boolean(targetSection && targetSection !== rootSection);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || composingRef.current) {
-        return;
-      }
-      event.stopPropagation();
-      onOpenChange(false);
-    };
-    const handleMouseDown = (event: MouseEvent) => {
-      if (isInAnotherReadingRoom(event.target)) {
-        pointerDownInsideRef.current = false;
-        dismissedOnPointerDownRef.current = false;
-        return;
-      }
-      if (isInside(event.target)) {
-        pointerDownInsideRef.current = true;
-        dismissedOnPointerDownRef.current = false;
-      } else {
-        pointerDownInsideRef.current = false;
-        dismissedOnPointerDownRef.current = true;
-        onOpenChange(false);
-      }
-    };
-    const handleClick = (event: MouseEvent) => {
-      if (isInAnotherReadingRoom(event.target)) {
-        pointerDownInsideRef.current = false;
-        dismissedOnPointerDownRef.current = false;
-        return;
-      }
-      const wasInside = pointerDownInsideRef.current;
-      const alreadyDismissed = dismissedOnPointerDownRef.current;
-      pointerDownInsideRef.current = false;
-      dismissedOnPointerDownRef.current = false;
-      if (wasInside || alreadyDismissed || isInside(event.target)) {
-        return;
-      }
-      onOpenChange(false);
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("click", handleClick);
-    return () => {
-      pointerDownInsideRef.current = false;
-      dismissedOnPointerDownRef.current = false;
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("click", handleClick);
-    };
-  }, [open, onOpenChange, anchorRef]);
-
-  useEffect(() => {
     if (!open || searchState.status !== "searching" || !searchState.query.trim()) {
       announcedStartKeyRef.current = null;
       setSearchingAnnouncement(null);
@@ -245,6 +174,9 @@ export function ReaderSearchPopover({
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+      }
       return;
     }
     if (event.key === "Enter") {
@@ -260,7 +192,7 @@ export function ReaderSearchPopover({
   };
 
   const liveRegionVisible = searchState.status === "complete" && !catastrophic;
-  const rawQuery = query.length > 0;
+  const hasQuery = query.trim().length > 0;
   const showCounter = matches.length > 0;
 
   const renderCompletionMessages = () => {
@@ -296,10 +228,12 @@ export function ReaderSearchPopover({
   };
 
   return (
-    <aside
-      ref={panelRef}
+    <Popover
+      bare
+      open={open}
+      onOpenChange={onOpenChange}
+      anchorRef={anchorRef}
       id="search-popover"
-      role={SEARCH_DIALOG_ROLE}
       aria-label="Search in book"
       className="reader-search-popdown is-open fixed top-16 right-8 z-30 w-80 max-w-[calc(100vw-2rem)]"
     >
@@ -329,22 +263,20 @@ export function ReaderSearchPopover({
           >
             {activeNumber}/{matches.length}
           </span>
-          <button
-            id="search-clear-btn"
-            type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              onClearSearch();
-              inputRef.current?.focus();
-            }}
-            className={cn(
-              "w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors duration-state-change cursor-pointer",
-              "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-              rawQuery ? "" : "opacity-60",
-            )}
-          >
-            <Icon icon={X} size="xs" />
-          </button>
+          {hasQuery ? (
+            <button
+              id="search-clear-btn"
+              type="button"
+              aria-label="Clear search"
+              onClick={() => {
+                onClearSearch();
+                inputRef.current?.focus();
+              }}
+              className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+            >
+              <Icon icon={X} size="xs" />
+            </button>
+          ) : null}
           {hasMatches ? (
             <div className="flex items-center gap-0.5 pl-1 border-l border-outline-variant/60">
               <button
@@ -367,24 +299,22 @@ export function ReaderSearchPopover({
           ) : null}
         </div>
 
-        <div
-          className="tq-popover overflow-hidden flex flex-col divide-y divide-outline-variant/50"
-          aria-busy={isSearching ? "true" : undefined}
-        >
-          <div className="overflow-y-auto overscroll-contain flex flex-col divide-y divide-outline-variant/50 max-h-[min(28rem,calc(100vh-6rem))]">
-            <div
-              role={SEARCH_STATUS_ROLE}
-              aria-live="polite"
-              aria-atomic="true"
-              aria-busy={isSearching ? "true" : undefined}
-              className={cn(
-                liveRegionVisible ? "flex flex-col divide-y divide-outline-variant/50" : "sr-only",
-              )}
-            >
-              {searchState.status === "searching" ? searchingAnnouncement : null}
-              {renderCompletionMessages()}
-            </div>
-
+        <div className="tq-popover overflow-hidden flex flex-col divide-y divide-outline-variant/50">
+          <div
+            role={SEARCH_STATUS_ROLE}
+            aria-live="polite"
+            aria-atomic="true"
+            className={cn(
+              liveRegionVisible ? "flex flex-col divide-y divide-outline-variant/50" : "sr-only",
+            )}
+          >
+            {searchState.status === "searching" ? searchingAnnouncement : null}
+            {renderCompletionMessages()}
+          </div>
+          <div
+            aria-busy={isSearching ? "true" : undefined}
+            className="overflow-y-auto overscroll-contain flex flex-col divide-y divide-outline-variant/50 max-h-[min(28rem,calc(100vh-6rem))]"
+          >
             {searchState.status === "idle" ? (
               <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
                 Search the whole book for words or phrases.
@@ -474,6 +404,6 @@ export function ReaderSearchPopover({
           </div>
         </div>
       </div>
-    </aside>
+    </Popover>
   );
 }

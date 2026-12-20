@@ -130,6 +130,7 @@ describe("ReaderSearchPopover", () => {
       "w-80",
       "max-w-[calc(100vw-2rem)]",
     );
+    expect(dialog).not.toHaveClass("tq-glass", "p-panel-padding");
     expect(dialog.querySelector(".tq-glass")).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent(/Companion/);
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
@@ -146,7 +147,7 @@ describe("ReaderSearchPopover", () => {
 
     const counter = within(dialog).getByText("0/0");
     expect(counter).toHaveClass("hidden", "font-mono", "tabular-nums");
-    expect(within(dialog).getByRole("button", { name: "Clear search" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
     expect(
       within(dialog).queryByRole("button", { name: "Previous match" }),
     ).not.toBeInTheDocument();
@@ -179,6 +180,7 @@ describe("ReaderSearchPopover", () => {
     fireEvent.change(input, { target: { value: "quiet " } });
     expect(callbacks.onQueryChange).toHaveBeenCalledWith("quiet ");
 
+    expect(within(dialog).getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     const counter = within(dialog).getByText("1/2");
     expect(counter).not.toHaveClass("hidden");
     expect(counter).toHaveClass("font-mono", "text-[11px]", "tabular-nums");
@@ -241,11 +243,13 @@ describe("ReaderSearchPopover", () => {
       }),
     });
     const dialog = screen.getByRole("dialog", { name: "Search in book" });
-    expect(within(dialog).getByText("Searching 0 of 3 sections…")).toBeInTheDocument();
-    expect(dialog.querySelector("[aria-busy='true']")).toBeInTheDocument();
+    const progress = within(dialog).getByText("Searching 0 of 3 sections…");
+    expect(progress).toBeInTheDocument();
+    expect(progress.closest("[aria-busy='true']")).not.toBeNull();
     const liveRegion = within(dialog).getByRole("status");
     expect(liveRegion).toHaveClass("sr-only");
     expect(liveRegion).toHaveTextContent("Searching in book…");
+    expect(liveRegion.closest("[aria-busy='true']")).toBeNull();
 
     rerenderWith({
       query: "quiet",

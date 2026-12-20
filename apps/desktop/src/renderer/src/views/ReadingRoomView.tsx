@@ -625,6 +625,8 @@ export function ReadingRoomView({
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
+  // Live CFI page targets already measured for annotations/TOC; search matches reuse this map and
+  // omit badges when unresolved rather than reading stored page snapshots or measuring more.
   const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
     if (!isFoliateBook) {
       return undefined;
@@ -782,7 +784,7 @@ export function ReadingRoomView({
     };
   }, [isFoliateBook, bookId, repository]);
 
-  const searchOpen = activePopover === "search" && !formatting.zenMode;
+  const searchOpen = activePopover === "search" && !formatting.zenMode && isFoliateBook;
 
   const cancelSearchRun = useCallback(() => {
     searchGenerationRef.current += 1;
@@ -1001,7 +1003,7 @@ export function ReadingRoomView({
       if (event.isComposing || event.keyCode === 229 || searchComposingRef.current) {
         return;
       }
-      if (formatting.zenMode) {
+      if (!isFoliateBook || formatting.zenMode) {
         return;
       }
       event.preventDefault();
@@ -1013,7 +1015,7 @@ export function ReadingRoomView({
     return () => {
       window.removeEventListener("keydown", handleFindShortcut);
     };
-  }, [formatting.zenMode]);
+  }, [formatting.zenMode, isFoliateBook]);
 
   const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
   const canGoNext = isFoliateBook
@@ -1848,27 +1850,30 @@ export function ReadingRoomView({
                   onResetFormatting={handleResetFormatting}
                 />
               </div>
-              <div className="relative">
-                <span ref={searchAnchorRef} className="inline-flex">
-                  <Button
-                    id="search-toggle-btn"
-                    variant="utility"
-                    size="icon"
-                    aria-label="Search in book"
-                    title="Search in book (⌘F)"
-                    aria-haspopup="dialog"
-                    aria-expanded={activePopover === "search"}
-                    aria-keyshortcuts="Meta+F"
-                    onClick={() => togglePopover("search")}
-                    className={cn(
-                      "w-9 h-9 rounded-full hover:bg-surface-container-low",
-                      activePopover === "search" && "bg-surface-container text-on-surface",
-                    )}
-                  >
-                    <Icon icon={SearchIcon} size="sm" />
-                  </Button>
-                </span>
-              </div>
+              {isFoliateBook ? (
+                <div className="relative">
+                  <span ref={searchAnchorRef} className="inline-flex">
+                    <Button
+                      id="search-toggle-btn"
+                      variant="icon"
+                      size="icon"
+                      aria-label="Search in book"
+                      title="Search in book (⌘F)"
+                      aria-haspopup="dialog"
+                      aria-expanded={activePopover === "search"}
+                      aria-controls="search-popover"
+                      aria-keyshortcuts="Meta+F"
+                      onClick={() => togglePopover("search")}
+                      className={cn(
+                        "hover:bg-surface-container-low",
+                        activePopover === "search" && "bg-surface-container text-on-surface",
+                      )}
+                    >
+                      <Icon icon={SearchIcon} size="sm" />
+                    </Button>
+                  </span>
+                </div>
+              ) : null}
               <div className="relative">
                 <span ref={annotationsAnchorRef} className="inline-flex">
                   <Button
