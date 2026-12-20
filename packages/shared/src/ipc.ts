@@ -161,6 +161,7 @@ export interface TranquilityBridge {
   requestMicrophonePermission?(): Promise<PermissionStatus>;
   requestAccessibilityPermission?(): Promise<PermissionStatus>;
   requestInputMonitoringPermission?(): Promise<PermissionStatus>;
+  requestSpeechRecognitionPermission?(): Promise<PermissionStatus>;
   refreshPermissions?(): Promise<DesktopAppState>;
   getMcpServerStatus?(): Promise<McpServerStatus>;
   retryMcpServer?(): Promise<McpServerStatus>;

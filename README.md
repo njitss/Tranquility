@@ -182,6 +182,12 @@ If Input Monitoring is not granted, Globe/Fn is remapped under Keyboard Shortcut
 
 Packaged builds compile and ad-hoc sign the nested helper as part of electron-builder's app signing pass; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
 
+## macOS Dictation Permissions
+
+On-device Dictation checks permissions silently at startup, when a window regains focus, and on explicit refresh; it never prompts just by opening Tranquility or starting Dictation. Microphone status/requests use Electron media access (`systemPreferences`), while Speech Recognition status/requests use the macOS helper’s silent `dictation-check` and explicit `dictation-request-speech` modes. Microphone access is required for recording; Speech Recognition authorization is required for the on-device `SFSpeechRecognizer` fallback and is shown in state on all macOS versions.
+
+Explicit permission actions open the macOS privacy deep links for Microphone (`Privacy_Microphone`) or Speech Recognition (`Privacy_SpeechRecognition`) when access is denied. If a deep link fails to open or does not land on the right pane, open **System Settings → Privacy & Security → Microphone** or **Speech Recognition** manually and enable Tranquility, then restart Tranquility after changing permissions. Deep-link failures are swallowed so the explicit permission action still reports its status and manual guidance stays available.
+
 ## Pronunciation Lexicon
 
 Settings → Read-Aloud → **Pronunciation Lexicon** manages global word/phrase → phonetic respelling entries. Respellings are sent as ordinary text and apply only to Read-Aloud synthesis; the EPUB text, sentence extraction, highlights, CFI, and resume quotes stay raw and unchanged.
