@@ -74,7 +74,6 @@ describe("ReadAloudFab", () => {
       "Next paragraph",
       "Stop Read-Aloud",
       "Read-Aloud playback speed",
-      "Sleep timer off",
       "Narration settings",
     ]);
     expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
@@ -421,8 +420,9 @@ describe("ReadAloudFab", () => {
     );
   });
 
-  it("shows a compact armed sleep timer indicator in the expanded FAB and hides it when Off", () => {
+  it("hides the sleep timer clock when Off, shows a compact active readout when armed, and keeps consistent non-shrinking FAB spacing", () => {
     const onOpenNarrationSettings = vi.fn();
+    const onOpenSleepTimer = vi.fn();
     const baseProps = {
       status: "playing" as const,
       autoFollow: true,
@@ -442,6 +442,7 @@ describe("ReadAloudFab", () => {
       onDismissError: vi.fn(),
       narrationSettingsOpen: false,
       onOpenNarrationSettings,
+      onOpenSleepTimer,
     };
     const armedMinute: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
@@ -456,21 +457,49 @@ describe("ReadAloudFab", () => {
     const { rerender } = render(
       <ReadAloudFab {...baseProps} sleepTimer={DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT} />,
     );
-    const offTimer = screen.getByRole("button", { name: "Sleep timer off" });
-    expect(offTimer).toHaveAttribute("title", "Sleep timer off");
-    expect(offTimer).toHaveTextContent("");
-    expect(offTimer.querySelector("svg")).toBeInTheDocument();
-    fireEvent.click(offTimer);
-    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
+
+    const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
+    expect(region.style.getPropertyValue("--tq-fab-open-width")).toBe(
+      "var(--tq-fab-open-width-wide)",
+    );
+    const expandedBar = region.querySelector(".tq-fab-expanded-bar");
+    expect(expandedBar).not.toBeNull();
+    expect(expandedBar).toHaveClass("gap-1");
+    for (const button of Array.from(expandedBar?.querySelectorAll("button") ?? [])) {
+      expect(button).toHaveClass("shrink-0");
+    }
+    const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    expect(speedButton).toHaveClass("px-2", "py-1", "text-[11px]");
+    expect(screen.queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
+    expect(
+      Array.from(expandedBar?.querySelectorAll("button") ?? []).map(
+        (button) => button.getAttribute("aria-label") ?? button.textContent,
+      ),
+    ).toEqual([
+      "Previous paragraph",
+      "Previous sentence",
+      "Pause Read-Aloud",
+      "Next sentence",
+      "Next paragraph",
+      "Stop Read-Aloud",
+      "Read-Aloud playback speed",
+      "Narration settings",
+    ]);
 
     rerender(<ReadAloudFab {...baseProps} sleepTimer={armedMinute} />);
+    expect(
+      screen
+        .getByRole("region", { name: /Read-Aloud playback controls/i })
+        .style.getPropertyValue("--tq-fab-open-width"),
+    ).toBe("var(--tq-fab-open-width-widest)");
     const timerButton = screen.getByRole("button", {
       name: "Sleep timer: 14:52 remaining",
     });
     expect(timerButton).toHaveAttribute("title", "Sleep timer: 14:52 remaining");
     expect(timerButton).toHaveTextContent("14:52");
+    expect(timerButton).not.toHaveAttribute("aria-haspopup");
+    expect(timerButton).toHaveClass("shrink-0");
     expect(timerButton.querySelector("svg")).toBeInTheDocument();
-    const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
     const narrationButton = screen.getByRole("button", { name: "Narration settings" });
     expect(
       speedButton.compareDocumentPosition(timerButton) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -479,7 +508,7 @@ describe("ReadAloudFab", () => {
       timerButton.compareDocumentPosition(narrationButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     fireEvent.click(timerButton);
-    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(2);
+    expect(onOpenSleepTimer).toHaveBeenCalledTimes(1);
 
     rerender(
       <ReadAloudFab
@@ -492,12 +521,19 @@ describe("ReadAloudFab", () => {
         }}
       />,
     );
+    expect(
+      screen
+        .getByRole("region", { name: /Read-Aloud playback controls/i })
+        .style.getPropertyValue("--tq-fab-open-width"),
+    ).toBe("var(--tq-fab-open-width-wider)");
     const chapterTimer = screen.getByRole("button", {
       name: "Sleep timer: stops at the end of this chapter",
     });
     expect(chapterTimer).toHaveAttribute("title", "Sleep timer: stops at the end of this chapter");
     expect(chapterTimer).toHaveTextContent("");
     expect(chapterTimer.querySelector("svg")).toBeInTheDocument();
+    fireEvent.click(chapterTimer);
+    expect(onOpenSleepTimer).toHaveBeenCalledTimes(2);
   });
 
   it("changes Play to Resume Read-Aloud with resume tooltip when a saved spoken place exists and reverts when cleared", () => {

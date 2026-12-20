@@ -505,7 +505,7 @@ async function bootstrapApplication(): Promise<void> {
     },
     {
       onOpenSettings: async (request) => {
-        await settingsWindow?.openSettings(request?.section);
+        await settingsWindow?.openSettings(request?.section, request?.focus);
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),

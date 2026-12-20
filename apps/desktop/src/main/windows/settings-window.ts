@@ -1,4 +1,9 @@
-import type { AppRoute, SettingsSection } from "@tranquility/shared";
+import type {
+  AppRoute,
+  SettingsFocus,
+  SettingsFocusEvent,
+  SettingsSection,
+} from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { BrowserWindow } from "electron";
 
@@ -19,6 +24,7 @@ export class SettingsWindowController {
   private isLoaded = false;
   private pendingRoute: AppRoute | null = null;
   private pendingSettingsFocus: SettingsSection | null = null;
+  private pendingSettingsFocusIntent: SettingsFocus | null = null;
   private readonly options: SettingsWindowOptions;
 
   constructor(options: SettingsWindowOptions) {
@@ -100,6 +106,7 @@ export class SettingsWindowController {
         this.isLoaded = false;
         this.pendingRoute = null;
         this.pendingSettingsFocus = null;
+        this.pendingSettingsFocusIntent = null;
       }
     });
 
@@ -138,13 +145,22 @@ export class SettingsWindowController {
     }
   }
 
-  async openSettings(focusSection: SettingsSection = "general"): Promise<void> {
+  async openSettings(
+    focusSection: SettingsSection = "general",
+    focus?: SettingsFocus,
+  ): Promise<void> {
     this.pendingSettingsFocus = focusSection;
+    this.pendingSettingsFocusIntent = focus ?? null;
     const win = await this.createOrShow(true);
     if (!win.isDestroyed() && this.isLoaded && this.pendingSettingsFocus !== null) {
       const target = this.pendingSettingsFocus;
+      const intent = this.pendingSettingsFocusIntent;
       this.pendingSettingsFocus = null;
-      win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, target);
+      this.pendingSettingsFocusIntent = null;
+      const payload: SettingsSection | SettingsFocusEvent = intent
+        ? { section: target, focus: intent }
+        : target;
+      win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, payload);
     }
   }
 
@@ -153,6 +169,7 @@ export class SettingsWindowController {
     this.isLoaded = false;
     this.pendingRoute = null;
     this.pendingSettingsFocus = null;
+    this.pendingSettingsFocusIntent = null;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }

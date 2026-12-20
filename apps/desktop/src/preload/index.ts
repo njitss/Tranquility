@@ -16,6 +16,7 @@ import type {
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
   SetReadAloudSleepTimerRequest,
+  SettingsFocusEvent,
   SettingsSection,
   SyncConnectResult,
   SyncFolderCandidate,
@@ -71,7 +72,7 @@ const bridge: TranquilityBridge = {
   openBookWindow: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, bookId),
   openSettings: (request?: OpenSettingsRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, request),
-  onSettingsFocus: (listener: (section: SettingsSection) => void) =>
+  onSettingsFocus: (listener: (event: SettingsSection | SettingsFocusEvent) => void) =>
     subscribeChannel(IPC_CHANNELS.SETTINGS_FOCUS, listener),
   libraryCall: (request: LibraryRpcRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),

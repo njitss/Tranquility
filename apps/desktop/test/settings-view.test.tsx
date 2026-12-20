@@ -4,8 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
   type ProvidersResponse,
+  type ReadAloudSleepTimerSnapshot,
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
@@ -1860,6 +1862,232 @@ describe("SettingsView", () => {
       within(general).queryByRole("switch", { name: /check for updates/i }),
     ).not.toBeInTheDocument();
     expect(within(general).queryByText(/Last checked/i)).not.toBeInTheDocument();
+  });
+
+  it("exposes a collapsed Sleep timer subsection in Read-Aloud Settings with disabled controls when unavailable and search support", async () => {
+    const setReadAloudSleepTimer = vi.fn();
+    const { bridge } = createBridgeMock(
+      createTestState({
+        readAloudTimer: {
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          mode: "off",
+          available: false,
+        },
+      }),
+      { setReadAloudSleepTimer },
+    );
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    const disclosure = within(ttsSection).getByRole("button", { name: "Sleep timer" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure).toHaveAttribute("aria-controls", "sleep-timer-panel");
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+    expect(panel).not.toBeVisible();
+
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(panel).toBeVisible();
+    const off = within(panel).getByRole("button", { name: "Off" });
+    expect(off).toBeDisabled();
+    expect(off).toHaveAttribute("aria-pressed", "true");
+    for (const name of [
+      "End of chapter",
+      "15m — 15 minutes",
+      "30m — 30 minutes",
+      "45m — 45 minutes",
+      "60m — 60 minutes",
+    ]) {
+      const button = within(panel).getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-pressed", "false");
+    }
+    expect(within(panel).queryByRole("timer")).not.toBeInTheDocument();
+    fireEvent.click(off);
+    expect(setReadAloudSleepTimer).not.toHaveBeenCalled();
+
+    for (const query of ["sleep timer", "15 minutes", "End of chapter"]) {
+      fireEvent.change(screen.getByLabelText("Search settings"), {
+        target: { value: query },
+      });
+      expect(
+        within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("button", {
+          name: "Read-Aloud (TTS)",
+        }),
+      ).toHaveAttribute("aria-current", "page");
+      expect(
+        within(screen.getByTestId("read-aloud-section")).getByTestId("sleep-timer-panel"),
+      ).toBeVisible();
+    }
+  });
+
+  it("renders active Sleep timer status in Settings and dispatches mode changes through the bridge", async () => {
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const setReadAloudSleepTimer = vi.fn(async (request: { mode: string }) => ({
+      ...armed,
+      mode: request.mode,
+      remainingMs: request.mode === "30m" ? 30 * 60 * 1000 : armed.remainingMs,
+      endOfChapter:
+        request.mode === "end-of-chapter" ? { chapterKey: "ch-1", isFinalChapter: false } : null,
+      lastChange: "changed",
+    }));
+    const { bridge } = createBridgeMock(createTestState({ readAloudTimer: armed }), {
+      setReadAloudSleepTimer,
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    fireEvent.click(within(ttsSection).getByRole("button", { name: "Sleep timer" }));
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+    const timer = within(panel).getByRole("timer");
+    expect(timer).toHaveAttribute("aria-live", "off");
+    expect(timer).toHaveTextContent("Stops in 14:52.");
+    expect(within(panel).getByRole("button", { name: "15m — 15 minutes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(within(panel).getByRole("button", { name: "30m — 30 minutes" }));
+    expect(setReadAloudSleepTimer).toHaveBeenCalledWith({ mode: "30m" });
+    await waitFor(() =>
+      expect(within(panel).getByRole("timer")).toHaveTextContent("Stops in 30:00."),
+    );
+    expect(within(panel).getByRole("button", { name: "30m — 30 minutes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(within(panel).getByRole("button", { name: "End of chapter" }));
+    expect(setReadAloudSleepTimer).toHaveBeenLastCalledWith({ mode: "end-of-chapter" });
+    await waitFor(() =>
+      expect(within(panel).getByRole("timer")).toHaveTextContent(
+        "Stops at the end of this chapter.",
+      ),
+    );
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Off" }));
+    expect(setReadAloudSleepTimer).toHaveBeenLastCalledWith({ mode: "off" });
+    await waitFor(() => expect(within(panel).queryByRole("timer")).not.toBeInTheDocument());
+  });
+
+  it("does not announce a timer change when initial Settings hydration loads an already-armed timer", async () => {
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const { bridge } = createBridgeMock(createTestState({ readAloudTimer: armed }));
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const announcer = screen.getByTestId("settings-sleep-timer-announcement");
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    fireEvent.click(within(ttsSection).getByRole("button", { name: "Sleep timer" }));
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+    await waitFor(() =>
+      expect(within(panel).getByRole("timer")).toHaveTextContent("Stops in 14:52."),
+    );
+    expect(announcer).toHaveTextContent("");
+  });
+
+  it("announces arm, change, off, and expiry sleep timer transitions from Settings", async () => {
+    const offAvailable: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "off",
+      available: true,
+      playback: "speaking",
+    };
+    const makeSnapshot = (
+      mode: ReadAloudSleepTimerSnapshot["mode"],
+      lastChange: ReadAloudSleepTimerSnapshot["lastChange"],
+    ): ReadAloudSleepTimerSnapshot => ({
+      ...offAvailable,
+      mode,
+      remainingMs:
+        mode === "15m"
+          ? 15 * 60 * 1000
+          : mode === "30m"
+            ? 30 * 60 * 1000
+            : mode === "45m"
+              ? 45 * 60 * 1000
+              : mode === "60m"
+                ? 60 * 60 * 1000
+                : null,
+      endOfChapter:
+        mode === "end-of-chapter" ? { chapterKey: "ch-1", isFinalChapter: false } : null,
+      lastChange,
+    });
+    const setReadAloudSleepTimer = vi.fn(async (request: { mode: string }) =>
+      makeSnapshot(request.mode as ReadAloudSleepTimerSnapshot["mode"], "changed"),
+    );
+    const { bridge, emitState } = createBridgeMock(
+      createTestState({ readAloudTimer: offAvailable }),
+      {
+        setReadAloudSleepTimer,
+      },
+    );
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const announcer = screen.getByTestId("settings-sleep-timer-announcement");
+    expect(announcer).toHaveAttribute("aria-live", "polite");
+    expect(announcer).toHaveTextContent("");
+
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    fireEvent.click(within(ttsSection).getByRole("button", { name: "Sleep timer" }));
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "15m — 15 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes."));
+    fireEvent.click(within(panel).getByRole("button", { name: "30m — 30 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 30 minutes."));
+    fireEvent.click(within(panel).getByRole("button", { name: "End of chapter" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to end of chapter."));
+    fireEvent.click(within(panel).getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer off."));
+    fireEvent.click(within(panel).getByRole("button", { name: "15m — 15 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes."));
+
+    act(() => {
+      emitState(createTestState({ readAloudTimer: makeSnapshot("off", "expired") }));
+    });
+    expect(announcer).toHaveTextContent("Sleep timer ended.");
   });
 
   it("omits the Updates row when update state is missing instead of fabricating a version", () => {

@@ -643,7 +643,7 @@ describe("Reading Room Narration settings", () => {
     }
   });
 
-  it("renders broadcast sleep timer state, dispatches timer actions, and forwards active chapter/boundary signals", async () => {
+  it("renders broadcast sleep timer state, hides the clock when Off, opens Settings from the active clock, and forwards active chapter/boundary signals", async () => {
     const { repository, epubBook } = await makeEpubRepository();
     const armed: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
@@ -656,15 +656,9 @@ describe("Reading Room Narration settings", () => {
       lastChange: "armed",
     };
     let stateListener: ((state: DesktopAppState) => void) | null = null;
-    const setReadAloudSleepTimer = vi.fn(async (request: { mode: string }) => ({
-      ...armed,
-      mode: request.mode,
-      remainingMs: request.mode === "30m" ? 30 * 60 * 1000 : armed.remainingMs,
-    }));
     const reportReadAloudActiveChapter = vi.fn(async () => {});
     const reportReadAloudChapterBoundary = vi.fn(async () => ({ stopRequested: true }));
-    const { bridge, desktopState } = createBridgeMock({
-      setReadAloudSleepTimer,
+    const { bridge, desktopState, openSettings } = createBridgeMock({
       reportReadAloudActiveChapter,
       reportReadAloudChapterBoundary,
       onStateChanged: vi.fn((listener) => {
@@ -715,16 +709,7 @@ describe("Reading Room Narration settings", () => {
         });
       });
       const fab = await screen.findByTestId("read-aloud-fab");
-      const offTimerButton = await within(fab).findByRole("button", {
-        name: "Sleep timer off",
-      });
-      expect(offTimerButton).toHaveAttribute("title", "Sleep timer off");
-      expect(offTimerButton).toHaveTextContent("");
-      fireEvent.click(offTimerButton);
-      const offDialog = await screen.findByRole("dialog", { name: "Narration" });
-      expect(within(offDialog).getByRole("button", { name: "Off" })).toBeDisabled();
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+      expect(within(fab).queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
 
       const next = structuredClone(desktopState);
       next.readAloudTimer = armed;
@@ -734,14 +719,11 @@ describe("Reading Room Narration settings", () => {
       const timerButton = await within(fab).findByRole("button", {
         name: "Sleep timer: 14:52 remaining",
       });
+      expect(timerButton).toHaveTextContent("14:52");
       fireEvent.click(timerButton);
-      const dialog = await screen.findByRole("dialog", { name: "Narration" });
-      expect(within(dialog).getByRole("timer")).toHaveTextContent("Stops in 14:52.");
-      fireEvent.click(within(dialog).getByRole("button", { name: "30m — 30 minutes" }));
-      expect(setReadAloudSleepTimer).toHaveBeenCalledWith({ mode: "30m" });
-      await waitFor(() =>
-        expect(within(dialog).getByRole("timer")).toHaveTextContent("Stops in 30:00."),
-      );
+      expect(openSettings).toHaveBeenCalledWith({ section: "read-aloud", focus: "sleep-timer" });
+      expect(openSettings).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }
