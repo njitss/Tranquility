@@ -1,4 +1,14 @@
-import { Button, Card, Icon, Library, List, Plus, Text, cn } from "@tranquility/design-system";
+import {
+  Button,
+  Card,
+  ChevronRight,
+  Icon,
+  Library,
+  List,
+  Plus,
+  Text,
+  cn,
+} from "@tranquility/design-system";
 import type {
   Book,
   BookSortBy,
@@ -6,6 +16,7 @@ import type {
   LibraryRepository,
   UpdateBookInput,
 } from "@tranquility/shared";
+import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookGridCard } from "./library/BookGridCard.js";
@@ -16,6 +27,7 @@ export interface LibraryViewProps {
   repository: LibraryRepository;
   activeCollectionId: string | null;
   onOpenBook: (bookId: string) => void;
+  onSelectCollection?: (collectionId: string) => void;
   collections?: readonly Collection[];
   onLibraryMutated?: () => Promise<void> | void;
 }
@@ -28,6 +40,10 @@ const SORT_OPTIONS: ReadonlyArray<{ value: BookSortBy; label: string }> = [
   { value: "author", label: "Author" },
   { value: "progress", label: "Progress" },
 ];
+
+function formatDirectBookCount(count: number): string {
+  return `${count} ${count === 1 ? "book" : "books"}`;
+}
 
 function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
   let latest: Book | null = null;
@@ -57,11 +73,14 @@ export function LibraryView({
   repository,
   activeCollectionId,
   onOpenBook,
+  onSelectCollection,
   collections: collectionsProp,
   onLibraryMutated,
 }: LibraryViewProps) {
   const viewModeGroupName = useId();
+  const childSectionIdPrefix = useId();
   const [books, setBooks] = useState<Book[]>([]);
+  const [allBooks, setAllBooks] = useState<Book[]>([]);
   const [loadedCollections, setLoadedCollections] = useState<Collection[]>([]);
   const collections = collectionsProp ?? loadedCollections;
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
@@ -100,20 +119,23 @@ export function LibraryView({
       if (showLoading) {
         setLoading(true);
       }
-      void repository
-        .listBooks({
-          ...(activeCollectionId ? { collectionId: activeCollectionId } : {}),
-          sortBy,
-        })
-        .then((nextBooks) => {
+      const allBooksPromise = activeCollectionId ? repository.listBooks({ sortBy }) : null;
+      const directBooksPromise = repository.listBooks({
+        ...(activeCollectionId ? { collectionId: activeCollectionId } : {}),
+        sortBy,
+      });
+      void Promise.all([directBooksPromise, allBooksPromise])
+        .then(([nextBooks, nextAllBooks]) => {
           if (booksSeqRef.current === seq) {
             setBooks(nextBooks);
+            setAllBooks(nextAllBooks ?? nextBooks);
             setLoading(false);
           }
         })
         .catch(() => {
           if (booksSeqRef.current === seq) {
             setBooks([]);
+            setAllBooks([]);
             setLoading(false);
           }
         });
@@ -159,6 +181,7 @@ export function LibraryView({
     try {
       const updated = await repository.assignBookToCollection(bookId, collectionId);
       setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
+      setAllBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
       await onLibraryMutated?.();
     } catch {
       setFeedback({
@@ -194,6 +217,7 @@ export function LibraryView({
           ? prev.filter((book) => book.id !== updated.id)
           : prev.map((book) => (book.id === updated.id ? updated : book)),
       );
+      setAllBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
       await onLibraryMutated?.();
     } catch {
       setFeedback({
@@ -209,6 +233,7 @@ export function LibraryView({
     try {
       const updated = await repository.updateBook(bookId, patch);
       setBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
+      setAllBooks((prev) => prev.map((book) => (book.id === updated.id ? updated : book)));
       await onLibraryMutated?.();
       loadBooks(false);
       return updated;
@@ -227,6 +252,7 @@ export function LibraryView({
     try {
       await repository.removeBook(bookId);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
+      setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
       await onLibraryMutated?.();
     } catch {
       setFeedback({
@@ -273,26 +299,156 @@ export function LibraryView({
     }
   };
 
-  const activeCollectionName = useMemo(() => {
+  const effectiveParentIds = useMemo(
+    () => resolveEffectiveCollectionParentIds(collections),
+    [collections],
+  );
+
+  const activeCollection = useMemo(
+    () => collections.find((collection) => collection.id === activeCollectionId) ?? null,
+    [activeCollectionId, collections],
+  );
+
+  const activeCollectionName = activeCollectionId
+    ? (activeCollection?.name ?? "Collection")
+    : "All Books";
+
+  const breadcrumb = useMemo(() => {
     if (!activeCollectionId) {
-      return "All Books";
+      return [];
     }
-    return (
-      collections.find((collection) => collection.id === activeCollectionId)?.name ?? "Collection"
+    const byId = new Map(collections.map((collection) => [collection.id, collection]));
+    const path: Collection[] = [];
+    const visited = new Set<string>();
+    let currentId: string | null = activeCollectionId;
+    while (currentId !== null && !visited.has(currentId)) {
+      const collection = byId.get(currentId);
+      if (!collection) {
+        break;
+      }
+      path.unshift(collection);
+      visited.add(currentId);
+      currentId = effectiveParentIds.get(currentId) ?? null;
+    }
+    return path;
+  }, [activeCollectionId, collections, effectiveParentIds]);
+
+  const childCollections = useMemo(() => {
+    if (!activeCollectionId) {
+      return [];
+    }
+    return collections
+      .filter(
+        (collection) =>
+          collection.id !== activeCollectionId &&
+          effectiveParentIds.get(collection.id) === activeCollectionId,
+      )
+      .sort(
+        (a, b) =>
+          a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+  }, [activeCollectionId, collections, effectiveParentIds]);
+
+  const previewBooksByChildId = useMemo(() => {
+    const previews = new Map<string, Book[]>(
+      childCollections.map((collection) => [collection.id, []]),
     );
-  }, [activeCollectionId, collections]);
+    for (const book of allBooks) {
+      for (const child of childCollections) {
+        if (book.collectionIds.includes(child.id)) {
+          previews.get(child.id)?.push(book);
+        }
+      }
+    }
+    return previews;
+  }, [allBooks, childCollections]);
 
   const continueBook = useMemo(
     () => (activeCollectionId === null ? pickMostRecentlyReadBook(books) : null),
     [activeCollectionId, books],
   );
 
+  const renderBookCollection = (collectionBooks: readonly Book[]) =>
+    viewMode === "grid" ? (
+      <section
+        aria-label="Book covers"
+        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-gutter-md gap-y-gutter-lg"
+      >
+        {collectionBooks.map((book) => (
+          <BookGridCard
+            key={book.id}
+            book={book}
+            collections={collections}
+            onOpenBook={onOpenBook}
+            onAssignCollection={handleAssignCollection}
+            onUnassignCollection={handleUnassignCollection}
+            onCreateCollection={handleCreateCollection}
+            onUpdateBook={handleUpdateBook}
+            onRemoveBook={handleRemoveBook}
+          />
+        ))}
+      </section>
+    ) : (
+      <section
+        aria-label="Book list"
+        className="rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant overflow-visible"
+      >
+        <ul
+          aria-label="Editorial list"
+          className="m-0 p-0 list-none divide-y divide-outline-variant/60"
+        >
+          {collectionBooks.map((book) => (
+            <BookListRow
+              key={book.id}
+              book={book}
+              collections={collections}
+              onOpenBook={onOpenBook}
+              onAssignCollection={handleAssignCollection}
+              onUnassignCollection={handleUnassignCollection}
+              onCreateCollection={handleCreateCollection}
+              onUpdateBook={handleUpdateBook}
+              onRemoveBook={handleRemoveBook}
+            />
+          ))}
+        </ul>
+      </section>
+    );
+
   return (
     <section
       aria-label="Library"
       className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg"
     >
-      <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+      <header className="flex flex-col gap-2">
+        {breadcrumb.length > 1 ? (
+          <nav aria-label="Breadcrumb" className="min-w-0">
+            <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-1.5 font-label text-label-md text-on-surface-variant">
+              {breadcrumb.map((collection, index) => {
+                const isCurrent = index === breadcrumb.length - 1;
+                return (
+                  <li key={collection.id} className="inline-flex items-center gap-1.5 min-w-0">
+                    {isCurrent ? (
+                      <span aria-current="page" className="font-semibold text-on-surface truncate">
+                        {collection.name}
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onSelectCollection?.(collection.id)}
+                          className="min-w-0 truncate rounded-sm hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          {collection.name}
+                        </button>
+                        <Icon icon={ChevronRight} size="xs" />
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        ) : null}
         <Text as="h1" variant="headline-md">
           {activeCollectionName}
         </Text>
@@ -383,55 +539,71 @@ export function LibraryView({
               Loading Library...
             </Text>
           </Card>
-        ) : books.length === 0 ? (
-          <Card>
-            <Text variant="ui-md" tone="muted">
-              No books in this collection yet.
-            </Text>
-          </Card>
-        ) : viewMode === "grid" ? (
-          <section
-            aria-label="Book covers"
-            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-x-gutter-md gap-y-gutter-lg"
-          >
-            {books.map((book) => (
-              <BookGridCard
-                key={book.id}
-                book={book}
-                collections={collections}
-                onOpenBook={onOpenBook}
-                onAssignCollection={handleAssignCollection}
-                onUnassignCollection={handleUnassignCollection}
-                onCreateCollection={handleCreateCollection}
-                onUpdateBook={handleUpdateBook}
-                onRemoveBook={handleRemoveBook}
-              />
-            ))}
-          </section>
+        ) : activeCollectionId === null ? (
+          books.length === 0 ? (
+            <Card>
+              <Text variant="ui-md" tone="muted">
+                No books in this Collection yet.
+              </Text>
+            </Card>
+          ) : (
+            renderBookCollection(books)
+          )
         ) : (
-          <section
-            aria-label="Book list"
-            className="rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant overflow-visible"
-          >
-            <ul
-              aria-label="Editorial list"
-              className="m-0 p-0 list-none divide-y divide-outline-variant/60"
-            >
-              {books.map((book) => (
-                <BookListRow
-                  key={book.id}
-                  book={book}
-                  collections={collections}
-                  onOpenBook={onOpenBook}
-                  onAssignCollection={handleAssignCollection}
-                  onUnassignCollection={handleUnassignCollection}
-                  onCreateCollection={handleCreateCollection}
-                  onUpdateBook={handleUpdateBook}
-                  onRemoveBook={handleRemoveBook}
-                />
-              ))}
-            </ul>
-          </section>
+          <>
+            {books.length === 0 ? (
+              <Card>
+                <Text variant="ui-md" tone="muted">
+                  {childCollections.length > 0
+                    ? "No books added directly to this Collection yet."
+                    : "No books in this Collection yet."}
+                </Text>
+              </Card>
+            ) : (
+              renderBookCollection(books)
+            )}
+
+            {childCollections.map((child) => {
+              const childPreviewBooks = previewBooksByChildId.get(child.id) ?? [];
+              const headingId = `${childSectionIdPrefix}-child-${child.id}`;
+              return (
+                <section
+                  key={child.id}
+                  aria-labelledby={headingId}
+                  className="flex flex-col gap-gutter-md"
+                >
+                  <div className="flex flex-wrap items-center gap-gutter-sm">
+                    <Text
+                      as="h2"
+                      id={headingId}
+                      variant="label-md"
+                      className="flex flex-wrap items-center gap-gutter-sm"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectCollection?.(child.id)}
+                        className="px-2.5 py-0.5 rounded-full bg-transparent border border-outline-variant/60 hover:bg-surface-container font-label text-label-md font-normal text-on-surface-variant hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        {child.name}
+                      </button>{" "}
+                      <span className="font-label text-label-md font-normal text-on-surface-variant">
+                        {formatDirectBookCount(childPreviewBooks.length)}
+                      </span>
+                    </Text>
+                  </div>
+                  {childPreviewBooks.length === 0 ? (
+                    <Card>
+                      <Text variant="ui-md" tone="muted">
+                        No books added directly to this Collection yet.
+                      </Text>
+                    </Card>
+                  ) : (
+                    renderBookCollection(childPreviewBooks)
+                  )}
+                </section>
+              );
+            })}
+          </>
         )}
       </div>
     </section>
