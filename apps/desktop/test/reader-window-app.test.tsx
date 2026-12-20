@@ -15,6 +15,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
   afterEach(() => {
     cleanup();
     delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
   });
 
   it("hydrates theme from bridge, uses IPC libraryCall adapter, and syncs formatting and annotations live", async () => {
@@ -139,7 +140,122 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     }
   });
 
-  it("syncs document root theme to live OS preference when Match macOS is enabled", async () => {
+  it("applies custom App Theme root overrides and Reader Theme section precedence live", async () => {
+    const backendRepo = createTestLibraryRepository();
+    const originalTranquility = window.tranquility;
+    let settingsListener: ((next: AppSettings) => void) | null = null;
+    const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
+      switch (req.method) {
+        case "getBook":
+          return backendRepo.getBook(req.bookId);
+        case "listAnnotations":
+          return backendRepo.listAnnotations(req.bookId);
+        case "getReaderFormatting":
+          return backendRepo.getReaderFormatting();
+        default:
+          return null;
+      }
+    });
+
+    const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    customSettings.appearance.appTheme = {
+      activeCustomThemeId: "app-theme",
+      customThemes: [
+        {
+          id: "app-theme",
+          name: "Cozy Evening",
+          baseMode: "standard",
+          colors: {
+            accent: "#123456",
+            background: "#f0f0f0",
+            cardSurface: "#fafafa",
+            primaryText: "#111111",
+            mutedText: "#555555",
+            selection: "#dddddd",
+          },
+        },
+      ],
+    };
+    customSettings.appearance.readerTheme = {
+      activeCustomThemeId: "reader-theme",
+      customThemes: [
+        {
+          id: "reader-theme",
+          name: "Fog",
+          baseMode: "standard",
+          colors: {
+            pageBackground: "#f6efe0",
+            pageText: "#2a2620",
+            mutedText: "#827a6e",
+            selection: "#e2d9c5",
+          },
+        },
+      ],
+    };
+    const updatedReaderSettings = structuredClone(customSettings);
+    const updatedReaderTheme = updatedReaderSettings.appearance.readerTheme.customThemes[0];
+    if (!updatedReaderTheme) {
+      throw new Error("Expected custom reader theme");
+    }
+    updatedReaderTheme.colors.pageBackground = "#e8dfcf";
+    updatedReaderTheme.colors.selection = "#d0c5ad";
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(customSettings),
+        onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
+          settingsListener = listener;
+          return () => {};
+        }),
+        libraryCall,
+        onLibraryChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    try {
+      const { unmount } = render(<ReaderWindowApp bookId="book-sample-1" />);
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+
+      await vi.waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("light");
+        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+      expect(document.documentElement.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
+      expect(region).toHaveAttribute("data-reader-surface", "custom");
+      expect(region).toHaveAttribute("data-theme", "light");
+      expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      // Reader page roles win over App background/text roles inside the Reading Room.
+      expect(region.style.getPropertyValue("--tq-background")).toBe("#f6efe0");
+      expect(region.style.getPropertyValue("--tq-surface")).toBe("#f6efe0");
+      expect(region.style.getPropertyValue("--tq-on-surface")).toBe("#2a2620");
+      expect(region.style.getPropertyValue("--tq-on-surface-variant")).toBe("#827a6e");
+      expect(region.style.getPropertyValue("--tq-selection")).toBe("#e2d9c5");
+      // App Theme's other role (Card surface family) still applies on the section.
+      expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
+
+      await act(async () => {
+        settingsListener?.(updatedReaderSettings);
+      });
+      expect(region.style.getPropertyValue("--tq-background")).toBe("#e8dfcf");
+      expect(region.style.getPropertyValue("--tq-selection")).toBe("#d0c5ad");
+
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+      expect(region.style.getPropertyValue("--tq-background")).toBe("");
+      expect(region.style.getPropertyValue("--tq-selection")).toBe("");
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: originalTranquility,
+      });
+    }
+  });
+
+  it("keeps document root owned by App Theme while Match macOS resolves only the Reading Room section", async () => {
     const backendRepo = createTestLibraryRepository();
     await backendRepo.updateReaderFormatting({ matchSystemTheme: true });
     const originalTranquility = window.tranquility;
@@ -199,7 +315,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
       const region = await screen.findByRole("region", { name: /Reading Room/i });
       await within(region).findByText(/A quiet desk by a north window/i);
 
-      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.dataset.theme).toBe("light");
       expect(region).toHaveAttribute("data-theme", "dark");
 
       act(() => {

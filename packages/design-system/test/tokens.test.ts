@@ -68,6 +68,8 @@ describe("@tranquility/design-system tokens", () => {
     expect(tokens.dark["surface-card"]).toBe("#212221");
     expect(tokens.light["on-surface-muted"]).toBe("#494949");
     expect(tokens.dark["on-surface-muted"]).toBe("#C8C6BE");
+    expect(tokens.light.selection).toBe("#597D58");
+    expect(tokens.dark.selection).toBe("#A9D1A6");
     expect(tokens.light.track).toBe("#E4E6DE");
     expect(tokens.dark.track).toBe("#363835");
     expect(tokens.light["switch-off"]).toBe("#DFDDD6");
@@ -88,6 +90,8 @@ describe("@tranquility/design-system tokens", () => {
     expect(themesCss).toContain("--tq-surface-card: #212221;");
     expect(themesCss).toContain("--tq-switch-off: #DFDDD6;");
     expect(themesCss).toContain("--tq-switch-off: #35353A;");
+    expect(themesCss).toContain("--tq-selection: #597D58;");
+    expect(themesCss).toContain("--tq-selection: #A9D1A6;");
 
     const primitivesCss = readFileSync(
       resolve(pkgRoot, "src/styles/generated/primitives.css"),

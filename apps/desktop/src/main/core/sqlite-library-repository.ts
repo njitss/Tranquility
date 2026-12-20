@@ -73,6 +73,11 @@ import {
   readUserVersion,
   runPendingMigrations,
 } from "./sqlite-migrations.js";
+import {
+  type SyncRecordMergeMetadata,
+  compareSyncRecordWinners,
+  mergeSyncRecords,
+} from "./sync-merge.js";
 import { SYNC_ENTITY_REGISTRY, assertSyncEntityRegistrySchema } from "./sync-registry.js";
 import type { SyncMergeWriteOptions, SyncStoragePort } from "./sync-storage-port.js";
 import { createWordNetDictionary } from "./wordnet-dictionary.js";
@@ -162,6 +167,17 @@ interface BookmarkRow {
   updated_at: string;
   deleted_at: string | null;
   device_id: string;
+}
+
+function selectWinningRecords<T extends SyncRecordMergeMetadata>(
+  incoming: readonly T[],
+  local: readonly T[],
+): T[] {
+  const localById = new Map(local.map((record) => [record.id, record]));
+  return incoming.filter((record) => {
+    const existing = localById.get(record.id);
+    return !existing || compareSyncRecordWinners(record, existing) > 0;
+  });
 }
 
 function hashFileSha256(filePath: string): Promise<string> {
@@ -328,6 +344,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       collections: collectionRows.map((row) => ({
         id: row.id,
         name: row.name,
+        parentId: row.parent_id,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -375,7 +392,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     });
   }
 
-  writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): void {
+  writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): boolean {
     const parsedRecords = SyncRecordsSchema.parse(input);
     const localSeedBookIds = new Set(
       (
@@ -384,7 +401,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         }>
       ).map((row) => row.id),
     );
-    const records: SyncRecords = {
+    const filteredRecords: SyncRecords = {
       books: parsedRecords.books.filter((book) => !localSeedBookIds.has(book.id)),
       collections: parsedRecords.collections,
       bookCollections: parsedRecords.bookCollections.filter(
@@ -398,7 +415,8 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         (bookmark) => !localSeedBookIds.has(bookmark.bookId),
       ),
     };
-    const maxUpdatedAtMs = this.findMaxUpdatedAtMs(records);
+    const records = mergeSyncRecords([filteredRecords]);
+    const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
 
     const upsertBook = this.db.prepare(`
       INSERT INTO books (
@@ -428,10 +446,11 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         device_id = excluded.device_id
     `);
     const upsertCollection = this.db.prepare(`
-      INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
+        parent_id = excluded.parent_id,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at,
@@ -489,8 +508,22 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         device_id = excluded.device_id
     `);
 
-    const tx = this.db.transaction(() => {
-      for (const book of records.books) {
+    const tx = this.db.transaction((): boolean => {
+      const localRecords = this.exportSyncRecords();
+      const winningBooks = selectWinningRecords(records.books, localRecords.books);
+      const winningCollections = selectWinningRecords(
+        records.collections,
+        localRecords.collections,
+      );
+      const winningBookCollections = selectWinningRecords(
+        records.bookCollections,
+        localRecords.bookCollections,
+      );
+      const winningHighlights = selectWinningRecords(records.highlights, localRecords.highlights);
+      const winningNotes = selectWinningRecords(records.notes, localRecords.notes);
+      const winningBookmarks = selectWinningRecords(records.bookmarks, localRecords.bookmarks);
+
+      for (const book of winningBooks) {
         upsertBook.run(
           book.id,
           book.title,
@@ -514,17 +547,18 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           book.deviceId,
         );
       }
-      for (const collection of records.collections) {
+      for (const collection of winningCollections) {
         upsertCollection.run(
           collection.id,
           collection.name,
+          collection.parentId,
           collection.createdAt,
           collection.updatedAt,
           collection.deletedAt,
           collection.deviceId,
         );
       }
-      for (const bookCollection of records.bookCollections) {
+      for (const bookCollection of winningBookCollections) {
         upsertBookCollection.run(
           bookCollection.id,
           bookCollection.bookId,
@@ -535,7 +569,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           bookCollection.deviceId,
         );
       }
-      for (const highlight of records.highlights) {
+      for (const highlight of winningHighlights) {
         upsertHighlight.run(
           highlight.id,
           highlight.bookId,
@@ -547,7 +581,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           highlight.deviceId,
         );
       }
-      for (const note of records.notes) {
+      for (const note of winningNotes) {
         upsertNote.run(
           note.id,
           note.bookId,
@@ -559,7 +593,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           note.deviceId,
         );
       }
-      for (const bookmark of records.bookmarks) {
+      for (const bookmark of winningBookmarks) {
         upsertBookmark.run(
           bookmark.id,
           bookmark.bookId,
@@ -571,13 +605,25 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           bookmark.deviceId,
         );
       }
+      return (
+        winningBooks.length +
+          winningCollections.length +
+          winningBookCollections.length +
+          winningHighlights.length +
+          winningNotes.length +
+          winningBookmarks.length >
+        0
+      );
     });
-    tx();
+    const wroteChanges = tx();
 
     if (maxUpdatedAtMs !== null) {
       this.lastTimestampMs = Math.max(this.lastTimestampMs, maxUpdatedAtMs);
     }
-    options.onCommitted?.();
+    if (wroteChanges) {
+      options.onCommitted?.();
+    }
+    return wroteChanges;
   }
 
   private findMaxUpdatedAtMs(records: SyncRecords): number | null {
@@ -809,7 +855,12 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       .prepare(`
         SELECT
           (SELECT COUNT(*) FROM highlights WHERE book_id = ? AND deleted_at IS NULL) +
-          (SELECT COUNT(*) FROM notes WHERE book_id = ? AND deleted_at IS NULL) +
+          (
+            SELECT COUNT(*) FROM notes n
+            INNER JOIN highlights h
+              ON h.id = n.highlight_id AND h.book_id = n.book_id AND h.deleted_at IS NULL
+            WHERE n.book_id = ? AND n.deleted_at IS NULL
+          ) +
           (SELECT COUNT(*) FROM bookmarks WHERE book_id = ? AND deleted_at IS NULL) AS total
       `)
       .get(bookId, bookId, bookId) as { total: number };
@@ -892,7 +943,11 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         SELECT book_id, SUM(cnt) AS cnt FROM (
           SELECT book_id, COUNT(*) AS cnt FROM highlights WHERE deleted_at IS NULL GROUP BY book_id
           UNION ALL
-          SELECT book_id, COUNT(*) AS cnt FROM notes WHERE deleted_at IS NULL GROUP BY book_id
+          SELECT n.book_id, COUNT(*) AS cnt FROM notes n
+          INNER JOIN highlights h
+            ON h.id = n.highlight_id AND h.book_id = n.book_id AND h.deleted_at IS NULL
+          WHERE n.deleted_at IS NULL
+          GROUP BY n.book_id
           UNION ALL
           SELECT book_id, COUNT(*) AS cnt FROM bookmarks WHERE deleted_at IS NULL GROUP BY book_id
         ) GROUP BY book_id
@@ -1302,7 +1357,12 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
 
     const notes = (
       this.db
-        .prepare("SELECT * FROM notes WHERE book_id = ? AND deleted_at IS NULL")
+        .prepare(`
+          SELECT n.* FROM notes n
+          INNER JOIN highlights h
+            ON h.id = n.highlight_id AND h.book_id = n.book_id AND h.deleted_at IS NULL
+          WHERE n.book_id = ? AND n.deleted_at IS NULL
+        `)
         .all(bookId) as NoteRow[]
     ).map(
       (row): Note => ({

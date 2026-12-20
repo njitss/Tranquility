@@ -1,4 +1,8 @@
-import { tokens } from "@tranquility/design-system";
+import {
+  type ResolvedReaderRoleColors,
+  resolveReaderTheme,
+  tokens,
+} from "@tranquility/design-system";
 import type { Chapter, ReaderFontFamily, ReaderFormatting } from "@tranquility/shared";
 
 export interface FoliateTocItem {
@@ -90,15 +94,27 @@ export function resolveReaderTextAlign(
   return formatting.alignment;
 }
 
+export function getFallbackReaderColors(resolvedTheme: "light" | "dark"): ResolvedReaderRoleColors {
+  return resolveReaderTheme({
+    formatting: {
+      surfaceTheme: resolvedTheme === "dark" ? "obsidian" : "paper",
+      matchSystemTheme: false,
+    },
+    systemPrefersDark: false,
+  }).colors;
+}
+
 /**
- * Maps Tranquility ReaderFormatting settings into stylesheet rules for foliate-js renderer.setStyles().
+ * Maps Tranquility ReaderFormatting settings and resolved reader colors into stylesheet rules
+ * for foliate-js renderer.setStyles().
  */
 export function buildFoliateStyles(
   formatting: ReaderFormatting,
   resolvedTheme: "light" | "dark",
+  readerColors?: ResolvedReaderRoleColors,
 ): string {
   const isDark = resolvedTheme === "dark";
-  const textColor = isDark ? tokens.dark["on-surface"] : tokens.light["on-surface"];
+  const colors = readerColors ?? getFallbackReaderColors(resolvedTheme);
   const fontWeight = formatting.fontWeight === "medium" ? "500" : "400";
   const textAlign = resolveReaderTextAlign(formatting, { logical: true });
   const hyphens = formatting.autoHyphenation ? "auto" : "none";
@@ -110,14 +126,22 @@ export function buildFoliateStyles(
     @namespace epub "http://www.idpf.org/2007/ops";
     html {
       color-scheme: ${isDark ? "dark" : "light"};
+      --tq-reader-page-background: ${colors.pageBackground};
+      --tq-reader-page-text: ${colors.pageText};
+      --tq-reader-muted-text: ${colors.mutedText};
+      --tq-reader-selection: ${colors.selection};
     }
     html, body {
-      color: ${textColor} !important;
-      background: transparent !important;
+      color: ${colors.pageText} !important;
+      background: ${colors.pageBackground} !important;
       font-size: ${formatting.fontSizePx}px !important;
       line-height: ${formatting.lineHeight} !important;
       font-weight: ${fontWeight} !important;
       ${fontFamilyRule}
+    }
+    ::selection {
+      background-color: ${colors.selection} !important;
+      color: ${colors.pageText} !important;
     }
     p, li, blockquote, dd {
       line-height: ${formatting.lineHeight} !important;

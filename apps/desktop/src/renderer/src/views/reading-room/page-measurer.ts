@@ -1,3 +1,4 @@
+import type { ResolvedReaderRoleColors } from "@tranquility/design-system";
 import type { ReaderFormatting } from "@tranquility/shared";
 import { buildFoliateStyles } from "./foliate-helpers.js";
 import type { FoliatePaginatorAttributes } from "./foliate-helpers.js";
@@ -17,6 +18,7 @@ export interface FoliatePageLayout {
   signature: string;
   formatting: ReaderFormatting;
   resolvedTheme: "light" | "dark";
+  readerColors?: ResolvedReaderRoleColors;
   box: PageViewportBox;
   attributes: FoliatePaginatorAttributes;
 }
@@ -115,7 +117,9 @@ function throwIfStale(isStale: () => boolean): void {
 }
 
 function applyLayoutToPaginator(renderer: FoliatePaginatorLike, layout: FoliatePageLayout): void {
-  renderer.setStyles?.(buildFoliateStyles(layout.formatting, layout.resolvedTheme));
+  renderer.setStyles?.(
+    buildFoliateStyles(layout.formatting, layout.resolvedTheme, layout.readerColors),
+  );
   renderer.setAttribute?.("gap", layout.attributes.gap);
   renderer.setAttribute?.("margin", layout.attributes.margin);
   renderer.setAttribute?.("max-inline-size", layout.attributes.maxInlineSize);

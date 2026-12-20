@@ -34,6 +34,7 @@
       "surface-variant": { "$type": "color", "$value": "#E4E6DE" },
       "on-surface-variant": { "$type": "color", "$value": "{palette.neutrals.charcoal-gray}" },
       "on-surface-muted": { "$type": "color", "$value": "{semantic.light.on-surface-variant}" },
+      "selection": { "$type": "color", "$value": "#597D58" },
       "track": { "$type": "color", "$value": "{semantic.light.surface-variant}" },
       "switch-off": { "$type": "color", "$value": "#DFDDD6" },
       "outline": { "$type": "color", "$value": "#6E6E6D" },

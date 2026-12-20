@@ -12,13 +12,15 @@ export const EpubCfiSchema = z
   .regex(/^epubcfi\(.+\)$/, "Must be a valid epubcfi(...) expression");
 export type EpubCfi = z.infer<typeof EpubCfiSchema>;
 
-export const AnnotationAnchorSchema = z.object({
-  cfi: EpubCfiSchema,
-  chapterId: z.string().min(1),
-  pageNumber: z.number().int().positive(),
-  textOffset: z.number().int().nonnegative().optional(),
-  quote: z.string().min(1).optional(),
-});
+export const AnnotationAnchorSchema = z
+  .object({
+    cfi: EpubCfiSchema,
+    chapterId: z.string().min(1),
+    pageNumber: z.number().int().positive(),
+    textOffset: z.number().int().nonnegative().optional(),
+    quote: z.string().min(1).optional(),
+  })
+  .strict();
 export type AnnotationAnchor = z.infer<typeof AnnotationAnchorSchema>;
 
 export const HighlightColorSchema = z.enum([
@@ -171,22 +173,26 @@ export function resolveEffectiveCollectionParentIds(
   return effective;
 }
 
-export const ChapterPageSchema = z.object({
-  pageNumber: z.number().int().positive(),
-  cfi: EpubCfiSchema,
-  paragraphs: z.array(z.string().min(1)).min(1),
-});
+export const ChapterPageSchema = z
+  .object({
+    pageNumber: z.number().int().positive(),
+    cfi: EpubCfiSchema,
+    paragraphs: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
 export type ChapterPage = z.infer<typeof ChapterPageSchema>;
 
-export const ChapterSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  order: z.number().int().nonnegative(),
-  startPage: z.number().int().positive(),
-  endPage: z.number().int().positive(),
-  parentChapterId: z.string().min(1).nullable().default(null),
-  pages: z.array(ChapterPageSchema).min(1),
-});
+export const ChapterSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    order: z.number().int().nonnegative(),
+    startPage: z.number().int().positive(),
+    endPage: z.number().int().positive(),
+    parentChapterId: z.string().min(1).nullable().default(null),
+    pages: z.array(ChapterPageSchema).min(1),
+  })
+  .strict();
 export type Chapter = z.infer<typeof ChapterSchema>;
 
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
