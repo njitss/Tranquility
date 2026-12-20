@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import time
 import uuid
@@ -604,6 +605,22 @@ class StreamingPlaybackQueue:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(session.interrupt_event.wait(), timeout=pause_ms / 1000.0)
 
+    @staticmethod
+    def _holds_sentences_for_manual_advance(session: _PlaybackSession) -> bool:
+        # Headless E2E-only deterministic pacing for the mock Speech Engine; production ignores it.
+        return (
+            os.environ.get("TRANQUILITY_E2E_HEADLESS") == "1"
+            and getattr(session.provider, "PROVIDER_ID", None) == "mock-tts"
+            and bool(session.params.get("hold_sentences"))
+        )
+
+    async def _wait_for_manual_sentence_advance(self, session: _PlaybackSession) -> None:
+        while not session.cancelled and not session.paused and session.seek_target is None:
+            session.interrupt_event.clear()
+            if session.cancelled or session.paused or session.seek_target is not None:
+                break
+            await session.interrupt_event.wait()
+
     async def _process_session(self, session: _PlaybackSession) -> None:
         if session.cancelled:
             if not session.completion_future.done():
@@ -663,7 +680,6 @@ class StreamingPlaybackQueue:
                         continue
                     break
 
-                total = len(session.sentences)
                 await self._wait_gate(session)
 
                 if session.cancelled:
@@ -714,7 +730,7 @@ class StreamingPlaybackQueue:
                             TTSSentenceEvent(
                                 session_id=session.session_id,
                                 sentence_index=idx,
-                                total_sentences=total,
+                                total_sentences=len(session.sentences),
                                 text=session.display_sentences[idx],
                                 spoken_text=spoken_text,
                                 sample_rate=audio_chunk.sample_rate,
@@ -746,16 +762,19 @@ class StreamingPlaybackQueue:
                 session.published_cursor = idx
                 if not self._has_audience(session):
                     session.ack_cursor = max(session.ack_cursor, idx)
-                if session.cursor < total:
+                if session.cursor < len(session.sentences):
                     self._schedule_prefetch(session, session.cursor)
-                    await self._interruptible_pause(session, session.sentence_pause_ms)
+                    if self._holds_sentences_for_manual_advance(session):
+                        await self._wait_for_manual_sentence_advance(session)
+                    else:
+                        await self._interruptible_pause(session, session.sentence_pause_ms)
 
                 await asyncio.sleep(0)
 
             await self._publish(
                 TTSCompletedEvent(
                     session_id=session.session_id,
-                    total_sentences=total,
+                    total_sentences=len(session.sentences),
                     timestamp_ms=_now_ms(),
                 )
             )

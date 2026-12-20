@@ -161,6 +161,38 @@ async function readPaginatorMetrics(
   });
 }
 
+async function expectTransientHighlightAtPrefix(
+  readerPage: Page,
+  prefix: string,
+  timeout = 10_000,
+): Promise<{
+  highlight: TransientHighlightSnapshot;
+  targetRect: { x: number; y: number; width: number; height: number };
+}> {
+  let highlight: TransientHighlightSnapshot | null = null;
+  let targetRect: { x: number; y: number; width: number; height: number } | null = null;
+  await expect
+    .poll(
+      async () => {
+        highlight = await readTransientHighlight(readerPage);
+        targetRect = await readParagraphFirstRect(readerPage, prefix);
+        if (!highlight.firstRect || !targetRect) {
+          return false;
+        }
+        return (
+          Math.abs(highlight.firstRect.x - (targetRect.x - 4)) <= 2 &&
+          Math.abs(highlight.firstRect.y - (targetRect.y - 3)) <= 2
+        );
+      },
+      { timeout },
+    )
+    .toBe(true);
+  if (!highlight?.firstRect || !targetRect) {
+    throw new Error(`Expected transient Read-Aloud Highlight near "${prefix}".`);
+  }
+  return { highlight, targetRect };
+}
+
 function buildSingleChapterMultiPageEpub(targetPath: string): void {
   const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -189,12 +221,12 @@ function buildSingleChapterMultiPageEpub(targetPath: string): void {
 
   const paragraphs = Array.from({ length: 28 }, (_, idx) => {
     const num = idx + 1;
-    return `<p style="padding-bottom: 48px;">Passage ${num} describes steady attention along the quiet cedar desk while daylight shifts slowly across the wooden floor and brass lamp.</p>`;
+    return `<p style="min-height: 40vh; padding-bottom: 48px;">Passage ${num} describes steady attention along the quiet cedar desk while daylight shifts slowly across the wooden floor and brass lamp.</p>`;
   }).join("\n");
 
   const ch1Xhtml = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
-  <body><h1>Chapter One</h1>${paragraphs}</body>
+  <body>${paragraphs}</body>
 </html>`;
 
   writeFileSync(
@@ -250,12 +282,12 @@ function buildMultiPageEpub(targetPath: string): void {
 
   const ch1Xhtml = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
-  <body><h1>Chapter One</h1>${ch1Paragraphs}</body>
+  <body>${ch1Paragraphs}</body>
 </html>`;
 
   const ch2Xhtml = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
-  <body><h1>Chapter Two</h1><p>Chapter two opens with a clear breath and steady pace. A second sentence continues calmly. A third sentence concludes the chapter.</p></body>
+  <body><p>Chapter two opens with a clear breath and steady pace. A second sentence continues calmly. A third sentence concludes the chapter.</p></body>
 </html>`;
 
   writeFileSync(
@@ -294,7 +326,7 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
         tts: {
           sentencePauseMs: 5000,
           providerConfig: {
-            "mock-tts": { simulated_latency_ms: 40 },
+            "mock-tts": { simulated_latency_ms: 40, hold_sentences: true },
           },
         },
       }),
@@ -375,35 +407,34 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
     const nextParagraphStart = `Sentence alpha ${paragraphNumber + 1} begins`;
     await expect.poll(readOverlaySubtitle, { timeout: 10_000 }).toContain(nextParagraphStart);
 
+    // Previous Paragraph while playing steps back to the prior Paragraph start.
+    await clickFabButton(fab, "Previous paragraph");
+    await expect
+      .poll(readOverlaySubtitle, { timeout: 10_000 })
+      .toContain(`Sentence alpha ${paragraphNumber} begins`);
+    await expect(fab).toHaveAttribute("data-status", "playing");
+    await clickFabButton(fab, "Next paragraph");
+    await expect.poll(readOverlaySubtitle, { timeout: 10_000 }).toContain(nextParagraphStart);
+
     // Paused Next Paragraph moves highlight/position to the target first sentence and stays paused.
     await clickFabButton(fab, "Pause Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
     await clickFabButton(fab, "Next paragraph");
     await expect(fab).toHaveAttribute("data-status", "paused");
     const pausedTargetPrefix = `Sentence alpha ${paragraphNumber + 2} `;
-    await expect
-      .poll(
-        async () => {
-          const highlight = await readTransientHighlight(readerPage);
-          const targetRect = await readParagraphFirstRect(readerPage, pausedTargetPrefix);
-          if (!highlight.firstRect || !targetRect) {
-            return false;
-          }
-          return (
-            Math.abs(highlight.firstRect.x - (targetRect.x - 4)) <= 2 &&
-            Math.abs(highlight.firstRect.y - (targetRect.y - 3)) <= 2
-          );
-        },
-        { timeout: 10_000 },
-      )
-      .toBe(true);
+    await expectTransientHighlightAtPrefix(readerPage, pausedTargetPrefix);
+
+    // Paused Previous Paragraph steps back to the prior Paragraph start without leaving paused.
+    await clickFabButton(fab, "Previous paragraph");
+    await expect(fab).toHaveAttribute("data-status", "paused");
+    await expectTransientHighlightAtPrefix(readerPage, `Sentence alpha ${paragraphNumber + 1} `);
 
     // Play resumes from the paused-Paragraph target.
     await clickFabButton(fab, "Resume Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
     await expect
       .poll(readOverlaySubtitle, { timeout: 10_000 })
-      .toContain(`Sentence alpha ${paragraphNumber + 2} begins`);
+      .toContain(`Sentence alpha ${paragraphNumber + 1} begins`);
 
     await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
@@ -513,7 +544,7 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
         tts: {
           sentencePauseMs: 500,
           providerConfig: {
-            "mock-tts": { simulated_latency_ms: 80 },
+            "mock-tts": { simulated_latency_ms: 80, hold_sentences: true },
           },
         },
       }),
@@ -722,6 +753,17 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .poll(async () => (await readTransientHighlight(readerPage)).rectCount, { timeout: 10_000 })
       .toBe(0);
 
+    // Hold the selected Passage sentence during verification instead of racing short pause timers.
+    await mainPage.evaluate(() =>
+      window.tranquility.updateSettings({
+        tts: {
+          providerConfig: {
+            "mock-tts": { simulated_latency_ms: 60, hold_sentences: true },
+          },
+        },
+      }),
+    );
+
     // Start Read-Aloud from the Passage popover ("Start dictation from here").
     const selectedText = await readerPage.evaluate(() => {
       const view = document.querySelector("foliate-view") as {
@@ -818,7 +860,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     await mainPage.evaluate(() =>
       window.tranquility.updateSettings({
         tts: {
-          sentencePauseMs: 100,
+          sentencePauseMs: 500,
           providerConfig: {
             "mock-tts": { simulated_latency_ms: 40 },
           },
@@ -902,13 +944,13 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     await clickFabButton(fab, "Pause Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "paused", { timeout: 10_000 });
 
-    // Give each sentence a generous pause so Next -> verify -> Previous has zero timer race.
+    // Hold sentences until explicit navigation so Next -> verify -> Previous cannot race timers.
     await mainPage.evaluate(() =>
       window.tranquility.updateSettings({
         tts: {
           sentencePauseMs: 2500,
           providerConfig: {
-            "mock-tts": { simulated_latency_ms: 40 },
+            "mock-tts": { simulated_latency_ms: 40, hold_sentences: true },
           },
         },
       }),
@@ -933,25 +975,21 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     const playingNum = Number(playingNumMatch?.[1]);
     expect(playingNum).toBeGreaterThanOrEqual(2);
 
-    const activeHighlight = await readTransientHighlight(readerPage);
+    const { highlight: activeHighlight, targetRect: playingDomRect } =
+      await expectTransientHighlightAtPrefix(readerPage, `Passage ${playingNum} `);
     expect(["#597D58", "#A9D1A6"]).toContain(activeHighlight.fill);
     expect(["0.32", "0.3"]).toContain(activeHighlight.groupOpacity);
-    const playingDomRect = await readParagraphFirstRect(readerPage, `Passage ${playingNum} `);
-    expect(activeHighlight.firstRect).not.toBeNull();
-    expect(playingDomRect).not.toBeNull();
     expect(activeHighlight.firstRect?.rx).toBe(4);
     expect(
-      Math.abs((activeHighlight.firstRect?.x ?? 0) - ((playingDomRect?.x ?? 0) - 4)),
+      Math.abs((activeHighlight.firstRect?.x ?? 0) - (playingDomRect.x - 4)),
     ).toBeLessThanOrEqual(2);
     expect(
-      Math.abs((activeHighlight.firstRect?.y ?? 0) - ((playingDomRect?.y ?? 0) - 3)),
+      Math.abs((activeHighlight.firstRect?.y ?? 0) - (playingDomRect.y - 3)),
     ).toBeLessThanOrEqual(2);
     expect(
-      Math.abs((activeHighlight.firstRect?.width ?? 0) - ((playingDomRect?.width ?? 0) + 8)),
+      Math.abs((activeHighlight.firstRect?.width ?? 0) - (playingDomRect.width + 8)),
     ).toBeLessThanOrEqual(2);
-    expect(activeHighlight.firstRect?.height ?? 0).toBeGreaterThan(
-      (playingDomRect?.height ?? 0) + 4,
-    );
+    expect(activeHighlight.firstRect?.height ?? 0).toBeGreaterThan(playingDomRect.height + 4);
 
     // Click FAB Previous sentence -> must step directly back to Passage (K - 1), not repeat Passage K.
     await clickFabButton(fab, "Previous sentence");
@@ -967,16 +1005,15 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
       )
       .toContain(expectedPrevPrefix);
 
-    const prevHighlight = await readTransientHighlight(readerPage);
-    const prevDomRect = await readParagraphFirstRect(readerPage, expectedPrevPrefix);
-    expect(prevHighlight.firstRect).not.toBeNull();
-    expect(prevDomRect).not.toBeNull();
-    expect(
-      Math.abs((prevHighlight.firstRect?.x ?? 0) - ((prevDomRect?.x ?? 0) - 4)),
-    ).toBeLessThanOrEqual(2);
-    expect(
-      Math.abs((prevHighlight.firstRect?.y ?? 0) - ((prevDomRect?.y ?? 0) - 3)),
-    ).toBeLessThanOrEqual(2);
+    const { highlight: prevHighlight, targetRect: prevDomRect } =
+      await expectTransientHighlightAtPrefix(readerPage, expectedPrevPrefix);
+    expect(prevHighlight.firstRect?.rx).toBe(4);
+    expect(Math.abs((prevHighlight.firstRect?.x ?? 0) - (prevDomRect.x - 4))).toBeLessThanOrEqual(
+      2,
+    );
+    expect(Math.abs((prevHighlight.firstRect?.y ?? 0) - (prevDomRect.y - 3))).toBeLessThanOrEqual(
+      2,
+    );
 
     await clickFabButton(fab, "Stop Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
@@ -1016,7 +1053,7 @@ test("tray dispatcher routes Paragraph commands through real IPC to the Reading 
         tts: {
           sentencePauseMs: 5000,
           providerConfig: {
-            "mock-tts": { simulated_latency_ms: 40 },
+            "mock-tts": { simulated_latency_ms: 40, hold_sentences: true },
           },
         },
       }),
