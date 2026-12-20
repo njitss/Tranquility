@@ -1331,6 +1331,54 @@ describe("ReadingRoomReadAloudController", () => {
     controller.dispose();
   });
 
+  it("cancels a buffered owned loading session immediately on local Stop without duplicate ghost cancel", async () => {
+    const reader = createFakeReaderPort([{ html: "<p>Loading sentence. Second sentence.</p>" }]);
+    const controlCalls: TTSControlRequest[] = [];
+    let resolveSpeak!: (res: TTSSpeakResponse) => void;
+    const tts = {
+      speak: async (_req: TTSSpeakRequest): Promise<TTSSpeakResponse> =>
+        new Promise((resolve) => {
+          resolveSpeak = resolve;
+        }),
+      controlSpeech: async (req: TTSControlRequest): Promise<TTSControlResponse> => {
+        controlCalls.push(req);
+        return {
+          session_id: req.session_id ?? "sess-loading",
+          status: "cancelled",
+          sentence_index: 0,
+        };
+      },
+    };
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    const playPromise = controller.play();
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("loading"));
+    controller.handleOverlayState(
+      overlayState({
+        phase: "speaking",
+        sessionId: "sess-loading",
+        ownerBookId: "book-1",
+        sentenceIndex: 0,
+      }),
+    );
+
+    await controller.stop();
+    expect(controller.getSnapshot().status).toBe("idle");
+    expect(controlCalls).toEqual([{ action: "cancel", session_id: "sess-loading" }]);
+
+    resolveSpeak({ session_id: "sess-loading", sentence_count: 1, status: "started" });
+    await playPromise;
+    expect(controller.getSnapshot().status).toBe("idle");
+    expect(controlCalls).toEqual([{ action: "cancel", session_id: "sess-loading" }]);
+    controller.dispose();
+  });
+
   it("yields when another owner starts speaking while initial speak() is still loading", async () => {
     const reader = createFakeReaderPort([{ html: "<p>First sentence. Second sentence.</p>" }]);
     const controlCalls: TTSControlRequest[] = [];

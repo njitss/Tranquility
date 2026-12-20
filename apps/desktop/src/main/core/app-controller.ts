@@ -578,12 +578,24 @@ export class AppController {
     return this.tts.getActivePlayback();
   }
 
+  getLastOwnerPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getLastOwnerPlayback();
+  }
+
+  getTerminalErrorPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getTerminalErrorPlayback();
+  }
+
   getActiveSpeechSessionId(): string | null {
     return this.tts.getActiveSessionId();
   }
 
-  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
-    await this.tts.handleReadAloudCommand(command);
+  async dispatchGenericReadAloudCommand(
+    command: ReadAloudCommand,
+    expectedSessionId?: string,
+    requesterBookId?: string,
+  ): Promise<void> {
+    await this.tts.handleReadAloudCommand(command, expectedSessionId, requesterBookId);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

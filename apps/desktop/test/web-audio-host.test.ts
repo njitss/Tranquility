@@ -523,6 +523,41 @@ describe("WebAudioPlaybackHost", () => {
     expect(mediaSession.handlers.get("previoustrack")).toBeNull();
   });
 
+  it("routes mediaSession stop through the owner-aware onStop callback with the active session", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    const controls: TTSControlRequest[] = [];
+    const stops: Array<string | undefined> = [];
+
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: (req) => controls.push(req),
+      onStop: (expectedSessionId) => stops.push(expectedSessionId),
+    });
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-media", total_sentences: 1, timestamp_ms: 10 },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-media",
+        index: 0,
+        total: 1,
+        text: "Stop me.",
+        samples: [0.1, 0.2],
+      }),
+    );
+
+    mediaSession.trigger("stop");
+
+    expect(stops).toEqual(["sess-media"]);
+    expect(controls).toEqual([]);
+    host.dispose();
+  });
+
   it("reports zero-length PCM frames via onSentenceStart before acking so slot indices never gap, and cancels cleanly", () => {
     const ctx = new FakeAudioContext();
     const acks: TTSStreamAck[] = [];

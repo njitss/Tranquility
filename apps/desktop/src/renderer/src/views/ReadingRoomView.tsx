@@ -1722,6 +1722,37 @@ export function ReadingRoomView({
     );
   };
 
+  const handleReadAloudStop = () => {
+    const controller = readAloudControllerRef.current;
+    if (!controller) {
+      return;
+    }
+    const snapshot = controller.getSnapshot();
+    const expectedSessionId = controller.getActiveSessionId();
+    const bridge = window.tranquility;
+    if (snapshot.status === "loading") {
+      // Always reset/cancel the requesting controller's own loading attempt; main applies ownership
+      // guards before canceling any attributed pending preparation.
+      void controller.stop();
+      if (typeof bridge?.stopReadAloud === "function") {
+        void bridge.stopReadAloud({}).catch(() => {});
+      }
+      return;
+    }
+    if (snapshot.status === "error") {
+      const errorSessionId = controller.getErrorSessionId();
+      void controller.stop();
+      if (errorSessionId && typeof bridge?.stopReadAloud === "function") {
+        void bridge.stopReadAloud({ expectedSessionId: errorSessionId }).catch(() => {});
+      }
+      return;
+    }
+    void controller.stop();
+    if (expectedSessionId && typeof bridge?.stopReadAloud === "function") {
+      void bridge.stopReadAloud({ expectedSessionId }).catch(() => {});
+    }
+  };
+
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
   const footerVisible = footerHovered;
   const floatingNavButtons = [
@@ -2096,7 +2127,7 @@ export function ReadingRoomView({
           isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
           onPlay={() => void readAloudControllerRef.current?.play()}
           onPause={() => void readAloudControllerRef.current?.pause()}
-          onStop={() => void readAloudControllerRef.current?.stop()}
+          onStop={handleReadAloudStop}
           onPrev={() => void readAloudControllerRef.current?.prevSentence()}
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
           onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}

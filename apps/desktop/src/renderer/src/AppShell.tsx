@@ -153,6 +153,11 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       onControl: (req) => {
         void bridge.controlSpeech?.(req)?.catch(() => {});
       },
+      onStop: (expectedSessionId) => {
+        void bridge
+          .stopReadAloud?.(expectedSessionId ? { expectedSessionId } : {})
+          ?.catch(() => {});
+      },
       onSentenceStart: (progress) => {
         void bridge.reportTtsPlaybackProgress?.(progress)?.catch(() => {});
       },
@@ -325,10 +330,13 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   }, []);
 
-  const handleCreateCollection = async (name: string) => {
+  const handleCreateCollection = async (name: string, parentId?: string | null) => {
     setLibraryFeedback(null);
     try {
-      const created = await activeRepository.createCollection({ name });
+      const created = await activeRepository.createCollection({
+        name,
+        ...(parentId ? { parentId } : {}),
+      });
       setCollections((prev) => [...prev, created]);
     } catch (error) {
       setLibraryFeedback({

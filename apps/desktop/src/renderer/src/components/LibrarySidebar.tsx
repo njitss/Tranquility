@@ -2,10 +2,11 @@ import {
   Badge,
   BookOpen,
   Button,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Folder,
+  FolderOpen,
   Icon,
   Input,
   Library,
@@ -21,10 +22,16 @@ import {
   Sun,
   Text,
   Trash2,
+  X,
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CollectionTreeNode,
+  MAX_COLLECTION_INDENT_STEPS,
+  buildCollectionTree,
+} from "../lib/collection-tree.js";
 
 const THEME_LABELS: Record<AppTheme, string> = {
   system: "System",
@@ -38,6 +45,21 @@ const THEME_ICONS = {
   dark: Moon,
 } as const;
 
+function collectAncestorIds(
+  collectionId: string,
+  parents: ReadonlyMap<string, string | null>,
+): string[] {
+  const ancestors: string[] = [];
+  const visited = new Set<string>([collectionId]);
+  let parentId = parents.get(collectionId) ?? null;
+  while (parentId !== null && !visited.has(parentId)) {
+    ancestors.push(parentId);
+    visited.add(parentId);
+    parentId = parents.get(parentId) ?? null;
+  }
+  return ancestors;
+}
+
 export interface LibrarySidebarProps {
   books: readonly Book[];
   collections: readonly Collection[];
@@ -49,7 +71,7 @@ export interface LibrarySidebarProps {
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
-  onCreateCollection: (name: string) => Promise<void> | void;
+  onCreateCollection: (name: string, parentId?: string | null) => Promise<void> | void;
   onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
   onDeleteCollection: (collectionId: string) => Promise<void> | void;
   onOpenVoiceDesign?: () => void;
@@ -60,10 +82,16 @@ export interface LibrarySidebarProps {
 interface CollectionOptionsMenuProps {
   collection: Collection;
   onRename: (collection: Collection) => void;
+  onCreateInside: (collection: Collection) => void;
   onDelete: (collection: Collection) => void;
 }
 
-function CollectionOptionsMenu({ collection, onRename, onDelete }: CollectionOptionsMenuProps) {
+function CollectionOptionsMenu({
+  collection,
+  onRename,
+  onCreateInside,
+  onDelete,
+}: CollectionOptionsMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
 
@@ -101,6 +129,18 @@ function CollectionOptionsMenu({ collection, onRename, onDelete }: CollectionOpt
         >
           <Icon icon={PenLine} size="xs" />
           <span>Rename Collection</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`New Collection Inside ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            onCreateInside(collection);
+          }}
+          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={Plus} size="xs" />
+          <span>New Collection Inside</span>
         </button>
         <button
           type="button"
@@ -143,6 +183,7 @@ export function LibrarySidebar({
 }: LibrarySidebarProps) {
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [creatingCollection, setCreatingCollection] = useState(false);
+  const [creatingParentId, setCreatingParentId] = useState<string | null>(null);
   const [collectionName, setCollectionName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [renamingCollectionId, setRenamingCollectionId] = useState<string | null>(null);
@@ -150,17 +191,89 @@ export function LibrarySidebar({
   const [renaming, setRenaming] = useState(false);
   const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [collapsedCollectionIds, setCollapsedCollectionIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const creationInputRef = useRef<HTMLInputElement | null>(null);
 
-  const openCreationForm = () => {
+  const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
+  const collectionParents = useMemo(
+    () => new Map(collections.map((collection) => [collection.id, collection.parentId])),
+    [collections],
+  );
+
+  const expandCollection = (collectionId: string) => {
+    const targetIds = [collectionId, ...collectAncestorIds(collectionId, collectionParents)];
+    setCollapsedCollectionIds((prev) => {
+      if (!targetIds.some((id) => prev.has(id))) {
+        return prev;
+      }
+      const next = new Set(prev);
+      for (const id of targetIds) {
+        next.delete(id);
+      }
+      return next;
+    });
+  };
+
+  const activeAncestorIdsKey = useMemo(
+    () =>
+      activeCollectionId
+        ? collectAncestorIds(activeCollectionId, collectionParents).join("\u0000")
+        : "",
+    [activeCollectionId, collectionParents],
+  );
+
+  useEffect(() => {
+    if (!activeCollectionId || !activeAncestorIdsKey) {
+      return;
+    }
+    const ancestorIds = activeAncestorIdsKey.split("\u0000");
+    setCollapsedCollectionIds((prev) => {
+      if (!ancestorIds.some((id) => prev.has(id))) {
+        return prev;
+      }
+      const next = new Set(prev);
+      for (const id of ancestorIds) {
+        next.delete(id);
+      }
+      return next;
+    });
+  }, [activeCollectionId, activeAncestorIdsKey]);
+
+  useEffect(() => {
+    if (creatingCollection && creatingParentId !== null) {
+      creationInputRef.current?.focus();
+    }
+  }, [creatingCollection, creatingParentId]);
+
+  const toggleCollectionExpanded = (collectionId: string) => {
+    setCollapsedCollectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(collectionId)) {
+        next.delete(collectionId);
+      } else {
+        next.add(collectionId);
+      }
+      return next;
+    });
+  };
+
+  const openCreationForm = (parentId: string | null = null) => {
     setRenamingCollectionId(null);
     setRenameName("");
     setCollectionName("");
+    setCreatingParentId(parentId);
     setCreatingCollection(true);
+    if (parentId !== null) {
+      expandCollection(parentId);
+    }
   };
 
   const closeCreationForm = () => {
     setCollectionName("");
     setCreatingCollection(false);
+    setCreatingParentId(null);
   };
 
   const openRenameForm = (collection: Collection) => {
@@ -182,7 +295,7 @@ export function LibrarySidebar({
     }
     setSubmitting(true);
     try {
-      await onCreateCollection(trimmed);
+      await onCreateCollection(trimmed, creatingParentId);
       closeCreationForm();
     } catch {
       // Caller surfaces non-blocking error feedback; keep the form open.
@@ -222,6 +335,164 @@ export function LibrarySidebar({
       setDeletingCollection(null);
     }
   };
+
+  const renderCollectionNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
+    nodes.map((node) => {
+      const { collection, children } = node;
+      const isActive = activeRoute === "library" && activeCollectionId === collection.id;
+      const isRenaming = renamingCollectionId === collection.id;
+      const isCreatingInside = creatingCollection && creatingParentId === collection.id;
+      const hasChildren = children.length > 0;
+      const expanded = !collapsedCollectionIds.has(collection.id);
+      return (
+        <li key={collection.id} className="min-w-0">
+          <fieldset
+            aria-label={`Collection ${collection.name}`}
+            className="flex flex-col border-0 p-0 m-0 min-w-0"
+          >
+            {isRenaming ? (
+              <form
+                onSubmit={(event) => void handleRenameSubmit(event, collection.id)}
+                className="flex flex-col gap-gutter-xs px-gutter-xs py-0.5"
+              >
+                <Input
+                  aria-label="Collection name"
+                  placeholder="Collection name"
+                  value={renameName}
+                  onChange={(event) => setRenameName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      closeRenameForm();
+                    }
+                  }}
+                  autoFocus
+                  disabled={renaming}
+                />
+                <div className="flex items-center justify-end gap-gutter-xs">
+                  <Button
+                    type="button"
+                    variant="tertiary"
+                    size="sm"
+                    onClick={closeRenameForm}
+                    disabled={renaming}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={renaming || !renameName.trim()}
+                  >
+                    Save
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="group flex items-center gap-0.5">
+                {hasChildren ? (
+                  <button
+                    type="button"
+                    aria-label={`${expanded ? "Collapse" : "Expand"} ${collection.name}`}
+                    aria-expanded={expanded}
+                    onClick={() => toggleCollectionExpanded(collection.id)}
+                    className="w-5 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon icon={expanded ? ChevronDown : ChevronRight} size="xs" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => onSelectCollection(collection.id)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                    isActive
+                      ? "bg-surface-container text-on-surface"
+                      : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
+                  )}
+                >
+                  <Icon
+                    icon={FolderOpen}
+                    size="sm"
+                    className={isActive ? "text-primary" : undefined}
+                  />
+                  <span className="font-ui text-ui-md truncate">{collection.name}</span>
+                </button>
+                <CollectionOptionsMenu
+                  collection={collection}
+                  onRename={openRenameForm}
+                  onCreateInside={(target) => openCreationForm(target.id)}
+                  onDelete={setDeletingCollection}
+                />
+                <button
+                  type="button"
+                  aria-label={`New Collection Inside ${collection.name}`}
+                  title="New Collection Inside"
+                  onClick={() => openCreationForm(collection.id)}
+                  className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <Icon icon={Plus} size="xs" />
+                </button>
+              </div>
+            )}
+          </fieldset>
+          {hasChildren && expanded ? (
+            <ul
+              className={cn(
+                "m-0 list-none flex flex-col gap-0.5",
+                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md" : "pl-0",
+              )}
+            >
+              {renderCollectionNodes(children, depth + 1)}
+            </ul>
+          ) : null}
+          {isCreatingInside ? (
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              className={cn(
+                "flex items-center gap-gutter-xs pt-gutter-xs pb-gutter-xs",
+                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md pr-gutter-xs" : "px-gutter-xs",
+              )}
+            >
+              <input
+                ref={creationInputRef}
+                aria-label="Collection name"
+                placeholder="New Collection Inside…"
+                value={collectionName}
+                onChange={(event) => setCollectionName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    closeCreationForm();
+                  }
+                }}
+                disabled={submitting}
+                className="min-w-0 flex-1 rounded-sm border border-outline-variant bg-surface-container-low px-2 py-0.5 font-ui text-ui-md text-on-surface placeholder:text-outline transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
+              />
+              <button
+                type="button"
+                aria-label="Cancel"
+                title="Cancel"
+                onClick={closeCreationForm}
+                disabled={submitting}
+                className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon icon={X} size="xs" />
+              </button>
+              <button
+                type="submit"
+                aria-label="Create"
+                title="Create"
+                disabled={submitting || !collectionName.trim()}
+                className="w-6 h-6 rounded-sm inline-flex items-center justify-center bg-primary text-on-primary shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon icon={Check} size="xs" />
+              </button>
+            </form>
+          ) : null}
+        </li>
+      );
+    });
 
   return (
     <aside
@@ -334,7 +605,7 @@ export function LibrarySidebar({
                     <button
                       type="button"
                       aria-label="New collection"
-                      onClick={openCreationForm}
+                      onClick={() => openCreationForm(null)}
                       className="w-6 h-6 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <Icon icon={Plus} size="sm" />
@@ -348,7 +619,7 @@ export function LibrarySidebar({
                       </span>
                       <button
                         type="button"
-                        onClick={openCreationForm}
+                        onClick={() => openCreationForm(null)}
                         className="font-label text-label-md text-primary hover:underline cursor-pointer"
                       >
                         Add
@@ -356,86 +627,16 @@ export function LibrarySidebar({
                     </div>
                   ) : null}
 
-                  {collections.map((collection) => {
-                    const isActive =
-                      activeRoute === "library" && activeCollectionId === collection.id;
-                    const isRenaming = renamingCollectionId === collection.id;
-                    return (
-                      <fieldset
-                        key={collection.id}
-                        aria-label={`Collection ${collection.name}`}
-                        className="flex flex-col border-0 p-0 m-0 min-w-0"
-                      >
-                        {isRenaming ? (
-                          <form
-                            onSubmit={(event) => void handleRenameSubmit(event, collection.id)}
-                            className="flex flex-col gap-gutter-xs px-gutter-xs py-0.5"
-                          >
-                            <Input
-                              aria-label="Collection name"
-                              placeholder="Collection name"
-                              value={renameName}
-                              onChange={(event) => setRenameName(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Escape") {
-                                  closeRenameForm();
-                                }
-                              }}
-                              autoFocus
-                              disabled={renaming}
-                            />
-                            <div className="flex items-center justify-end gap-gutter-xs">
-                              <Button
-                                type="button"
-                                variant="tertiary"
-                                size="sm"
-                                onClick={closeRenameForm}
-                                disabled={renaming}
-                              >
-                                Cancel
-                              </Button>
-                              <Button
-                                type="submit"
-                                variant="primary"
-                                size="sm"
-                                disabled={renaming || !renameName.trim()}
-                              >
-                                Save
-                              </Button>
-                            </div>
-                          </form>
-                        ) : (
-                          <div className="group flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => onSelectCollection(collection.id)}
-                              aria-current={isActive ? "page" : undefined}
-                              className={cn(
-                                "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                                isActive
-                                  ? "bg-surface-container text-on-surface"
-                                  : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
-                              )}
-                            >
-                              <Icon
-                                icon={Folder}
-                                size="sm"
-                                className={isActive ? "text-primary" : undefined}
-                              />
-                              <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                            </button>
-                            <CollectionOptionsMenu
-                              collection={collection}
-                              onRename={openRenameForm}
-                              onDelete={setDeletingCollection}
-                            />
-                          </div>
-                        )}
-                      </fieldset>
-                    );
-                  })}
+                  {collectionTree.length > 0 ? (
+                    <ul
+                      aria-label="Collections"
+                      className="m-0 p-0 list-none flex flex-col gap-0.5"
+                    >
+                      {renderCollectionNodes(collectionTree, 0)}
+                    </ul>
+                  ) : null}
 
-                  {creatingCollection ? (
+                  {creatingCollection && creatingParentId === null ? (
                     <form
                       onSubmit={(event) => void handleSubmit(event)}
                       className="flex flex-col gap-gutter-xs pt-gutter-xs px-gutter-xs"
@@ -454,7 +655,12 @@ export function LibrarySidebar({
                         disabled={submitting}
                       />
                       <div className="flex items-center justify-end gap-gutter-xs">
-                        <Button variant="tertiary" size="sm" onClick={closeCreationForm}>
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          onClick={closeCreationForm}
+                          disabled={submitting}
+                        >
                           Cancel
                         </Button>
                         <Button

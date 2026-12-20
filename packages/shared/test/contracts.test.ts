@@ -20,6 +20,7 @@ import {
   ProvidersResponseSchema,
   ReadAloudCommandMessageSchema,
   ReadAloudCommandSchema,
+  ReadAloudStopRequestSchema,
   STTTranscribeRequestSchema,
   STTTranscribeResponseSchema,
   TTSControlRequestSchema,
@@ -184,6 +185,14 @@ describe("@tranquility/shared contracts and fixtures", () => {
     ).toThrow();
     expect(() => ReadAloudCommandMessageSchema.parse({ command: "stop" })).toThrow();
     expect(DirectIpcChannels.READ_ALOUD_COMMAND).toBe("tranquility:read-aloud:command");
+
+    expect(ReadAloudStopRequestSchema.parse({})).toEqual({});
+    expect(ReadAloudStopRequestSchema.parse({ expectedSessionId: " sess-1 " })).toEqual({
+      expectedSessionId: "sess-1",
+    });
+    expect(() => ReadAloudStopRequestSchema.parse({ expectedSessionId: "" })).toThrow();
+    expect(() => ReadAloudStopRequestSchema.parse({ ownerBookId: "book-1" })).toThrow();
+    expect(DirectIpcChannels.READ_ALOUD_STOP).toBe("tranquility:read-aloud:stop");
   });
 
   it("validates settings fixture and default settings", () => {
