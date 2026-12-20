@@ -230,15 +230,15 @@ describe("SqliteLibraryRepository", () => {
     ).rejects.toThrow();
 
     const updated = await repo1.updateCollection(lucide.id, {
-      icon: { kind: "lucide", name: "star", color: null },
+      icon: { kind: "lucide", name: "star", color: "#AA3344" },
     });
-    expect(updated.icon).toEqual({ kind: "lucide", name: "star", color: null });
+    expect(updated.icon).toEqual({ kind: "lucide", name: "star", color: "#aa3344" });
 
     const exported = repo1.exportSyncRecords();
     expect(exported.collections.find((collection) => collection.id === lucide.id)?.icon).toEqual({
       kind: "lucide",
       name: "star",
-      color: null,
+      color: "#aa3344",
     });
     expect(exported.collections.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
 
@@ -252,7 +252,7 @@ describe("SqliteLibraryRepository", () => {
       expect(JSON.parse(row?.icon_json ?? "null")).toEqual({
         kind: "lucide",
         name: "star",
-        color: null,
+        color: "#aa3344",
       });
     } finally {
       inspectDb.close();
@@ -268,7 +268,7 @@ describe("SqliteLibraryRepository", () => {
     expect(reloaded.find((collection) => collection.id === lucide.id)?.icon).toEqual({
       kind: "lucide",
       name: "star",
-      color: null,
+      color: "#aa3344",
     });
     expect(reloaded.find((collection) => collection.id === emoji.id)?.icon).toBeNull();
   });

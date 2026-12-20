@@ -570,6 +570,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         settingsOpen={settingsOpen}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
+        primaryColor={resolvedAppTheme.colors.accent}
         customThemeActive={customAppThemeActive}
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
