@@ -141,6 +141,12 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
     }
   }
 
+  emitModelEvent(event: ModelEvent): void {
+    for (const listener of this.modelEventListeners) {
+      listener(event);
+    }
+  }
+
   close(): void {
     this.streamListeners.clear();
     this.modelEventListeners.clear();
@@ -164,6 +170,7 @@ class FakeEngine implements DictationEngine {
   public startError: DictationErrorCode | null = null;
   public stopResult: DictationStopResult = { text: "Dictated words" };
   public stopGate?: Promise<DictationStopResult>;
+  public cancelGate?: Promise<void>;
 
   async getStatus(): Promise<DictationEngineStatus> {
     return this.status;
@@ -184,8 +191,11 @@ class FakeEngine implements DictationEngine {
     return this.stopResult;
   }
 
-  cancel(): void {
+  cancel(): Promise<void> | void {
     this.cancelCalls += 1;
+    if (this.cancelGate) {
+      return this.cancelGate;
+    }
   }
 
   dispose(): void {
@@ -297,6 +307,71 @@ describe("Dictation AppController arbitration and status", () => {
     expect(engine.startCalls).toEqual([]);
     expect(controller.getState().overlay).toEqual(pausedOverlay);
 
+    await controller.dispose();
+  });
+
+  it("ignores Dictation hotkeys while Read-Aloud preparation is pending before a session exists", async () => {
+    const { controller, workerClient, adapters, engine } = await createHarness();
+    workerClient.ttsState = "loading";
+    const speakPromise = controller.speak({ text: "Prepared narration." });
+    await vi.waitFor(() => {
+      expect(controller.getState().overlay).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+    });
+    expect(workerClient.speakCalls).toEqual([]);
+
+    adapters.hotkeys.triggerDown("dictate");
+    adapters.hotkeys.triggerUp("dictate");
+    await Promise.resolve();
+    expect(engine.startCalls).toEqual([]);
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "speaking",
+      subtitle: "Preparing speech…",
+    });
+
+    workerClient.emitModelEvent({
+      type: "model_state",
+      kind: "tts",
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      state: "ready",
+      error_message: null,
+    });
+    await speakPromise;
+    expect(workerClient.speakCalls).toHaveLength(1);
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "speaking",
+      subtitle: "Prepared narration.",
+    });
+    await controller.dispose();
+  });
+
+  it("awaits Dictation cancellation before Read-Aloud speaks", async () => {
+    const { controller, workerClient, adapters, engine } = await createHarness();
+    adapters.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("recording"));
+
+    let resolveCancel!: () => void;
+    engine.cancelGate = new Promise<void>((resolve) => {
+      resolveCancel = resolve;
+    });
+    const speakPromise = controller.speak({ text: "Wait for Dictation cancellation." });
+    await vi.waitFor(() => expect(engine.cancelCalls).toBe(1));
+    await Promise.resolve();
+    expect(workerClient.speakCalls).toHaveLength(0);
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    resolveCancel();
+    await speakPromise;
+    expect(workerClient.speakCalls).toHaveLength(1);
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "speaking",
+      subtitle: "Wait for Dictation cancellation.",
+    });
+    expect(adapters.textInjector.injectedTexts).toEqual([]);
     await controller.dispose();
   });
 

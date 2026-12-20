@@ -16,6 +16,7 @@ import {
   type UnloadModelRequest,
 } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
+import type { AudioCaptureAdapter, AudioCaptureResult } from "../src/main/adapters/interfaces.js";
 import { SyntheticAudioCaptureAdapter } from "../src/main/adapters/mocks.js";
 import { MockDictationEngine, WorkerDictationEngine } from "../src/main/core/dictation-engine.js";
 import type { SettingsStore } from "../src/main/core/settings-store.js";
@@ -130,6 +131,51 @@ function createSettings(
   return { get: () => structuredClone(settings) } as unknown as SettingsStore;
 }
 
+class ControlledAudioCapture implements AudioCaptureAdapter {
+  public capturing = false;
+  public startCalls = 0;
+  public stopCalls = 0;
+  private nextStartGate: Promise<void> | null = null;
+  private resolveNextStart: (() => void) | null = null;
+
+  deferNextStart(): () => void {
+    let resolve!: () => void;
+    this.nextStartGate = new Promise<void>((res) => {
+      resolve = () => {
+        this.nextStartGate = null;
+        this.resolveNextStart = null;
+        res();
+      };
+    });
+    this.resolveNextStart = resolve;
+    return resolve;
+  }
+
+  async startCapture(): Promise<void> {
+    this.startCalls += 1;
+    const gate = this.nextStartGate;
+    if (gate) {
+      await gate;
+    }
+    if (this.resolveNextStart) {
+      this.resolveNextStart();
+    }
+    this.capturing = true;
+  }
+
+  async stopCapture(): Promise<AudioCaptureResult> {
+    this.stopCalls += 1;
+    this.capturing = false;
+    return { pcmBytes: new Uint8Array([1, 2]), sampleRate: 16000, durationMs: 1 };
+  }
+
+  isCapturing(): boolean {
+    return this.capturing;
+  }
+}
+
+const WORKER_STATUS = { engine: "mock", api: "mock" } as const;
+
 describe("MockDictationEngine", () => {
   it("is deterministic, ready for mock mode, and preserves the existing mock transcript without helper dependencies", async () => {
     const engine = new MockDictationEngine();
@@ -195,9 +241,18 @@ describe("WorkerDictationEngine", () => {
       settings.stt.modelId = "custom-model";
       settings.stt.providerConfig = { "custom-stt": { beam: 5 } };
     });
-    const engine = new WorkerDictationEngine({ workerClient, audioCapture, settingsStore });
+    const engine = new WorkerDictationEngine({
+      workerClient,
+      audioCapture,
+      settingsStore,
+      status: WORKER_STATUS,
+    });
 
-    expect(await engine.getStatus()).toMatchObject({ state: "ready", requestedLanguage: "auto" });
+    expect(await engine.getStatus()).toMatchObject({
+      ...WORKER_STATUS,
+      state: "ready",
+      requestedLanguage: "auto",
+    });
 
     await engine.start({ sessionId: "worker-1", language: "nl" });
     expect(audioCapture.isCapturing()).toBe(true);
@@ -235,6 +290,7 @@ describe("WorkerDictationEngine", () => {
       workerClient,
       audioCapture,
       settingsStore: createSettings(),
+      status: WORKER_STATUS,
     });
 
     await engine.start({ sessionId: "s1", language: "auto" });
@@ -257,6 +313,7 @@ describe("WorkerDictationEngine", () => {
       workerClient,
       audioCapture: failingCapture,
       settingsStore: createSettings(),
+      status: WORKER_STATUS,
     });
     await expect(audioEngine.start({ sessionId: "s3", language: "auto" })).rejects.toMatchObject({
       code: "audio-engine-failed",
@@ -265,6 +322,71 @@ describe("WorkerDictationEngine", () => {
     const statuses: DictationEngineStatus[] = [];
     const unsubscribe = engine.subscribeToStatus?.((status) => statuses.push(status));
     expect(unsubscribe).toBeTypeOf("function");
+    engine.emitStatus({ state: "unavailable", reason: "helper-unavailable" });
+    expect(statuses.at(-1)).toMatchObject({
+      ...WORKER_STATUS,
+      state: "unavailable",
+      reason: "helper-unavailable",
+    });
     unsubscribe?.();
+  });
+
+  it("cancels a pending start without restoring the session and allows a later start", async () => {
+    const workerClient = new FakeWorkerClient();
+    const audioCapture = new ControlledAudioCapture();
+    const engine = new WorkerDictationEngine({
+      workerClient,
+      audioCapture,
+      settingsStore: createSettings(),
+      status: WORKER_STATUS,
+    });
+
+    const resolveStart = audioCapture.deferNextStart();
+    const firstStart = engine.start({ sessionId: "pending", language: "auto" });
+    await engine.cancel();
+    resolveStart();
+    await expect(firstStart).rejects.toMatchObject({ code: "canceled" });
+    expect(audioCapture.isCapturing()).toBe(false);
+    expect(audioCapture.stopCalls).toBe(1);
+
+    await engine.start({ sessionId: "next", language: "auto" });
+    expect(audioCapture.isCapturing()).toBe(true);
+    await expect(engine.stop()).resolves.toEqual({ text: " Hello from worker. " });
+  });
+
+  it("disposes during a pending start and avoids duplicate cancellation after an explicit cancel", async () => {
+    const workerClient = new FakeWorkerClient();
+    const audioCapture = new ControlledAudioCapture();
+    const engine = new WorkerDictationEngine({
+      workerClient,
+      audioCapture,
+      settingsStore: createSettings(),
+      status: WORKER_STATUS,
+    });
+
+    const resolveStart = audioCapture.deferNextStart();
+    const pendingStart = engine.start({ sessionId: "pending-dispose", language: "auto" });
+    await engine.dispose();
+    resolveStart();
+    await expect(pendingStart).rejects.toMatchObject({ code: "canceled" });
+    expect(engine.cancelCalls).toBe(1);
+    expect(engine.disposeCalls).toBe(1);
+    expect(audioCapture.stopCalls).toBe(1);
+    await engine.dispose();
+    expect(engine.cancelCalls).toBe(1);
+    expect(engine.disposeCalls).toBe(1);
+
+    const cancelThenDispose = new WorkerDictationEngine({
+      workerClient,
+      audioCapture: new SyntheticAudioCaptureAdapter(),
+      settingsStore: createSettings(),
+      status: WORKER_STATUS,
+    });
+    await cancelThenDispose.start({ sessionId: "active", language: "auto" });
+    const cancelPromise = cancelThenDispose.cancel();
+    const disposePromise = cancelThenDispose.dispose();
+    await Promise.all([cancelPromise, disposePromise]);
+    expect(cancelThenDispose.cancelCalls).toBe(1);
+    expect(cancelThenDispose.disposeCalls).toBe(1);
   });
 });

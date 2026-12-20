@@ -1,7 +1,9 @@
 import {
+  type DictationApi,
   type DictationEmptyReason,
   type DictationEngine,
   DictationEngineError,
+  type DictationEngineKind,
   type DictationEngineStartRequest,
   type DictationEngineStatus,
   DictationEngineStatusSchema,
@@ -14,6 +16,24 @@ import type { InferenceWorkerClientPort } from "./worker-client.js";
 
 function asDictationError(value: DictationErrorCode | Error): Error {
   return value instanceof Error ? value : new DictationEngineError(value);
+}
+
+function buildDictationEngineStatus(options: {
+  engine: DictationEngineKind;
+  api: DictationApi;
+  language: string;
+  overrides?: Partial<DictationEngineStatus>;
+}): DictationEngineStatus {
+  const overrides = options.overrides ?? {};
+  return DictationEngineStatusSchema.parse({
+    engine: options.engine,
+    api: options.api,
+    state: "ready",
+    reason: null,
+    resolvedLocale: options.language === "auto" ? "en-US" : options.language,
+    ...overrides,
+    requestedLanguage: overrides.requestedLanguage ?? options.language,
+  });
 }
 
 export interface MockDictationEngineOptions {
@@ -40,15 +60,11 @@ export class MockDictationEngine implements DictationEngine {
   }
 
   private buildStatus(): DictationEngineStatus {
-    const language = this.options.getLanguage?.() ?? "auto";
-    return DictationEngineStatusSchema.parse({
+    return buildDictationEngineStatus({
       engine: "mock",
       api: "mock",
-      state: "ready",
-      reason: null,
-      resolvedLocale: language === "auto" ? "en-US" : language,
-      ...this.statusOverrides,
-      requestedLanguage: this.statusOverrides.requestedLanguage ?? language,
+      language: this.options.getLanguage?.() ?? "auto",
+      overrides: this.statusOverrides,
     });
   }
 
@@ -110,20 +126,27 @@ export class MockDictationEngine implements DictationEngine {
   }
 }
 
+export type WorkerDictationEngineStatus = Partial<DictationEngineStatus> &
+  Pick<DictationEngineStatus, "engine" | "api">;
+
 export interface WorkerDictationEngineOptions {
   workerClient: InferenceWorkerClientPort;
   audioCapture: AudioCaptureAdapter;
   settingsStore: Pick<SettingsStore, "get">;
-  status?: Partial<DictationEngineStatus>;
+  status: WorkerDictationEngineStatus;
 }
 
 export class WorkerDictationEngine implements DictationEngine {
   private readonly workerClient: InferenceWorkerClientPort;
   private readonly audioCapture: AudioCaptureAdapter;
   private readonly settingsStore: Pick<SettingsStore, "get">;
-  private readonly statusOverrides: Partial<DictationEngineStatus>;
+  private readonly statusOverrides: WorkerDictationEngineStatus;
   private readonly listeners = new Set<(status: DictationEngineStatus) => void>();
   private activeSession: DictationEngineStartRequest | null = null;
+  private startingGeneration: number | null = null;
+  private generation = 0;
+  private disposed = false;
+  private cancelInFlight: Promise<void> | null = null;
   public cancelCalls = 0;
   public disposeCalls = 0;
 
@@ -131,30 +154,55 @@ export class WorkerDictationEngine implements DictationEngine {
     this.workerClient = options.workerClient;
     this.audioCapture = options.audioCapture;
     this.settingsStore = options.settingsStore;
-    this.statusOverrides = { ...(options.status ?? {}) };
+    this.statusOverrides = { ...options.status };
   }
 
-  async getStatus(): Promise<DictationEngineStatus> {
-    const language = this.settingsStore.get().stt.language;
-    return DictationEngineStatusSchema.parse({
-      engine: "mock",
-      api: "mock",
-      state: "ready",
-      reason: null,
-      requestedLanguage: language,
-      resolvedLocale: language === "auto" ? "en-US" : language,
-      ...this.statusOverrides,
+  private buildStatus(): DictationEngineStatus {
+    return buildDictationEngineStatus({
+      engine: this.statusOverrides.engine,
+      api: this.statusOverrides.api,
+      language: this.settingsStore.get().stt.language,
+      overrides: this.statusOverrides,
     });
   }
 
+  async getStatus(): Promise<DictationEngineStatus> {
+    return this.buildStatus();
+  }
+
   async start(request: DictationEngineStartRequest): Promise<void> {
-    if (this.activeSession) {
+    if (this.disposed || this.activeSession || this.startingGeneration !== null) {
       throw new DictationEngineError("bad-request");
     }
+    const generation = ++this.generation;
+    this.startingGeneration = generation;
     try {
       await this.audioCapture.startCapture();
     } catch (error) {
+      if (this.startingGeneration === generation) {
+        this.startingGeneration = null;
+      }
+      if (generation !== this.generation || this.disposed) {
+        throw new DictationEngineError("canceled", undefined, { cause: error });
+      }
       throw new DictationEngineError("audio-engine-failed", undefined, { cause: error });
+    }
+    if (this.startingGeneration === generation) {
+      this.startingGeneration = null;
+    }
+    if (this.disposed || generation !== this.generation) {
+      if (
+        this.startingGeneration === null &&
+        this.activeSession === null &&
+        this.audioCapture.isCapturing()
+      ) {
+        try {
+          await this.audioCapture.stopCapture();
+        } catch {
+          // Cancellation discards any capture result.
+        }
+      }
+      throw new DictationEngineError("canceled");
     }
     this.activeSession = { ...request };
   }
@@ -202,20 +250,42 @@ export class WorkerDictationEngine implements DictationEngine {
     }
   }
 
-  async cancel(): Promise<void> {
-    this.cancelCalls += 1;
-    this.activeSession = null;
-    if (this.audioCapture.isCapturing()) {
-      try {
-        await this.audioCapture.stopCapture();
-      } catch {
-        // Cancellation discards any capture result.
-      }
+  cancel(): Promise<void> {
+    if (this.cancelInFlight) {
+      return this.cancelInFlight;
     }
+    this.cancelCalls += 1;
+    this.generation += 1;
+    this.startingGeneration = null;
+    this.activeSession = null;
+    const stopCapture = this.audioCapture.isCapturing()
+      ? Promise.resolve()
+          .then(() => this.audioCapture.stopCapture())
+          .then(
+            () => undefined,
+            () => undefined,
+          )
+      : Promise.resolve();
+    const cancelPromise = stopCapture.then(() => {
+      this.cancelInFlight = null;
+    });
+    this.cancelInFlight = cancelPromise;
+    return cancelPromise;
   }
 
   async dispose(): Promise<void> {
-    await this.cancel();
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    if (
+      this.activeSession !== null ||
+      this.startingGeneration !== null ||
+      this.cancelInFlight !== null ||
+      this.audioCapture.isCapturing()
+    ) {
+      await this.cancel();
+    }
     this.listeners.clear();
     this.disposeCalls += 1;
   }
@@ -229,16 +299,7 @@ export class WorkerDictationEngine implements DictationEngine {
 
   emitStatus(update: Partial<DictationEngineStatus>): void {
     Object.assign(this.statusOverrides, update);
-    const language = this.settingsStore.get().stt.language;
-    const status = DictationEngineStatusSchema.parse({
-      engine: "mock",
-      api: "mock",
-      state: "ready",
-      reason: null,
-      requestedLanguage: language,
-      resolvedLocale: language === "auto" ? "en-US" : language,
-      ...this.statusOverrides,
-    });
+    const status = this.buildStatus();
     for (const listener of this.listeners) {
       listener(status);
     }

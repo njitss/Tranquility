@@ -34,7 +34,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
     !hasSession &&
     (overlay.phase === "recording" ||
       overlay.phase === "transcribing" ||
-      overlay.phase === "error");
+      (overlay.phase === "error" && overlay.source === "dictation"));
   const showPlayPause = hasSession && (isSpeaking || isPaused);
   const showStop = isReadAloudError || showPlayPause;
 

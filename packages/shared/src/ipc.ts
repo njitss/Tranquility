@@ -76,6 +76,7 @@ export const OverlayViewStateSchema = z.object({
   phase: OverlayPhaseSchema,
   subtitle: z.string().nullable(),
   sessionId: z.string().nullable(),
+  source: z.enum(["dictation", "read-aloud"]).optional(),
   ownerBookId: z.string().nullable().optional(),
   sentenceIndex: z.number().int().nonnegative().nullable(),
   totalSentences: z.number().int().nonnegative().nullable(),

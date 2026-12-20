@@ -152,6 +152,7 @@ describe("OverlayPill & OverlayApp", () => {
         overlay={makeOverlay({
           phase: "error",
           sessionId: null,
+          source: "dictation",
           subtitle: "stale subtitle",
           errorMessage: copy,
         })}
@@ -163,6 +164,26 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.getByTestId("overlay-pill")).toHaveClass("border-error/35");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+  });
+
+  it("preserves prior Read-Aloud transient error rendering when sessionId is null", () => {
+    render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          subtitle: "ignored",
+          errorMessage: "No text selected.",
+        })}
+      />,
+    );
+
+    const pill = screen.getByTestId("overlay-pill");
+    expect(pill).toHaveClass("tq-pill-glass");
+    expect(pill).not.toHaveClass("tq-glass");
+    expect(screen.getByTestId("overlay-phase")).toHaveTextContent("error");
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("No text selected.");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("renders truncated sentence preview and clickable Pause/Play/Stop controls for active Read-Aloud states", () => {
