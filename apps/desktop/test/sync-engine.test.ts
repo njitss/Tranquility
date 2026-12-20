@@ -924,7 +924,7 @@ describe("SyncEngine lifecycle", () => {
     expect(own).not.toContain(FOLDER);
   });
 
-  it("stops a first connect on a newer snapshot format without writes or merge and surfaces the quiet notice", async () => {
+  it("rejects a first connect on a newer snapshot format without writes, merge, or persisting the connection", async () => {
     const local = emptyRecords();
     local.collections = [makeCollection("col-local", "Local", { deviceId: DEVICE_ID })];
     const remote = emptyRecords();
@@ -943,18 +943,23 @@ describe("SyncEngine lifecycle", () => {
       "col-local",
     ]);
     expect(harness.engine.getSyncState()).toEqual({
-      phase: "error",
-      connectedFolderPath: FOLDER,
+      phase: "not-connected",
+      connectedFolderPath: null,
       lastSyncedAt: null,
       pendingCount: 0,
-      errorReason: "newer-format",
+      errorReason: null,
     });
-    expect(harness.settings.get().storage.syncFolderPath).toBe(FOLDER);
-    expect(harness.settings.get().storage.lastSyncedAt).toBeNull();
+    expect(harness.settings.get().storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
     expect(harness.world.folderSnapshots(FOLDER).has(DEVICE_ID)).toBe(false);
 
     harness.world.removeSnapshot(FOLDER, REMOTE_DEVICE);
-    await harness.engine.syncNow();
+    await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
+      status: "connected",
+    });
     expect(harness.engine.getSyncState()).toEqual({
       phase: "synced",
       connectedFolderPath: FOLDER,
@@ -963,6 +968,175 @@ describe("SyncEngine lifecycle", () => {
       errorReason: null,
     });
     expect(harness.world.ops("write")).toHaveLength(1);
+  });
+
+  it("does not persist a new folder or copy old sync state when changing folders onto a newer-format snapshot", async () => {
+    const harness = createHarness();
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords());
+    const started = waitForState(
+      harness.engine,
+      (state) => state.phase === "synced" && state.lastSyncedAt === FIXED_NOW,
+    );
+    harness.engine.start();
+    await started;
+    const previousState = harness.engine.getSyncState();
+    const writesBefore = harness.world.ops("write").length;
+    const blobCallsBefore = harness.blobPass.mock.calls.length;
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 2);
+
+    await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
+      status: "error",
+      reason: "newer-format",
+    });
+    expect(harness.engine.getSyncState()).toEqual(previousState);
+    expect(harness.settings.get().storage).toEqual({
+      syncFolderPath: FOLDER,
+      syncPaused: false,
+      lastSyncedAt: FIXED_NOW,
+    });
+    expect(harness.world.ops("write")).toHaveLength(writesBefore);
+    expect(harness.blobPass).toHaveBeenCalledTimes(blobCallsBefore);
+    expect(harness.world.folderSnapshots(OTHER_FOLDER).has(DEVICE_ID)).toBe(false);
+    expect(harness.world.folderSnapshots(OTHER_FOLDER).has(REMOTE_DEVICE)).toBe(true);
+  });
+
+  it("surfaces a newer-format notice for the already-selected folder without rewriting its connection settings", async () => {
+    const harness = createHarness();
+    await harness.engine.syncNow();
+    const writesBefore = harness.world.ops("write").length;
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 2);
+
+    await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
+      status: "error",
+      reason: "newer-format",
+    });
+    expect(harness.engine.getSyncState()).toEqual({
+      phase: "error",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      pendingCount: 0,
+      errorReason: "newer-format",
+    });
+    expect(harness.settings.get().storage.syncFolderPath).toBe(FOLDER);
+    expect(harness.settings.get().storage.lastSyncedAt).toBe(FIXED_NOW);
+    expect(harness.world.ops("write")).toHaveLength(writesBefore);
+  });
+
+  it("repairs its own snapshot when a valid own file skipped a malformed record", async () => {
+    const local = emptyRecords();
+    local.collections = [makeCollection("col-valid", "Valid", { deviceId: DEVICE_ID })];
+    const harness = createHarness({ localRecords: local });
+    const damagedOwn = JSON.stringify({
+      formatVersion: 1,
+      writerDeviceId: DEVICE_ID,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T04:00:00.000Z",
+      records: {
+        ...emptyRecords(),
+        collections: [
+          makeCollection("col-valid", "Valid", { deviceId: DEVICE_ID }),
+          { id: "col-bad", name: "", parentId: null, createdAt: "bad" },
+        ],
+      },
+    });
+    harness.world.putRawSnapshot(FOLDER, DEVICE_ID, damagedOwn);
+
+    const state = await harness.engine.syncNow();
+    expect(state).toEqual({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      pendingCount: 0,
+      errorReason: null,
+    });
+    expect(harness.world.ops("write")).toEqual([`${FOLDER}:${DEVICE_ID}`]);
+    const repairedContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
+    const parsed = parseSyncSnapshotText(repairedContent, {
+      expectedWriterDeviceId: DEVICE_ID,
+    });
+    expect(parsed.status).toBe("valid");
+    if (parsed.status === "valid") {
+      expect(parsed.skippedRecordCount).toBe(0);
+      expect(parsed.snapshot.records.collections.map((collection) => collection.id)).toEqual([
+        "col-valid",
+      ]);
+    }
+    expect(repairedContent).not.toContain("col-bad");
+  });
+
+  it("ignores focus and manual sync triggers while connecting another folder and avoids stale folder cycles", async () => {
+    const harness = createHarness({ folderPath: null });
+    await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
+      status: "connected",
+    });
+    const writesBefore = harness.world.ops("write").length;
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords());
+    const readStarted = deferred<void>();
+    const readGate = deferred<void>();
+    harness.world.hooks.onRead = async (folderPath) => {
+      if (folderPath === OTHER_FOLDER) {
+        readStarted.resolve();
+        await readGate.promise;
+      }
+    };
+
+    const connectPromise = harness.engine.connectSyncFolder(OTHER_FOLDER);
+    await readStarted.promise;
+    const bindingsDuringConnect = harness.world.bindings.length;
+    const validationsDuringConnect = harness.world.ops("validate").length;
+    harness.engine.notifyAppFocused();
+    const manualState = await harness.engine.syncNow();
+    expect(manualState.connectedFolderPath).toBe(OTHER_FOLDER);
+    expect(harness.world.bindings).toHaveLength(bindingsDuringConnect);
+    expect(harness.world.ops("validate")).toHaveLength(validationsDuringConnect);
+
+    readGate.resolve();
+    await expect(connectPromise).resolves.toEqual({ status: "connected" });
+    expect(harness.engine.getSyncState()).toMatchObject({
+      phase: "synced",
+      connectedFolderPath: OTHER_FOLDER,
+      errorReason: null,
+    });
+    expect(harness.settings.get().storage.syncFolderPath).toBe(OTHER_FOLDER);
+    expect(harness.world.ops("validate")).toEqual([FOLDER, OTHER_FOLDER]);
+    expect(harness.world.ops("write")).toHaveLength(writesBefore + 1);
+    expect(harness.world.ops("write").at(-1)).toBe(`${OTHER_FOLDER}:${DEVICE_ID}`);
+  });
+
+  it("queues a dirty rerun when a Library mutation arrives during the first connect", async () => {
+    const harness = createHarness({ folderPath: null });
+    harness.blobPass.mockImplementationOnce(async () => {
+      harness.storage.storage.mutateLocal((records) => ({
+        ...records,
+        collections: [
+          ...records.collections,
+          makeCollection("col-during-connect", "During Connect", { deviceId: DEVICE_ID }),
+        ],
+      }));
+      harness.engine.notifyLibraryChanged();
+      return { pendingCount: 0 };
+    });
+
+    await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
+      status: "connected",
+    });
+    expect(harness.engine.getSyncState()).toEqual({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      pendingCount: 0,
+      errorReason: null,
+    });
+    expect(harness.settings.get().storage.syncFolderPath).toBe(FOLDER);
+    expect(harness.world.ops("write")).toHaveLength(2);
+    expect(harness.blobPass).toHaveBeenCalledTimes(2);
+    const own = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
+    expect(ownSnapshotRecords(own).collections.map((collection) => collection.id)).toEqual([
+      "col-during-connect",
+    ]);
+    expect(harness.storage.snapshot().collections.map((collection) => collection.id)).toEqual([
+      "col-during-connect",
+    ]);
   });
 
   it("returns calm connect errors without persisting or clobbering a working connection", async () => {

@@ -447,6 +447,7 @@ export class ConnectedFolderTransport {
   private readonly appBundlePath: string;
   private readonly operationTimeoutMs: number;
   private readonly probeTimeoutMs: number;
+  private readonly activeTempPaths = new Set<string>();
   private validated: ConnectedFolderValidationSuccess | null = null;
 
   constructor(options: ConnectedFolderTransportOptions) {
@@ -678,13 +679,17 @@ export class ConnectedFolderTransport {
     };
 
     try {
+      this.activeTempPaths.add(probeA);
       await withTimeout(() => this.fs.writeFile(probeA, payload), remaining());
       await withTimeout(() => this.fs.rename(probeA, probeB), remaining());
+      this.activeTempPaths.delete(probeA);
+      this.activeTempPaths.add(probeB);
       const read = await withTimeout(() => this.fs.readFile(probeB), remaining());
       if (!bytesEqual(read, payload)) {
         throw new ProviderFsError("EPROBE", "Connected folder probe read did not match write.");
       }
       await withTimeout(() => this.fs.unlink(probeB), remaining());
+      this.activeTempPaths.delete(probeB);
       this.validated = paths;
       return paths;
     } catch (error) {
@@ -701,7 +706,11 @@ export class ConnectedFolderTransport {
     for (const path of paths) {
       try {
         await withTimeout(() => this.fs.unlink(path), cleanupTimeout);
-      } catch {
+        this.activeTempPaths.delete(path);
+      } catch (error) {
+        if (getProviderErrorCode(error).toUpperCase() === "ENOENT") {
+          this.activeTempPaths.delete(path);
+        }
         // Best-effort cleanup; stale hidden probe files are ignored by scans.
       }
     }
@@ -861,6 +870,7 @@ export class ConnectedFolderTransport {
     }
 
     const tempPath = hiddenTempPath(targetPath);
+    this.activeTempPaths.add(tempPath);
     try {
       await this.call(() => this.fs.writeFile(tempPath, request.bytes));
     } catch (error) {
@@ -881,6 +891,7 @@ export class ConnectedFolderTransport {
 
     try {
       await this.call(() => this.fs.rename(tempPath, targetPath));
+      this.activeTempPaths.delete(tempPath);
     } catch (error) {
       await this.cleanupTempFile(tempPath);
       return { ok: false, error: classifyProviderWriteError(error) };
@@ -952,11 +963,31 @@ export class ConnectedFolderTransport {
     }
   }
 
+  getActiveTempPaths(): string[] {
+    return [...this.activeTempPaths];
+  }
+
+  async cleanupTempPaths(
+    paths: readonly string[],
+    fs: ProviderFileSystem = this.fs,
+  ): Promise<void> {
+    const cleanupTimeout = Math.max(1, Math.min(this.operationTimeoutMs, MAX_CLEANUP_TIMEOUT_MS));
+    for (const path of paths) {
+      try {
+        await withTimeout(() => fs.unlink(path), cleanupTimeout);
+      } catch {
+        // Best-effort cleanup of hidden temp files; scans ignore any leftovers.
+      }
+      this.activeTempPaths.delete(path);
+    }
+  }
+
   private async writeAtomicFile(
     targetPath: string,
     bytes: Uint8Array,
   ): Promise<TransportOperationFailure | null> {
     const tempPath = hiddenTempPath(targetPath);
+    this.activeTempPaths.add(tempPath);
     try {
       await this.call(() => this.fs.writeFile(tempPath, bytes));
     } catch (error) {
@@ -965,6 +996,7 @@ export class ConnectedFolderTransport {
     }
     try {
       await this.call(() => this.fs.rename(tempPath, targetPath));
+      this.activeTempPaths.delete(tempPath);
     } catch (error) {
       await this.cleanupTempFile(tempPath);
       return { ok: false, error: classifyProviderWriteError(error) };
@@ -976,8 +1008,12 @@ export class ConnectedFolderTransport {
     const cleanupTimeout = Math.max(1, Math.min(this.operationTimeoutMs, MAX_CLEANUP_TIMEOUT_MS));
     try {
       await withTimeout(() => this.fs.unlink(path), cleanupTimeout);
-    } catch {
-      // Best-effort cleanup; stale hidden temp files are ignored by scans.
+      this.activeTempPaths.delete(path);
+    } catch (error) {
+      if (getProviderErrorCode(error).toUpperCase() === "ENOENT") {
+        this.activeTempPaths.delete(path);
+      }
+      // Best-effort cleanup; keep failed temp paths tracked for dispose cleanup.
     }
   }
 }

@@ -193,6 +193,9 @@ function ownSnapshotMatches(
   if (!parsed || parsed.status !== "valid") {
     return false;
   }
+  if (parsed.skippedRecordCount > 0) {
+    return false;
+  }
   if (parsed.snapshot.writerDeviceId !== writerDeviceId) {
     return false;
   }
@@ -243,6 +246,7 @@ export class SyncEngine {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
   private disposed = false;
+  private connectionEpoch = 0;
 
   constructor(options: SyncEngineOptions) {
     this.options = options;
@@ -305,7 +309,7 @@ export class SyncEngine {
   }
 
   notifyAppFocused(): void {
-    if (this.disposed) {
+    if (this.disposed || this.connectOperation) {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
@@ -320,6 +324,10 @@ export class SyncEngine {
     if (this.disposed) {
       return;
     }
+    if (this.connectOperation) {
+      this.dirty = true;
+      return;
+    }
     const storage = this.options.settingsStore.get().storage;
     if (storage.syncFolderPath === null || storage.syncPaused) {
       return;
@@ -332,7 +340,7 @@ export class SyncEngine {
   }
 
   syncNow(): Promise<SyncStateSnapshot> {
-    if (this.disposed) {
+    if (this.disposed || this.connectOperation) {
       return Promise.resolve(this.getSyncState());
     }
     const storage = this.options.settingsStore.get().storage;
@@ -344,7 +352,7 @@ export class SyncEngine {
   }
 
   async setSyncPaused(paused: boolean): Promise<SyncStateSnapshot> {
-    if (this.disposed) {
+    if (this.disposed || this.connectOperation) {
       return this.getSyncState();
     }
     const storage = this.options.settingsStore.get().storage;
@@ -376,12 +384,21 @@ export class SyncEngine {
     this.abortCurrentWork();
     this.clearDebounceTimer();
     this.dirty = false;
+    this.connectionEpoch += 1;
     const previousState = this.restorableState();
+    const previousStoragePath = this.options.settingsStore.get().storage.syncFolderPath;
     const controller = new AbortController();
     this.connectOperation = { controller };
     const signal = controller.signal;
     let transport: SyncTransport | null = null;
     let abortListener: (() => void) | null = null;
+    let result: SyncConnectResult = { status: "error", reason: "folder-unavailable" };
+    let connectedFolderPath: string | null = null;
+    let shouldFollowUp = false;
+    const fail = (failure: SyncConnectResult): SyncConnectResult => {
+      this.dirty = false;
+      return failure;
+    };
     try {
       transport = this.options.createTransport(folderPath, { signal });
       this.activeTransport = transport;
@@ -392,7 +409,7 @@ export class SyncEngine {
       };
       signal.addEventListener("abort", abortListener, { once: true });
       if (signal.aborted) {
-        return { status: "error", reason: "folder-unavailable" };
+        return fail({ status: "error", reason: "folder-unavailable" });
       }
       const now = this.clock().toISOString();
       const outcome = await this.performFolderSync(
@@ -401,7 +418,11 @@ export class SyncEngine {
         now,
         "connect",
         (validatedPath) => {
-          if (!signal.aborted && !this.disposed) {
+          if (
+            !signal.aborted &&
+            !this.disposed &&
+            this.connectOperation?.controller === controller
+          ) {
             this.updateState({
               phase: "syncing",
               connectedFolderPath: validatedPath,
@@ -410,31 +431,32 @@ export class SyncEngine {
           }
         },
       );
-      if (this.disposed || signal.aborted || outcome.status === "aborted") {
-        return { status: "error", reason: "folder-unavailable" };
+      if (
+        this.disposed ||
+        signal.aborted ||
+        outcome.status === "aborted" ||
+        this.connectOperation?.controller !== controller
+      ) {
+        return fail({ status: "error", reason: "folder-unavailable" });
       }
       if (outcome.status === "error") {
         this.restoreState(previousState);
-        return { status: "error", reason: outcome.reason };
+        return fail({ status: "error", reason: outcome.reason });
       }
       const resolvedCanonicalPath = outcome.canonicalPath;
       if (outcome.status === "newer-format") {
-        try {
-          this.options.settingsStore.update({
-            storage: { syncFolderPath: resolvedCanonicalPath },
+        if (previousStoragePath === resolvedCanonicalPath) {
+          this.updateState({
+            phase: "error",
+            connectedFolderPath: resolvedCanonicalPath,
+            lastSyncedAt: previousState.lastSyncedAt,
+            pendingCount: previousState.pendingCount,
+            errorReason: "newer-format",
           });
-        } catch {
+        } else {
           this.restoreState(previousState);
-          return { status: "error", reason: "write-failed" };
         }
-        this.updateState({
-          phase: "error",
-          connectedFolderPath: resolvedCanonicalPath,
-          lastSyncedAt: previousState.lastSyncedAt,
-          pendingCount: previousState.pendingCount,
-          errorReason: "newer-format",
-        });
-        return { status: "error", reason: "newer-format" };
+        return fail({ status: "error", reason: "newer-format" });
       }
 
       if (outcome.corruptRemote) {
@@ -444,7 +466,7 @@ export class SyncEngine {
           });
         } catch {
           this.restoreState(previousState);
-          return { status: "error", reason: "write-failed" };
+          return fail({ status: "error", reason: "write-failed" });
         }
         const paused = this.options.settingsStore.get().storage.syncPaused;
         this.updateState({
@@ -454,37 +476,41 @@ export class SyncEngine {
           pendingCount: outcome.pendingCount,
           errorReason: paused ? null : "corrupt-remote",
         });
-        return { status: "connected" };
-      }
-
-      try {
-        this.options.settingsStore.update({
-          storage: {
-            syncFolderPath: resolvedCanonicalPath,
-            lastSyncedAt: now,
-          },
+        result = { status: "connected" };
+        connectedFolderPath = resolvedCanonicalPath;
+        shouldFollowUp = true;
+      } else {
+        try {
+          this.options.settingsStore.update({
+            storage: {
+              syncFolderPath: resolvedCanonicalPath,
+              lastSyncedAt: now,
+            },
+          });
+        } catch {
+          this.restoreState(previousState);
+          return fail({ status: "error", reason: "write-failed" });
+        }
+        const paused = this.options.settingsStore.get().storage.syncPaused;
+        this.updateState({
+          phase: paused ? "paused" : "synced",
+          connectedFolderPath: resolvedCanonicalPath,
+          lastSyncedAt: now,
+          pendingCount: outcome.pendingCount,
+          errorReason: null,
         });
-      } catch {
-        this.restoreState(previousState);
-        return { status: "error", reason: "write-failed" };
+        result = { status: "connected" };
+        connectedFolderPath = resolvedCanonicalPath;
+        shouldFollowUp = true;
       }
-      const paused = this.options.settingsStore.get().storage.syncPaused;
-      this.updateState({
-        phase: paused ? "paused" : "synced",
-        connectedFolderPath: resolvedCanonicalPath,
-        lastSyncedAt: now,
-        pendingCount: outcome.pendingCount,
-        errorReason: null,
-      });
-      return { status: "connected" };
     } catch (error) {
       if (!this.disposed && !signal.aborted) {
         this.restoreState(previousState);
       }
       if (this.disposed || signal.aborted) {
-        return { status: "error", reason: "folder-unavailable" };
+        return fail({ status: "error", reason: "folder-unavailable" });
       }
-      return { status: "error", reason: mapThrownError(error) };
+      return fail({ status: "error", reason: mapThrownError(error) });
     } finally {
       if (abortListener) {
         signal.removeEventListener("abort", abortListener);
@@ -499,6 +525,19 @@ export class SyncEngine {
         await this.disposeTransport(transport);
       }
     }
+
+    if (shouldFollowUp && !this.disposed && connectedFolderPath !== null) {
+      const storage = this.options.settingsStore.get().storage;
+      if (storage.syncFolderPath === connectedFolderPath && !storage.syncPaused && this.dirty) {
+        this.dirty = false;
+        await this.startCycle();
+      } else {
+        this.dirty = false;
+      }
+    } else {
+      this.dirty = false;
+    }
+    return result;
   }
 
   async disconnectSyncFolder(): Promise<SyncStateSnapshot> {
@@ -507,6 +546,7 @@ export class SyncEngine {
     }
     this.clearDebounceTimer();
     this.dirty = false;
+    this.connectionEpoch += 1;
     const cycle = this.cycle;
     this.cycle = null;
     cycle?.controller.abort();
@@ -542,6 +582,7 @@ export class SyncEngine {
     this.disposed = true;
     this.clearDebounceTimer();
     this.dirty = false;
+    this.connectionEpoch += 1;
     const cycle = this.cycle;
     this.cycle = null;
     cycle?.controller.abort();
@@ -571,6 +612,9 @@ export class SyncEngine {
   }
 
   private startCycle(): Promise<SyncStateSnapshot> {
+    if (this.disposed || this.connectOperation) {
+      return Promise.resolve(this.getSyncState());
+    }
     if (this.cycle) {
       this.dirty = true;
       return this.cycle.promise;
@@ -606,9 +650,10 @@ export class SyncEngine {
 
   private async runCycle(controller: AbortController): Promise<SyncStateSnapshot> {
     const signal = controller.signal;
+    const runEpoch = this.connectionEpoch;
     let lastSyncedAt = this.state.lastSyncedAt;
     let pendingCount = this.state.pendingCount;
-    while (!this.disposed && !signal.aborted) {
+    while (!this.disposed && !signal.aborted && this.connectionEpoch === runEpoch) {
       const storage = this.options.settingsStore.get().storage;
       const folderPath = storage.syncFolderPath;
       if (folderPath === null || storage.syncPaused) {
@@ -640,7 +685,14 @@ export class SyncEngine {
           await this.disposeTransport(transport);
         }
       }
-      if (this.disposed || signal.aborted || outcome.status === "aborted") {
+      if (
+        this.disposed ||
+        signal.aborted ||
+        outcome.status === "aborted" ||
+        this.connectionEpoch !== runEpoch ||
+        this.connectOperation ||
+        this.options.settingsStore.get().storage.syncFolderPath !== folderPath
+      ) {
         break;
       }
       if (outcome.status === "newer-format") {
@@ -677,6 +729,9 @@ export class SyncEngine {
       }
       lastSyncedAt = now;
       const latest = this.options.settingsStore.get().storage;
+      if (latest.syncFolderPath !== folderPath || this.connectionEpoch !== runEpoch) {
+        break;
+      }
       const shouldRerun = this.dirty && latest.syncFolderPath !== null && !latest.syncPaused;
       if (shouldRerun) {
         this.updateState({
