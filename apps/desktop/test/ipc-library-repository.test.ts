@@ -133,6 +133,53 @@ describe("createIpcLibraryRepository", () => {
     expect(emittedEvents.length).toBe(21);
   });
 
+  it("forwards a large-ish JPEG cover replacement through the IPC schema and emits a library event", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const [book] = await hostRepo.listBooks();
+    if (!book) {
+      throw new Error("Expected a seeded book");
+    }
+    const bytes = new Uint8Array(4 * 1024 * 1024);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    for (let index = 4; index < bytes.length; index += 1) {
+      bytes[index] = (index * 31 + 7) & 0xff;
+    }
+    const bytesBase64 = Buffer.from(bytes).toString("base64");
+    const updateBook = vi
+      .spyOn(hostRepo, "updateBook")
+      .mockImplementationOnce(async (bookId, patch) => ({
+        ...book,
+        id: bookId,
+        title: patch.title ?? book.title,
+        coverSha256: "c".repeat(64),
+        coverExt: patch.cover && patch.cover !== null ? patch.cover.ext : null,
+      }));
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const updated = await repo.updateBook(book.id, {
+      title: "  Large Cover Title  ",
+      cover: { bytesBase64, ext: "jpg" },
+    });
+
+    expect(updated).toMatchObject({
+      id: book.id,
+      title: "Large Cover Title",
+      coverSha256: "c".repeat(64),
+      coverExt: "jpg",
+    });
+    expect(updateBook).toHaveBeenCalledWith(book.id, {
+      title: "Large Cover Title",
+      cover: { bytesBase64, ext: "jpg" },
+    });
+    expect(emittedEvents).toEqual([{ kind: "library", bookId: book.id }]);
+  });
+
   it("emits a single library change event when a batch import imports or restores books", async () => {
     const hostRepo = createTestLibraryRepository();
     const [book] = await hostRepo.listBooks();

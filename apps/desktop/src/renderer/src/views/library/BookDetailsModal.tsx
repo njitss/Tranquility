@@ -69,12 +69,12 @@ function resolveCoverExt(file: File): BookCoverExtension | null {
 
 function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
-  let binary = "";
+  const chunks: string[] = [];
   for (let index = 0; index < bytes.length; index += chunkSize) {
     const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
+    chunks.push(String.fromCharCode(...chunk));
   }
-  return btoa(binary);
+  return btoa(chunks.join(""));
 }
 
 async function readFileBytes(file: File): Promise<Uint8Array> {
