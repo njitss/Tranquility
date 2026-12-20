@@ -54,6 +54,7 @@ class GatedFileSystem implements DisposableProviderFileSystem {
       started: ReturnType<typeof deferred<void>>;
       release: ReturnType<typeof deferred<void>>;
     },
+    private readonly applyBeforeWait = false,
   ) {}
 
   private assertActive(): void {
@@ -100,9 +101,15 @@ class GatedFileSystem implements DisposableProviderFileSystem {
   async rename(fromPath: string, toPath: string): Promise<void> {
     this.assertActive();
     if (this.blockRename(fromPath, toPath)) {
+      if (this.applyBeforeWait) {
+        await this.inner.rename(fromPath, toPath);
+      }
       this.gate.started.resolve();
       await Promise.race([this.gate.release.promise, this.dismissed.promise]);
       this.assertActive();
+      if (this.applyBeforeWait) {
+        return;
+      }
     }
     await this.inner.rename(fromPath, toPath);
   }
@@ -218,6 +225,40 @@ describe("provider sync transport temp cleanup", () => {
       expect(existsSync(join(devicesPath, `${DEVICE_ID}.json`))).toBe(false);
     },
   );
+
+  it("cleans hidden probe temp files when disposal interrupts a completed probe rename", async () => {
+    const root = makeTempDir();
+    const folderPath = join(root, "Drive");
+    mkdirSync(folderPath, { recursive: true });
+    const gate = { started: deferred<void>(), release: deferred<void>() };
+    const factory = createProviderSyncTransportFactory({
+      userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "Tranquility.app"),
+      createFileSystem: () =>
+        new GatedFileSystem(
+          (fromPath) =>
+            fromPath.includes(`${join("Tranquility", ".tranquility-probe-")}`) &&
+            fromPath.endsWith("-a.tmp"),
+          gate,
+          true,
+        ),
+    });
+    const transport = factory(folderPath, { signal: new AbortController().signal });
+    const validation = transport.validateFolder();
+    await gate.started.promise;
+    const tranquilityPath = join(folderPath, "Tranquility");
+    expect(
+      readdirSync(tranquilityPath).some((name) => name.startsWith(".tranquility-probe-")),
+    ).toBe(true);
+
+    await transport.dispose?.();
+    await validation;
+
+    expect(
+      readdirSync(tranquilityPath).filter((name) => name.startsWith(".tranquility-probe-")),
+    ).toEqual([]);
+    expect(readdirSync(join(tranquilityPath, "devices"))).toEqual([]);
+  });
 
   it("cleans hidden blob temp files when disposing during a blob write without deleting existing blobs", async () => {
     const root = makeTempDir();

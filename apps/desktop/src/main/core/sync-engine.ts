@@ -395,6 +395,7 @@ export class SyncEngine {
     let result: SyncConnectResult = { status: "error", reason: "folder-unavailable" };
     let connectedFolderPath: string | null = null;
     let shouldFollowUp = false;
+    let keepGuardForFollowUp = false;
     const fail = (failure: SyncConnectResult): SyncConnectResult => {
       this.dirty = false;
       return failure;
@@ -479,6 +480,7 @@ export class SyncEngine {
         result = { status: "connected" };
         connectedFolderPath = resolvedCanonicalPath;
         shouldFollowUp = true;
+        keepGuardForFollowUp = true;
       } else {
         try {
           this.options.settingsStore.update({
@@ -502,6 +504,7 @@ export class SyncEngine {
         result = { status: "connected" };
         connectedFolderPath = resolvedCanonicalPath;
         shouldFollowUp = true;
+        keepGuardForFollowUp = true;
       }
     } catch (error) {
       if (!this.disposed && !signal.aborted) {
@@ -515,17 +518,20 @@ export class SyncEngine {
       if (abortListener) {
         signal.removeEventListener("abort", abortListener);
       }
-      if (this.connectOperation?.controller === controller) {
-        this.connectOperation = null;
-      }
       if (transport) {
         if (this.activeTransport === transport) {
           this.activeTransport = null;
         }
         await this.disposeTransport(transport);
       }
+      if (!keepGuardForFollowUp && this.connectOperation?.controller === controller) {
+        this.connectOperation = null;
+      }
     }
 
+    if (this.connectOperation?.controller === controller) {
+      this.connectOperation = null;
+    }
     if (shouldFollowUp && !this.disposed && connectedFolderPath !== null) {
       const storage = this.options.settingsStore.get().storage;
       if (storage.syncFolderPath === connectedFolderPath && !storage.syncPaused && this.dirty) {

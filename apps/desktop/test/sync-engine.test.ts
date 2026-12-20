@@ -658,7 +658,6 @@ describe("SyncEngine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.harness = undefined;
     harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 2);
 
     await harness.engine.syncNow();
@@ -1137,6 +1136,56 @@ describe("SyncEngine lifecycle", () => {
     expect(harness.storage.snapshot().collections.map((collection) => collection.id)).toEqual([
       "col-during-connect",
     ]);
+  });
+
+  it("keeps the connect guard through transport disposal and drains mutations queued during disposal", async () => {
+    const harness = createHarness({ folderPath: null });
+    let disposalHookRan = false;
+    let bindingsDuringDisposal = -1;
+    let syncDuringDisposal: SyncStateSnapshot | null = null;
+    harness.world.hooks.onDispose = async (folderPath) => {
+      if (folderPath !== FOLDER || disposalHookRan) {
+        return;
+      }
+      disposalHookRan = true;
+      harness.storage.storage.mutateLocal((records) => ({
+        ...records,
+        collections: [
+          ...records.collections,
+          makeCollection("col-during-dispose", "During Dispose", { deviceId: DEVICE_ID }),
+        ],
+      }));
+      harness.engine.notifyAppFocused();
+      harness.engine.notifyLibraryChanged();
+      const syncPromise = harness.engine.syncNow().then((state) => {
+        syncDuringDisposal = state;
+      });
+      bindingsDuringDisposal = harness.world.bindings.length;
+      await syncPromise;
+    };
+
+    await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
+      status: "connected",
+    });
+    expect(disposalHookRan).toBe(true);
+    expect(bindingsDuringDisposal).toBe(1);
+    expect(syncDuringDisposal).toMatchObject({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+    });
+    expect(harness.world.ops("write")).toHaveLength(2);
+    expect(harness.blobPass).toHaveBeenCalledTimes(2);
+    const own = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
+    expect(ownSnapshotRecords(own).collections.map((collection) => collection.id)).toEqual([
+      "col-during-dispose",
+    ]);
+    expect(harness.engine.getSyncState()).toEqual({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      pendingCount: 0,
+      errorReason: null,
+    });
   });
 
   it("returns calm connect errors without persisting or clobbering a working connection", async () => {

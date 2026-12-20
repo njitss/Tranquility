@@ -44,17 +44,20 @@ export function createProviderSyncTransportFactory(
     const dispose = (): Promise<void> => {
       context.signal.removeEventListener("abort", onAbort);
       disposalPromise ??= (async () => {
-        const tempPaths = transport.getActiveTempPaths();
+        const tempPaths = new Set(transport.getActiveTempPaths());
         try {
           await providerFs.dispose();
         } catch {
           // Best-effort termination; temp cleanup still runs below.
         }
-        if (tempPaths.length > 0) {
+        for (const path of transport.getActiveTempPaths()) {
+          tempPaths.add(path);
+        }
+        if (tempPaths.size > 0) {
           let cleanupFs: DisposableProviderFileSystem | null = null;
           try {
             cleanupFs = createFileSystem();
-            await transport.cleanupTempPaths(tempPaths, cleanupFs);
+            await transport.cleanupTempPaths([...tempPaths], cleanupFs);
           } catch {
             // Best-effort cleanup; hidden temp files are ignored by scans.
           } finally {

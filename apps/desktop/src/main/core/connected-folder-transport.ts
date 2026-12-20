@@ -680,10 +680,10 @@ export class ConnectedFolderTransport {
 
     try {
       this.activeTempPaths.add(probeA);
+      this.activeTempPaths.add(probeB);
       await withTimeout(() => this.fs.writeFile(probeA, payload), remaining());
       await withTimeout(() => this.fs.rename(probeA, probeB), remaining());
       this.activeTempPaths.delete(probeA);
-      this.activeTempPaths.add(probeB);
       const read = await withTimeout(() => this.fs.readFile(probeB), remaining());
       if (!bytesEqual(read, payload)) {
         throw new ProviderFsError("EPROBE", "Connected folder probe read did not match write.");
