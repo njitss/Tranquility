@@ -45,11 +45,11 @@ The configuration workspace for inference worker status, general preferences, Ap
 _Avoid_: Model Deck, Preferences panel
 
 **App Theme**:
-The visual appearance of Tranquility's windows and controls, either a built-in preset (`System`, `Light`, `Dark`) or a custom App Theme with a Standard, Light, or Dark base and curated color roles. Custom App Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance. Custom variants are adjectives, not separate nouns.
+The visual appearance of Tranquility's windows and controls, either a built-in preset (`System`, `Light`, `Dark`) or a custom App Theme with a Standard, Light, or Dark base and curated color roles. Custom App Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom App Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
 _Avoid_: App skin, window skin, color catalog
 
 **Reader Theme**:
-The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `Match macOS`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom Reader Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance. Custom variants are adjectives, not separate nouns.
+The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `Match macOS`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom Reader Themes can be used as one Single Theme or as a custom light/dark pair that follows the system appearance, where each slot resolves to a custom Reader Theme or the built-in default light/dark appearance. Custom variants are adjectives, not separate nouns.
 _Avoid_: Page palette, book theme, reader skin
 
 **Dictation**:

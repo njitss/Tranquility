@@ -1443,6 +1443,99 @@ describe("AppShell", () => {
     }
   });
 
+  it("switches default App Theme pair slots live with OS appearance and shows Custom on the sidebar", async () => {
+    const repository = createTestLibraryRepository();
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    const pairSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    pairSettings.general.theme = "system";
+    pairSettings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "app-night",
+      customThemes: [
+        {
+          id: "app-day",
+          name: "Day",
+          baseMode: "light",
+          colors: { accent: "#123456" },
+        },
+        {
+          id: "app-night",
+          name: "Night",
+          baseMode: "dark",
+          colors: { accent: "#abcdef" },
+        },
+      ],
+    };
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(pairSettings),
+    });
+
+    try {
+      const { unmount } = render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("light");
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
+      const appearanceButton = within(sidebar).getByRole("button", { name: /Appearance/i });
+      expect(within(appearanceButton).getByText("Custom")).toBeInTheDocument();
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#abcdef");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+      restore();
+    }
+  });
+
   it("shows Custom on the sidebar Appearance control and clears active custom App Theme while cycling presets", async () => {
     const repository = createTestLibraryRepository();
     const initial = structuredClone(DEFAULT_APP_SETTINGS);

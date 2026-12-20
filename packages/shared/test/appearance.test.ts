@@ -8,6 +8,7 @@ import {
   CustomReaderThemeSchema,
   DEFAULT_APPEARANCE_SETTINGS,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_THEME_SLOT_ID,
   HexColorSchema,
   PartialAppearanceSettingsSchema,
   READER_THEME_ROLE_KEYS,
@@ -21,6 +22,7 @@ import {
   relativeLuminance,
   repairAppearanceSettings,
   resolveActiveCustomTheme,
+  resolveActiveThemeSelection,
   resolveNativeThemeSource,
   withAlpha,
 } from "../src/index.js";
@@ -322,6 +324,77 @@ describe("shared appearance schemas", () => {
     ).toBeNull();
   });
 
+  it("resolves built-in default slots in light/dark pairs without falling back to custom themes", () => {
+    const light = {
+      id: "theme-light",
+      name: "Day",
+      baseMode: "light" as const,
+      colors: {},
+    };
+    const dark = {
+      id: "theme-dark",
+      name: "Night",
+      baseMode: "dark" as const,
+      colors: {},
+    };
+    const bothDefault = {
+      selectionMode: "pair" as const,
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      customThemes: [light, dark],
+    };
+    expect(resolveActiveThemeSelection(bothDefault, { systemPrefersDark: false })).toEqual({
+      kind: "default",
+      theme: null,
+      slot: "light",
+    });
+    expect(resolveActiveThemeSelection(bothDefault, { systemPrefersDark: true })).toEqual({
+      kind: "default",
+      theme: null,
+      slot: "dark",
+    });
+    expect(resolveActiveCustomTheme(bothDefault, { systemPrefersDark: false })).toBeNull();
+    expect(resolveActiveCustomTheme(bothDefault, { systemPrefersDark: true })).toBeNull();
+
+    const lightDefault = {
+      selectionMode: "pair" as const,
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: dark.id,
+      customThemes: [light, dark],
+    };
+    expect(resolveActiveCustomTheme(lightDefault, { systemPrefersDark: false })).toBeNull();
+    expect(resolveActiveThemeSelection(lightDefault, { systemPrefersDark: false })).toEqual({
+      kind: "default",
+      theme: null,
+      slot: "light",
+    });
+    expect(resolveActiveCustomTheme(lightDefault, { systemPrefersDark: true })).toEqual(dark);
+
+    const darkDefault = {
+      selectionMode: "pair" as const,
+      lightCustomThemeId: light.id,
+      darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      customThemes: [light, dark],
+    };
+    expect(resolveActiveCustomTheme(darkDefault, { systemPrefersDark: true })).toBeNull();
+    expect(resolveActiveThemeSelection(darkDefault, { systemPrefersDark: true })).toEqual({
+      kind: "default",
+      theme: null,
+      slot: "dark",
+    });
+    expect(resolveActiveCustomTheme(darkDefault, { systemPrefersDark: false })).toEqual(light);
+
+    const defaultWithoutCustomThemes = {
+      selectionMode: "pair" as const,
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: null,
+      customThemes: [],
+    };
+    expect(
+      resolveActiveThemeSelection(defaultWithoutCustomThemes, { systemPrefersDark: true }),
+    ).toEqual({ kind: "default", theme: null, slot: "dark" });
+  });
+
   it("derives native theme system source for active light/dark pairs and ignores inactive pair metadata", () => {
     const light = { id: "theme-light", name: "Day", baseMode: "light" as const, colors: {} };
     const dark = { id: "theme-dark", name: "Night", baseMode: "dark" as const, colors: {} };
@@ -372,6 +445,34 @@ describe("shared appearance schemas", () => {
         },
       }),
     ).toBe("dark");
+    expect(
+      resolveNativeThemeSource({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+            darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+            customThemes: [],
+          },
+          readerTheme: { activeCustomThemeId: null, customThemes: [] },
+        },
+      }),
+    ).toBe("system");
+    expect(
+      resolveNativeThemeSource({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: { activeCustomThemeId: null, customThemes: [] },
+          readerTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+            darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+            customThemes: [],
+          },
+        },
+      }),
+    ).toBe("system");
   });
 
   it("requires complete library objects in partial appearance updates", () => {
@@ -453,6 +554,61 @@ describe("shared appearance schemas", () => {
         { id: "day", name: "Day", baseMode: "light", colors: {} },
         { id: "night", name: "Night", baseMode: "dark", colors: {} },
       ],
+    });
+
+    const defaultSlots = repairAppearanceSettings({
+      appTheme: {
+        selectionMode: "pair",
+        lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        darkCustomThemeId: "night",
+        customThemes: [{ id: "night", name: "Night", baseMode: "dark", colors: {} }],
+      },
+      readerTheme: {
+        selectionMode: "pair",
+        lightCustomThemeId: "missing-light",
+        darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        customThemes: [{ id: "day", name: "Day", baseMode: "light", colors: {} }],
+      },
+    });
+    expect(defaultSlots.repaired).toBe(true);
+    expect(defaultSlots.appearance.appTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: "night",
+      customThemes: [{ id: "night" }],
+    });
+    expect(defaultSlots.appearance.readerTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "day",
+      darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      customThemes: [{ id: "day" }],
+    });
+
+    const cleanDefaults = repairAppearanceSettings({
+      appTheme: {
+        selectionMode: "pair",
+        lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        customThemes: [],
+      },
+      readerTheme: {
+        activeCustomThemeId: null,
+        selectionMode: "pair",
+        lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        darkCustomThemeId: "missing-dark",
+        customThemes: [{ id: "night", name: "Night", baseMode: "dark", colors: {} }],
+      },
+    });
+    expect(cleanDefaults.repaired).toBe(true);
+    expect(cleanDefaults.appearance.appTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      customThemes: [],
+    });
+    expect(cleanDefaults.appearance.readerTheme).toMatchObject({
+      lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+      darkCustomThemeId: "night",
     });
 
     const missing = repairAppearanceSettings(undefined);

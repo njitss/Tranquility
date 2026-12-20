@@ -20,6 +20,7 @@ import {
   type CustomAppTheme,
   type CustomReaderTheme,
   DEFAULT_READER_FORMATTING,
+  DEFAULT_THEME_SLOT_ID,
   InMemoryLibraryRepository,
   type PartialAppSettings,
   type PartialReaderFormatting,
@@ -27,7 +28,7 @@ import {
   type ReaderThemeLibrary,
   type ThemeBaseMode,
   type ThemeSelectionMode,
-  resolveActiveCustomTheme,
+  resolveActiveThemeSelection,
 } from "@tranquility/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
@@ -72,6 +73,12 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "Dark",
   "System",
   "Custom",
+  "Default",
+  "Default Theme",
+  "Default Light",
+  "Default Dark",
+  "Built-in",
+  "Built-in Theme",
 ] as const;
 
 const READER_APPEARANCE_SEARCH_TERMS = [
@@ -107,6 +114,12 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Dark",
   "System",
   "Custom",
+  "Default",
+  "Default Theme",
+  "Default Light",
+  "Default Dark",
+  "Built-in",
+  "Built-in Theme",
 ] as const;
 
 const HIGHLIGHT_COLORS_SEARCH_TERMS = [
@@ -145,6 +158,9 @@ const CUSTOM_THEME_MODE_OPTIONS: ReadonlyArray<{
   { value: "pair", label: "Light & Dark" },
 ];
 
+const DEFAULT_LIGHT_THEME_LABEL = "Default Light";
+const DEFAULT_DARK_THEME_LABEL = "Default Dark";
+
 function defaultThemeIdForSlot<T extends { id: string; baseMode?: ThemeBaseMode }>(
   themes: readonly T[],
   slot: "light" | "dark",
@@ -161,13 +177,27 @@ function defaultThemeIdForSlot<T extends { id: string; baseMode?: ThemeBaseMode 
   );
 }
 
+function resolvePairSlotSelectValue<T extends { id: string; baseMode?: ThemeBaseMode }>(
+  slotId: string | null | undefined,
+  themes: readonly T[],
+  slot: "light" | "dark",
+): string {
+  if (slotId === DEFAULT_THEME_SLOT_ID) {
+    return DEFAULT_THEME_SLOT_ID;
+  }
+  if (slotId && themes.some((theme) => theme.id === slotId)) {
+    return slotId;
+  }
+  return defaultThemeIdForSlot(themes, slot) ?? DEFAULT_THEME_SLOT_ID;
+}
+
 function resolvePairSelection<T extends { id: string; baseMode?: ThemeBaseMode }>(
   themes: readonly T[],
   current: { lightCustomThemeId?: string | null; darkCustomThemeId?: string | null },
   seedId?: string | null,
 ): { lightCustomThemeId: string | null; darkCustomThemeId: string | null } {
   const hasTheme = (id: string | null | undefined): id is string =>
-    Boolean(id && themes.some((theme) => theme.id === id));
+    id === DEFAULT_THEME_SLOT_ID || Boolean(id && themes.some((theme) => theme.id === id));
   const seedTheme = seedId ? themes.find((theme) => theme.id === seedId) : undefined;
   const lightCustomThemeId = hasTheme(current.lightCustomThemeId)
     ? current.lightCustomThemeId
@@ -297,48 +327,51 @@ export function AppearanceSection({
   const systemPrefersDark = useSystemPrefersDark();
   const appTheme = settings.appearance.appTheme;
   const appSelectionMode = appTheme.selectionMode ?? "single";
-  const activeCustomTheme = resolveActiveCustomTheme(appTheme, { systemPrefersDark });
-  const displayedMode = activeCustomTheme ? "custom" : settings.general.theme;
+  const appSelection = resolveActiveThemeSelection(appTheme, { systemPrefersDark });
+  const activeCustomTheme = appSelection.kind === "custom" ? appSelection.theme : null;
+  const displayedMode = appSelection.kind !== "none" ? "custom" : settings.general.theme;
 
   const readerTheme = settings.appearance.readerTheme;
   const readerSelectionMode = readerTheme.selectionMode ?? "single";
-  const activeCustomReaderTheme = resolveActiveCustomTheme(readerTheme, { systemPrefersDark });
-  const displayedReaderMode = activeCustomReaderTheme
-    ? "custom"
-    : readerFormatting.matchSystemTheme
-      ? "system"
-      : readerFormatting.surfaceTheme === "obsidian"
-        ? "dark"
-        : "light";
+  const readerSelection = resolveActiveThemeSelection(readerTheme, { systemPrefersDark });
+  const activeCustomReaderTheme = readerSelection.kind === "custom" ? readerSelection.theme : null;
+  const displayedReaderMode =
+    readerSelection.kind !== "none"
+      ? "custom"
+      : readerFormatting.matchSystemTheme
+        ? "system"
+        : readerFormatting.surfaceTheme === "obsidian"
+          ? "dark"
+          : "light";
   const isSearching = searchQuery.trim().length > 0;
   const selectedCustomAppThemeId =
     (appSelectionMode === "single" ? activeCustomTheme?.id : null) ??
     singleThemeIdForLibrary(appTheme.customThemes, appTheme) ??
     "";
-  const selectedAppLightThemeId =
-    (appTheme.lightCustomThemeId &&
-    appTheme.customThemes.some((theme) => theme.id === appTheme.lightCustomThemeId)
-      ? appTheme.lightCustomThemeId
-      : defaultThemeIdForSlot(appTheme.customThemes, "light")) ?? "";
-  const selectedAppDarkThemeId =
-    (appTheme.darkCustomThemeId &&
-    appTheme.customThemes.some((theme) => theme.id === appTheme.darkCustomThemeId)
-      ? appTheme.darkCustomThemeId
-      : defaultThemeIdForSlot(appTheme.customThemes, "dark")) ?? "";
+  const selectedAppLightThemeId = resolvePairSlotSelectValue(
+    appTheme.lightCustomThemeId,
+    appTheme.customThemes,
+    "light",
+  );
+  const selectedAppDarkThemeId = resolvePairSlotSelectValue(
+    appTheme.darkCustomThemeId,
+    appTheme.customThemes,
+    "dark",
+  );
   const selectedCustomReaderThemeId =
     (readerSelectionMode === "single" ? activeCustomReaderTheme?.id : null) ??
     singleThemeIdForLibrary(readerTheme.customThemes, readerTheme) ??
     "";
-  const selectedReaderLightThemeId =
-    (readerTheme.lightCustomThemeId &&
-    readerTheme.customThemes.some((theme) => theme.id === readerTheme.lightCustomThemeId)
-      ? readerTheme.lightCustomThemeId
-      : defaultThemeIdForSlot(readerTheme.customThemes, "light")) ?? "";
-  const selectedReaderDarkThemeId =
-    (readerTheme.darkCustomThemeId &&
-    readerTheme.customThemes.some((theme) => theme.id === readerTheme.darkCustomThemeId)
-      ? readerTheme.darkCustomThemeId
-      : defaultThemeIdForSlot(readerTheme.customThemes, "dark")) ?? "";
+  const selectedReaderLightThemeId = resolvePairSlotSelectValue(
+    readerTheme.lightCustomThemeId,
+    readerTheme.customThemes,
+    "light",
+  );
+  const selectedReaderDarkThemeId = resolvePairSlotSelectValue(
+    readerTheme.darkCustomThemeId,
+    readerTheme.customThemes,
+    "dark",
+  );
 
   useEffect(() => {
     if (wasModalOpenRef.current && !modalOpen) {
@@ -452,12 +485,12 @@ export function AppearanceSection({
   };
 
   const handleSelectAppPairTheme = (slot: "light" | "dark", value: string) => {
-    const target = appTheme.customThemes.find((theme) => theme.id === value);
-    if (!target) {
-      return;
-    }
     const key = slot === "light" ? "lightCustomThemeId" : "darkCustomThemeId";
-    if (appTheme[key] === target.id) {
+    const nextId =
+      value === DEFAULT_THEME_SLOT_ID
+        ? DEFAULT_THEME_SLOT_ID
+        : appTheme.customThemes.find((theme) => theme.id === value)?.id;
+    if (!nextId || appTheme[key] === nextId) {
       return;
     }
     updateSettingsFireAndForget({
@@ -466,7 +499,7 @@ export function AppearanceSection({
           ...appTheme,
           selectionMode: "pair",
           activeCustomThemeId: null,
-          [key]: target.id,
+          [key]: nextId,
         },
       },
     });
@@ -581,12 +614,12 @@ export function AppearanceSection({
   };
 
   const handleSelectReaderPairTheme = (slot: "light" | "dark", value: string) => {
-    const target = readerTheme.customThemes.find((theme) => theme.id === value);
-    if (!target) {
-      return;
-    }
     const key = slot === "light" ? "lightCustomThemeId" : "darkCustomThemeId";
-    if (readerTheme[key] === target.id) {
+    const nextId =
+      value === DEFAULT_THEME_SLOT_ID
+        ? DEFAULT_THEME_SLOT_ID
+        : readerTheme.customThemes.find((theme) => theme.id === value)?.id;
+    if (!nextId || readerTheme[key] === nextId) {
       return;
     }
     updateSettingsFireAndForget({
@@ -595,7 +628,7 @@ export function AppearanceSection({
           ...readerTheme,
           selectionMode: "pair",
           activeCustomThemeId: null,
-          [key]: target.id,
+          [key]: nextId,
         },
       },
     });
@@ -772,6 +805,9 @@ export function AppearanceSection({
                               handleSelectAppPairTheme("light", event.target.value)
                             }
                           >
+                            <option value={DEFAULT_THEME_SLOT_ID}>
+                              {DEFAULT_LIGHT_THEME_LABEL}
+                            </option>
                             {appTheme.customThemes.map((theme) => (
                               <option key={theme.id} value={theme.id}>
                                 {theme.name}
@@ -798,6 +834,9 @@ export function AppearanceSection({
                               handleSelectAppPairTheme("dark", event.target.value)
                             }
                           >
+                            <option value={DEFAULT_THEME_SLOT_ID}>
+                              {DEFAULT_DARK_THEME_LABEL}
+                            </option>
                             {appTheme.customThemes.map((theme) => (
                               <option key={theme.id} value={theme.id}>
                                 {theme.name}
@@ -969,6 +1008,9 @@ export function AppearanceSection({
                                 handleSelectReaderPairTheme("light", event.target.value)
                               }
                             >
+                              <option value={DEFAULT_THEME_SLOT_ID}>
+                                {DEFAULT_LIGHT_THEME_LABEL}
+                              </option>
                               {readerTheme.customThemes.map((theme) => (
                                 <option key={theme.id} value={theme.id}>
                                   {theme.name}
@@ -995,6 +1037,9 @@ export function AppearanceSection({
                                 handleSelectReaderPairTheme("dark", event.target.value)
                               }
                             >
+                              <option value={DEFAULT_THEME_SLOT_ID}>
+                                {DEFAULT_DARK_THEME_LABEL}
+                              </option>
                               {readerTheme.customThemes.map((theme) => (
                                 <option key={theme.id} value={theme.id}>
                                   {theme.name}

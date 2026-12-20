@@ -50,6 +50,7 @@ import {
   type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
   getThemeSelectionMode,
+  resolveActiveThemeSelection,
   resolveEffectiveNarrationSettings,
   resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
@@ -1792,6 +1793,17 @@ export function ReadingRoomView({
       }),
     [effectiveAppearance, formatting, systemPrefersDark],
   );
+  const activeReaderThemeSelection = useMemo(
+    () => resolveActiveThemeSelection(effectiveAppearance?.readerTheme, { systemPrefersDark }),
+    [effectiveAppearance?.readerTheme, systemPrefersDark],
+  );
+  const customReaderThemeName =
+    resolvedReaderTheme.activeCustomTheme?.name ??
+    (activeReaderThemeSelection.kind === "default"
+      ? activeReaderThemeSelection.slot === "light"
+        ? "Default Light"
+        : "Default Dark"
+      : null);
   const resolvedFoliateTheme = resolvedReaderTheme.scheme;
   const readerSurface = resolvedReaderTheme.surface;
   const readerThemeOverride = resolvedReaderTheme.dataTheme;
@@ -2372,7 +2384,7 @@ export function ReadingRoomView({
                   formatting={formatting}
                   onUpdateFormatting={handleUpdateFormatting}
                   onResetFormatting={handleResetFormatting}
-                  customReaderThemeName={resolvedReaderTheme.activeCustomTheme?.name ?? null}
+                  customReaderThemeName={customReaderThemeName}
                   onClearCustomReaderTheme={handleClearCustomReaderTheme}
                 />
               </div>

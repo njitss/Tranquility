@@ -380,6 +380,12 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
     const darkSelect = within(readerSubsection).getByLabelText("Dark Theme");
     expect(lightSelect).toHaveValue(day.id);
     expect(darkSelect).toHaveValue(night.id);
+    expect(
+      Array.from(lightSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Default Light", "Day", "Night"]);
+    expect(
+      Array.from(darkSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Default Dark", "Day", "Night"]);
 
     fireEvent.change(lightSelect, { target: { value: night.id } });
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
@@ -412,6 +418,120 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
       method: "updateReaderFormatting",
       patch: { surfaceTheme: "obsidian", matchSystemTheme: false },
     });
+  });
+
+  it("supports default Light and Dark slot options in the Reader Theme pair and persists default selections", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const day = createReaderTheme("theme-reader-day", "Day", {
+      baseMode: "light",
+      colors: { pageBackground: "#fefefc" },
+    });
+    const night = createReaderTheme("theme-reader-night", "Night", {
+      baseMode: "dark",
+      colors: { pageBackground: "#101112" },
+    });
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: day.id,
+      darkCustomThemeId: night.id,
+      customThemes: [day, night],
+    };
+    const { onUpdateSettings } = renderSettingsWithFormatting(settings);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expandReaderAppearance();
+    const readerSubsection = screen.getByTestId("reader-appearance-subsection");
+    const lightSelect = within(readerSubsection).getByLabelText("Light Theme");
+    const darkSelect = within(readerSubsection).getByLabelText("Dark Theme");
+    expect(
+      Array.from(lightSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Default Light", "Day", "Night"]);
+    expect(
+      Array.from(darkSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Default Dark", "Day", "Night"]);
+
+    await act(async () => {
+      fireEvent.change(lightSelect, { target: { value: "default" } });
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: night.id,
+          customThemes: [day, night],
+        },
+      },
+    });
+    expect(lightSelect).toHaveValue("default");
+    expect(within(readerSubsection).getByLabelText("Mode")).toHaveValue("custom");
+
+    await act(async () => {
+      fireEvent.change(darkSelect, { target: { value: "default" } });
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: "default",
+          customThemes: [day, night],
+        },
+      },
+    });
+    expect(darkSelect).toHaveValue("default");
+    expect(
+      within(
+        within(readerSubsection).getByRole("radiogroup", { name: "Custom Reader Theme Mode" }),
+      ).getByRole("radio", { name: "Light & Dark" }),
+    ).toBeChecked();
+
+    await act(async () => {
+      fireEvent.change(within(readerSubsection).getByLabelText("Mode"), {
+        target: { value: "dark" },
+      });
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: null,
+          darkCustomThemeId: null,
+          customThemes: [day, night],
+        },
+      },
+    });
+  });
+
+  it("keeps Custom E-Reader Appearance visible for default-only pairs", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "default",
+      customThemes: [],
+    };
+    renderSettingsWithFormatting(settings);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expandReaderAppearance();
+    const readerSubsection = screen.getByTestId("reader-appearance-subsection");
+
+    expect(within(readerSubsection).getByLabelText("Mode")).toHaveValue("custom");
+    expect(within(readerSubsection).getByLabelText("Light Theme")).toHaveValue("default");
+    expect(within(readerSubsection).getByLabelText("Dark Theme")).toHaveValue("default");
+    expect(
+      Array.from(
+        within(readerSubsection).getByLabelText("Dark Theme").querySelectorAll("option"),
+      ).map((option) => option.textContent),
+    ).toEqual(["Default Dark"]);
   });
 
   it("shows pair summary, preserves pair metadata on Reader Theme edits, deletes active pair themes, and creates into the matching slot", async () => {
@@ -507,6 +627,171 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
     expect(within(dialog).getByTestId("reader-theme-pair-summary")).toHaveTextContent(
       "Light: Day · Dark: Moon",
     );
+  });
+
+  it("summarizes default Reader Theme pair slots and preserves defaults while editing and creating themes", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const night = createReaderTheme("theme-reader-night", "Night", {
+      baseMode: "dark",
+      colors: { pageBackground: "#101112", pageText: "#eeeeee" },
+    });
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: night.id,
+      customThemes: [night],
+    };
+    const { onUpdateSettings } = renderSettingsWithFormatting(settings);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = openReaderThemeModal();
+
+    expect(within(dialog).getByTestId("reader-theme-pair-summary")).toHaveTextContent(
+      "Light: Default Light · Dark: Night",
+    );
+    expect(within(dialog).getByRole("button", { name: "Night" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.change(within(dialog).getByLabelText("Page text hex color"), {
+      target: { value: "#abcdef" },
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: night.id,
+          customThemes: [{ ...night, colors: { ...night.colors, pageText: "#abcdef" } }],
+        },
+      },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "New Theme" }));
+    const input = within(dialog).getByLabelText("New Reader Theme name");
+    fireEvent.change(input, { target: { value: "Dawn" } });
+    const creationForm = input.closest("form") as HTMLFormElement;
+    fireEvent.click(within(creationForm).getByRole("radio", { name: "Dark" }));
+    await act(async () => {
+      fireEvent.click(within(creationForm).getByRole("button", { name: "Create" }));
+    });
+    const lastLibrary = onUpdateSettings.mock.calls.at(-1)?.[0]?.appearance?.readerTheme;
+    expect(lastLibrary).toMatchObject({
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: expect.stringMatching(/^theme-reader-/),
+      customThemes: [
+        expect.objectContaining({ id: night.id, name: "Night", baseMode: "dark" }),
+        expect.objectContaining({ name: "Dawn", baseMode: "dark" }),
+      ],
+    });
+    expect(lastLibrary.darkCustomThemeId).toBe(lastLibrary.customThemes[1].id);
+    expect(within(dialog).getByTestId("reader-theme-pair-summary")).toHaveTextContent(
+      "Light: Default Light · Dark: Dawn",
+    );
+  });
+
+  it("falls back to default pair slots when deleting the selected Reader Theme next to a default slot", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const night = createReaderTheme("theme-reader-night", "Night", {
+      baseMode: "dark",
+      colors: { pageBackground: "#101112", pageText: "#eeeeee" },
+    });
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: night.id,
+      customThemes: [night],
+    };
+    const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings);
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = openReaderThemeModal();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Night”?" });
+    const copy =
+      "This removes “Night” from your saved Reader Themes and switches the Light & Dark pair to Default Light and Default Dark.";
+    expect(confirmDialog).toHaveTextContent(copy);
+    expect(confirmDialog).toHaveAccessibleDescription(copy);
+    await act(async () => {
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+    });
+
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: "default",
+          customThemes: [],
+        },
+      },
+    });
+    expect(
+      libraryCall.mock.calls.filter(([request]) => request.method === "updateReaderFormatting"),
+    ).toHaveLength(0);
+    expect(screen.getByLabelText("Mode")).toHaveValue("custom");
+    expect(screen.getByLabelText("Light Theme")).toHaveValue("default");
+    expect(screen.getByLabelText("Dark Theme")).toHaveValue("default");
+    expect(within(dialog).getByText("No custom Reader Themes yet.")).toBeInTheDocument();
+  });
+
+  it("keeps the default Reader Theme pair unchanged and uses accurate copy when deleting an inactive theme", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const day = createReaderTheme("theme-reader-day", "Day", { baseMode: "light" });
+    const night = createReaderTheme("theme-reader-night", "Night", { baseMode: "dark" });
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "default",
+      customThemes: [day, night],
+    };
+    const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings);
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const dialog = openReaderThemeModal();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Day”?" });
+    const copy =
+      "This removes “Day” from your saved Reader Themes. Your current Reader Theme stays the same.";
+    expect(confirmDialog).toHaveTextContent(copy);
+    expect(confirmDialog).toHaveAccessibleDescription(copy);
+    await act(async () => {
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+    });
+
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        readerTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: "default",
+          customThemes: [night],
+        },
+      },
+    });
+    expect(
+      libraryCall.mock.calls.filter(([request]) => request.method === "updateReaderFormatting"),
+    ).toHaveLength(0);
   });
 
   it("keeps in-progress name drafts and open delete confirmations pinned to the selected theme when OS appearance changes", async () => {
@@ -621,6 +906,8 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
       "Paper",
       "Warm",
       "Obsidian",
+      "Default Light",
+      "Default Dark",
     ]) {
       fireEvent.change(search, { target: { value: query } });
       expect(screen.getByTestId("appearance-section")).toBeVisible();

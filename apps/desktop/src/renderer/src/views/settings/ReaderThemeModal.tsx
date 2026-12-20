@@ -17,6 +17,7 @@ import {
   type CustomReaderTheme,
   DEFAULT_APPEARANCE_SETTINGS,
   DEFAULT_READER_FORMATTING,
+  DEFAULT_THEME_SLOT_ID,
   type HexColor,
   type ReaderFormatting,
   ReaderFormattingSchema,
@@ -676,16 +677,26 @@ function ReaderThemeModalContent({
     const deletedId = selectedTheme.id;
     const deletedIndex = themes.findIndex((theme) => theme.id === deletedId);
     const deletedWasActive = isThemeActive(selectedTheme);
-    const fallbackToPaper = deletedWasActive && themes.length === 1;
+    const pairHasDefaultSlot =
+      selectionMode === "pair" &&
+      (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
+    const fallbackToPaper = deletedWasActive && themes.length === 1 && !pairHasDefaultSlot;
     const nextThemes = themes.filter((theme) => theme.id !== deletedId);
     let nextActiveId = activeId;
-    let nextLightId = lightId === deletedId ? null : lightId;
-    let nextDarkId = darkId === deletedId ? null : darkId;
+    let nextLightId =
+      lightId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : lightId;
+    let nextDarkId =
+      darkId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : darkId;
     if (selectionMode === "pair") {
       if (deletedWasActive) {
         nextActiveId = null;
-        nextLightId = null;
-        nextDarkId = null;
+        if (pairHasDefaultSlot) {
+          nextLightId = DEFAULT_THEME_SLOT_ID;
+          nextDarkId = DEFAULT_THEME_SLOT_ID;
+        } else {
+          nextLightId = null;
+          nextDarkId = null;
+        }
       }
     } else if (deletedWasActive) {
       nextActiveId = null;
@@ -770,8 +781,25 @@ function ReaderThemeModalContent({
     selectedTheme && isThemeActive(selectedTheme) && themes.length === 1
       ? "Paper"
       : readerFormattingPresetLabel(previewFormatting);
-  const pairLightThemeName = themes.find((theme) => theme.id === lightId)?.name ?? "None";
-  const pairDarkThemeName = themes.find((theme) => theme.id === darkId)?.name ?? "None";
+  const pairHasDefaultSlot =
+    selectionMode === "pair" &&
+    (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
+  const deleteConfirmDescription =
+    selectedTheme === null
+      ? ""
+      : !isThemeActive(selectedTheme)
+        ? `This removes “${selectedTheme.name}” from your saved Reader Themes. Your current Reader Theme stays the same.`
+        : pairHasDefaultSlot
+          ? `This removes “${selectedTheme.name}” from your saved Reader Themes and switches the Light & Dark pair to Default Light and Default Dark.`
+          : `This removes “${selectedTheme.name}” from your saved Reader Themes and switches the Reading Room back to the ${deletePresetLabel} Reader Theme.`;
+  const pairSlotLabel = (slot: "light" | "dark", id: string | null): string => {
+    if (id === DEFAULT_THEME_SLOT_ID) {
+      return slot === "light" ? "Default Light" : "Default Dark";
+    }
+    return themes.find((theme) => theme.id === id)?.name ?? "None";
+  };
+  const pairLightThemeName = pairSlotLabel("light", lightId);
+  const pairDarkThemeName = pairSlotLabel("dark", darkId);
 
   return (
     <Modal
@@ -827,7 +855,7 @@ function ReaderThemeModalContent({
             {`Delete “${selectedTheme.name}”?`}
           </Text>
           <Text id={confirmDescriptionId} variant="ui-md" tone="muted">
-            {`This removes “${selectedTheme.name}” from your saved Reader Themes and switches the Reading Room back to the ${deletePresetLabel} Reader Theme.`}
+            {deleteConfirmDescription}
           </Text>
           {deleteError ? (
             <p role="alert" className="m-0 font-ui text-label-md text-error">
