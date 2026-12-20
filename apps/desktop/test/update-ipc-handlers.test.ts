@@ -112,6 +112,23 @@ describe("update IPC handlers", () => {
     expect(service.openUpdateRelease).toHaveBeenCalledWith();
   });
 
+  it("rejects update IPC calls consistently when the update service is unavailable", async () => {
+    registerIpcHandlers(
+      createFakeController() as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    await expect(invoke(IPC_CHANNELS.UPDATE_STATE_GET)).rejects.toThrow(
+      "Update service is unavailable.",
+    );
+    await expect(invoke(IPC_CHANNELS.UPDATE_CHECK)).rejects.toThrow(
+      "Update service is unavailable.",
+    );
+    await expect(invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASE)).rejects.toThrow(
+      "Update service is unavailable.",
+    );
+  });
+
   it("broadcasts UPDATE_STATE_CHANGED to live windows and unregisters listeners and handlers on cleanup", () => {
     const { service, emitState, listenerCount } = createFakeUpdateService();
     const aliveWin = {

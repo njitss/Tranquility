@@ -239,6 +239,49 @@ describe("UpdateService", () => {
     ]);
   });
 
+  it("promotes the reporting trigger to manual when a manual check coalesces into an automatic check", async () => {
+    const fakeTimers = createFakeTimers();
+    let resolveOutcome: ((outcome: UpdateCheckOutcome) => void) | null = null;
+    const check = vi.fn(
+      () =>
+        new Promise<UpdateCheckOutcome>((resolve) => {
+          resolveOutcome = resolve;
+        }),
+    );
+    const { service } = createService({ checker: { check }, timers: fakeTimers.timers });
+    const snapshots: UpdateStateSnapshot[] = [];
+    service.onStateChanged((state) => snapshots.push(state));
+
+    service.scheduleLaunchCheck();
+    fakeTimers.fireAll();
+    expect(service.getSnapshot()).toEqual({
+      ...idleSnapshot(),
+      phase: "checking",
+      checkingTrigger: "automatic",
+    });
+
+    const manual = service.checkForUpdates();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(service.getSnapshot()).toEqual({
+      ...idleSnapshot(),
+      phase: "checking",
+      checkingTrigger: "manual",
+    });
+    expect(snapshots).toContainEqual({
+      ...idleSnapshot(),
+      phase: "checking",
+      checkingTrigger: "manual",
+    });
+
+    resolveOutcome?.({ status: "unavailable", reason: "timeout" });
+    await expect(manual).resolves.toEqual({
+      ...idleSnapshot(),
+      phase: "unavailable",
+      failure: { reason: "timeout", trigger: "manual" },
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps manual checks available in normal dev while disabled modes no-op", async () => {
     const dev = createService({ isPackaged: false });
     await expect(dev.service.checkForUpdates()).resolves.toEqual({
@@ -307,6 +350,19 @@ describe("UpdateService", () => {
     expect(disposedTimers.scheduled.size).toBe(0);
     disposedTimers.fireAll();
     expect(disposed.check).not.toHaveBeenCalled();
+  });
+
+  it("suppresses a later launch schedule when a manual check already ran", async () => {
+    const fakeTimers = createFakeTimers();
+    const { service, check } = createService({ timers: fakeTimers.timers });
+
+    await service.checkForUpdates();
+    service.scheduleLaunchCheck();
+    expect(fakeTimers.scheduled.size).toBe(0);
+
+    fakeTimers.fireAll();
+    await Promise.resolve();
+    expect(check).toHaveBeenCalledTimes(1);
   });
 
   it("never offers an equal or older release and rejects malformed release versions", async () => {

@@ -239,7 +239,7 @@ export function registerIpcHandlers(
   });
   ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_RELEASE, () => {
     if (!options.updateService) {
-      return Promise.resolve();
+      return Promise.reject(new Error("Update service is unavailable."));
     }
     return options.updateService.openUpdateRelease();
   });

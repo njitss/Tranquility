@@ -74,9 +74,11 @@ export class UpdateService {
   private state: UpdateStateSnapshot;
   private lastCheckedAt: string | null = null;
   private launchTimer: ReturnType<typeof setTimeout> | null = null;
+  private manualCheckStarted = false;
   private inFlight: {
     controller: AbortController;
     promise: Promise<UpdateStateSnapshot>;
+    trigger: UpdateTrigger;
   } | null = null;
   private disposed = false;
 
@@ -121,6 +123,7 @@ export class UpdateService {
       this.disposed ||
       !this.isPackaged ||
       this.disabledReason !== null ||
+      this.manualCheckStarted ||
       this.launchTimer !== null ||
       this.inFlight !== null
     ) {
@@ -128,7 +131,7 @@ export class UpdateService {
     }
     this.launchTimer = this.timers.setTimeout(() => {
       this.launchTimer = null;
-      if (this.disposed || this.disabledReason !== null) {
+      if (this.disposed || this.disabledReason !== null || this.manualCheckStarted) {
         return;
       }
       void this.startCheck("automatic");
@@ -139,8 +142,15 @@ export class UpdateService {
     if (this.disposed || this.disabledReason !== null) {
       return Promise.resolve(this.getSnapshot());
     }
+    this.manualCheckStarted = true;
     this.clearLaunchTimer();
     if (this.inFlight) {
+      if (this.inFlight.trigger === "automatic") {
+        this.inFlight.trigger = "manual";
+        if (this.state.phase === "checking" && this.state.checkingTrigger !== "manual") {
+          this.setState({ ...this.state, checkingTrigger: "manual" });
+        }
+      }
       return this.inFlight.promise;
     }
     return this.startCheck("manual");
@@ -196,7 +206,7 @@ export class UpdateService {
         this.inFlight = null;
       }
     });
-    this.inFlight = { controller, promise };
+    this.inFlight = { controller, promise, trigger };
     return promise;
   }
 
@@ -214,8 +224,10 @@ export class UpdateService {
     if (this.disposed) {
       return this.getSnapshot();
     }
+    const reportingTrigger =
+      this.inFlight?.controller === controller ? this.inFlight.trigger : trigger;
     this.lastCheckedAt = this.clock().toISOString();
-    this.applyOutcome(outcome, trigger);
+    this.applyOutcome(outcome, reportingTrigger);
     return this.getSnapshot();
   }
 
