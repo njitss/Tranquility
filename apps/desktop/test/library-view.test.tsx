@@ -8,6 +8,7 @@ import type {
   Book,
   Collection,
   CreateCollectionInput,
+  ImportEpubBatchResult,
   LibraryChangeEvent,
   LibraryRepository,
   LibrarySeedData,
@@ -2801,8 +2802,11 @@ describe("LibraryView", () => {
 
     fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
     expect(getSelectionBar()).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Editorial list view" }));
+    const listToggle = screen.getByRole("radio", { name: "Editorial list view" });
+    listToggle.focus();
+    fireEvent.click(listToggle);
     expect(getSelectionBar()).not.toBeInTheDocument();
+    expect(listToggle).toHaveFocus();
     fireEvent.click(screen.getByRole("radio", { name: "Cover grid view" }));
 
     fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
@@ -3279,11 +3283,12 @@ describe("LibraryView", () => {
     const menu = await screen.findByRole("dialog", {
       name: "Add to Collection for 2 selected books",
     });
-    fireEvent.click(
-      within(menu).getByRole("checkbox", {
-        name: "Remove all selected books from Field Notes",
-      }),
-    );
+    const removeAllFromFieldNotes = within(menu).getByRole("checkbox", {
+      name: "Remove all selected books from Field Notes",
+    });
+    removeAllFromFieldNotes.focus();
+    expect(removeAllFromFieldNotes).toHaveFocus();
+    fireEvent.click(removeAllFromFieldNotes);
     await vi.waitFor(() => {
       expect(spies.unassignBooksFromCollection).toHaveBeenCalledWith(
         ["book-active-1", "book-active-2"],
@@ -3301,6 +3306,7 @@ describe("LibraryView", () => {
     expect(
       screen.queryByRole("dialog", { name: "Add to Collection for 2 selected books" }),
     ).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Library" })).toHaveFocus();
     expect((await repository.getBook("book-active-1"))?.collectionIds).not.toContain("col-active");
     expect((await repository.getBook("book-active-2"))?.collectionIds).not.toContain("col-active");
 
@@ -3381,7 +3387,7 @@ describe("LibraryView", () => {
     expect((await repository.getBook("book-child-1"))?.collectionIds).not.toContain("col-child");
   });
 
-  it("clears selection when a keyboard-activated duplicate EPUB import opens the existing book", async () => {
+  it("keeps selection active while a duplicate EPUB import is pending and clears it when the result opens the book", async () => {
     const { repository, spies } = createFakeRepository();
     const books = await repository.listBooks();
     const duplicateBook = books[0];
@@ -3390,10 +3396,25 @@ describe("LibraryView", () => {
     }
     const onOpenBook = vi.fn();
     const user = userEvent.setup();
+    let resolveImport: ((result: ImportEpubBatchResult) => void) | undefined;
+    spies.importEpubs.mockImplementationOnce(
+      () =>
+        new Promise<ImportEpubBatchResult>((resolve) => {
+          resolveImport = resolve;
+        }),
+    );
 
     render(
       <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
     );
+
+    const importButton = await screen.findByRole("button", { name: /Import EPUB/i });
+    importButton.focus();
+    expect(importButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(spies.importEpubs).toHaveBeenCalledTimes(1);
+    });
 
     const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
     const bookButton = within(card).getByRole("button", { name: /Lanterns at Dusk by / });
@@ -3401,22 +3422,21 @@ describe("LibraryView", () => {
     expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
       "1 selected",
     );
+    expect(bookButton).toHaveAttribute("aria-pressed", "true");
 
-    spies.importEpubs.mockResolvedValueOnce({
-      status: "completed",
-      results: [
-        {
-          status: "duplicate",
-          book: duplicateBook,
-          message: `"${duplicateBook.title}" is already in your Library.`,
-        },
-      ],
-      message: "Processed 1 file.",
+    await act(async () => {
+      resolveImport?.({
+        status: "completed",
+        results: [
+          {
+            status: "duplicate",
+            book: duplicateBook,
+            message: `"${duplicateBook.title}" is already in your Library.`,
+          },
+        ],
+        message: "Processed 1 file.",
+      });
     });
-    const importButton = screen.getByRole("button", { name: /Import EPUB/i });
-    importButton.focus();
-    expect(importButton).toHaveFocus();
-    await user.keyboard("{Enter}");
     await vi.waitFor(() => {
       expect(onOpenBook).toHaveBeenCalledWith(duplicateBook.id);
     });
@@ -3666,5 +3686,6 @@ describe("LibraryView", () => {
         screen.queryByRole("toolbar", { name: "Book selection actions" }),
       ).not.toBeInTheDocument();
     });
+    expect(screen.getByRole("region", { name: "Library" })).toHaveFocus();
   });
 });

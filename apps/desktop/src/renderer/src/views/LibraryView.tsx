@@ -47,6 +47,14 @@ function formatDirectBookCount(count: number): string {
   return `${count} ${count === 1 ? "book" : "books"}`;
 }
 
+function isFocusInBookSelectionBar(): boolean {
+  const activeElement = document.activeElement;
+  return (
+    activeElement instanceof Element &&
+    activeElement.closest("[data-book-selection-bar='true']") !== null
+  );
+}
+
 function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
   let latest: Book | null = null;
   let latestOpenedAt = "";
@@ -101,6 +109,14 @@ export function LibraryView({
   const clearBookSelection = useCallback(() => {
     setSelectedBookIds((previous) => (previous.size === 0 ? previous : new Set()));
   }, []);
+
+  const handleClearBookSelection = useCallback(() => {
+    const focusWasInSelectionBar = isFocusInBookSelectionBar();
+    clearBookSelection();
+    if (focusWasInSelectionBar) {
+      librarySectionRef.current?.focus();
+    }
+  }, [clearBookSelection]);
 
   const toggleBookSelection = useCallback((bookId: string) => {
     setSelectedBookIds((previous) => {
@@ -198,23 +214,15 @@ export function LibraryView({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      const activeElement = document.activeElement;
-      const focusWasInSelectionBar =
-        activeElement instanceof Element &&
-        activeElement.closest("[data-book-selection-bar='true']") !== null;
-      clearBookSelection();
-      if (focusWasInSelectionBar) {
-        librarySectionRef.current?.focus();
+      if (event.key === "Escape") {
+        handleClearBookSelection();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [selectedBookIds.size, clearBookSelection]);
+  }, [selectedBookIds.size, handleClearBookSelection]);
 
   useEffect(() => {
     if (selectedBookIds.size === 0) {
@@ -576,22 +584,27 @@ export function LibraryView({
   }, [books, previewBooksByChildId]);
 
   useEffect(() => {
-    setSelectedBookIds((previous) => {
-      if (previous.size === 0) {
-        return previous;
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    let changed = false;
+    const next = new Set<string>();
+    for (const bookId of selectedBookIds) {
+      if (visibleBookIds.has(bookId)) {
+        next.add(bookId);
+      } else {
+        changed = true;
       }
-      let changed = false;
-      const next = new Set<string>();
-      for (const bookId of previous) {
-        if (visibleBookIds.has(bookId)) {
-          next.add(bookId);
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? next : previous;
-    });
-  }, [visibleBookIds]);
+    }
+    if (!changed) {
+      return;
+    }
+    const focusWasInSelectionBar = next.size === 0 && isFocusInBookSelectionBar();
+    setSelectedBookIds(next);
+    if (focusWasInSelectionBar) {
+      librarySectionRef.current?.focus();
+    }
+  }, [selectedBookIds, visibleBookIds]);
 
   const hasPopulatedChildCollection = childCollections.some(
     (child) => (previewBooksByChildId.get(child.id)?.length ?? 0) > 0,
@@ -777,7 +790,7 @@ export function LibraryView({
           <BookSelectionBar
             selectedBooks={selectedBooks}
             collections={collections}
-            onClear={clearBookSelection}
+            onClear={handleClearBookSelection}
             onAssignCollection={handleBulkAssignCollection}
             onUnassignCollection={handleBulkUnassignCollection}
             onCreateCollection={handleCreateCollection}
