@@ -12,6 +12,7 @@ import {
 } from "@tranquility/design-system";
 import {
   DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_PALETTE,
   type HighlightPaletteEntry,
   type LibraryRepository,
   MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
@@ -50,6 +51,7 @@ type FocusRequest =
   | { kind: "addHex" }
   | { kind: "addButton" }
   | { kind: "editName" }
+  | { kind: "editHex" }
   | { kind: "editButton"; id: string }
   | { kind: "deleteButton"; id: string }
   | null;
@@ -63,6 +65,10 @@ export const HIGHLIGHT_COLOR_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44
 export const HIGHLIGHT_COLOR_ADD_ERROR = "Couldn’t add this color. Try again.";
 export const HIGHLIGHT_COLOR_SAVE_ERROR = "Couldn’t save this color. Try again.";
 export const HIGHLIGHT_COLOR_DELETE_ERROR = "Couldn’t delete this color. Try again.";
+
+const DEFAULT_ADD_COLOR: string =
+  DEFAULT_HIGHLIGHT_PALETTE.find((entry) => entry.id === DEFAULT_HIGHLIGHT_COLOR)?.color ??
+  DEFAULT_HIGHLIGHT_PALETTE[0].color;
 
 function sortPaletteEntries(entries: readonly HighlightPaletteEntry[]): HighlightPaletteEntry[] {
   return entries
@@ -79,7 +85,7 @@ function defaultPickColor(
     lastHighlightColor ?? DEFAULT_HIGHLIGHT_COLOR,
     entries,
   );
-  return resolved.entry?.color ?? "#597D58";
+  return resolved.entry?.color ?? DEFAULT_ADD_COLOR;
 }
 
 function validateColorName(
@@ -165,7 +171,7 @@ export function HighlightColorsSection({
   const [expanded, setExpanded] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [entries, setEntries] = useState<HighlightPaletteEntry[]>([]);
-  const [addHexInput, setAddHexInput] = useState("#597D58");
+  const [addHexInput, setAddHexInput] = useState<string>(DEFAULT_ADD_COLOR);
   const [addName, setAddName] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<FormError | null>(null);
@@ -189,6 +195,7 @@ export function HighlightColorsSection({
   const addNameRef = useRef<HTMLInputElement | null>(null);
   const addHexRef = useRef<HTMLInputElement | null>(null);
   const editNameRef = useRef<HTMLInputElement | null>(null);
+  const editHexRef = useRef<HTMLInputElement | null>(null);
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
   const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -217,6 +224,8 @@ export function HighlightColorsSection({
       }
     } else if (focusRequest.kind === "editName") {
       editNameRef.current?.focus();
+    } else if (focusRequest.kind === "editHex") {
+      editHexRef.current?.focus();
     } else if (focusRequest.kind === "editButton") {
       editButtonRefs.current.get(focusRequest.id)?.focus();
     } else if (focusRequest.kind === "deleteButton") {
@@ -264,33 +273,40 @@ export function HighlightColorsSection({
   };
 
   useEffect(() => {
-    if (!isExpanded || loadedRepositoryRef.current === repository) {
+    if (loadedRepositoryRef.current === repository) {
       return;
     }
     loadedRepositoryRef.current = repository;
     let active = true;
     setEntries([]);
     setLoadState("loading");
-    void repository
-      .listHighlightPalette()
-      .then((nextEntries) => {
-        if (!active) {
-          return;
-        }
-        const sorted = sortPaletteEntries(nextEntries);
-        setEntries(sorted);
-        setAddHexInput(defaultPickColor(sorted, lastHighlightColorRef.current).toUpperCase());
-        setLoadState("ready");
-      })
-      .catch(() => {
-        if (active) {
-          setLoadState("error");
-        }
-      });
+    // Defer the fetch a microtask so sibling Settings sections can issue their initial
+    // Library requests first without changing observable UI behavior.
+    queueMicrotask(() => {
+      if (!active) {
+        return;
+      }
+      void repository
+        .listHighlightPalette()
+        .then((nextEntries) => {
+          if (!active) {
+            return;
+          }
+          const sorted = sortPaletteEntries(nextEntries);
+          setEntries(sorted);
+          setAddHexInput(defaultPickColor(sorted, lastHighlightColorRef.current).toUpperCase());
+          setLoadState("ready");
+        })
+        .catch(() => {
+          if (active) {
+            setLoadState("error");
+          }
+        });
+    });
     return () => {
       active = false;
     };
-  }, [isExpanded, repository]);
+  }, [repository]);
 
   const handleAdd = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -376,6 +392,7 @@ export function HighlightColorsSection({
     const normalizedHex = normalizeHexColor(editHexInput);
     if (!normalizedHex) {
       setEditError({ field: "hex", message: HIGHLIGHT_COLOR_HEX_ERROR });
+      setFocusRequest({ kind: "editHex" });
       return;
     }
     setEditError(null);
@@ -565,9 +582,9 @@ export function HighlightColorsSection({
             size="xs"
             className="text-on-surface-variant group-hover:text-primary shrink-0"
           />
-          <h3 className="m-0 font-label text-label-md leading-tight font-semibold text-on-surface truncate">
+          <span className="font-label text-label-md leading-tight font-semibold text-on-surface truncate">
             Highlight Colors
-          </h3>
+          </span>
           <span
             data-testid="highlight-colors-count"
             className="font-mono text-mono-sm tabular-nums text-on-surface-variant"
@@ -619,13 +636,13 @@ export function HighlightColorsSection({
             className={compactNameInputClass}
           />
           <label
-            className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0"
-            style={{ backgroundColor: normalizedAddHex ?? "#597D58" }}
+            className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+            style={{ backgroundColor: normalizedAddHex ?? DEFAULT_ADD_COLOR }}
           >
             <input
               type="color"
               aria-label="Choose highlight color"
-              value={normalizedAddHex ?? "#597d58"}
+              value={normalizedAddHex ?? DEFAULT_ADD_COLOR.toLowerCase()}
               onChange={(event) => {
                 setAddHexInput(event.target.value.toUpperCase());
                 if (addError) {
@@ -738,102 +755,113 @@ export function HighlightColorsSection({
                       data-testid={`highlight-color-edit-form-${entry.id}`}
                       aria-busy={editingSaving || undefined}
                       onSubmit={(event) => void handleEditSubmit(event, entry)}
-                      className="flex flex-wrap items-center gap-1.5"
+                      className="w-full"
                     >
-                      <input
-                        ref={editNameRef}
-                        type="text"
-                        aria-label="Color name"
-                        placeholder="e.g., Study Blue"
-                        maxLength={40}
-                        aria-invalid={editNameInvalid || undefined}
-                        aria-describedby={editNameInvalid ? editNameErrorId : undefined}
-                        value={editName}
-                        onChange={(event) => {
-                          setEditName(event.target.value);
-                          if (editError) {
-                            setEditError(null);
-                          }
-                        }}
-                        disabled={editingSaving}
-                        className={compactNameInputClass}
-                      />
-                      <label
-                        className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0"
-                        style={{ backgroundColor: normalizedEditHex ?? entry.color }}
+                      <fieldset
+                        aria-label={`Edit ${entry.name}`}
+                        className="border-0 p-0 m-0 min-w-0 flex flex-wrap items-center gap-1.5"
                       >
                         <input
-                          type="color"
-                          aria-label="Choose highlight color"
-                          value={normalizedEditHex ?? entry.color.toLowerCase()}
+                          ref={editNameRef}
+                          type="text"
+                          aria-label="Color name"
+                          placeholder="e.g., Study Blue"
+                          maxLength={40}
+                          aria-invalid={editNameInvalid || undefined}
+                          aria-describedby={editNameInvalid ? editNameErrorId : undefined}
+                          value={editName}
                           onChange={(event) => {
-                            setEditHexInput(event.target.value.toUpperCase());
+                            setEditName(event.target.value);
                             if (editError) {
                               setEditError(null);
                             }
                           }}
                           disabled={editingSaving}
-                          className="opacity-0 absolute inset-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
+                          className={compactNameInputClass}
                         />
-                      </label>
-                      <input
-                        type="text"
-                        aria-label="Hex color"
-                        placeholder="#RRGGBB"
-                        aria-invalid={editHexInvalid || undefined}
-                        aria-describedby={editHexInvalid ? editHexErrorId : undefined}
-                        value={editHexInput}
-                        onChange={(event) => {
-                          setEditHexInput(event.target.value);
-                          if (editError) {
-                            setEditError(null);
-                          }
-                        }}
-                        disabled={editingSaving}
-                        className={compactHexInputClass}
-                      />
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={cancelEditing}
+                        <label
+                          className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                          style={{ backgroundColor: normalizedEditHex ?? entry.color }}
+                        >
+                          <input
+                            type="color"
+                            aria-label="Choose highlight color"
+                            value={normalizedEditHex ?? entry.color.toLowerCase()}
+                            onChange={(event) => {
+                              setEditHexInput(event.target.value.toUpperCase());
+                              if (editError) {
+                                setEditError(null);
+                              }
+                            }}
+                            disabled={editingSaving}
+                            className="opacity-0 absolute inset-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
+                          />
+                        </label>
+                        <input
+                          ref={editHexRef}
+                          type="text"
+                          aria-label="Hex color"
+                          placeholder="#RRGGBB"
+                          aria-invalid={editHexInvalid || undefined}
+                          aria-describedby={editHexInvalid ? editHexErrorId : undefined}
+                          value={editHexInput}
+                          onChange={(event) => {
+                            setEditHexInput(event.target.value);
+                            if (editError) {
+                              setEditError(null);
+                            }
+                          }}
                           disabled={editingSaving}
-                          className={compactGhostButtonClass}
-                        >
-                          Cancel
-                        </button>
-                        <Button type="submit" variant="primary" size="sm" disabled={editingSaving}>
-                          {editingSaving ? "Saving…" : "Save"}
-                        </Button>
-                      </div>
-                      {editError ? (
-                        <p
-                          id={
-                            editError.field === "name"
-                              ? editNameErrorId
-                              : editError.field === "hex"
-                                ? editHexErrorId
-                                : undefined
-                          }
-                          role="alert"
-                          className="m-0 w-full font-ui text-label-md text-error"
-                        >
-                          {editError.message}
-                        </p>
-                      ) : null}
-                      {editWarningLines.length > 0 ? (
-                        <output
-                          aria-live="polite"
-                          aria-label={editWarningLines.join(" ")}
-                          data-testid={`edit-color-contrast-warnings-${entry.id}`}
-                          className="w-full flex flex-col gap-0.5 text-status-warn"
-                        >
-                          {editWarningLines.map((line) => (
-                            <span key={line} className="font-ui text-label-md">
-                              {line}
-                            </span>
-                          ))}
-                        </output>
-                      ) : null}
+                          className={compactHexInputClass}
+                        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={cancelEditing}
+                            disabled={editingSaving}
+                            className={compactGhostButtonClass}
+                          >
+                            Cancel
+                          </button>
+                          <Button
+                            type="submit"
+                            variant="primary"
+                            size="sm"
+                            disabled={editingSaving}
+                          >
+                            {editingSaving ? "Saving…" : "Save"}
+                          </Button>
+                        </div>
+                        {editError ? (
+                          <p
+                            id={
+                              editError.field === "name"
+                                ? editNameErrorId
+                                : editError.field === "hex"
+                                  ? editHexErrorId
+                                  : undefined
+                            }
+                            role="alert"
+                            className="m-0 w-full font-ui text-label-md text-error"
+                          >
+                            {editError.message}
+                          </p>
+                        ) : null}
+                        {editWarningLines.length > 0 ? (
+                          <output
+                            aria-live="polite"
+                            aria-label={editWarningLines.join(" ")}
+                            data-testid={`edit-color-contrast-warnings-${entry.id}`}
+                            className="w-full flex flex-col gap-0.5 text-status-warn"
+                          >
+                            {editWarningLines.map((line) => (
+                              <span key={line} className="font-ui text-label-md">
+                                {line}
+                              </span>
+                            ))}
+                          </output>
+                        ) : null}
+                      </fieldset>
                     </form>
                   </li>
                 );

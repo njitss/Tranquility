@@ -55,8 +55,8 @@ describe("Highlight Colors Settings subsection", () => {
     const toggle = screen.getByRole("button", { name: /^Highlight Colors/i });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "About Highlight Colors" })).toBeInTheDocument();
-    expect(screen.getByText("0 / 6")).toBeInTheDocument();
     expect(toggle.querySelector("svg")).not.toBeNull();
+    expect(toggle.querySelector("h3")).toBeNull();
     expect(screen.getByTestId("highlight-colors-panel")).toHaveAttribute("hidden");
 
     fireEvent.mouseEnter(screen.getByRole("button", { name: "About Highlight Colors" }));
@@ -96,6 +96,18 @@ describe("Highlight Colors Settings subsection", () => {
     expect(screen.queryByText(/Maximum of 6 highlight colors reached/)).not.toBeInTheDocument();
   });
 
+  it("loads the palette on mount and shows the active count in the collapsed header", async () => {
+    const repository = createPaletteRepository();
+    render(<HighlightColorsSection repository={repository} lastHighlightColor="botanical-sage" />);
+
+    const toggle = screen.getByRole("button", { name: /^Highlight Colors/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("highlight-colors-panel")).toHaveAttribute("hidden");
+    expect(await screen.findByText("5 / 6")).toBeInTheDocument();
+    expect(screen.getByTestId("highlight-colors-panel")).toHaveAttribute("hidden");
+    expect(repository.listHighlightPalette).toHaveBeenCalledTimes(1);
+  });
+
   it("renders load error with retry, empty state with available add row, cap helper, and one-active delete guard", async () => {
     const listHighlightPalette = vi
       .fn<() => Promise<HighlightPaletteEntry[]>>()
@@ -130,6 +142,8 @@ describe("Highlight Colors Settings subsection", () => {
     expect(screen.getByText("0 / 6")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add color" })).toBeEnabled();
     expect(screen.getByLabelText("Color name")).toBeEnabled();
+    expect(screen.getByLabelText("Hex color")).toHaveValue("#597D58");
+    expect(screen.getByLabelText("Choose highlight color")).toHaveValue("#597d58");
 
     // Re-mount to exercise one-active and cap guards on successive loads.
     cleanup();
@@ -312,8 +326,14 @@ describe("Highlight Colors Settings subsection", () => {
 
     const name = screen.getByLabelText("Color name");
     const hex = screen.getByLabelText("Hex color");
+    const addPicker = screen.getByLabelText("Choose highlight color");
     expect(hex).toHaveValue("#4A9592");
-    expect(screen.getByLabelText("Choose highlight color")).toHaveValue("#4a9592");
+    expect(addPicker).toHaveValue("#4a9592");
+    expect(addPicker.closest("label")).toHaveClass(
+      "focus-within:outline-2",
+      "focus-within:outline-offset-2",
+      "focus-within:outline-primary",
+    );
     fireEvent.change(name, { target: { value: "  Study Blue  " } });
     fireEvent.change(hex, { target: { value: "#3A7D44" } });
     fireEvent.click(screen.getByRole("button", { name: "Add color" }));
@@ -363,9 +383,17 @@ describe("Highlight Colors Settings subsection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Cerulean" }));
     const row = screen.getByTestId("highlight-color-row-cerulean");
     const form = within(row).getByTestId("highlight-color-edit-form-cerulean");
+    expect(within(form).getByRole("group", { name: "Edit Cerulean" })).toContainElement(
+      within(form).getByLabelText("Color name"),
+    );
     const name = within(form).getByLabelText("Color name");
     const hex = within(form).getByLabelText("Hex color");
     const picker = within(form).getByLabelText("Choose highlight color");
+    expect(picker.closest("label")).toHaveClass(
+      "focus-within:outline-2",
+      "focus-within:outline-offset-2",
+      "focus-within:outline-primary",
+    );
     expect(name).toHaveValue("Cerulean");
     expect(name).toHaveFocus();
     expect(hex).toHaveValue("#4A86C4");
@@ -397,6 +425,7 @@ describe("Highlight Colors Settings subsection", () => {
       "Enter a 6-digit hex color like #3A7D44.",
     );
     expect(hex).toHaveAttribute("aria-invalid", "true");
+    expect(hex).toHaveFocus();
     expect(repository.updateHighlightPaletteEntry).not.toHaveBeenCalled();
 
     fireEvent.change(hex, { target: { value: "#fefefc" } });
