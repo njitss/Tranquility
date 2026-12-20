@@ -16,6 +16,7 @@ import {
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
+import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
@@ -251,6 +252,7 @@ async function bootstrapApplication(): Promise<void> {
     storage: libraryRepository,
     appVersion: app.getVersion(),
     createTransport: createSyncTransport,
+    runBlobPass: createBookBlobPass(blobStore),
     onLibraryChanged: broadcastLibraryChanged,
   });
   cleanupSteps.push(() => syncEngine.dispose());

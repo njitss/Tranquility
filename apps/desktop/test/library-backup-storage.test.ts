@@ -25,6 +25,7 @@ const makeBook = (id: string, sha: string, cover: { sha: string; ext: string } |
   progressPercent: 20,
   currentChapterId: "chapter-1",
   currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  pendingBlobs: [],
   annotationCount: 0,
   addedAt: "2026-11-16T08:00:00.000Z",
   lastOpenedAt: "2026-12-10T09:30:00.000Z",

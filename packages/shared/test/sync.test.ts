@@ -233,6 +233,9 @@ describe("Sync record contracts", () => {
 
   it("validates stored-field projections with sync metadata and tombstones", () => {
     expect(SyncBookRecordSchema.parse(baseBook)).toEqual(baseBook);
+    expect(SyncBookRecordSchema.safeParse({ ...baseBook, pendingBlobs: ["epub"] }).success).toBe(
+      false,
+    );
     expect(
       SyncBookRecordSchema.parse({
         ...baseBook,
