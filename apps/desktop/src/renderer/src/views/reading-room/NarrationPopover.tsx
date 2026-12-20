@@ -60,7 +60,7 @@ export interface NarrationPopoverProps {
 }
 
 const NARRATION_POPOVER_CLASS = cn(
-  "absolute bottom-full right-0 mb-3 z-40 w-[360px] max-w-[calc(100vw-2.5rem)]",
+  "absolute bottom-full right-0 mb-3 z-40 w-[min(500px,calc(100vw-2.5rem))]",
   "max-h-[min(32rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain",
   "p-4 flex flex-col gap-3.5",
 );

@@ -444,6 +444,8 @@ describe("NarrationPopover", () => {
       />,
     );
     const { dialog } = openDialog();
+    expect(dialog).toHaveClass("w-[min(500px,calc(100vw-2.5rem))]");
+    expect(dialog).not.toHaveClass("w-[360px]");
     const engineSelect = within(dialog).getByLabelText("Speech Engine");
     const voiceSelect = within(dialog).getByLabelText("Voice");
     const inheritedLabel = "Inherit global (Custom Voices (1.7B))";
