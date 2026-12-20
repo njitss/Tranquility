@@ -310,6 +310,60 @@ describe("AppShell", () => {
     }
   });
 
+  it("auto-expands active Collection ancestors when a Library refresh moves the active Collection under a collapsed branch", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", null, "2026-11-20T10:00:00.000Z"),
+      ],
+    });
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const { restore } = installBridgeMock({
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const studioButton = await within(nav).findByRole("button", { name: /^Studio$/ });
+      fireEvent.click(studioButton);
+      expect(await screen.findByRole("heading", { name: "Studio" })).toBeInTheDocument();
+
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      expect(within(nav).queryByRole("button", { name: /Ceramics/ })).not.toBeInTheDocument();
+
+      await repository.moveCollection("col-studio", { parentId: "col-beta" });
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "library" });
+        }
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          within(within(nav).getByRole("group", { name: "Collection Craft & Design" })).getByRole(
+            "button",
+            { name: "Collapse Craft & Design" },
+          ),
+        ).toHaveAttribute("aria-expanded", "true");
+      });
+      const movedStudio = within(nav).getByRole("button", { name: /^Studio$/ });
+      expect(movedStudio).toHaveAttribute("aria-current", "page");
+      expect(
+        within(nav).getByRole("group", { name: "Collection Craft & Design" }).closest("li"),
+      ).toContainElement(movedStudio.closest("li"));
+    } finally {
+      restore();
+    }
+  });
+
   it("creates a child Collection inside a collapsed parent with inline form focus, failure retry, pending state, and Escape cancel", async () => {
     const repository = createTestLibraryRepository({
       collections: [
@@ -334,10 +388,16 @@ describe("AppShell", () => {
       fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
       expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
 
-      const { menu } = await openCollectionOptions(craftRow, "Craft & Design");
-      fireEvent.click(
-        within(menu).getByRole("button", { name: "New Collection Inside Craft & Design" }),
+      const inlineAction = within(craftRow).getByRole("button", {
+        name: "New Collection Inside Craft & Design",
+      });
+      expect(inlineAction).toHaveAttribute("title", "New Collection Inside");
+      expect(inlineAction).toHaveClass(
+        "opacity-0",
+        "group-hover:opacity-100",
+        "focus-visible:opacity-100",
       );
+      fireEvent.click(inlineAction);
       expect(
         within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }),
       ).toHaveAttribute("aria-expanded", "true");
@@ -347,6 +407,14 @@ describe("AppShell", () => {
       expect(input).toHaveFocus();
       fireEvent.change(input, { target: { value: "Abandoned" } });
       fireEvent.keyDown(input, { key: "Escape" });
+      expect(within(parentItem).queryByLabelText("Collection name")).not.toBeInTheDocument();
+      expect(createSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        within(craftRow).getByRole("button", { name: "New Collection Inside Craft & Design" }),
+      );
+      expect(within(parentItem).getByLabelText("Collection name")).toHaveFocus();
+      fireEvent.click(within(parentItem).getByRole("button", { name: "Cancel" }));
       expect(within(parentItem).queryByLabelText("Collection name")).not.toBeInTheDocument();
       expect(createSpy).not.toHaveBeenCalled();
 
@@ -538,7 +606,7 @@ describe("AppShell", () => {
       expect(within(nav).queryByText("No collections yet")).not.toBeInTheDocument();
       expect(emptyRepo.createCollection).toHaveBeenCalledWith({ name: "Architecture" });
 
-      fireEvent.click(within(nav).getByRole("button", { name: /New collection/i }));
+      fireEvent.click(within(nav).getByRole("button", { name: "New collection" }));
       const nextInput = within(nav).getByLabelText("Collection name");
       fireEvent.change(nextInput, { target: { value: "Poetry" } });
       fireEvent.submit(nextInput.closest("form") as HTMLFormElement);

@@ -2,10 +2,11 @@ import {
   Badge,
   BookOpen,
   Button,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Folder,
+  FolderOpen,
   Icon,
   Input,
   Library,
@@ -21,6 +22,7 @@ import {
   Sun,
   Text,
   Trash2,
+  X,
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
@@ -190,18 +192,16 @@ export function LibrarySidebar({
   const [collapsedCollectionIds, setCollapsedCollectionIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const creationInputRef = useRef<HTMLInputElement | null>(null);
 
   const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
-  const collectionParentsRef = useRef<Map<string, string | null>>(new Map());
-  collectionParentsRef.current = new Map(
-    collections.map((collection) => [collection.id, collection.parentId]),
+  const collectionParents = useMemo(
+    () => new Map(collections.map((collection) => [collection.id, collection.parentId])),
+    [collections],
   );
 
   const expandCollection = (collectionId: string) => {
-    const targetIds = [
-      collectionId,
-      ...collectAncestorIds(collectionId, collectionParentsRef.current),
-    ];
+    const targetIds = [collectionId, ...collectAncestorIds(collectionId, collectionParents)];
     setCollapsedCollectionIds((prev) => {
       if (!targetIds.some((id) => prev.has(id))) {
         return prev;
@@ -218,7 +218,7 @@ export function LibrarySidebar({
     if (!activeCollectionId) {
       return;
     }
-    const ancestorIds = collectAncestorIds(activeCollectionId, collectionParentsRef.current);
+    const ancestorIds = collectAncestorIds(activeCollectionId, collectionParents);
     if (ancestorIds.length === 0) {
       return;
     }
@@ -232,7 +232,13 @@ export function LibrarySidebar({
       }
       return next;
     });
-  }, [activeCollectionId]);
+  }, [activeCollectionId, collectionParents]);
+
+  useEffect(() => {
+    if (creatingCollection && creatingParentId !== null) {
+      creationInputRef.current?.focus();
+    }
+  }, [creatingCollection, creatingParentId]);
 
   const toggleCollectionExpanded = (collectionId: string) => {
     setCollapsedCollectionIds((prev) => {
@@ -399,7 +405,11 @@ export function LibrarySidebar({
                       : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
                   )}
                 >
-                  <Icon icon={Folder} size="sm" className={isActive ? "text-primary" : undefined} />
+                  <Icon
+                    icon={FolderOpen}
+                    size="sm"
+                    className={isActive ? "text-primary" : undefined}
+                  />
                   <span className="font-ui text-ui-md truncate">{collection.name}</span>
                 </button>
                 <CollectionOptionsMenu
@@ -408,6 +418,15 @@ export function LibrarySidebar({
                   onCreateInside={(target) => openCreationForm(target.id)}
                   onDelete={setDeletingCollection}
                 />
+                <button
+                  type="button"
+                  aria-label={`New Collection Inside ${collection.name}`}
+                  title="New Collection Inside"
+                  onClick={() => openCreationForm(collection.id)}
+                  className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <Icon icon={Plus} size="xs" />
+                </button>
               </div>
             )}
           </fieldset>
@@ -425,13 +444,14 @@ export function LibrarySidebar({
             <form
               onSubmit={(event) => void handleSubmit(event)}
               className={cn(
-                "flex flex-col gap-gutter-xs pt-gutter-xs pb-gutter-xs",
+                "flex items-center gap-gutter-xs pt-gutter-xs pb-gutter-xs",
                 depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md pr-gutter-xs" : "px-gutter-xs",
               )}
             >
-              <Input
+              <input
+                ref={creationInputRef}
                 aria-label="Collection name"
-                placeholder="Collection name"
+                placeholder="New Collection Inside…"
                 value={collectionName}
                 onChange={(event) => setCollectionName(event.target.value)}
                 onKeyDown={(event) => {
@@ -439,28 +459,28 @@ export function LibrarySidebar({
                     closeCreationForm();
                   }
                 }}
-                autoFocus
                 disabled={submitting}
+                className="min-w-0 flex-1 rounded-sm border border-outline-variant bg-surface-container-low px-2 py-0.5 font-ui text-ui-md text-on-surface placeholder:text-outline transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
               />
-              <div className="flex items-center justify-end gap-gutter-xs">
-                <Button
-                  type="button"
-                  variant="tertiary"
-                  size="sm"
-                  onClick={closeCreationForm}
-                  disabled={submitting}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={submitting || !collectionName.trim()}
-                >
-                  Create
-                </Button>
-              </div>
+              <button
+                type="button"
+                aria-label="Cancel"
+                title="Cancel"
+                onClick={closeCreationForm}
+                disabled={submitting}
+                className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon icon={X} size="xs" />
+              </button>
+              <button
+                type="submit"
+                aria-label="Create"
+                title="Create"
+                disabled={submitting || !collectionName.trim()}
+                className="w-6 h-6 rounded-sm inline-flex items-center justify-center bg-primary text-on-primary shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon icon={Check} size="xs" />
+              </button>
             </form>
           ) : null}
         </li>

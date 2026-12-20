@@ -642,6 +642,24 @@ describe("LibraryView", () => {
         parentId: "col-ceramics",
         createdAt: "2026-11-21T10:00:00.000Z",
       },
+      {
+        id: "col-kiln",
+        name: "Kiln",
+        parentId: "col-glaze",
+        createdAt: "2026-11-22T10:00:00.000Z",
+      },
+      {
+        id: "col-ash",
+        name: "Ash",
+        parentId: "col-kiln",
+        createdAt: "2026-11-23T10:00:00.000Z",
+      },
+      {
+        id: "col-bisque",
+        name: "Bisque",
+        parentId: "col-ash",
+        createdAt: "2026-11-24T10:00:00.000Z",
+      },
     ];
     const { repository, spies } = createFakeRepository({ collections: nestedCollections });
 
@@ -663,6 +681,10 @@ describe("LibraryView", () => {
       name: "Add to Ceramics",
     });
     const glazeButton = within(collectionMenu).getByRole("button", { name: "Add to Glaze" });
+    const kilnButton = within(collectionMenu).getByRole("button", { name: "Add to Kiln" });
+    const ashButton = within(collectionMenu).getByRole("button", { name: "Add to Ash" });
+    const bisqueButton = within(collectionMenu).getByRole("button", { name: "Add to Bisque" });
+    expect(within(collectionMenu).getByRole("button", { name: "Close menu" })).toBeInTheDocument();
     expect(
       fieldButton.compareDocumentPosition(craftButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -685,6 +707,10 @@ describe("LibraryView", () => {
     expect(ceramicsItem).toContainElement(glazeList);
     expect(ceramicsList).toHaveClass("pl-gutter-md");
     expect(glazeList).toHaveClass("pl-gutter-md");
+    expect(kilnButton.closest("ul")).toHaveClass("pl-gutter-md");
+    expect(ashButton.closest("ul")).toHaveClass("pl-gutter-md");
+    expect(bisqueButton.closest("ul")).toHaveClass("pl-0");
+    expect(bisqueButton.closest("ul")).not.toHaveClass("pl-gutter-md");
     expect(
       ceramicsButton.compareDocumentPosition(glazeButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
