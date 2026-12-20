@@ -22,6 +22,7 @@ import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
+import type { UpdateStateSnapshot } from "./updates.js";
 import type {
   CreateCustomVoiceRequest,
   CustomVoice,
@@ -142,4 +143,8 @@ export interface TranquilityBridge {
   retryMcpServer?(): Promise<McpServerStatus>;
   regenerateMcpServerToken?(): Promise<McpServerStatus>;
   onMcpServerStatusChanged?(listener: (status: McpServerStatus) => void): () => void;
+  getUpdateState?(): Promise<UpdateStateSnapshot>;
+  checkForUpdates?(): Promise<UpdateStateSnapshot>;
+  openUpdateRelease?(): Promise<void>;
+  onUpdateStateChanged?(listener: (state: UpdateStateSnapshot) => void): () => void;
 }
