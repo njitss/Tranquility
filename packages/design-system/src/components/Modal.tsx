@@ -10,6 +10,14 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function hasNestedModal(container: HTMLElement): boolean {
+  return Boolean(
+    container.querySelector(
+      '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
+    ),
+  );
+}
+
 export interface ModalProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -80,6 +88,13 @@ export function Modal({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      const container = dialogRef.current;
+      if (!container) {
+        return;
+      }
+      if (hasNestedModal(container)) {
+        return;
+      }
       if (event.key === "Escape") {
         if (closeOnEscape && !event.defaultPrevented) {
           event.stopPropagation();
@@ -89,10 +104,6 @@ export function Modal({
       }
 
       if (event.key === "Tab") {
-        const container = dialogRef.current;
-        if (!container) {
-          return;
-        }
         const focusables = getFocusableElements(container);
         if (focusables.length === 0) {
           event.preventDefault();
@@ -114,8 +125,8 @@ export function Modal({
       }
     };
 
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, closeOnEscape, onOpenChange]);
 
   if (!open) {
@@ -135,7 +146,12 @@ export function Modal({
       onClick={(event) => {
         const startedOnBackdrop = pointerDownOnBackdropRef.current;
         pointerDownOnBackdropRef.current = false;
-        if (closeOnBackdropClick && startedOnBackdrop && event.target === event.currentTarget) {
+        if (
+          closeOnBackdropClick &&
+          startedOnBackdrop &&
+          event.target === event.currentTarget &&
+          !(dialogRef.current && hasNestedModal(dialogRef.current))
+        ) {
           onOpenChange(false);
         }
       }}

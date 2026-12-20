@@ -185,20 +185,25 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(librarySection).toBeVisible();
     await expect(sidebarNav).toBeVisible();
 
-    // Navigate via LibrarySidebar to Settings, verify sidebar height after scrolling, and check worker status.
+    // Navigate via LibrarySidebar to the Settings modal, verify sidebar height, and check worker status.
     await mainPage.getByRole("button", { name: "Settings", exact: true }).click();
-    const settingsSection = mainPage.getByRole("region", { name: "Settings" });
-    await expect(settingsSection).toBeVisible({ timeout: 15_000 });
-    await expect(mainPage.getByTestId("general-section")).toBeVisible();
+    const settingsDialog = mainPage.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDialog).toBeVisible({ timeout: 15_000 });
+    await expect(
+      settingsDialog.getByRole("navigation", { name: "Settings sections" }),
+    ).toBeVisible();
+    await expect(settingsDialog.getByTestId("general-section")).toBeVisible();
+    await expect(settingsDialog.getByRole("heading", { name: "General" })).toBeVisible();
+    await expect(settingsDialog.getByRole("button", { name: "Close Settings" })).toBeVisible();
     await expect(mainPage.locator("header")).toHaveCount(0);
 
-    await mainPage.locator("main").evaluate((el) => {
+    await settingsDialog.getByTestId("settings-content").evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
     await assertSidebarLockedToViewport(mainPage);
 
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
-    await expect(settingsSection.getByTestId("worker-offline-banner")).toHaveCount(0);
+    await expect(settingsDialog.getByTestId("worker-offline-banner")).toHaveCount(0);
 
     // Verify Overlay Pill remains non-focusable and always-on-top.
     await expect(overlayPage.getByTestId("overlay-pill")).toBeVisible();
@@ -251,7 +256,9 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(relaunchedContinue).toBeVisible({ timeout: 15_000 });
     await expect(relaunchedContinue.getByText(/p\. 2 of 3/)).toBeVisible();
     await relaunchedPage.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(relaunchedPage.getByTestId("general-dock-mode")).toHaveValue("show-when-open");
+    const relaunchedSettings = relaunchedPage.getByRole("dialog", { name: "Settings" });
+    await expect(relaunchedSettings).toBeVisible();
+    await expect(relaunchedSettings.getByTestId("general-dock-mode")).toHaveValue("show-when-open");
 
     activeWorkerPid = await waitForLiveWorkerPid(relaunchedPage);
   } finally {

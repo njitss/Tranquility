@@ -575,42 +575,50 @@ export function HighlightColorsSection({
     : [];
 
   return (
-    <div data-testid="highlight-colors-subsection" className="px-2 py-1.5 flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        <button
-          id={triggerId}
-          type="button"
-          aria-expanded={isExpanded}
-          aria-controls={panelId}
-          onClick={() => setExpanded((prev) => !prev)}
-          className="self-start rounded px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change group min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <Icon
-            icon={Palette}
-            size="xs"
-            className="text-on-surface-variant group-hover:text-primary shrink-0"
-          />
-          <span className="font-label text-label-md leading-tight font-semibold text-on-surface truncate">
-            Highlight Colors
-          </span>
-          <span
-            data-testid="highlight-colors-count"
-            className="font-mono text-mono-sm tabular-nums text-on-surface-variant"
+    <div
+      data-testid="highlight-colors-subsection"
+      className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
+    >
+      <div className="flex flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <button
+            id={triggerId}
+            type="button"
+            aria-expanded={isExpanded}
+            aria-controls={panelId}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="self-start rounded px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change group min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
           >
-            {`${activeCount} / ${MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES}`}
-          </span>
-          <Icon
-            icon={ChevronRight}
-            size="sm"
-            className={cn(
-              "text-on-surface-variant shrink-0 transition-transform duration-state-change",
-              isExpanded && "rotate-90",
-            )}
-          />
-        </button>
-        <InfoTooltip label="About Highlight Colors">
-          <span>Manage the highlight palette used across your Library and EPUB Reader.</span>
-        </InfoTooltip>
+            <Icon
+              icon={Palette}
+              size="xs"
+              className="text-on-surface-variant group-hover:text-primary shrink-0"
+            />
+            <span className="font-label text-label-md leading-tight font-semibold text-on-surface truncate">
+              Highlight Colors
+            </span>
+            <span
+              data-testid="highlight-colors-count"
+              className="font-mono text-mono-sm tabular-nums text-on-surface-variant"
+            >
+              {`${activeCount} / ${MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES}`}
+            </span>
+            <Icon
+              icon={ChevronRight}
+              size="sm"
+              className={cn(
+                "text-on-surface-variant shrink-0 transition-transform duration-state-change",
+                isExpanded && "rotate-90",
+              )}
+            />
+          </button>
+          <InfoTooltip label="About Highlight Colors">
+            <span>Manage the highlight palette used across your Library and EPUB Reader.</span>
+          </InfoTooltip>
+        </div>
+        <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+          Manage the highlight palette used across your Library and EPUB Reader.
+        </p>
       </div>
 
       <section

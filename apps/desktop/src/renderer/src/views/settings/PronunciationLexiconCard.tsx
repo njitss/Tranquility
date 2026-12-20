@@ -1,7 +1,6 @@
 import {
   Button,
-  Card,
-  ChevronDown,
+  ChevronRight,
   Icon,
   Input,
   Languages,
@@ -90,6 +89,7 @@ export interface PronunciationLexiconCardProps {
   previewingEntryId: string | null;
   isMockTts: boolean;
   disabled?: boolean;
+  searchActive?: boolean;
   onRetryLoad: () => void;
   onSaveEntry: (
     entryId: string | null,
@@ -148,6 +148,7 @@ export function PronunciationLexiconCard({
   previewingEntryId,
   isMockTts,
   disabled = false,
+  searchActive = false,
   onRetryLoad,
   onSaveEntry,
   onDeleteEntry,
@@ -158,7 +159,7 @@ export function PronunciationLexiconCard({
   onClearSaveError,
   onClearPreviewError,
 }: PronunciationLexiconCardProps) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [internalScope, setInternalScope] = useState<PronunciationLexiconScope>("global");
   const [internalBookId, setInternalBookId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -213,6 +214,7 @@ export function PronunciationLexiconCard({
     setDeletingId(null);
   }, [activeScopeKey]);
 
+  const isOpen = open || searchActive;
   const busy = saving || submitting;
   const deleteInFlight = deletingId !== null;
   const atLimit = visibleEntries.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
@@ -275,7 +277,7 @@ export function PronunciationLexiconCard({
   };
 
   const handleToggleOpen = async () => {
-    if (open) {
+    if (isOpen) {
       if (previewingDraft || previewingEntryId !== null) {
         await onStopPreview();
       }
@@ -824,17 +826,15 @@ export function PronunciationLexiconCard({
   };
 
   return (
-    <Card
-      as="div"
-      variant="nested"
+    <div
       data-testid="pronunciation-lexicon-card"
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
     >
       <div className="flex flex-col gap-0.5">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 self-start">
           <button
             type="button"
-            aria-expanded={open}
+            aria-expanded={isOpen}
             aria-controls={panelId}
             onClick={() => void handleToggleOpen()}
             className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary min-w-0"
@@ -844,11 +844,11 @@ export function PronunciationLexiconCard({
               Pronunciation Lexicon
             </span>
             <Icon
-              icon={ChevronDown}
+              icon={ChevronRight}
               size="xs"
               className={cn(
                 "text-on-surface-variant transition-transform duration-state-change ease-state-change",
-                open ? "rotate-0" : "-rotate-90",
+                isOpen && "rotate-90",
               )}
             />
           </button>
@@ -865,7 +865,7 @@ export function PronunciationLexiconCard({
 
       <section
         id={panelId}
-        hidden={!open}
+        hidden={!isOpen}
         aria-label="Pronunciation Lexicon"
         className="flex flex-col gap-2.5 pt-1"
       >
@@ -921,6 +921,6 @@ export function PronunciationLexiconCard({
           </TabPanel>
         </Tabs>
       </section>
-    </Card>
+    </div>
   );
 }

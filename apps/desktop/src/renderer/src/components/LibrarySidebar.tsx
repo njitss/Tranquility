@@ -76,6 +76,7 @@ export interface LibrarySidebarProps {
   books: readonly Book[];
   collections: readonly Collection[];
   activeRoute: AppRoute;
+  settingsOpen?: boolean;
   activeCollectionId: string | null;
   theme: AppTheme;
   customThemeActive?: boolean;
@@ -200,6 +201,7 @@ export function LibrarySidebar({
   books,
   collections,
   activeRoute,
+  settingsOpen = false,
   activeCollectionId,
   theme,
   customThemeActive = false,
@@ -919,11 +921,11 @@ export function LibrarySidebar({
           onClick={onOpenSettings}
           aria-label={hasUpdateAvailable ? "Settings — update available" : "Settings"}
           title={hasUpdateAvailable ? "Settings — update available" : undefined}
-          aria-current={activeRoute === "settings" ? "page" : undefined}
+          aria-current={settingsOpen ? "page" : undefined}
           className={cn(
             "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
             collapsed ? "h-9 w-9 justify-center p-0" : "w-full px-gutter-sm py-2",
-            activeRoute === "settings"
+            settingsOpen
               ? "bg-primary text-on-primary"
               : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
           )}

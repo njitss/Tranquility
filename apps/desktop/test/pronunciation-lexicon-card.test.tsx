@@ -60,6 +60,7 @@ function makeProps(
     previewingDraft: false,
     previewingEntryId: null,
     isMockTts: false,
+    searchActive: true,
     onRetryLoad: vi.fn(),
     onSaveEntry: vi.fn().mockResolvedValue(true),
     onDeleteEntry: vi.fn().mockResolvedValue(true),
@@ -76,17 +77,24 @@ describe("PronunciationLexiconCard", () => {
     cleanup();
   });
 
-  it("shows compact progressive-disclosure default card content and rows with phrase-named actions", () => {
-    const props = makeProps();
+  it("starts collapsed with description and info, then expands to compact progressive-disclosure content and rows", () => {
+    const props = makeProps({ searchActive: false });
     render(<PronunciationLexiconCard {...props} />);
 
     const card = screen.getByTestId("pronunciation-lexicon-card");
+    expect(card).not.toHaveClass("tq-nested-card");
     expect(within(card).getByText("Pronunciation Lexicon")).toBeVisible();
     expect(within(card).getByText(PRONUNCIATION_LEXICON_DESCRIPTION)).toBeVisible();
-    expect(within(card).getByText(PRONUNCIATION_LEXICON_HONESTY_LINE)).toBeVisible();
     expect(
       within(card).getByRole("button", { name: "About pronunciation respellings" }),
     ).toBeVisible();
+    const headerToggle = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
+    expect(headerToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+
+    fireEvent.click(headerToggle);
+    expect(headerToggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(card).getByText(PRONUNCIATION_LEXICON_HONESTY_LINE)).toBeVisible();
     expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled();
 
     const list = within(card).getByRole("list", { name: "Global pronunciation entries" });
@@ -113,9 +121,6 @@ describe("PronunciationLexiconCard", () => {
     fireEvent.click(previewButton);
     expect(props.onPreviewEntry).toHaveBeenCalledWith(SAVED[0]);
 
-    // Collapsible header keyboard/ARIA state.
-    const headerToggle = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
-    expect(headerToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(headerToggle);
     expect(headerToggle).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByRole("list")).not.toBeInTheDocument();
@@ -324,13 +329,17 @@ describe("PronunciationLexiconCard", () => {
     const onClearSaveError = vi.fn();
     const onClearPreviewError = vi.fn();
     const base = {
+      searchActive: false,
       onStopPreview,
       onSaveEntry,
       onClearSaveError,
       onClearPreviewError,
     };
-    const { rerender } = render(<PronunciationLexiconCard {...makeProps(base)} />);
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ ...base, searchActive: false })} />,
+    );
     const card = screen.getByTestId("pronunciation-lexicon-card");
+    fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
 
     // Cancel without an active preview still clears stale error state.
     fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));

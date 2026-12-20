@@ -54,11 +54,8 @@ function renderSection(
   } = {},
 ) {
   const onUpdateSettings = vi.fn();
-  const onOpenChange = vi.fn();
   const view = render(
     <DictationSection
-      open
-      onOpenChange={onOpenChange}
       settings={options.settings ?? createSettings()}
       dictation={options.dictation ?? createStatus()}
       searchQuery={options.searchQuery ?? ""}
@@ -69,7 +66,7 @@ function renderSection(
       downloadError={options.downloadError}
     />,
   );
-  return { ...view, onUpdateSettings, onOpenChange };
+  return { ...view, onUpdateSettings };
 }
 
 describe("DictationSection", () => {
@@ -77,16 +74,19 @@ describe("DictationSection", () => {
     cleanup();
   });
 
-  it("renders the compact Stitch Dictation (STT) section header with Mic icon, status badge, and ready status without legacy placeholder controls", () => {
-    const { onOpenChange } = renderSection();
+  it("renders the flat Stitch Dictation (STT) section header with Mic icon, status badge, and ready status without legacy placeholder controls", () => {
+    renderSection();
 
     const section = screen.getByTestId("dictation-section");
-    const trigger = within(section).getByRole("button", { name: /Dictation \(STT\)/i });
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(within(trigger).getByTestId("dictation-status-badge")).toHaveTextContent("ready");
+    expect(within(section).getByRole("heading", { name: "Dictation (STT)" })).toBeVisible();
+    expect(within(section).getByTestId("dictation-status-badge")).toHaveTextContent("ready");
     expect(
       within(section).getByText("Apple Speech · On-device · Ready", { exact: true }),
     ).toBeInTheDocument();
+    expect(section).not.toHaveClass("tq-nested-card");
+    expect(
+      within(section).queryByRole("button", { name: /Toggle Dictation section/i }),
+    ).not.toBeInTheDocument();
 
     expect(within(section).queryByText("Coming soon")).not.toBeInTheDocument();
     expect(
@@ -97,9 +97,6 @@ describe("DictationSection", () => {
     expect(
       within(section).queryByRole("button", { name: /Load STT Model/i }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(trigger);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("shows checking, mock, and unavailable engine status variants with exact Stitch copy", () => {

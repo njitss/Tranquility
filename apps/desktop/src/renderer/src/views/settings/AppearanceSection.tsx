@@ -1,9 +1,10 @@
 import {
+  Badge,
   BookOpenText,
   Brush,
   Card,
   ChevronRight,
-  CollapsibleSection,
+  Contrast,
   Icon,
   Palette,
   PenLine,
@@ -34,8 +35,6 @@ import { shouldShowRow } from "./search.js";
 
 export interface AppearanceSectionProps {
   settings: AppSettings;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
@@ -113,13 +112,18 @@ const HIGHLIGHT_COLORS_SEARCH_TERMS = [
   "EPUB Reader",
 ] as const;
 
+const APPEARANCE_MODE_LABELS: Record<string, string> = {
+  light: "Light",
+  dark: "Dark",
+  system: "System",
+  custom: "Custom",
+};
+
 /**
- * Top-level Appearance section with the compact App Appearance mode row and App Theme editor modal.
+ * Flat Appearance Settings section with collapsed App Appearance, E-Reader Appearance, and Highlight Colors subsections.
  */
 export function AppearanceSection({
   settings,
-  open,
-  onOpenChange,
   searchQuery,
   sectionMatches,
   onUpdateSettings,
@@ -131,6 +135,7 @@ export function AppearanceSection({
   const [startCreating, setStartCreating] = useState(false);
   const [readerModalOpen, setReaderModalOpen] = useState(false);
   const [readerStartCreating, setReaderStartCreating] = useState(false);
+  const [appExpanded, setAppExpanded] = useState(false);
   const [readerExpanded, setReaderExpanded] = useState(false);
   const brushRef = useRef<HTMLButtonElement | null>(null);
   const readerBrushRef = useRef<HTMLButtonElement | null>(null);
@@ -154,7 +159,7 @@ export function AppearanceSection({
       : readerFormatting.surfaceTheme === "obsidian"
         ? "dark"
         : "light";
-  const readerSubsectionExpanded = readerExpanded || searchQuery.trim().length > 0;
+  const isSearching = searchQuery.trim().length > 0;
   const selectedCustomReaderThemeId =
     activeCustomReaderTheme?.id ?? readerTheme.customThemes[0]?.id ?? "";
 
@@ -187,6 +192,8 @@ export function AppearanceSection({
     sectionMatches,
     ...HIGHLIGHT_COLORS_SEARCH_TERMS,
   );
+  const appSubsectionExpanded = appExpanded || (isSearching && showAppAppearance);
+  const readerSubsectionExpanded = readerExpanded || (isSearching && showReaderAppearance);
 
   const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
     try {
@@ -351,61 +358,122 @@ export function AppearanceSection({
 
   return (
     <Card variant="shell" data-testid="appearance-section">
-      <CollapsibleSection title="Appearance" icon={Palette} open={open} onOpenChange={onOpenChange}>
-        <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
+      <div className="flex flex-col gap-gutter-sm">
+        <div className="flex items-center justify-between gap-2 px-1.5 py-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon icon={Palette} size="sm" className="shrink-0 text-on-surface-variant" />
+            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+              Appearance
+            </h2>
+            <Badge
+              data-testid="appearance-status-badge"
+              aria-hidden="true"
+              variant="status"
+              tone="neutral"
+              className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
+            >
+              <Icon icon={Contrast} size={12} className="text-primary" />
+              <span>{APPEARANCE_MODE_LABELS[displayedMode] ?? "System"}</span>
+            </Badge>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
           {showAppAppearance ? (
             <div
-              data-testid="app-appearance-row"
-              className="px-2 py-1.5 flex flex-wrap items-center justify-between gap-2"
+              data-testid="app-appearance-subsection"
+              className="flex flex-col gap-2 px-2 py-1.5"
             >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Icon icon={Palette} size="xs" className="text-on-surface-variant" />
-                <label
-                  htmlFor="app-appearance-mode"
-                  className="font-label text-label-md font-semibold text-on-surface truncate"
-                >
-                  App Appearance
-                </label>
-                <InfoTooltip label="About App Appearance">
-                  <span>
-                    Choose Light, Dark, System, or a custom app theme for Tranquility’s windows and
-                    controls.
-                  </span>
-                </InfoTooltip>
+              <div className="flex flex-col gap-0.5">
+                <div className="flex min-w-0 items-center gap-0.5 self-start">
+                  <button
+                    type="button"
+                    data-testid="app-appearance-disclosure"
+                    aria-expanded={appSubsectionExpanded}
+                    aria-controls="app-appearance-panel"
+                    onClick={() => setAppExpanded((prev) => !prev)}
+                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon
+                      icon={Palette}
+                      size="xs"
+                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
+                    />
+                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+                      App Appearance
+                    </h3>
+                    <Icon
+                      icon={ChevronRight}
+                      size="xs"
+                      className={cn(
+                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
+                        appSubsectionExpanded && "rotate-90",
+                      )}
+                    />
+                  </button>
+                  <InfoTooltip label="About App Appearance">
+                    <span>
+                      Choose Light, Dark, System, or a custom app theme for Tranquility’s windows
+                      and controls.
+                    </span>
+                  </InfoTooltip>
+                </div>
+                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                  Set the window theme, custom presets, and interface colors.
+                </p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Select
-                  id="app-appearance-mode"
-                  data-testid="app-appearance-mode"
-                  className="w-36 py-1 font-ui text-ui-md leading-snug"
-                  value={displayedMode}
-                  onChange={(event) => handleModeChange(event.target.value)}
+
+              <div
+                id="app-appearance-panel"
+                hidden={!appSubsectionExpanded}
+                className="flex flex-col gap-2 pt-1"
+              >
+                <div
+                  data-testid="app-appearance-row"
+                  className="flex flex-wrap items-center justify-between gap-2"
                 >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="system">System</option>
-                  <option value="custom">Custom</option>
-                </Select>
-                <button
-                  ref={brushRef}
-                  type="button"
-                  aria-label="Edit App Theme"
-                  title="Edit App Theme"
-                  onClick={openThemeModal}
-                  className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <Icon icon={Brush} size="sm" />
-                </button>
+                  <label
+                    htmlFor="app-appearance-mode"
+                    className="font-label text-label-md font-medium text-on-surface-variant truncate"
+                  >
+                    App Appearance
+                  </label>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Select
+                      id="app-appearance-mode"
+                      data-testid="app-appearance-mode"
+                      className="w-36 py-1 font-ui text-ui-md leading-snug"
+                      value={displayedMode}
+                      onChange={(event) => handleModeChange(event.target.value)}
+                    >
+                      <option value="light">Light</option>
+                      <option value="dark">Dark</option>
+                      <option value="system">System</option>
+                      <option value="custom">Custom</option>
+                    </Select>
+                    <button
+                      ref={brushRef}
+                      type="button"
+                      aria-label="Edit App Theme"
+                      title="Edit App Theme"
+                      onClick={openThemeModal}
+                      className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Icon icon={Brush} size="sm" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           ) : null}
+
           {showReaderAppearance ? (
             <div
               data-testid="reader-appearance-subsection"
-              className="px-2 py-1.5 flex flex-col gap-2"
+              className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
             >
               <div className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 min-w-0">
+                <div className="flex items-center gap-1 min-w-0 self-start">
                   <button
                     type="button"
                     data-testid="reader-appearance-disclosure"
@@ -419,9 +487,9 @@ export function AppearanceSection({
                       size="xs"
                       className="text-on-surface-variant group-hover:text-primary transition-colors duration-state-change shrink-0"
                     />
-                    <span className="font-label text-[12px] leading-tight font-semibold text-on-surface truncate">
+                    <h3 className="m-0 font-label text-[12px] leading-tight font-semibold text-on-surface truncate">
                       E-Reader Appearance
-                    </span>
+                    </h3>
                     <Icon
                       icon={ChevronRight}
                       size="xs"
@@ -528,29 +596,29 @@ export function AppearanceSection({
               onUpdateLastHighlightColor={(colorId) =>
                 updateSettingsFireAndForget({ general: { lastHighlightColor: colorId } })
               }
-              searchActive={searchQuery.trim().length > 0}
+              searchActive={isSearching}
             />
           ) : null}
-          <AppThemeModal
-            open={modalOpen}
-            startCreating={startCreating}
-            library={appTheme}
-            presetTheme={settings.general.theme}
-            onClose={closeThemeModal}
-            onSaveAppTheme={handleSaveAppTheme}
-            onDeleteAppTheme={handleDeleteAppTheme}
-          />
-          <ReaderThemeModal
-            open={readerModalOpen}
-            startCreating={readerStartCreating}
-            library={readerTheme}
-            readerFormatting={readerFormatting}
-            onClose={closeReaderThemeModal}
-            onSaveReaderTheme={handleSaveReaderTheme}
-            onDeleteReaderTheme={handleDeleteReaderTheme}
-          />
         </div>
-      </CollapsibleSection>
+      </div>
+      <AppThemeModal
+        open={modalOpen}
+        startCreating={startCreating}
+        library={appTheme}
+        presetTheme={settings.general.theme}
+        onClose={closeThemeModal}
+        onSaveAppTheme={handleSaveAppTheme}
+        onDeleteAppTheme={handleDeleteAppTheme}
+      />
+      <ReaderThemeModal
+        open={readerModalOpen}
+        startCreating={readerStartCreating}
+        library={readerTheme}
+        readerFormatting={readerFormatting}
+        onClose={closeReaderThemeModal}
+        onSaveReaderTheme={handleSaveReaderTheme}
+        onDeleteReaderTheme={handleDeleteReaderTheme}
+      />
     </Card>
   );
 }

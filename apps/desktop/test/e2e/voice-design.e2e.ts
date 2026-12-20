@@ -135,13 +135,17 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     await activateModal.getByRole("button", { name: "Close voice details" }).click();
 
     await sidebar.getByRole("button", { name: "Settings" }).click();
-    const settingsRegion = mainPage.getByRole("region", { name: "Settings" });
-    await expect(settingsRegion).toBeVisible();
+    const settingsDialog = mainPage.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog.getByRole("button", { name: "Read-Aloud (TTS)" }).click();
+    const readAloudSection = settingsDialog.getByTestId("read-aloud-section");
+    await readAloudSection.getByRole("button", { name: "Provider & Voice" }).click();
 
-    const voiceSelect = settingsRegion.locator("#tts-voice");
+    const voiceSelect = readAloudSection.locator("#tts-voice");
     await expect(voiceSelect).toHaveValue(designedId);
 
-    const testPlayback = settingsRegion.getByTestId("test-playback-card");
+    await readAloudSection.getByRole("button", { name: "Tune your model" }).click();
+    const testPlayback = settingsDialog.getByTestId("test-playback-card");
     await testPlayback.getByRole("button", { name: "Play" }).click();
     await expect
       .poll(

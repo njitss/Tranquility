@@ -18,6 +18,7 @@ export class SettingsWindowController {
   private loadPromise: Promise<void> | null = null;
   private isLoaded = false;
   private pendingRoute: AppRoute | null = null;
+  private pendingSettingsFocus: SettingsSection | null = null;
   private readonly options: SettingsWindowOptions;
 
   constructor(options: SettingsWindowOptions) {
@@ -98,6 +99,7 @@ export class SettingsWindowController {
         this.loadPromise = null;
         this.isLoaded = false;
         this.pendingRoute = null;
+        this.pendingSettingsFocus = null;
       }
     });
 
@@ -126,16 +128,23 @@ export class SettingsWindowController {
     return win;
   }
 
-  async openRoute(route: AppRoute, focusSection?: SettingsSection): Promise<void> {
+  async openRoute(route: AppRoute): Promise<void> {
     this.pendingRoute = route;
     const win = await this.createOrShow(true);
     if (!win.isDestroyed() && this.isLoaded && this.pendingRoute !== null) {
       const target = this.pendingRoute;
       this.pendingRoute = null;
       win.webContents.send(IPC_CHANNELS.NAVIGATE, target);
-      if (focusSection) {
-        win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, focusSection);
-      }
+    }
+  }
+
+  async openSettings(focusSection: SettingsSection = "general"): Promise<void> {
+    this.pendingSettingsFocus = focusSection;
+    const win = await this.createOrShow(true);
+    if (!win.isDestroyed() && this.isLoaded && this.pendingSettingsFocus !== null) {
+      const target = this.pendingSettingsFocus;
+      this.pendingSettingsFocus = null;
+      win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, target);
     }
   }
 
@@ -143,6 +152,7 @@ export class SettingsWindowController {
     this.loadPromise = null;
     this.isLoaded = false;
     this.pendingRoute = null;
+    this.pendingSettingsFocus = null;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }

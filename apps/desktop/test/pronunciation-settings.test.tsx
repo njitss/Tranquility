@@ -15,6 +15,21 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
+function renderReadAloudSettings(ui: Parameters<typeof render>[0]) {
+  const result = render(ui);
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+      name: "Read-Aloud (TTS)",
+    }),
+  );
+  const section = screen.getByTestId("read-aloud-section");
+  const disclosure = within(section).getByRole("button", { name: /Pronunciation Lexicon/ });
+  if (disclosure.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(disclosure);
+  }
+  return result;
+}
+
 function createState(overrides: Partial<DesktopAppState> = {}): DesktopAppState {
   return {
     workerConnected: true,
@@ -342,7 +357,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     cleanup();
   });
 
-  it("renders the nested collapsible card after Test Playback, loads entries through libraryCall, and keeps the whole card visible for search terms", async () => {
+  it("renders the flat collapsible Pronunciation Lexicon card after Tune your model, loads entries through libraryCall, and keeps it visible for search terms", async () => {
     const { bridge } = createBridge({
       initialEntries: [makeEntry("Siobhan", "Shiv-awn")],
     });
@@ -353,14 +368,26 @@ describe("Settings Pronunciation Lexicon integration", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+        name: "Read-Aloud (TTS)",
+      }),
+    );
 
     const card = await screen.findByTestId("pronunciation-lexicon-card");
-    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
-    const playbackCard = screen.getByTestId("test-playback-card");
-    expect(playbackCard.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(card).not.toHaveClass("tq-nested-card");
     expect(
       within(card).getByText("Applies to Read-Aloud synthesis only; EPUB text is unchanged."),
     ).toBeVisible();
+    const disclosure = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).queryByText("Siobhan")).not.toBeVisible();
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    const playbackCard = screen.getByTestId("test-playback-card");
+    expect(playbackCard.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(
       within(card).getByText(
         "Respelling is sent as ordinary text; pronunciation varies by engine, voice, and language.",
@@ -373,7 +400,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(card).toHaveTextContent(/Global/);
     expect(within(card).getByRole("tab", { name: "Per-book" })).toBeVisible();
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const term of [
       "Pronunciation Lexicon",
       "Pronunciation",
@@ -389,21 +416,24 @@ describe("Settings Pronunciation Lexicon integration", () => {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("read-aloud-section")).toBeVisible();
       expect(screen.getByTestId("pronunciation-lexicon-card")).toBeVisible();
-      expect(screen.getByRole("button", { name: /^Read-Aloud$/ })).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
+      expect(
+        within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+          name: "Read-Aloud (TTS)",
+        }),
+      ).toHaveAttribute("aria-current", "page");
+      expect(disclosure).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByText("Siobhan")).toBeVisible();
       expect(screen.getByRole("button", { name: /Add entry/ })).toBeVisible();
     }
 
     fireEvent.change(searchInput, { target: { value: "Dock" } });
     expect(screen.queryByTestId("pronunciation-lexicon-card")).not.toBeInTheDocument();
+    expect(screen.getByTestId("general-section")).toBeVisible();
   });
 
   it("manages global entries end-to-end through libraryCall create/update/delete and refreshes the list", async () => {
     const { bridge, create, update, remove, list } = createBridge();
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -502,7 +532,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return undefined;
     });
     const { bridge } = createBridge({ libraryCall });
-    const { unmount } = render(
+    const { unmount } = renderReadAloudSettings(
       <SettingsView
         bridge={bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -537,7 +567,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return undefined;
     });
     const saveBridge = createBridge({ libraryCall: failingSaveCall });
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={saveBridge.bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -580,7 +610,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return undefined;
     });
     const deleteBridge = createBridge({ libraryCall: failingDeleteCall });
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={deleteBridge.bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -609,7 +639,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
         return { session_id: "sess-preview", sentence_count: 1, status: "started" as const };
       }) as TranquilityBridge["speak"],
     });
-    render(
+    renderReadAloudSettings(
       <SettingsView bridge={bridge} settings={customizedSettings} onUpdateSettings={vi.fn()} />,
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
@@ -695,7 +725,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     const { bridge, stopReadAloud, controlSpeech, emitState } = createBridge({
       initialEntries: [makeEntry("Siobhan", "Shiv-awn")],
     });
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -767,7 +797,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
         narrationOverrides: { "book-1": historyProviderOverride },
         providersTts: TEST_PROVIDERS,
       });
-    render(
+    renderReadAloudSettings(
       <SettingsView bridge={bridge} settings={customizedSettings} onUpdateSettings={vi.fn()} />,
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
@@ -932,7 +962,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return defaultCall(request);
     });
     baseBridge.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={baseBridge.bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -969,7 +999,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     cleanup();
 
     const { bridge } = createBridge({ books: [] });
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -1007,7 +1037,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
       },
       providersTts: TEST_PROVIDERS,
     });
-    render(<SettingsView bridge={bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />);
+    renderReadAloudSettings(
+      <SettingsView bridge={bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />,
+    );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
@@ -1071,7 +1103,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return defaultCall(request);
     });
     base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={base.bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -1154,7 +1186,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return defaultCall(request);
     });
     base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
-    render(
+    renderReadAloudSettings(
       <SettingsView
         bridge={base.bridge}
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -1245,7 +1277,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return defaultCall(request);
     });
     base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
-    render(
+    renderReadAloudSettings(
       <SettingsView bridge={base.bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />,
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");
@@ -1335,7 +1367,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
       return defaultCall(request);
     });
     base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
-    render(
+    renderReadAloudSettings(
       <SettingsView bridge={base.bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />,
     );
     const card = await screen.findByTestId("pronunciation-lexicon-card");

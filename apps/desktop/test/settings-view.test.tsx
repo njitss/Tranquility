@@ -133,8 +133,20 @@ describe("SettingsView", () => {
   afterEach(() => {
     cleanup();
   });
+  function selectSettingsSection(name: string) {
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+  }
 
-  it("renders 660px single-column General, Read-Aloud, and Dictation cards without WorkerStatusSection or category sidebar, showing inline banner only when unreachable", async () => {
+  function expandSettingsDisclosure(name: string | RegExp) {
+    const section = screen.getByTestId("settings-content");
+    const disclosure = within(section).getByRole("button", { name });
+    if (disclosure.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(disclosure);
+    }
+  }
+
+  it("renders the Settings modal with left navigation, only the selected General card, and an inline offline banner when unreachable", async () => {
     const { bridge, emitState } = createBridgeMock(
       createTestState({
         permissions: {
@@ -147,33 +159,35 @@ describe("SettingsView", () => {
     );
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
 
-    render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
+    const { unmount } = render(
+      <SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />,
+    );
 
-    const root = screen.getByRole("region", { name: /^Settings$/i });
-    expect(root).toHaveClass("max-w-[660px]");
-
-    // No category sidebar, no WorkerStatusSection card, and no offline banner when connected.
-    expect(
-      screen.queryByRole("navigation", { name: /Settings categories/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Inference Worker & System Status/i }),
-    ).not.toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(dialog).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "Settings" })).toBeVisible();
+    expect(within(dialog).getByLabelText("Search settings")).toBeVisible();
+    const nav = within(dialog).getByRole("navigation", { name: "Settings sections" });
+    const navButtons = within(nav).getAllByRole("button");
+    expect(navButtons.map((button) => button.textContent?.trim())).toEqual([
+      "General",
+      "Appearance",
+      "Storage",
+      "Read-Aloud (TTS)",
+      "Dictation (STT)",
+      "MCP Server",
+    ]);
+    expect(within(dialog).getByRole("button", { name: "General" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(dialog).getByRole("button", { name: "Close Settings" })).toBeVisible();
     expect(await screen.findByTestId("general-section")).toBeVisible();
+    expect(screen.queryByTestId("appearance-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
     expect(screen.queryByTestId("worker-offline-banner")).not.toBeInTheDocument();
 
-    // Order: General, Read-Aloud, Dictation
-    const generalTrigger = screen.getByRole("button", { name: /^General$/i });
-    const readAloudTrigger = screen.getByRole("button", { name: /^Read-Aloud$/i });
-    const dictationTrigger = screen.getByRole("button", { name: /Dictation \(STT\)/i });
-    expect(generalTrigger.compareDocumentPosition(readAloudTrigger)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(readAloudTrigger.compareDocumentPosition(dictationTrigger)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-
-    // Worker offline state surfaces only via subtle inline banner
     act(() => {
       emitState(
         createTestState({
@@ -189,6 +203,7 @@ describe("SettingsView", () => {
       fireEvent.click(within(screen.getByTestId("worker-offline-banner")).getByRole("button"));
     });
     expect(bridge.refreshWorker).toHaveBeenCalledTimes(1);
+    unmount();
   });
 
   it("renders General Window & Startup switches, icon-based System Permissions without Granted badges, and search filtering", async () => {
@@ -241,7 +256,7 @@ describe("SettingsView", () => {
     expect(onUpdateSettings).toHaveBeenCalledWith({ general: { showOverlay: false } });
 
     // Search filters rows & shows empty state on no match
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     fireEvent.change(searchInput, { target: { value: "Dock" } });
     expect(screen.getByTestId("general-dock-mode")).toBeVisible();
     expect(screen.queryByRole("switch", { name: /Launch at login/i })).not.toBeInTheDocument();
@@ -252,7 +267,7 @@ describe("SettingsView", () => {
     expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "" } });
-    expect(screen.getByTestId("dictation-section")).toBeVisible();
+    expect(screen.getByTestId("general-section")).toBeVisible();
   });
 
   it("renders the searchable Read-Aloud Shortcut card with active Option+Fn status and guidance folded into a tooltip", async () => {
@@ -340,7 +355,7 @@ describe("SettingsView", () => {
     fireEvent.mouseLeave(shortcutInfo);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const query of ["shortcut", "Option+Fn", "Globe", "Input Monitoring", "PostEvent"]) {
       fireEvent.change(searchInput, { target: { value: query } });
       expect(screen.getByTestId("read-aloud-shortcut-card")).toBeVisible();
@@ -499,6 +514,7 @@ describe("SettingsView", () => {
         onUpdateSettings={onUpdateSettings}
       />,
     );
+    selectSettingsSection("MCP Server");
 
     const card = await screen.findByTestId("mcp-server-card");
     expect(within(card).getAllByText("Built-in MCP server").length).toBeGreaterThan(0);
@@ -571,7 +587,7 @@ describe("SettingsView", () => {
     });
 
     // Search terms reveal the card from General search
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("mcp-server-card")).toBeVisible();
@@ -624,6 +640,7 @@ describe("SettingsView", () => {
     settings.general.mcpServerEnabled = true;
 
     render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
+    selectSettingsSection("MCP Server");
 
     const card = await screen.findByTestId("mcp-server-card");
     const tokenField = await within(card).findByTestId("mcp-server-token");
@@ -768,16 +785,21 @@ describe("SettingsView", () => {
       "true",
     );
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const term of ["preload", "Model", "memory", "Read-Aloud", "Speech Engine"]) {
       fireEvent.change(searchInput, { target: { value: term } });
+      if (term === "Read-Aloud" || term === "Speech Engine") {
+        // The title match selects Read-Aloud, while General remains in filtered navigation.
+        const dialog = screen.getByRole("dialog", { name: "Settings" });
+        fireEvent.click(within(dialog).getByRole("button", { name: "General" }));
+      }
       expect(
         screen.getByRole("switch", { name: /^Preload Read-Aloud Model$/i }),
       ).toBeInTheDocument();
     }
   });
 
-  it("renders the compact Dictation (STT) collapsible section without legacy placeholder or provider controls", () => {
+  it("renders the flat Dictation (STT) section without legacy placeholder or provider controls", () => {
     const { bridge } = createBridgeMock();
     render(
       <SettingsView
@@ -786,9 +808,12 @@ describe("SettingsView", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
+    selectSettingsSection("Dictation (STT)");
 
     const dictationSection = screen.getByTestId("dictation-section");
-    expect(within(dictationSection).getByText("Dictation (STT)")).toBeInTheDocument();
+    expect(
+      within(dictationSection).getByRole("heading", { name: "Dictation (STT)" }),
+    ).toBeVisible();
     expect(within(dictationSection).queryByText("Coming soon")).not.toBeInTheDocument();
     expect(
       within(dictationSection).queryByText("On-device Dictation in development."),
@@ -797,11 +822,9 @@ describe("SettingsView", () => {
     expect(
       within(dictationSection).queryByRole("button", { name: /Load STT Model/i }),
     ).not.toBeInTheDocument();
-
-    const trigger = within(dictationSection).getByRole("button", { name: /Dictation \(STT\)/i });
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(trigger);
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(dictationSection).queryByRole("button", { name: /Toggle Dictation section/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("wires Dictation settings updates and essential search terms through the fake bridge", async () => {
@@ -846,6 +869,7 @@ describe("SettingsView", () => {
         onUpdateSettings={onUpdateSettings}
       />,
     );
+    selectSettingsSection("Dictation (STT)");
 
     const section = await screen.findByTestId("dictation-section");
     await waitFor(() =>
@@ -857,7 +881,7 @@ describe("SettingsView", () => {
     ).toHaveAttribute("aria-expanded", "false");
     expect(within(section).queryByLabelText("Language")).not.toBeInTheDocument();
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const term of [
       "Dictation",
       "Speech-to-Text",
@@ -889,10 +913,13 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Toggle" }));
     expect(onUpdateSettings).toHaveBeenCalledWith({ stt: { activationMode: "toggle" } });
 
-    for (const term of ["Shortcut", "Auto-detect", "Activation"]) {
+    for (const term of ["Shortcut", "Auto-detect"]) {
       fireEvent.change(searchInput, { target: { value: term } });
-      expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
+      expect(screen.getByTestId("dictation-section")).toBeVisible();
     }
+    fireEvent.change(searchInput, { target: { value: "Activation" } });
+    expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
+    expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
   });
 
   it("renders unified Speech Engine & Voice card with borderless Load/Unload, Apple-percentage & seconds Prosody grid, and Test Playback with Play/Stop only", async () => {
@@ -935,11 +962,14 @@ describe("SettingsView", () => {
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
+    selectSettingsSection("Read-Aloud (TTS)");
+    expandSettingsDisclosure("Provider & Voice");
+    expandSettingsDisclosure("Tune your model");
 
     const ttsSection = await screen.findByTestId("read-aloud-section");
 
-    // No unloaded/ready/Idle status badges, no separate Model dropdown
-    expect(within(ttsSection).queryByText("unloaded")).not.toBeInTheDocument();
+    // Real model status badge in the header; no separate Model dropdown or legacy Idle copy
+    expect(within(ttsSection).getByTestId("tts-status-badge")).toHaveTextContent("unloaded");
     expect(within(ttsSection).queryByText("Idle")).not.toBeInTheDocument();
     expect(within(ttsSection).queryByLabelText(/^Model$/i)).not.toBeInTheDocument();
     expect(within(ttsSection).queryByText(/Keep model warm/i)).not.toBeInTheDocument();
@@ -1062,6 +1092,8 @@ describe("SettingsView", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
+    selectSettingsSection("Read-Aloud (TTS)");
+    expandSettingsDisclosure("Tune your model");
 
     const playbackRegion = await screen.findByTestId("test-playback-card");
     const stopButton = within(playbackRegion).getByRole("button", { name: /^Stop$/i });
@@ -1405,6 +1437,9 @@ describe("SettingsView", () => {
     const { rerender } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
+    selectSettingsSection("Read-Aloud (TTS)");
+    expandSettingsDisclosure("Provider & Voice");
+    expandSettingsDisclosure("Tune your model");
 
     const ttsSection = await screen.findByTestId("read-aloud-section");
     const engineSelect = within(ttsSection).getByLabelText("Speech Engine");
@@ -1564,6 +1599,8 @@ describe("SettingsView", () => {
       <SettingsView settings={structuredClone(DEFAULT_APP_SETTINGS)} onUpdateSettings={vi.fn()} />,
     );
     expect(screen.getByTestId("worker-offline-banner")).toBeInTheDocument();
+    selectSettingsSection("Read-Aloud (TTS)");
+    expandSettingsDisclosure("Tune your model");
     expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled();
   });
 
@@ -1607,7 +1644,7 @@ describe("SettingsView", () => {
     expect(within(row).queryByRole("switch")).not.toBeInTheDocument();
     expect(within(row).queryByText(/Last checked/i)).not.toBeInTheDocument();
     expect(within(row).queryByText("Release notes body")).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     const download = within(row).getByRole("button", { name: "Download update v0.2.0" });
@@ -1733,7 +1770,7 @@ describe("SettingsView", () => {
       "Try again",
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
 
     for (const [query, expected] of [
       ["Updates", "Up to date"],
@@ -1745,7 +1782,7 @@ describe("SettingsView", () => {
     ] as const) {
       cleanup();
       renderState({ ...baseState, phase: "up-to-date", failure: null });
-      const searchInput = screen.getByPlaceholderText("Search settings…");
+      const searchInput = screen.getByLabelText("Search settings");
       fireEvent.change(searchInput, { target: { value: query } });
       expect(screen.getByTestId("updates-row")).toBeVisible();
       expect(screen.getByText(expected)).toBeVisible();

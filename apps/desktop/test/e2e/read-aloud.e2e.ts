@@ -460,15 +460,15 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
     await expect(fixtureReaderPage.getByTestId("read-aloud-fab")).toHaveCount(0);
     await fixtureReaderPage.close();
 
-    // 3. Settings displays unified Speech Engine, Voice, and cache/lifecycle controls cleanly.
+    // 3. Settings modal displays unified Speech Engine, Voice, and cache/lifecycle controls cleanly.
     await mainPage.getByRole("button", { name: "Settings", exact: true }).click();
-    const settingsSection = mainPage.getByRole("region", { name: "Settings" });
-    await expect(settingsSection).toBeVisible({ timeout: 15_000 });
+    const settingsDialog = mainPage.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDialog).toBeVisible({ timeout: 15_000 });
+    await settingsDialog.getByRole("button", { name: "Read-Aloud (TTS)" }).click();
 
-    const readAloudSection = settingsSection.getByRole("region", {
-      name: "Read-Aloud",
-    });
+    const readAloudSection = settingsDialog.getByTestId("read-aloud-section");
     await expect(readAloudSection).toBeVisible();
+    await readAloudSection.getByRole("button", { name: "Provider & Voice" }).click();
 
     const engineSelect = readAloudSection.getByLabel("Speech Engine");
     const voiceSelect = readAloudSection.getByLabel("Voice", { exact: true });
@@ -509,7 +509,8 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
         },
       }),
     );
-    const playbackPanel = settingsSection.getByTestId("test-playback-card");
+    await readAloudSection.getByRole("button", { name: "Tune your model" }).click();
+    const playbackPanel = settingsDialog.getByTestId("test-playback-card");
     const testTextInput = playbackPanel.getByLabel("Test Playback");
     await testTextInput.fill(
       "First sentence in Settings playback. Second sentence keeps the queue active. Third sentence continues smoothly. Fourth sentence maintains steady cadence. Fifth sentence provides generous runway. Sixth sentence finishes the test.",
