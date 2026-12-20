@@ -132,6 +132,11 @@ async function openBookCollectionMenu(card: HTMLElement) {
   return { menu, collectionMenu };
 }
 
+function clickWithPointerSequence(element: HTMLElement) {
+  fireEvent.mouseDown(element);
+  fireEvent.click(element);
+}
+
 describe("LibraryView", () => {
   afterEach(() => {
     cleanup();
@@ -1234,6 +1239,196 @@ describe("LibraryView", () => {
       (collection) => collection.name === "Top Level New",
     );
     expect(created?.parentId).toBeNull();
+  });
+
+  it("reproduces the nested Add to Collection hierarchy and creates a top-level Collection in place without disturbing assignments", async () => {
+    const screenshotCollections: Collection[] = [
+      testCollection("col-fiction", "Fiction", null, "2026-11-15T10:00:00.000Z"),
+      testCollection("col-harry-potter", "Harry Potter", "col-fiction", "2026-11-16T10:00:00.000Z"),
+      testCollection("col-nested-test", "test", "col-harry-potter", "2026-11-17T10:00:00.000Z"),
+      testCollection("col-root-test", "test", null, "2026-11-18T10:00:00.000Z"),
+    ];
+    const baseBook = TEST_BOOKS[0];
+    if (!baseBook) {
+      throw new Error("Expected TEST_BOOKS fixture");
+    }
+    const { repository, spies } = createFakeRepository({
+      collections: screenshotCollections,
+      books: [{ ...baseBook, collectionIds: ["col-root-test"] }],
+    });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+
+    const fictionButton = within(collectionMenu).getByRole("button", { name: "Add to Fiction" });
+    const harryPotterButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Harry Potter",
+    });
+    const nestedTestButton = within(collectionMenu).getByRole("button", { name: "Add to test" });
+    const rootTestButton = within(collectionMenu).getByRole("button", {
+      name: "Remove from test",
+    });
+    expect(
+      fictionButton.compareDocumentPosition(harryPotterButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      harryPotterButton.compareDocumentPosition(nestedTestButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      nestedTestButton.compareDocumentPosition(rootTestButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(harryPotterButton.closest("ul")).toHaveClass("pl-gutter-md");
+    expect(nestedTestButton.closest("ul")).toHaveClass("pl-gutter-md");
+    const rootTestList = rootTestButton.closest("ul");
+    expect(rootTestList).toHaveClass("p-0");
+    expect(rootTestList).not.toHaveClass("pl-gutter-md");
+    expect(rootTestButton).toHaveTextContent("Remove");
+
+    const newCollectionButton = within(collectionMenu).getByRole("button", {
+      name: "New Collection",
+    });
+    clickWithPointerSequence(newCollectionButton);
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    expect(input).toHaveFocus();
+    expect(within(collectionMenu).getByRole("button", { name: "Create" })).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "  Biographies  " } });
+    expect(within(collectionMenu).getByRole("button", { name: "Create" })).toBeEnabled();
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Biographies" });
+    });
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith(
+        "book-sample-1",
+        expect.stringMatching(/^col-/),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+    });
+
+    const collectionsAfterCreate = await repository.listCollections();
+    const created = collectionsAfterCreate.find((collection) => collection.name === "Biographies");
+    expect(created?.parentId).toBeNull();
+    const assignedBook = await repository.getBook("book-sample-1");
+    expect(assignedBook?.collectionIds).toContain("col-root-test");
+    expect(assignedBook?.collectionIds).toContain(created?.id);
+
+    const updatedCard = screen.getByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu: reopenedMenu } = await openBookCollectionMenu(updatedCard);
+    const createdButton = within(reopenedMenu).getByRole("button", {
+      name: "Remove from Biographies",
+    });
+    expect(createdButton).toBeInTheDocument();
+    expect(createdButton.closest("ul")).toHaveClass("p-0");
+    expect(createdButton.closest("ul")).not.toHaveClass("pl-gutter-md");
+    expect(
+      within(reopenedMenu).getByRole("button", { name: "Remove from test" }),
+    ).toBeInTheDocument();
+    expect(within(reopenedMenu).getByRole("button", { name: "Add to test" })).toBeInTheDocument();
+
+    fireEvent.click(within(reopenedMenu).getByRole("button", { name: "Add to test" }));
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-nested-test");
+    });
+    const toggledBook = await repository.getBook("book-sample-1");
+    expect(toggledBook?.collectionIds).toEqual(
+      expect.arrayContaining(["col-root-test", created?.id, "col-nested-test"]),
+    );
+  });
+
+  it("handles empty, canceled, Escape, failed, pending, and retried New Collection submissions", async () => {
+    const { repository, spies } = createFakeRepository();
+    let resolveCreate: ((value: Collection) => void) | undefined;
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    const newCollectionButton = within(collectionMenu).getByRole("button", {
+      name: "New Collection",
+    });
+    clickWithPointerSequence(newCollectionButton);
+    expect(within(collectionMenu).getByLabelText("New Collection name")).toHaveFocus();
+
+    const emptyInput = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(emptyInput, { target: { value: "   " } });
+    expect(within(collectionMenu).getByRole("button", { name: "Create" })).toBeDisabled();
+    fireEvent.submit(emptyInput.closest("form") as HTMLFormElement);
+    expect(spies.createCollection).not.toHaveBeenCalled();
+
+    fireEvent.change(emptyInput, { target: { value: "Poetry" } });
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "Cancel" }));
+    expect(within(collectionMenu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+    const newCollectionButtonAfterCancel = within(collectionMenu).getByRole("button", {
+      name: "New Collection",
+    });
+    expect(newCollectionButtonAfterCancel).toHaveFocus();
+
+    clickWithPointerSequence(newCollectionButtonAfterCancel);
+    const escapeInput = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(escapeInput, { target: { value: "Discarded" } });
+    fireEvent.keyDown(escapeInput, { key: "Escape" });
+    expect(within(collectionMenu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBeInTheDocument();
+    expect(within(collectionMenu).getByRole("button", { name: "New Collection" })).toHaveFocus();
+    expect(spies.createCollection).not.toHaveBeenCalled();
+
+    clickWithPointerSequence(
+      within(collectionMenu).getByRole("button", { name: "New Collection" }),
+    );
+    const failureInput = within(collectionMenu).getByLabelText("New Collection name");
+    spies.createCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.change(failureInput, { target: { value: "Poetry" } });
+    fireEvent.submit(failureInput.closest("form") as HTMLFormElement);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to create Collection.");
+    expect(spies.createCollection).toHaveBeenCalledWith({ name: "Poetry" });
+    expect(spies.assignBookToCollection).not.toHaveBeenCalled();
+    expect(within(collectionMenu).getByLabelText("New Collection name")).toHaveValue("Poetry");
+
+    await vi.waitFor(() => {
+      expect(within(collectionMenu).getByRole("button", { name: "Create" })).toBeEnabled();
+    });
+
+    spies.createCollection.mockImplementationOnce(
+      () =>
+        new Promise<Collection>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const form = within(collectionMenu)
+      .getByLabelText("New Collection name")
+      .closest("form") as HTMLFormElement;
+    fireEvent.submit(form);
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(within(collectionMenu).getByLabelText("New Collection name")).toBeDisabled();
+    expect(within(collectionMenu).getByRole("button", { name: "Create" })).toBeDisabled();
+    fireEvent.submit(form);
+    expect(spies.createCollection).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveCreate?.({
+        id: "col-poetry",
+        name: "Poetry",
+        parentId: null,
+        createdAt: "2026-12-01T10:00:00.000Z",
+      });
+    });
+
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-poetry");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+    });
   });
 
   it("edits Book details from the book options menu, falls back to defaults for blank fields, and refreshes the Library", async () => {

@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
@@ -27,6 +27,14 @@ import {
   TabPanel,
   Tabs,
 } from "../src/index.js";
+
+function NewCollectionNameInput() {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  return <input ref={inputRef} aria-label="New Collection name" />;
+}
 
 describe("@tranquility/design-system primitives", () => {
   afterEach(() => {
@@ -427,6 +435,105 @@ describe("@tranquility/design-system primitives", () => {
 
     fireEvent.click(outside);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps Popover document listeners stable across parent re-renders with new callbacks", () => {
+    const addListenerSpy = vi.spyOn(document, "addEventListener");
+    const removeListenerSpy = vi.spyOn(document, "removeEventListener");
+    const clickAdds = () =>
+      addListenerSpy.mock.calls.filter(([eventName]) => eventName === "click").length;
+    const clickRemoves = () =>
+      removeListenerSpy.mock.calls.filter(([eventName]) => eventName === "click").length;
+
+    try {
+      const { rerender } = render(
+        <Popover open={true} onOpenChange={() => {}} aria-label="Reader Formatting">
+          <button type="button">Inside</button>
+        </Popover>,
+      );
+      const addsBefore = clickAdds();
+      const removesBefore = clickRemoves();
+
+      rerender(
+        <Popover open={true} onOpenChange={() => {}} aria-label="Reader Formatting">
+          <button type="button">Inside</button>
+        </Popover>,
+      );
+
+      expect(clickAdds()).toBe(addsBefore);
+      expect(clickRemoves()).toBe(removesBefore);
+    } finally {
+      addListenerSpy.mockRestore();
+      removeListenerSpy.mockRestore();
+    }
+  });
+
+  it("keeps Popover open when an inside action replaces the clicked control during click dispatch", () => {
+    const onOpenChange = vi.fn();
+
+    function PopoverHarness() {
+      const [open, setOpen] = useState(true);
+      const [creating, setCreating] = useState(false);
+      return (
+        <Popover
+          open={open}
+          onOpenChange={(nextOpen) => {
+            setOpen(nextOpen);
+            onOpenChange(nextOpen);
+          }}
+          aria-label="Add to Collection"
+        >
+          {creating ? (
+            <NewCollectionNameInput />
+          ) : (
+            <button type="button" onClick={() => setCreating(true)}>
+              New Collection
+            </button>
+          )}
+        </Popover>
+      );
+    }
+
+    render(<PopoverHarness />);
+    const trigger = screen.getByRole("button", { name: "New Collection" });
+    fireEvent.mouseDown(trigger);
+    fireEvent.click(trigger);
+
+    expect(screen.getByLabelText("New Collection name")).toHaveFocus();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps Popover open on keyboard activation that replaces the activated control", () => {
+    const onOpenChange = vi.fn();
+
+    function PopoverHarness() {
+      const [open, setOpen] = useState(true);
+      const [creating, setCreating] = useState(false);
+      return (
+        <Popover
+          open={open}
+          onOpenChange={(nextOpen) => {
+            setOpen(nextOpen);
+            onOpenChange(nextOpen);
+          }}
+          aria-label="Add to Collection"
+        >
+          {creating ? (
+            <NewCollectionNameInput />
+          ) : (
+            <button type="button" onClick={() => setCreating(true)}>
+              New Collection
+            </button>
+          )}
+        </Popover>
+      );
+    }
+
+    render(<PopoverHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "New Collection" }));
+
+    expect(screen.getByLabelText("New Collection name")).toHaveFocus();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("renders Modal dialog when open and dismisses on backdrop click or Escape only", () => {

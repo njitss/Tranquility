@@ -61,6 +61,8 @@ export function BookOptionsMenu({
   const [removing, setRemoving] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const collectionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const newCollectionButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreNewCollectionFocusRef = useRef(false);
   const submenuCloseTimerRef = useRef<number | null>(null);
 
   const cancelSubmenuClose = () => {
@@ -101,6 +103,22 @@ export function BookOptionsMenu({
     setCreatingCollection(false);
     setNewCollectionName("");
   };
+
+  const cancelCollectionCreation = () => {
+    if (submittingCollection) {
+      return;
+    }
+    restoreNewCollectionFocusRef.current = true;
+    setCreatingCollection(false);
+    setNewCollectionName("");
+  };
+
+  useEffect(() => {
+    if (!creatingCollection && restoreNewCollectionFocusRef.current) {
+      restoreNewCollectionFocusRef.current = false;
+      newCollectionButtonRef.current?.focus();
+    }
+  }, [creatingCollection]);
 
   const handleMainOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -345,6 +363,12 @@ export function BookOptionsMenu({
               {creatingCollection ? (
                 <form
                   onSubmit={(event) => void handleCreateCollection(event)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.stopPropagation();
+                      cancelCollectionCreation();
+                    }
+                  }}
                   className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
                 >
                   <Input
@@ -352,12 +376,6 @@ export function BookOptionsMenu({
                     placeholder="Collection name"
                     value={newCollectionName}
                     onChange={(event) => setNewCollectionName(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        setCreatingCollection(false);
-                        setNewCollectionName("");
-                      }
-                    }}
                     autoFocus
                     disabled={submittingCollection}
                   />
@@ -367,10 +385,7 @@ export function BookOptionsMenu({
                       variant="tertiary"
                       size="sm"
                       disabled={submittingCollection}
-                      onClick={() => {
-                        setCreatingCollection(false);
-                        setNewCollectionName("");
-                      }}
+                      onClick={cancelCollectionCreation}
                     >
                       Cancel
                     </Button>
@@ -386,6 +401,7 @@ export function BookOptionsMenu({
                 </form>
               ) : (
                 <button
+                  ref={newCollectionButtonRef}
                   type="button"
                   aria-label="New Collection"
                   onClick={() => setCreatingCollection(true)}
