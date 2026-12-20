@@ -5,6 +5,7 @@ import {
   DeleteModelCacheRequestSchema,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
+  type GoogleDriveRemoteFilesResult,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
@@ -68,6 +69,7 @@ export interface StorageSyncIpcPort {
   connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect(): Promise<void>;
   onGoogleDriveConnectPhaseChanged(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
+  listGoogleDriveRemoteFiles(): Promise<GoogleDriveRemoteFilesResult>;
   disconnectSyncFolder(): Promise<SyncStateSnapshot>;
   setSyncPaused(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow(): Promise<SyncStateSnapshot>;
@@ -414,6 +416,12 @@ export function registerIpcHandlers(
       return unavailableSync();
     }
     return options.sync.cancelGoogleDriveConnect();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.listGoogleDriveRemoteFiles();
   });
   ipcMain.handle(IPC_CHANNELS.SYNC_DISCONNECT, () => {
     if (!options.sync) {

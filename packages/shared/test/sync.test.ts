@@ -5,6 +5,7 @@ import {
   GoogleDriveConnectErrorReasonSchema,
   GoogleDriveConnectPhaseSchema,
   GoogleDriveConnectResultSchema,
+  GoogleDriveRemoteFilesResultSchema,
   MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
@@ -917,6 +918,44 @@ describe("Sync state, folder, and storage settings contracts", () => {
     );
   });
 
+  it("validates read-only Google Drive remote files results and error reasons", () => {
+    expect(
+      GoogleDriveRemoteFilesResultSchema.parse({
+        status: "listed",
+        files: [{ path: "Tranquility/devices/device-a.json" }],
+      }),
+    ).toEqual({
+      status: "listed",
+      files: [{ path: "Tranquility/devices/device-a.json" }],
+    });
+    for (const reason of [
+      "disconnected",
+      "cancelled",
+      "auth",
+      "permission",
+      "offline",
+      "timeout",
+      "error",
+    ] as const) {
+      expect(GoogleDriveRemoteFilesResultSchema.parse({ status: "error", reason })).toEqual({
+        status: "error",
+        reason,
+      });
+    }
+    expect(
+      GoogleDriveRemoteFilesResultSchema.safeParse({
+        status: "listed",
+        files: [{ path: "" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      GoogleDriveRemoteFilesResultSchema.safeParse({
+        status: "listed",
+        files: [{ path: "Tranquility/devices/a.json", accessToken: "secret" }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("declares dedicated sync IPC channels", () => {
     expect(IPC_CHANNELS.SYNC_STATE_GET).toBe("tranquility:sync:state-get");
     expect(IPC_CHANNELS.SYNC_STATE_CHANGED).toBe("tranquility:sync:state-changed");
@@ -926,5 +965,8 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
     expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
     expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
+    expect(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES).toBe(
+      "tranquility:sync:google-drive-list-files",
+    );
   });
 });

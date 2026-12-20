@@ -25,6 +25,7 @@ import {
   type DesktopAppState,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
+  type GoogleDriveRemoteFilesResult,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
@@ -101,6 +102,9 @@ const STORAGE_SEARCH_TERMS = [
   "app data folder",
   "OAuth",
   "Connected folder",
+  "Remote files",
+  "View remote files",
+  "Google Drive remote files",
   "Sync folder",
   "Sync providers",
   "iCloud",
@@ -1782,6 +1786,17 @@ export function SettingsView({
     }
   };
 
+  const handleListGoogleDriveRemoteFiles = async (): Promise<GoogleDriveRemoteFilesResult> => {
+    if (!bridge || typeof bridge.listGoogleDriveRemoteFiles !== "function") {
+      return { status: "error", reason: "error" };
+    }
+    try {
+      return await bridge.listGoogleDriveRemoteFiles();
+    } catch {
+      return { status: "error", reason: "error" };
+    }
+  };
+
   const handleExportLibraryBackup = (): Promise<LibraryBackupExportResult> => {
     if (!bridge || typeof bridge.exportLibraryBackup !== "function") {
       return Promise.resolve({
@@ -2015,6 +2030,7 @@ export function SettingsView({
                 onPrepareRestore={handlePrepareLibraryRestore}
                 onConfirmRestore={handleConfirmLibraryRestore}
                 onCancelRestore={handleCancelLibraryRestore}
+                onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
                 searchQuery={searchQuery}
               />
             ) : effectiveSection === "read-aloud" ? (
