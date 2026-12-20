@@ -543,7 +543,7 @@ export function LibraryView({
           books.length === 0 ? (
             <Card>
               <Text variant="ui-md" tone="muted">
-                No books in this Collection yet.
+                No books in this collection yet.
               </Text>
             </Card>
           ) : (

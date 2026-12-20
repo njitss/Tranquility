@@ -1458,6 +1458,16 @@ describe("LibraryView", () => {
     expect(onSelectCollection).toHaveBeenCalledWith("col-phenomenology");
   });
 
+  it("keeps the All Books empty-state copy unchanged", async () => {
+    const { repository } = createFakeRepository({ books: [] });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "All Books" })).toBeInTheDocument();
+    expect(await screen.findByText("No books in this collection yet.")).toBeInTheDocument();
+    expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
+  });
+
   it("resolves breadcrumbs cycle-safely through effective Collection parents", async () => {
     const collections: Collection[] = [
       testCollection("col-a", "Cycle A", "col-b", "2026-11-01T10:00:00.000Z"),
