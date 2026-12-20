@@ -40,6 +40,7 @@ import {
   type Note,
   type PartialReaderFormatting,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
   type ReadAloudSleepTimerSnapshot,
   type ReaderFormatting,
   type ReaderMargins,
@@ -2212,6 +2213,21 @@ export function ReadingRoomView({
       .catch(() => {});
   }, []);
 
+  const handleSelectSleepTimer = useCallback((mode: ReadAloudSleepTimerMode) => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.setReadAloudSleepTimer !== "function") {
+      return;
+    }
+    void bridge
+      .setReadAloudSleepTimer({ mode })
+      .then((snapshot) => {
+        if (snapshot) {
+          setReadAloudTimer(snapshot);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (!readAloudFabVisible && narrationPopoverOpen) {
       setNarrationPopoverOpen(false);
@@ -2696,6 +2712,8 @@ export function ReadingRoomView({
             readiness={narrationReadiness}
             hasSpokenPlace={readAloudState.hasSpokenPlace}
             spokenPlaceNotice={readAloudState.spokenPlaceNotice}
+            sleepTimer={readAloudTimer}
+            onSelectSleepTimer={handleSelectSleepTimer}
             onUpdateOverrides={handleUpdateNarrationOverrides}
             onResetOverrides={handleResetNarrationOverrides}
             onOpenReadAloudSettings={handleOpenReadAloudSettings}
