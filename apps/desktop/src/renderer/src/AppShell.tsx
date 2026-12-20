@@ -275,13 +275,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       return;
     }
     const seq = ++updateSeqRef.current;
-    try {
-      const next = await window.tranquility.updateSettings(patch);
-      if (updateSeqRef.current === seq) {
-        setSettings(next);
-      }
-    } catch {
-      // Main process remains authoritative via onSettingsChanged.
+    const next = await window.tranquility.updateSettings(patch);
+    if (updateSeqRef.current === seq) {
+      setSettings(next);
     }
   };
 
@@ -297,10 +293,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             activeCustomThemeId: null,
           },
         },
-      });
+      }).catch(() => {});
       return;
     }
-    void handleUpdateSettings({ general: { theme: nextTheme } });
+    void handleUpdateSettings({ general: { theme: nextTheme } }).catch(() => {});
   };
 
   const handleCheckForUpdates = useCallback(async () => {

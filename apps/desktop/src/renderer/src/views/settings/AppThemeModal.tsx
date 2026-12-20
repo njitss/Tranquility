@@ -221,6 +221,7 @@ function AppThemeModalContent({
 }: AppThemeModalProps) {
   const titleId = useId();
   const confirmTitleId = useId();
+  const confirmDescriptionId = useId();
   const nameErrorId = useId();
   const createErrorId = useId();
   const hexErrorPrefix = useId();
@@ -250,6 +251,7 @@ function AppThemeModalContent({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmMode, setConfirmMode] = useState<ConfirmMode>(null);
   const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusTarget | null>(null);
 
@@ -483,20 +485,40 @@ function AppThemeModalContent({
       return;
     }
     setDeleteError(null);
+    setSaveError(null);
     setConfirmMode("reset");
   };
 
-  const handleConfirmReset = () => {
-    if (!selectedTheme) {
+  const handleConfirmReset = async () => {
+    if (!selectedTheme || resetting) {
       return;
     }
     const nextTheme: CustomAppTheme = { ...selectedTheme, colors: {} };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
-    setThemes(nextThemes);
-    setHexDrafts(makeHexDrafts(nextTheme));
-    setHexErrors({});
-    setConfirmMode(null);
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    const seq = ++saveSeqRef.current;
+    setResetting(true);
+    setSaveError(null);
+    try {
+      await onSaveAppTheme({ activeCustomThemeId: activeId, customThemes: nextThemes });
+      if (!mountedRef.current) {
+        return;
+      }
+      setThemes(nextThemes);
+      setHexDrafts(makeHexDrafts(nextTheme));
+      setHexErrors({});
+      setSaveError(null);
+      skipConfirmReturnRef.current = true;
+      setConfirmMode(null);
+      requestFocus("editName");
+    } catch {
+      if (mountedRef.current && seq === saveSeqRef.current) {
+        setSaveError(APP_THEME_SAVE_ERROR);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setResetting(false);
+      }
+    }
   };
 
   const openDeleteConfirm = () => {
@@ -504,6 +526,7 @@ function AppThemeModalContent({
       return;
     }
     setDeleteError(null);
+    setSaveError(null);
     setConfirmMode("delete");
   };
 
@@ -552,13 +575,16 @@ function AppThemeModalContent({
     }
   };
 
+  const confirmBusy = deleting || resetting;
+
   const cancelConfirm = () => {
-    if (confirmMode === "delete" && deleting) {
+    if (confirmBusy) {
       return;
     }
     skipConfirmReturnRef.current = false;
     setConfirmMode(null);
     setDeleteError(null);
+    setSaveError(null);
   };
 
   const handleModalOpenChange = (nextOpen: boolean) => {
@@ -566,12 +592,13 @@ function AppThemeModalContent({
       return;
     }
     if (confirmMode) {
-      if (confirmMode === "delete" && deleting) {
+      if (confirmBusy) {
         return;
       }
       skipConfirmReturnRef.current = false;
       setConfirmMode(null);
       setDeleteError(null);
+      setSaveError(null);
       return;
     }
     onClose();
@@ -598,10 +625,11 @@ function AppThemeModalContent({
       onOpenChange={handleModalOpenChange}
       role={confirmMode ? "alertdialog" : "dialog"}
       aria-labelledby={confirmMode ? confirmTitleId : titleId}
-      aria-busy={deleting || createBusy ? true : undefined}
+      aria-describedby={confirmMode ? confirmDescriptionId : undefined}
+      aria-busy={confirmBusy || createBusy ? true : undefined}
       initialFocusRef={initialFocusRef}
-      closeOnEscape={!(confirmMode === "delete" && deleting)}
-      closeOnBackdropClick={!(confirmMode === "delete" && deleting)}
+      closeOnEscape={!confirmBusy}
+      closeOnBackdropClick={!confirmBusy}
       className={modalClassName}
     >
       {confirmMode === "reset" && selectedTheme ? (
@@ -609,19 +637,30 @@ function AppThemeModalContent({
           <Text as="h2" id={confirmTitleId} variant="title-md">
             {`Reset “${selectedTheme.name}” to base colors?`}
           </Text>
-          <Text variant="ui-md" tone="muted">
+          <Text id={confirmDescriptionId} variant="ui-md" tone="muted">
             {`This restores the default ${selectedTheme.baseMode} palette for this theme.`}
           </Text>
+          {saveError ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {saveError}
+            </p>
+          ) : null}
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               ref={confirmCancelRef}
               type="button"
-              className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface-container-high px-3 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-container-highest cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              disabled={resetting}
+              className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface-container-high px-3 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               onClick={cancelConfirm}
             >
               Cancel
             </button>
-            <Button variant="primary" size="sm" onClick={handleConfirmReset}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={resetting}
+              onClick={() => void handleConfirmReset()}
+            >
               Reset
             </Button>
           </div>
@@ -633,7 +672,7 @@ function AppThemeModalContent({
           <Text as="h2" id={confirmTitleId} variant="title-md">
             {`Delete “${selectedTheme.name}”?`}
           </Text>
-          <Text variant="ui-md" tone="muted">
+          <Text id={confirmDescriptionId} variant="ui-md" tone="muted">
             {`This removes “${selectedTheme.name}” from your saved App Themes and switches the app back to the ${deletePresetLabel} app theme.`}
           </Text>
           {deleteError ? (
@@ -795,6 +834,7 @@ function AppThemeModalContent({
               <div
                 id="app-theme-preview"
                 data-testid="app-theme-preview"
+                aria-hidden="true"
                 className="rounded-default border border-outline-variant/70 overflow-hidden grid grid-cols-[112px_1fr]"
                 style={{
                   backgroundColor: resolvedColors.background,

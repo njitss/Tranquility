@@ -290,6 +290,17 @@ export function SettingsView({
     setOpenSections((prev) => ({ ...prev, [section]: open }));
   };
 
+  const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
+    try {
+      const result = onUpdateSettings(patch);
+      if (result && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    } catch {
+      // Fire-and-forget settings rows stay non-blocking; modal editors surface inline failures.
+    }
+  };
+
   const handleRefreshWorker = async () => {
     if (!bridge || typeof bridge.refreshWorker !== "function" || refreshingWorker) {
       return;
@@ -588,7 +599,7 @@ export function SettingsView({
           onOpenChange={(open) => setSectionOpen("general", open)}
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
-          onUpdateSettings={onUpdateSettings}
+          onUpdateSettings={updateSettingsFireAndForget}
           onRequestAccessibilityPermission={
             typeof bridge?.requestAccessibilityPermission === "function"
               ? () => void handleRequestAccessibilityPermission()
@@ -636,7 +647,7 @@ export function SettingsView({
           modelBusy={ttsModelBusy}
           cacheBusy={cacheBusy}
           playbackBusy={playbackBusy}
-          onUpdateSettings={onUpdateSettings}
+          onUpdateSettings={updateSettingsFireAndForget}
           onLoadModel={() => void handleLoadTtsModel()}
           onUnloadModel={() => void handleUnloadTtsModel()}
           onCancelDownload={() => void handleCancelDownload()}

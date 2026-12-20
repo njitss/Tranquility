@@ -28,6 +28,8 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "color",
   "contrast",
   "preview",
+  "palette",
+  "swatch",
   "custom theme",
   "Light",
   "Dark",
@@ -68,6 +70,17 @@ export function AppearanceSection({
     ...APP_APPEARANCE_SEARCH_TERMS,
   );
 
+  const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
+    try {
+      const result = onUpdateSettings(patch);
+      if (result && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    } catch {
+      // Fire-and-forget mode changes remain non-blocking; theme modal edits surface inline failures.
+    }
+  };
+
   const handleModeChange = (value: string) => {
     if (value === "custom") {
       if (appTheme.customThemes.length === 0) {
@@ -80,7 +93,7 @@ export function AppearanceSection({
         return;
       }
       if (appTheme.activeCustomThemeId !== target.id) {
-        void onUpdateSettings({
+        updateSettingsFireAndForget({
           appearance: {
             appTheme: {
               ...appTheme,
@@ -102,7 +115,7 @@ export function AppearanceSection({
         },
       };
     }
-    void onUpdateSettings(patch);
+    updateSettingsFireAndForget(patch);
   };
 
   const openThemeModal = () => {

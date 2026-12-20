@@ -395,6 +395,7 @@ describe("Settings Appearance App Theme row and modal", () => {
     const dialog = openThemeModal();
 
     const preview = within(dialog).getByTestId("app-theme-preview");
+    expect(preview).toHaveAttribute("aria-hidden", "true");
     expect(preview).toHaveStyle({ backgroundColor: "#FEFEFC", color: "#1D1D1F" });
     expect(within(dialog).getByTestId("app-preview-card")).toHaveStyle({
       backgroundColor: "#FFFFFF",
@@ -601,7 +602,7 @@ describe("Settings Appearance App Theme row and modal", () => {
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeEnabled();
   });
 
-  it("confirms Reset, restores the base-mode palette while keeping name and base, and disables Reset without overrides", () => {
+  it("confirms Reset, restores the base-mode palette while keeping name and base, and disables Reset without overrides", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const theme = createCustomTheme("theme-app-1", "Cozy Evening", {
       baseMode: "dark",
@@ -619,6 +620,9 @@ describe("Settings Appearance App Theme row and modal", () => {
       name: "Reset “Cozy Evening” to base colors?",
     });
     expect(confirmDialog).toHaveTextContent("Reset “Cozy Evening” to base colors?");
+    expect(confirmDialog).toHaveAccessibleDescription(
+      "This restores the default dark palette for this theme.",
+    );
     expect(within(confirmDialog).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     expect(within(confirmDialog).getByRole("button", { name: "Reset" })).toBeInTheDocument();
 
@@ -632,7 +636,9 @@ describe("Settings Appearance App Theme row and modal", () => {
     const nextConfirm = screen.getByRole("alertdialog", {
       name: "Reset “Cozy Evening” to base colors?",
     });
-    fireEvent.click(within(nextConfirm).getByRole("button", { name: "Reset" }));
+    await act(async () => {
+      fireEvent.click(within(nextConfirm).getByRole("button", { name: "Reset" }));
+    });
 
     expect(onUpdateSettings).toHaveBeenCalledWith({
       appearance: {
@@ -644,6 +650,7 @@ describe("Settings Appearance App Theme row and modal", () => {
     });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Cozy Evening");
+    expect(within(dialog).getByLabelText("Theme name")).toHaveFocus();
     const baseGroup = within(dialog).getByRole("radiogroup", { name: "Base" });
     expect(within(baseGroup).getByRole("radio", { name: "Dark" })).toBeChecked();
     expect(within(dialog).getByLabelText("Accent hex color")).toHaveValue("#A9D1A6");
@@ -671,6 +678,9 @@ describe("Settings Appearance App Theme row and modal", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
     expect(confirmDialog).toHaveTextContent(
+      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the Dark app theme.",
+    );
+    expect(confirmDialog).toHaveAccessibleDescription(
       "This removes “Cozy Evening” from your saved App Themes and switches the app back to the Dark app theme.",
     );
     expect(screen.queryAllByRole("dialog")).toHaveLength(0);
@@ -719,6 +729,9 @@ describe("Settings Appearance App Theme row and modal", () => {
     expect(confirmDialog).toHaveTextContent(
       "This removes “Cozy Evening” from your saved App Themes and switches the app back to the System app theme.",
     );
+    expect(confirmDialog).toHaveAccessibleDescription(
+      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the System app theme.",
+    );
 
     await act(async () => {
       fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
@@ -761,6 +774,23 @@ describe("Settings Appearance App Theme row and modal", () => {
       "alert",
     );
     expect(screen.getByRole("dialog", { name: "Edit Theme" })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset" }));
+    const resetConfirm = screen.getByRole("alertdialog", {
+      name: "Reset “Cozy Evening” to base colors?",
+    });
+    await act(async () => {
+      fireEvent.click(within(resetConfirm).getByRole("button", { name: "Reset" }));
+    });
+    expect(
+      await within(resetConfirm).findByText("Couldn’t save this theme. Try again."),
+    ).toHaveAttribute("role", "alert");
+    expect(
+      screen.getByRole("alertdialog", { name: "Reset “Cozy Evening” to base colors?" }),
+    ).toBeInTheDocument();
+    expect(within(resetConfirm).getByRole("button", { name: "Reset" })).toBeEnabled();
+    fireEvent.click(within(resetConfirm).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
@@ -805,7 +835,15 @@ describe("Settings Appearance App Theme row and modal", () => {
     renderSettings(settings);
     const search = screen.getByPlaceholderText("Search settings…");
 
-    for (const query of ["App Theme", "theme", "color", "contrast", "preview"]) {
+    for (const query of [
+      "App Theme",
+      "theme",
+      "color",
+      "contrast",
+      "preview",
+      "palette",
+      "swatch",
+    ]) {
       fireEvent.change(search, { target: { value: query } });
       expect(screen.getByTestId("appearance-section")).toBeVisible();
       expect(screen.getByLabelText("App Appearance")).toBeVisible();
