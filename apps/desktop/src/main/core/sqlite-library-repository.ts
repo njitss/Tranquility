@@ -65,6 +65,11 @@ import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { parseEpubFile } from "./epub-parser.js";
+import type {
+  LibraryBackupSource,
+  LibraryBackupSourceBlob,
+  LibraryBackupStoragePort,
+} from "./library-backup-storage-port.js";
 import {
   CURRENT_SCHEMA_VERSION,
   createPreMigrationBackup,
@@ -193,7 +198,9 @@ function hashFileSha256(filePath: string): Promise<string> {
 /**
  * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
  */
-export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePort {
+export class SqliteLibraryRepository
+  implements LibraryRepository, SyncStoragePort, LibraryBackupStoragePort
+{
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
   readonly deviceId: string;
@@ -390,6 +397,41 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deviceId: row.device_id,
       })),
     });
+  }
+
+  readLibraryBackupSource(): LibraryBackupSource {
+    const read = this.db.transaction((): LibraryBackupSource => {
+      const records = this.exportSyncRecords();
+      const blobsByPath = new Map<string, LibraryBackupSourceBlob>();
+      for (const book of records.books) {
+        if (book.deletedAt !== null) {
+          continue;
+        }
+        const epubPath = this.blobStore.getEpubPath(book.epubSha256);
+        blobsByPath.set(epubPath, {
+          kind: "epub",
+          sha256: book.epubSha256,
+          path: epubPath,
+        });
+        if (book.coverSha256 !== null && book.coverExt !== null) {
+          const coverPath = this.blobStore.getCoverPath(book.coverSha256, book.coverExt);
+          blobsByPath.set(coverPath, {
+            kind: "cover",
+            sha256: book.coverSha256,
+            ext: book.coverExt,
+            path: coverPath,
+          });
+        }
+      }
+      const blobs = [...blobsByPath.values()].sort((a, b) => {
+        if (a.kind !== b.kind) {
+          return a.kind === "epub" ? -1 : 1;
+        }
+        return a.sha256.localeCompare(b.sha256) || (a.ext ?? "").localeCompare(b.ext ?? "");
+      });
+      return { records, blobs };
+    });
+    return read();
   }
 
   writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): boolean {

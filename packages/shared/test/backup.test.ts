@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import {
+  LIBRARY_BACKUP_FORMAT,
+  LIBRARY_BACKUP_FORMAT_VERSION,
+  LibraryBackupExportResultSchema,
+  LibraryBackupManifestSchema,
+  LibraryBackupPreviewSchema,
+  LibraryBackupRecordsSchema,
+} from "../src/index.js";
+
+const SHA_A = "a".repeat(64);
+const SHA_B = "b".repeat(64);
+
+const makeManifest = () => ({
+  format: LIBRARY_BACKUP_FORMAT,
+  formatVersion: LIBRARY_BACKUP_FORMAT_VERSION,
+  createdAt: "2026-12-20T10:00:00.000Z",
+  appVersion: "0.1.0",
+  records: {
+    path: "records.json",
+    bytes: 1234,
+    sha256: SHA_A,
+  },
+  blobs: [
+    {
+      kind: "epub" as const,
+      path: `blobs/epubs/${SHA_A}.epub`,
+      sha256: SHA_A,
+      bytes: 987654,
+    },
+    {
+      kind: "cover" as const,
+      path: `blobs/covers/${SHA_B}.jpg`,
+      sha256: SHA_B,
+      bytes: 4321,
+      ext: "jpg" as const,
+    },
+  ],
+});
+
+describe("Library backup shared contracts", () => {
+  it("accepts a strict versioned manifest and rejects unknown or mismatched fields", () => {
+    expect(LibraryBackupManifestSchema.parse(makeManifest())).toEqual(makeManifest());
+
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 2 }).success,
+    ).toBe(false);
+    expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
+      false,
+    );
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        records: { ...makeManifest().records, path: "other.json" },
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        records: { ...makeManifest().records, bytes: -1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "epub",
+            path: `blobs/epubs/${SHA_B}.epub`,
+            sha256: SHA_A,
+            bytes: 1,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "cover",
+            path: `blobs/covers/${SHA_B}.jpg`,
+            sha256: SHA_B,
+            bytes: 1,
+            ext: "png",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "epub",
+            path: `blobs/epubs/${SHA_A}.epub`,
+            sha256: SHA_A,
+            bytes: 1,
+            ext: "epub",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupManifestSchema.safeParse({
+        ...makeManifest(),
+        blobs: [
+          {
+            kind: "epub",
+            path: `blobs/epubs/${SHA_A}.epub`,
+            sha256: SHA_A,
+            bytes: 1,
+          },
+          {
+            kind: "epub",
+            path: `blobs/epubs/${SHA_A}.epub`,
+            sha256: SHA_A,
+            bytes: 1,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("reuses snapshot projection shapes for backup records", () => {
+    const parsed = LibraryBackupRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    expect(parsed).toEqual({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        readerFormatting: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates preview summaries and discriminated export results", () => {
+    expect(
+      LibraryBackupPreviewSchema.parse({
+        createdAt: "2026-12-20T10:00:00.000Z",
+        books: 1,
+        collections: 2,
+        annotations: 3,
+      }),
+    ).toEqual({
+      createdAt: "2026-12-20T10:00:00.000Z",
+      books: 1,
+      collections: 2,
+      annotations: 3,
+    });
+    expect(LibraryBackupPreviewSchema.safeParse({ books: -1 }).success).toBe(false);
+
+    for (const result of [
+      { status: "exported" },
+      { status: "cancelled" },
+      { status: "error", reason: "pending-blobs", message: "Still downloading." },
+      { status: "error", reason: "failed", message: "Could not save." },
+    ]) {
+      expect(LibraryBackupExportResultSchema.parse(result)).toEqual(result);
+    }
+    expect(
+      LibraryBackupExportResultSchema.safeParse({ status: "error", reason: "other" }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupExportResultSchema.safeParse({ status: "exported", extra: 1 }).success,
+    ).toBe(false);
+  });
+});
