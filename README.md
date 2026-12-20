@@ -93,6 +93,80 @@ unzip -tq dist/Tranquility-*-arm64-mac.zip
 
 `spctl --assess` rejection and `xcrun stapler validate` failure are expected for ad-hoc builds and are not verification gates.
 
+### Installing ad-hoc builds and Gatekeeper
+
+Tranquility requires an Apple Silicon Mac (arm64). GitHub Releases publishes the DMG and ZIP artifacts with a fixed installation section; the same manual steps apply to any ad-hoc build:
+
+1. Download the `Tranquility-<version>-arm64.dmg` asset and open it.
+2. Drag **Tranquility** into **Applications**, then eject the disk image.
+3. Open **Tranquility** from **Applications**.
+
+Prefer the DMG. If you use the ZIP, unzip it, move **Tranquility.app** into **Applications**, and follow the same Gatekeeper steps. Both formats preserve quarantine when downloaded through a browser.
+
+These builds are **ad-hoc signed** and not notarized by Apple, so macOS Gatekeeper blocks first launch. Open **System Settings → Privacy & Security**, scroll to Security, click **Open Anyway** next to Tranquility, confirm **Open**, then enter your login password. On macOS Sequoia and later, Control-click → Open no longer works.
+
+If macOS reports the app as damaged or **Open Anyway** is not shown, first verify you downloaded the official artifact. For a trusted copy only, remove the quarantine flag and open the app again:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Tranquility.app
+```
+
+Do not disable Gatekeeper globally. Because this build is ad-hoc signed, macOS may treat later builds as a different app for Keychain and permission (TCC) prompts, and automatic in-app updates are not supported—download future releases from GitHub Releases.
+
+## Cutting a release
+
+Releases are published by the tag-only `.github/workflows/release.yml` workflow (`guard → verify → build → publish`). Phase 0 release cutting is manual: no release helper script, no workflow-driven tag creation or version bump, and no automated tag ruleset provisioning.
+
+The `apps/desktop/package.json` version is the canonical app version and must match the `vX.Y.Z` tag. The workflow rejects tags that are not stable `vX.Y.Z`, that point to a commit not contained in `origin/main`, or that disagree with the desktop package version.
+
+1. Confirm the version bump is merged to `main`.
+2. From an up-to-date `main`, create an annotated tag and push only the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "Tranquility vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+3. Never tag from `ready-for-release` or an unmerged commit. Watch the Actions run for the pushed tag and verify the release.
+
+### Optional release prelude
+
+Release notes are composed as an optional prelude, followed by the fixed Installation section, followed by GitHub generated notes. To include a handwritten prelude, create `docs/releases/vX.Y.Z.md` (the filename includes the leading `v`, matching the tag) as UTF-8 Markdown committed at the tagged commit. No heading or format is required; trailing whitespace is trimmed, and the prelude is skipped if absent. The repository's `docs/releases/v0.1.0.md` is a short first-release prelude that exercises this path.
+
+### Workflow token caveat
+
+The workflow publishes with the built-in `GITHUB_TOKEN` and least-privilege permissions; no Apple credentials or secrets are used. `GITHUB_TOKEN` workflow-file permission caveat: if `main` changes workflow files during a release run, creating or editing the release may fail with 404/403. Retry once workflow files match the tag, or use a future GitHub App/PAT with workflow permission (without adding a `workflows` permission key).
+
+### Release body size limit
+
+GitHub enforces a 125,000-character release-body limit. The workflow composes notes with a single `gh release create --verify-tag --generate-notes --notes-file` call; a two-call `generate-notes` flow is a future fallback only if release notes ever grow near that limit.
+
+The distribution decision is recorded in [ADR 0005](docs/adr/0005-notify-only-public-releases-ad-hoc-macos-builds.md): notify-only public GitHub Releases with ad-hoc macOS builds.
+
+## First `v0.1.0` release smoke checklist
+
+After the release infrastructure is merged to `main`, cut the first `v0.1.0` release with the manual Cutting a release flow and verify the published release by hand. This first-release smoke checklist is recorded manually; Phase 0 adds no automatic post-publish job and no checksum asset.
+
+Optionally include the short tag-named prelude at `docs/releases/v0.1.0.md`; the repository includes it to exercise the prelude path.
+
+- Push the annotated `v0.1.0` tag from up-to-date `main` and record the Actions run URL (`https://github.com/njitss/Tranquility/actions/runs/<run-id>`).
+- Record the release page URL (`https://github.com/njitss/Tranquility/releases/tag/v0.1.0`), title `Tranquility v0.1.0`, non-draft/non-prerelease status, and note order (optional prelude, fixed Installation section, generated notes).
+- Record the asset filenames and sizes: exactly `Tranquility-0.1.0-arm64.dmg` and `Tranquility-0.1.0-arm64-mac.zip` (no blockmaps and no checksum asset).
+- On a local arm64 macOS host, download the assets with `gh release download`, optionally record `sha256` digests, and verify them:
+
+  ```bash
+  gh release download v0.1.0 --repo njitss/Tranquility --pattern 'Tranquility-0.1.0-arm64*' --dir tranquility-v0.1.0
+  shasum -a 256 tranquility-v0.1.0/Tranquility-0.1.0-arm64.dmg tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip
+  hdiutil verify tranquility-v0.1.0/Tranquility-0.1.0-arm64.dmg
+  unzip -tq tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip
+  unzip -q tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip -d tranquility-v0.1.0/unzipped
+  codesign --verify --deep --strict --verbose=2 tranquility-v0.1.0/unzipped/Tranquility.app
+  ```
+
+- On a fresh arm64 Mac, download the release asset through a browser so it keeps quarantine, install it from the DMG (or ZIP) into Applications, and launch it. Record the exact Gatekeeper alert text, then confirm System Settings → Privacy & Security → Open Anyway, confirm Open, enter the login password, and confirm Tranquility launches.
+
+No automatic post-publish job and no checksum asset are added in Phase 0; record the Actions run URL, release page URL, asset filenames/sizes (optional `sha256`), and the local verification results in the release task.
+
 ## macOS Read-Aloud Shortcut (Option+Fn / Option+S)
 
 Selected-text Read-Aloud on macOS uses a directly spawned Swift helper (`apps/desktop/native/macos/tranquility-macos-helper.swift`) for the primary `Option+Fn` shortcut and keeps `Option+S` (`Alt+S`) registered through Electron `globalShortcut` as the fallback. The helper is compiled with `pnpm --filter @tranquility/desktop build:macos-helper`; see `apps/desktop/native/macos/README.md` for helper modes and manual verification.
