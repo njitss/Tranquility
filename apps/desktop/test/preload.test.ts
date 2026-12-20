@@ -319,6 +319,35 @@ describe("preload bridge", () => {
       "/Users/tester/Drive",
     );
 
+    await bridge?.connectGoogleDrive?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
+    );
+
+    await bridge?.cancelGoogleDriveConnect?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
+    );
+
+    const phaseListener = vi.fn();
+    const unsubscribePhase = bridge?.onGoogleDriveConnectPhaseChanged?.(phaseListener);
+    expect(unsubscribePhase).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED,
+    ) ?? []) {
+      handler({}, "waiting");
+    }
+    expect(phaseListener).toHaveBeenCalledWith("waiting");
+    unsubscribePhase?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED,
+      expect.any(Function),
+    );
+
     await bridge?.disconnectSyncFolder?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_DISCONNECT);
 

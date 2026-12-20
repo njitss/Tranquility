@@ -6,7 +6,11 @@ import {
   resolveActiveCustomTheme,
 } from "./appearance.js";
 import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
-import { SyncTimestampSchema } from "./sync.js";
+import {
+  GoogleDriveConnectionMetadataSchema,
+  SyncStorageProviderSchema,
+  SyncTimestampSchema,
+} from "./sync.js";
 
 export const DictationModeSchema = z.enum(["hold", "toggle"]);
 export type DictationMode = z.infer<typeof DictationModeSchema>;
@@ -63,6 +67,8 @@ export const StorageSettingsSchema = z.object({
   syncFolderPath: z.string().min(1).nullable().default(null),
   syncPaused: z.boolean().default(false),
   lastSyncedAt: SyncTimestampSchema.nullable().default(null),
+  syncProvider: SyncStorageProviderSchema.nullable().optional(),
+  googleDriveConnection: GoogleDriveConnectionMetadataSchema.nullable().optional(),
 });
 
 const stripUndefined = <T extends Record<string, unknown>>(obj: T): T =>

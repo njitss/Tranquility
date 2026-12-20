@@ -5,6 +5,8 @@ import type {
   CreateCustomVoiceRequest,
   DeleteModelCacheRequest,
   DesktopAppState,
+  GoogleDriveConnectPhase,
+  GoogleDriveConnectResult,
   LibraryChangeEvent,
   LibraryRpcRequest,
   LoadModelRequest,
@@ -137,6 +139,12 @@ const bridge: TranquilityBridge = {
   detectSyncFolders: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DETECT_FOLDERS),
   pickSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_PICK_FOLDER),
   connectSyncFolder: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_CONNECT, path),
+  connectGoogleDrive: (): Promise<GoogleDriveConnectResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT),
+  cancelGoogleDriveConnect: (): Promise<void> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT),
+  onGoogleDriveConnectPhaseChanged: (listener: (phase: GoogleDriveConnectPhase) => void) =>
+    subscribeChannel(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED, listener),
   disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
   setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
   syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),

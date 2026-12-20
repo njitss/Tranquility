@@ -1,4 +1,5 @@
 import {
+  type AppSettings,
   SYNC_SNAPSHOT_FORMAT_VERSION,
   type SyncConnectErrorReason,
   type SyncConnectResult,
@@ -53,6 +54,8 @@ export type SyncTransportFactory = (
   context: SyncTransportContext,
 ) => SyncTransport;
 
+export type GoogleDriveSyncTransportFactory = (context: SyncTransportContext) => SyncTransport;
+
 export interface SyncBlobPassContext {
   readonly transport: SyncTransport;
   readonly storage: SyncStoragePort;
@@ -79,10 +82,68 @@ export interface SyncEngineOptions {
   storage: SyncStoragePort;
   appVersion: string;
   createTransport: SyncTransportFactory;
+  createGoogleDriveTransport?: GoogleDriveSyncTransportFactory;
   runBlobPass?: SyncBlobPassHook;
   clock?: () => Date;
   timers?: SyncEngineTimers;
   onLibraryChanged?: () => void;
+}
+
+type StorageConnection =
+  | { readonly provider: "local-folder"; readonly folderPath: string; readonly key: string }
+  | { readonly provider: "google-drive"; readonly key: string };
+
+function localFolderConnection(folderPath: string): StorageConnection {
+  return { provider: "local-folder", folderPath, key: `local-folder:${folderPath}` };
+}
+
+const GOOGLE_DRIVE_CONNECTION: StorageConnection = {
+  provider: "google-drive",
+  key: "google-drive",
+};
+
+function connectionFromStorage(storage: AppSettings["storage"]): StorageConnection | null {
+  if (storage.syncProvider === "google-drive" && storage.googleDriveConnection != null) {
+    return GOOGLE_DRIVE_CONNECTION;
+  }
+  if (storage.syncFolderPath !== null) {
+    return localFolderConnection(storage.syncFolderPath);
+  }
+  return null;
+}
+
+function connectionStateFields(
+  connection: StorageConnection | null,
+): Pick<SyncStateSnapshot, "connectedFolderPath" | "connectedProvider"> {
+  if (connection?.provider === "local-folder") {
+    return { connectedFolderPath: connection.folderPath, connectedProvider: undefined };
+  }
+  if (connection?.provider === "google-drive") {
+    return { connectedFolderPath: null, connectedProvider: "google-drive" };
+  }
+  return { connectedFolderPath: null, connectedProvider: undefined };
+}
+
+function withoutUndefinedProvider(state: SyncStateSnapshot): SyncStateSnapshot {
+  if (state.connectedProvider !== undefined) {
+    return state;
+  }
+  const { connectedProvider: _connectedProvider, ...rest } = state;
+  return rest;
+}
+
+function connectionFromState(state: SyncStateSnapshot): StorageConnection | null {
+  if (state.connectedProvider === "google-drive") {
+    return GOOGLE_DRIVE_CONNECTION;
+  }
+  if (state.connectedFolderPath !== null) {
+    return localFolderConnection(state.connectedFolderPath);
+  }
+  return null;
+}
+
+function sameConnection(left: StorageConnection | null, right: StorageConnection | null): boolean {
+  return left?.key === right?.key;
 }
 
 const DEFAULT_TIMERS: SyncEngineTimers = {
@@ -234,6 +295,7 @@ function sameState(a: SyncStateSnapshot, b: SyncStateSnapshot): boolean {
   return (
     a.phase === b.phase &&
     a.connectedFolderPath === b.connectedFolderPath &&
+    a.connectedProvider === b.connectedProvider &&
     a.lastSyncedAt === b.lastSyncedAt &&
     a.pendingCount === b.pendingCount &&
     a.errorReason === b.errorReason
@@ -268,18 +330,14 @@ export class SyncEngine {
     this.clock = options.clock ?? (() => new Date());
     this.timers = options.timers ?? DEFAULT_TIMERS;
     const storage = options.settingsStore.get().storage;
-    this.state = {
-      phase:
-        storage.syncFolderPath === null
-          ? "not-connected"
-          : storage.syncPaused
-            ? "paused"
-            : "synced",
-      connectedFolderPath: storage.syncFolderPath,
+    const connection = connectionFromStorage(storage);
+    this.state = withoutUndefinedProvider({
+      phase: connection === null ? "not-connected" : storage.syncPaused ? "paused" : "synced",
+      ...connectionStateFields(connection),
       lastSyncedAt: storage.lastSyncedAt,
       pendingCount: 0,
       errorReason: null,
-    };
+    });
   }
 
   getSyncState(): SyncStateSnapshot {
@@ -305,10 +363,11 @@ export class SyncEngine {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null) {
+    const connection = connectionFromStorage(storage);
+    if (connection === null) {
       this.updateState({
+        ...connectionStateFields(null),
         phase: "not-connected",
-        connectedFolderPath: null,
         lastSyncedAt: storage.lastSyncedAt,
         pendingCount: 0,
         errorReason: null,
@@ -317,8 +376,8 @@ export class SyncEngine {
     }
     if (storage.syncPaused) {
       this.updateState({
+        ...connectionStateFields(connection),
         phase: "paused",
-        connectedFolderPath: storage.syncFolderPath,
         lastSyncedAt: storage.lastSyncedAt,
         errorReason: null,
       });
@@ -336,7 +395,7 @@ export class SyncEngine {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null || storage.syncPaused) {
+    if (connectionFromStorage(storage) === null || storage.syncPaused) {
       return;
     }
     this.clearDebounceTimer();
@@ -359,7 +418,7 @@ export class SyncEngine {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null || storage.syncPaused) {
+    if (connectionFromStorage(storage) === null || storage.syncPaused) {
       return;
     }
     if (this.cycle) {
@@ -374,7 +433,7 @@ export class SyncEngine {
       return Promise.resolve(this.getSyncState());
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null || storage.syncPaused) {
+    if (connectionFromStorage(storage) === null || storage.syncPaused) {
       return Promise.resolve(this.getSyncState());
     }
     if (this.exportHoldDepth > 0) {
@@ -411,7 +470,7 @@ export class SyncEngine {
         const shouldRun = this.dirty;
         this.dirty = false;
         const storage = this.options.settingsStore.get().storage;
-        if (shouldRun && storage.syncFolderPath !== null && !storage.syncPaused) {
+        if (shouldRun && connectionFromStorage(storage) !== null && !storage.syncPaused) {
           void this.startCycle();
         }
       }
@@ -480,10 +539,11 @@ export class SyncEngine {
 
   private stateAfterRestoreSuspension(fallback: SyncStateSnapshot): SyncStateSnapshot {
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null) {
+    const connection = connectionFromStorage(storage);
+    if (connection === null) {
       return {
+        ...connectionStateFields(null),
         phase: "not-connected",
-        connectedFolderPath: null,
         lastSyncedAt: storage.lastSyncedAt,
         pendingCount: 0,
         errorReason: null,
@@ -491,23 +551,23 @@ export class SyncEngine {
     }
     if (storage.syncPaused) {
       return {
+        ...connectionStateFields(connection),
         phase: "paused",
-        connectedFolderPath: storage.syncFolderPath,
         lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
         pendingCount: fallback.pendingCount,
         errorReason: null,
       };
     }
-    if (fallback.connectedFolderPath === storage.syncFolderPath && fallback.phase === "error") {
+    if (sameConnection(connectionFromState(fallback), connection) && fallback.phase === "error") {
       return {
         ...fallback,
-        connectedFolderPath: storage.syncFolderPath,
+        ...connectionStateFields(connection),
         lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
       };
     }
     return {
+      ...connectionStateFields(connection),
       phase: "synced",
-      connectedFolderPath: storage.syncFolderPath,
       lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
       pendingCount: fallback.pendingCount,
       errorReason: null,
@@ -534,10 +594,11 @@ export class SyncEngine {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null) {
+    const connection = connectionFromStorage(storage);
+    if (connection === null) {
       this.updateState({
+        ...connectionStateFields(null),
         phase: "not-connected",
-        connectedFolderPath: null,
         lastSyncedAt: storage.lastSyncedAt,
         pendingCount: 0,
         errorReason: null,
@@ -546,8 +607,8 @@ export class SyncEngine {
     }
     if (storage.syncPaused) {
       this.updateState({
+        ...connectionStateFields(connection),
         phase: "paused",
-        connectedFolderPath: storage.syncFolderPath,
         lastSyncedAt: this.state.lastSyncedAt ?? storage.lastSyncedAt,
         pendingCount: this.state.pendingCount,
         errorReason: null,
@@ -562,7 +623,8 @@ export class SyncEngine {
       return this.getSyncState();
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null) {
+    const connection = connectionFromStorage(storage);
+    if (connection === null) {
       return this.getSyncState();
     }
     if (storage.syncPaused === paused) {
@@ -573,8 +635,8 @@ export class SyncEngine {
       this.clearDebounceTimer();
       this.dirty = false;
       this.updateState({
+        ...connectionStateFields(connection),
         phase: "paused",
-        connectedFolderPath: storage.syncFolderPath,
         errorReason: null,
       });
       return this.getSyncState();
@@ -588,6 +650,17 @@ export class SyncEngine {
   }
 
   async connectSyncFolder(folderPath: string): Promise<SyncConnectResult> {
+    return this.connectConnection(localFolderConnection(folderPath));
+  }
+
+  async connectGoogleDrive(options: { signal?: AbortSignal } = {}): Promise<SyncConnectResult> {
+    return this.connectConnection(GOOGLE_DRIVE_CONNECTION, options.signal);
+  }
+
+  private async connectConnection(
+    connection: StorageConnection,
+    externalSignal?: AbortSignal,
+  ): Promise<SyncConnectResult> {
     if (this.disposed || this.restoreHold || this.exportHoldDepth > 0) {
       return { status: "error", reason: "folder-unavailable" };
     }
@@ -596,21 +669,28 @@ export class SyncEngine {
     this.dirty = false;
     this.connectionEpoch += 1;
     const previousState = this.restorableState();
-    const previousStoragePath = this.options.settingsStore.get().storage.syncFolderPath;
+    const previousConnection = connectionFromStorage(this.options.settingsStore.get().storage);
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal?.aborted) {
+      controller.abort();
+    } else {
+      externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    }
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
     this.connectOperation = { controller, done };
     try {
-      return await this.runConnectSyncFolder(
-        folderPath,
+      return await this.runConnectConnection(
+        connection,
         controller,
         previousState,
-        previousStoragePath,
+        previousConnection,
       );
     } finally {
+      externalSignal?.removeEventListener("abort", onExternalAbort);
       if (this.connectOperation?.controller === controller) {
         this.connectOperation = null;
       }
@@ -618,17 +698,61 @@ export class SyncEngine {
     }
   }
 
-  private async runConnectSyncFolder(
-    folderPath: string,
+  private createTransportForConnection(
+    connection: StorageConnection,
+    context: SyncTransportContext,
+  ): SyncTransport {
+    if (connection.provider === "google-drive") {
+      if (!this.options.createGoogleDriveTransport) {
+        throw new Error("Google Drive sync transport is unavailable.");
+      }
+      return this.options.createGoogleDriveTransport(context);
+    }
+    return this.options.createTransport(connection.folderPath, context);
+  }
+
+  private persistConnectSettings(
+    connection: StorageConnection,
+    nowIso: string,
+    includeLastSyncedAt: boolean,
+  ): void {
+    const storage = this.options.settingsStore.get().storage;
+    if (connection.provider === "google-drive") {
+      const patch: Partial<AppSettings["storage"]> = {
+        syncFolderPath: null,
+        syncProvider: "google-drive",
+        googleDriveConnection: { connectedAt: nowIso },
+      };
+      if (includeLastSyncedAt) {
+        patch.lastSyncedAt = nowIso;
+      }
+      this.options.settingsStore.update({ storage: patch });
+      return;
+    }
+    const patch: Partial<AppSettings["storage"]> = {
+      syncFolderPath: connection.folderPath,
+    };
+    if (storage.syncProvider !== undefined || storage.googleDriveConnection !== undefined) {
+      patch.syncProvider = null;
+      patch.googleDriveConnection = null;
+    }
+    if (includeLastSyncedAt) {
+      patch.lastSyncedAt = nowIso;
+    }
+    this.options.settingsStore.update({ storage: patch });
+  }
+
+  private async runConnectConnection(
+    connection: StorageConnection,
     controller: AbortController,
     previousState: SyncStateSnapshot,
-    previousStoragePath: string | null,
+    previousConnection: StorageConnection | null,
   ): Promise<SyncConnectResult> {
     const signal = controller.signal;
     let transport: SyncTransport | null = null;
     let abortListener: (() => void) | null = null;
     let result: SyncConnectResult = { status: "error", reason: "folder-unavailable" };
-    let connectedFolderPath: string | null = null;
+    let connectedConnection: StorageConnection | null = null;
     let shouldFollowUp = false;
     let keepGuardForFollowUp = false;
     const fail = (failure: SyncConnectResult): SyncConnectResult => {
@@ -636,7 +760,7 @@ export class SyncEngine {
       return failure;
     };
     try {
-      transport = this.options.createTransport(folderPath, { signal });
+      transport = this.createTransportForConnection(connection, { signal });
       this.activeTransport = transport;
       abortListener = () => {
         if (transport) {
@@ -659,32 +783,38 @@ export class SyncEngine {
             !this.disposed &&
             this.connectOperation?.controller === controller
           ) {
+            const validatedConnection =
+              connection.provider === "local-folder"
+                ? localFolderConnection(validatedPath)
+                : connection;
             this.updateState({
+              ...connectionStateFields(validatedConnection),
               phase: "syncing",
-              connectedFolderPath: validatedPath,
               errorReason: null,
             });
           }
         },
       );
-      if (
-        this.disposed ||
-        signal.aborted ||
-        outcome.status === "aborted" ||
-        this.connectOperation?.controller !== controller
-      ) {
+      const ownsConnect = this.connectOperation?.controller === controller;
+      if (this.disposed || signal.aborted || outcome.status === "aborted" || !ownsConnect) {
+        if (!this.disposed && ownsConnect) {
+          this.restoreState(previousState);
+        }
         return fail({ status: "error", reason: "folder-unavailable" });
       }
       if (outcome.status === "error") {
         this.restoreState(previousState);
         return fail({ status: "error", reason: outcome.reason });
       }
-      const resolvedCanonicalPath = outcome.canonicalPath;
+      const resolvedConnection =
+        connection.provider === "local-folder"
+          ? localFolderConnection(outcome.canonicalPath)
+          : connection;
       if (outcome.status === "newer-format") {
-        if (previousStoragePath === resolvedCanonicalPath) {
+        if (sameConnection(previousConnection, resolvedConnection)) {
           this.updateState({
+            ...connectionStateFields(resolvedConnection),
             phase: "error",
-            connectedFolderPath: resolvedCanonicalPath,
             lastSyncedAt: previousState.lastSyncedAt,
             pendingCount: previousState.pendingCount,
             errorReason: "newer-format",
@@ -697,52 +827,45 @@ export class SyncEngine {
 
       if (outcome.corruptRemote) {
         try {
-          this.options.settingsStore.update({
-            storage: { syncFolderPath: resolvedCanonicalPath },
-          });
+          this.persistConnectSettings(resolvedConnection, now, false);
         } catch {
           this.restoreState(previousState);
           return fail({ status: "error", reason: "write-failed" });
         }
         const paused = this.options.settingsStore.get().storage.syncPaused;
         this.updateState({
+          ...connectionStateFields(resolvedConnection),
           phase: paused ? "paused" : "error",
-          connectedFolderPath: resolvedCanonicalPath,
           lastSyncedAt: previousState.lastSyncedAt,
           pendingCount: outcome.pendingCount,
           errorReason: paused ? null : "corrupt-remote",
         });
         result = { status: "connected" };
-        connectedFolderPath = resolvedCanonicalPath;
+        connectedConnection = resolvedConnection;
         shouldFollowUp = true;
         keepGuardForFollowUp = true;
       } else {
         try {
-          this.options.settingsStore.update({
-            storage: {
-              syncFolderPath: resolvedCanonicalPath,
-              lastSyncedAt: now,
-            },
-          });
+          this.persistConnectSettings(resolvedConnection, now, true);
         } catch {
           this.restoreState(previousState);
           return fail({ status: "error", reason: "write-failed" });
         }
         const paused = this.options.settingsStore.get().storage.syncPaused;
         this.updateState({
+          ...connectionStateFields(resolvedConnection),
           phase: paused ? "paused" : "synced",
-          connectedFolderPath: resolvedCanonicalPath,
           lastSyncedAt: now,
           pendingCount: outcome.pendingCount,
           errorReason: null,
         });
         result = { status: "connected" };
-        connectedFolderPath = resolvedCanonicalPath;
+        connectedConnection = resolvedConnection;
         shouldFollowUp = true;
         keepGuardForFollowUp = true;
       }
     } catch (error) {
-      if (!this.disposed && !signal.aborted) {
+      if (!this.disposed && (!signal.aborted || this.connectOperation?.controller === controller)) {
         this.restoreState(previousState);
       }
       if (this.disposed || signal.aborted) {
@@ -767,9 +890,13 @@ export class SyncEngine {
     if (this.connectOperation?.controller === controller) {
       this.connectOperation = null;
     }
-    if (shouldFollowUp && !this.disposed && connectedFolderPath !== null) {
+    if (shouldFollowUp && !this.disposed && connectedConnection !== null) {
       const storage = this.options.settingsStore.get().storage;
-      if (storage.syncFolderPath === connectedFolderPath && !storage.syncPaused && this.dirty) {
+      if (
+        sameConnection(connectionFromStorage(storage), connectedConnection) &&
+        !storage.syncPaused &&
+        this.dirty
+      ) {
         this.dirty = false;
         await this.startCycle();
       } else {
@@ -781,9 +908,9 @@ export class SyncEngine {
     return result;
   }
 
-  async disconnectSyncFolder(): Promise<SyncStateSnapshot> {
+  async abortActiveSyncWork(): Promise<void> {
     if (this.disposed || this.restoreHold) {
-      return this.getSyncState();
+      return;
     }
     this.clearDebounceTimer();
     this.dirty = false;
@@ -799,16 +926,27 @@ export class SyncEngine {
     if (transport) {
       await this.disposeTransport(transport);
     }
-    this.options.settingsStore.update({
-      storage: {
-        syncFolderPath: null,
-        syncPaused: false,
-        lastSyncedAt: null,
-      },
-    });
+  }
+
+  async disconnectSyncFolder(): Promise<SyncStateSnapshot> {
+    if (this.disposed || this.restoreHold) {
+      return this.getSyncState();
+    }
+    await this.abortActiveSyncWork();
+    const storage = this.options.settingsStore.get().storage;
+    const patch: Partial<AppSettings["storage"]> = {
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    };
+    if (storage.syncProvider !== undefined || storage.googleDriveConnection !== undefined) {
+      patch.syncProvider = null;
+      patch.googleDriveConnection = null;
+    }
+    this.options.settingsStore.update({ storage: patch });
     this.updateState({
+      ...connectionStateFields(null),
       phase: "not-connected",
-      connectedFolderPath: null,
       lastSyncedAt: null,
       pendingCount: 0,
       errorReason: null,
@@ -866,7 +1004,7 @@ export class SyncEngine {
       return this.cycle.promise;
     }
     const storage = this.options.settingsStore.get().storage;
-    if (storage.syncFolderPath === null || storage.syncPaused) {
+    if (connectionFromStorage(storage) === null || storage.syncPaused) {
       return Promise.resolve(this.getSyncState());
     }
     this.clearDebounceTimer();
@@ -901,21 +1039,21 @@ export class SyncEngine {
     let pendingCount = this.state.pendingCount;
     while (!this.disposed && !signal.aborted && this.connectionEpoch === runEpoch) {
       const storage = this.options.settingsStore.get().storage;
-      const folderPath = storage.syncFolderPath;
-      if (folderPath === null || storage.syncPaused) {
+      const connection = connectionFromStorage(storage);
+      if (connection === null || storage.syncPaused) {
         break;
       }
       this.dirty = false;
       this.updateState({
+        ...connectionStateFields(connection),
         phase: "syncing",
-        connectedFolderPath: folderPath,
         errorReason: null,
       });
       const now = this.clock().toISOString();
       let transport: SyncTransport | null = null;
       let outcome: PassOutcome;
       try {
-        transport = this.options.createTransport(folderPath, { signal });
+        transport = this.createTransportForConnection(connection, { signal });
         this.activeTransport = transport;
         outcome = await this.performFolderSync(transport, signal, now, "sync");
       } catch (error) {
@@ -937,21 +1075,21 @@ export class SyncEngine {
         outcome.status === "aborted" ||
         this.connectionEpoch !== runEpoch ||
         this.connectOperation ||
-        this.options.settingsStore.get().storage.syncFolderPath !== folderPath
+        !sameConnection(connectionFromStorage(this.options.settingsStore.get().storage), connection)
       ) {
         break;
       }
       if (outcome.status === "newer-format") {
         this.dirty = false;
         this.releaseCycle(controller);
-        this.applyErrorState(folderPath, "newer-format", lastSyncedAt, pendingCount);
+        this.applyErrorState(connection, "newer-format", lastSyncedAt, pendingCount);
         break;
       }
       if (outcome.status === "error") {
         this.dirty = false;
         this.releaseCycle(controller);
         this.applyErrorState(
-          folderPath,
+          connection,
           outcome.reason === "invalid-folder" ? "folder-unavailable" : outcome.reason,
           lastSyncedAt,
           pendingCount,
@@ -962,7 +1100,7 @@ export class SyncEngine {
       if (outcome.corruptRemote) {
         this.dirty = false;
         this.releaseCycle(controller);
-        this.applyErrorState(folderPath, "corrupt-remote", lastSyncedAt, pendingCount);
+        this.applyErrorState(connection, "corrupt-remote", lastSyncedAt, pendingCount);
         break;
       }
       try {
@@ -970,19 +1108,23 @@ export class SyncEngine {
       } catch {
         this.dirty = false;
         this.releaseCycle(controller);
-        this.applyErrorState(folderPath, "write-failed", lastSyncedAt, pendingCount);
+        this.applyErrorState(connection, "write-failed", lastSyncedAt, pendingCount);
         break;
       }
       lastSyncedAt = now;
       const latest = this.options.settingsStore.get().storage;
-      if (latest.syncFolderPath !== folderPath || this.connectionEpoch !== runEpoch) {
+      if (
+        !sameConnection(connectionFromStorage(latest), connection) ||
+        this.connectionEpoch !== runEpoch
+      ) {
         break;
       }
-      const shouldRerun = this.dirty && latest.syncFolderPath !== null && !latest.syncPaused;
+      const shouldRerun =
+        this.dirty && connectionFromStorage(latest) !== null && !latest.syncPaused;
       if (shouldRerun) {
         this.updateState({
+          ...connectionStateFields(connection),
           phase: "syncing",
-          connectedFolderPath: folderPath,
           lastSyncedAt,
           pendingCount,
           errorReason: null,
@@ -992,16 +1134,16 @@ export class SyncEngine {
       this.releaseCycle(controller);
       if (latest.syncPaused) {
         this.updateState({
+          ...connectionStateFields(connection),
           phase: "paused",
-          connectedFolderPath: folderPath,
           lastSyncedAt,
           pendingCount,
           errorReason: null,
         });
       } else {
         this.updateState({
+          ...connectionStateFields(connection),
           phase: "synced",
-          connectedFolderPath: folderPath,
           lastSyncedAt,
           pendingCount,
           errorReason: null,
@@ -1161,7 +1303,7 @@ export class SyncEngine {
   }
 
   private applyErrorState(
-    folderPath: string,
+    connection: StorageConnection,
     reason: SyncErrorReason,
     lastSyncedAt: string | null,
     pendingCount: number,
@@ -1171,8 +1313,8 @@ export class SyncEngine {
     }
     if (this.options.settingsStore.get().storage.syncPaused) {
       this.updateState({
+        ...connectionStateFields(connection),
         phase: "paused",
-        connectedFolderPath: folderPath,
         lastSyncedAt,
         pendingCount,
         errorReason: null,
@@ -1180,8 +1322,8 @@ export class SyncEngine {
       return;
     }
     this.updateState({
+      ...connectionStateFields(connection),
       phase: "error",
-      connectedFolderPath: folderPath,
       lastSyncedAt,
       pendingCount,
       errorReason: reason,
@@ -1189,11 +1331,15 @@ export class SyncEngine {
   }
 
   private restoreState(state: SyncStateSnapshot): void {
-    this.updateState(state);
+    this.commitState({ ...state });
   }
 
   private updateState(patch: Partial<SyncStateSnapshot>): void {
-    const next: SyncStateSnapshot = { ...this.state, ...patch };
+    this.commitState({ ...this.state, ...patch });
+  }
+
+  private commitState(nextState: SyncStateSnapshot): void {
+    const next = withoutUndefinedProvider(nextState);
     if (sameState(this.state, next)) {
       return;
     }
@@ -1216,7 +1362,7 @@ export class SyncEngine {
         return;
       }
       const storage = this.options.settingsStore.get().storage;
-      if (storage.syncFolderPath === null || storage.syncPaused) {
+      if (connectionFromStorage(storage) === null || storage.syncPaused) {
         return;
       }
       void this.startCycle();

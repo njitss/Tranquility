@@ -5,6 +5,8 @@ import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
+  type GoogleDriveConnectPhase,
+  type GoogleDriveConnectResult,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
   type LibraryBackupRestorePrepareResult,
@@ -21,6 +23,8 @@ import providersFixture from "../../../packages/shared/fixtures/providers.json" 
 };
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 import {
+  GOOGLE_DRIVE_CONNECT_ERROR_COPY,
+  GOOGLE_DRIVE_OPTION_DESCRIPTION,
   LIBRARY_BACKUP_DESCRIPTION,
   RESTORE_LIBRARY_BACKUP_WARNING,
   STORAGE_PRIVACY_NOTE,
@@ -120,7 +124,7 @@ describe("StorageSection", () => {
     expect(within(expandedCard).getByRole("status")).toHaveTextContent("Not connected");
     expect(
       within(expandedCard).getByText(
-        "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder. Tranquility creates the folder for you.",
+        "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you.",
       ),
     ).toBeVisible();
     expect(within(expandedCard).getByRole("button", { name: "Connect Folder…" })).toBeEnabled();
@@ -958,6 +962,197 @@ describe("StorageSection", () => {
     dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
     expect(dialog).toBeVisible();
   });
+
+  it("offers Connect Google Drive… with connecting/waiting states, cancel support, and focus return on success", async () => {
+    let resolveConnect!: (result: GoogleDriveConnectResult) => void;
+    const onConnectGoogleDrive = vi.fn(
+      () =>
+        new Promise<GoogleDriveConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const onCancelGoogleDriveConnect = vi.fn(async () => undefined);
+    const { rerender, props } = renderStorage({
+      candidates: CANDIDATES,
+      onConnectGoogleDrive,
+      onCancelGoogleDriveConnect,
+    });
+    const trigger = screen.getByRole("button", { name: "Connect Folder…" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
+    const googleOption = within(dialog).getByRole("region", { name: "Google Drive sync option" });
+    expect(within(googleOption).getByText("Google Drive")).toBeVisible();
+    expect(within(googleOption).getByText(GOOGLE_DRIVE_OPTION_DESCRIPTION)).toBeVisible();
+    const connectGoogle = within(googleOption).getByRole("button", {
+      name: "Connect Google Drive…",
+    });
+    expect(connectGoogle).toBeEnabled();
+    expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeEnabled();
+
+    fireEvent.click(connectGoogle);
+    expect(onConnectGoogleDrive).toHaveBeenCalledTimes(1);
+    const connecting = await within(googleOption).findByRole("button", { name: "Connecting…" });
+    expect(connecting).toBeDisabled();
+    expect(connecting).toHaveAttribute("aria-busy", "true");
+    expect(dialog).toHaveAttribute("aria-busy", "true");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Connecting to Google Drive…");
+    expect(within(dialog).getByRole("status")).toHaveAttribute("aria-busy", "true");
+    expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Choose Another Folder…" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeDisabled();
+    expect(
+      within(dialog).getByRole("button", { name: "Close Choose a Sync Folder" }),
+    ).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Choose a Sync Folder" })).toBeInTheDocument();
+
+    rerender(
+      <StorageSection
+        {...props}
+        candidates={CANDIDATES}
+        onConnectGoogleDrive={onConnectGoogleDrive}
+        onCancelGoogleDriveConnect={onCancelGoogleDriveConnect}
+        googleDriveConnectPhase="waiting"
+      />,
+    );
+    expect(
+      within(googleOption).getByRole("button", { name: "Waiting for browser…" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Waiting for you to finish signing in with your browser…",
+    );
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(onCancelGoogleDriveConnect).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      resolveConnect({ status: "connected" });
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(trigger).toHaveFocus();
+  });
+
+  it("shows cancelled, denied, timeout, and error Google Drive states with retry available", async () => {
+    const cases: Array<{
+      result: GoogleDriveConnectResult;
+      copy: string;
+      role: "status" | "alert";
+    }> = [
+      {
+        result: { status: "cancelled" },
+        copy: "Google Drive sign-in was cancelled. Try again when you’re ready.",
+        role: "status",
+      },
+      {
+        result: { status: "denied" },
+        copy: "Google Drive access was denied. Tranquility needs access to its app data folder to sync. Try again if you change your mind.",
+        role: "alert",
+      },
+      {
+        result: { status: "timeout" },
+        copy: "Google Drive sign-in timed out. Try again.",
+        role: "alert",
+      },
+      ...(
+        Object.entries(GOOGLE_DRIVE_CONNECT_ERROR_COPY) as Array<
+          [keyof typeof GOOGLE_DRIVE_CONNECT_ERROR_COPY, string]
+        >
+      ).map(([reason, copy]) => ({
+        result: { status: "error" as const, reason },
+        copy,
+        role: "alert" as const,
+      })),
+    ];
+
+    for (const testCase of cases) {
+      const onConnectGoogleDrive = vi.fn(async () => testCase.result);
+      renderStorage({ candidates: CANDIDATES, onConnectGoogleDrive });
+      fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
+      const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Connect Google Drive…" }));
+      await waitFor(() => {
+        expect(within(dialog).getByRole(testCase.role)).toHaveTextContent(testCase.copy);
+      });
+      expect(dialog).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Connect Google Drive…" })).toBeEnabled();
+      expect(
+        within(dialog).getByRole("button", { name: "Connect Google Drive…" }),
+      ).not.toHaveAttribute("aria-busy");
+      cleanup();
+    }
+  });
+
+  it("keeps the disconnect confirmation open with an inline alert when disconnect fails", async () => {
+    renderStorage({
+      syncState: {
+        phase: "synced",
+        connectedFolderPath: null,
+        connectedProvider: "google-drive",
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: null,
+      },
+      onDisconnect: vi.fn(async () => {
+        throw new Error("token clear failed");
+      }),
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Disconnect" }));
+    const confirm = within(card).getByTestId("disconnect-confirm");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => {
+      expect(within(confirm).getByRole("alert")).toHaveTextContent(
+        "Couldn’t disconnect. Try again.",
+      );
+    });
+    expect(within(card).getByTestId("disconnect-confirm")).toBeInTheDocument();
+    expect(within(confirm).getByRole("button", { name: "Disconnect" })).toBeEnabled();
+  });
+
+  it("renders connected Google Drive provider copy, safe disconnect confirmation, and Google-specific sync errors", () => {
+    const baseState: SyncStateSnapshot = {
+      phase: "synced",
+      connectedFolderPath: null,
+      connectedProvider: "google-drive",
+      lastSyncedAt: "2026-12-20T17:14:00.000Z",
+      pendingCount: 0,
+      errorReason: null,
+    };
+    const { rerender, props } = renderStorage({ syncState: baseState });
+    const card = screen.getByTestId("sync-backup-card");
+    const provider = within(card).getByText("Sync provider: Google Drive");
+    expect(provider).toBeVisible();
+    expect(provider).toHaveAttribute("aria-label", "Sync provider: Google Drive");
+    expect(within(card).queryByText(/Sync folder:/)).not.toBeInTheDocument();
+    expect(within(card).getByRole("status")).toHaveTextContent("Synced");
+    expect(within(card).queryByRole("button", { name: "Connect Folder…" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Disconnect" }));
+    expect(within(card).getByTestId("disconnect-confirm")).toHaveTextContent(
+      "Disconnect Google Drive? Local books stay on this Mac. Data in Google Drive won’t be deleted.",
+    );
+
+    rerender(
+      <StorageSection
+        {...props}
+        syncState={{
+          ...baseState,
+          phase: "error",
+          errorReason: "permission-denied",
+        }}
+      />,
+    );
+    expect(within(card).getByRole("alert")).toHaveTextContent(
+      "Tranquility can’t access Google Drive. Disconnect and reconnect Google Drive, or try again.",
+    );
+  });
 });
 
 function createTestDesktopState(): DesktopAppState {
@@ -1459,5 +1654,88 @@ describe("SettingsView Storage integration", () => {
       expect(within(card).queryByTestId("disconnect-confirm")).not.toBeInTheDocument();
       expect(within(card).getByRole("status")).toHaveTextContent("Not connected");
     });
+  });
+
+  it("wires Google Drive connect, cancel, phase events, and search terms through the bridge", async () => {
+    let resolveGoogleDrive!: (result: GoogleDriveConnectResult) => void;
+    const connectGoogleDrive = vi.fn(
+      () =>
+        new Promise<GoogleDriveConnectResult>((resolve) => {
+          resolveGoogleDrive = resolve;
+        }),
+    );
+    const cancelGoogleDriveConnect = vi.fn(async () => undefined);
+    let phaseListener: ((phase: GoogleDriveConnectPhase) => void) | null = null;
+    const unsubPhase = vi.fn(() => {
+      phaseListener = null;
+    });
+    const onGoogleDriveConnectPhaseChanged = vi.fn(
+      (listener: (phase: GoogleDriveConnectPhase) => void) => {
+        phaseListener = listener;
+        return unsubPhase;
+      },
+    );
+    const { bridge } = createSyncBridgeMock({
+      connectGoogleDrive,
+      cancelGoogleDriveConnect,
+      onGoogleDriveConnectPhaseChanged,
+    });
+    const { unmount } = render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    expect(onGoogleDriveConnectPhaseChanged).toHaveBeenCalledTimes(1);
+    openStorageSettings();
+
+    const searchInput = screen.getByLabelText("Search settings");
+    for (const term of [
+      "Connect Google Drive",
+      "Google Drive sign-in",
+      "Google Drive OAuth",
+      "Google account",
+      "app data folder",
+      "OAuth",
+    ]) {
+      fireEvent.change(searchInput, { target: { value: term } });
+      expect(screen.getByTestId("storage-section")).toBeVisible();
+      expect(
+        within(screen.getByTestId("storage-section")).getByTestId("sync-backup-card"),
+      ).toBeVisible();
+    }
+    fireEvent.change(searchInput, { target: { value: "" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
+    const googleOption = within(dialog).getByRole("region", { name: "Google Drive sync option" });
+    fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
+    expect(connectGoogleDrive).toHaveBeenCalledTimes(1);
+    await within(googleOption).findByRole("button", { name: "Connecting…" });
+
+    act(() => {
+      phaseListener?.("waiting");
+    });
+    expect(
+      await within(googleOption).findByRole("button", { name: "Waiting for browser…" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Waiting for you to finish signing in with your browser…",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(cancelGoogleDriveConnect).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      resolveGoogleDrive({ status: "connected" });
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
+      ).not.toBeInTheDocument();
+    });
+    unmount();
+    expect(unsubPhase).toHaveBeenCalledTimes(1);
   });
 });

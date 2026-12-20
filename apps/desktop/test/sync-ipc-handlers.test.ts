@@ -56,6 +56,7 @@ function createFakeController() {
 
 function createFakeSyncPort() {
   const listeners = new Set<(state: unknown) => void>();
+  const phaseListeners = new Set<(phase: unknown) => void>();
   const syncedState = {
     phase: "synced",
     connectedFolderPath: "/Users/tester/Drive",
@@ -85,6 +86,14 @@ function createFakeSyncPort() {
     detectSyncFolders: vi.fn(async () => [{ label: "iCloud Drive", path: "/Users/tester/iCloud" }]),
     pickSyncFolder: vi.fn(async () => ({ status: "picked" as const, path: "/Users/tester/Pick" })),
     connectSyncFolder: vi.fn(async () => ({ status: "connected" as const })),
+    connectGoogleDrive: vi.fn(async () => ({ status: "connected" as const })),
+    cancelGoogleDriveConnect: vi.fn(async () => undefined),
+    onGoogleDriveConnectPhaseChanged: vi.fn((listener: (phase: unknown) => void) => {
+      phaseListeners.add(listener);
+      return () => {
+        phaseListeners.delete(listener);
+      };
+    }),
     disconnectSyncFolder: vi.fn(async () => notConnectedState),
     setSyncPaused: vi.fn(async (paused: boolean) => (paused ? pausedState : syncedState)),
     syncNow: vi.fn(async () => syncedState),
@@ -99,7 +108,13 @@ function createFakeSyncPort() {
         listener(state);
       }
     },
+    emitPhase: (phase: unknown) => {
+      for (const listener of phaseListeners) {
+        listener(phase);
+      }
+    },
     listenerCount: () => listeners.size,
+    phaseListenerCount: () => phaseListeners.size,
   };
 }
 
@@ -138,6 +153,13 @@ describe("sync IPC handlers", () => {
     });
     expect(port.connectSyncFolder).toHaveBeenCalledWith("/Users/tester/Drive");
 
+    await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT)).resolves.toEqual({
+      status: "connected",
+    });
+    expect(port.connectGoogleDrive).toHaveBeenCalledTimes(1);
+    await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT)).resolves.toBeUndefined();
+    expect(port.cancelGoogleDriveConnect).toHaveBeenCalledTimes(1);
+
     await expect(invoke(IPC_CHANNELS.SYNC_DISCONNECT)).resolves.toEqual(fake.notConnectedState);
     expect(port.disconnectSyncFolder).toHaveBeenCalledTimes(1);
 
@@ -164,6 +186,8 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DETECT_FOLDERS, []],
       [IPC_CHANNELS.SYNC_PICK_FOLDER, []],
       [IPC_CHANNELS.SYNC_CONNECT, ["/Users/tester/Drive"]],
+      [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, []],
+      [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT, []],
       [IPC_CHANNELS.SYNC_DISCONNECT, []],
       [IPC_CHANNELS.SYNC_SET_PAUSED, [false]],
       [IPC_CHANNELS.SYNC_NOW, []],
@@ -195,21 +219,30 @@ describe("sync IPC handlers", () => {
     );
 
     expect(fake.listenerCount()).toBe(1);
+    expect(fake.phaseListenerCount()).toBe(1);
     const changedState = { ...fake.syncedState, pendingCount: 2 };
     fake.emitState(changedState);
     expect(aliveWin.webContents.send).toHaveBeenCalledWith(
       IPC_CHANNELS.SYNC_STATE_CHANGED,
       changedState,
     );
+    fake.emitPhase("waiting");
+    expect(aliveWin.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED,
+      "waiting",
+    );
     expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
 
     unregister();
     expect(fake.listenerCount()).toBe(0);
+    expect(fake.phaseListenerCount()).toBe(0);
     for (const channel of [
       IPC_CHANNELS.SYNC_STATE_GET,
       IPC_CHANNELS.SYNC_DETECT_FOLDERS,
       IPC_CHANNELS.SYNC_PICK_FOLDER,
       IPC_CHANNELS.SYNC_CONNECT,
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
       IPC_CHANNELS.SYNC_DISCONNECT,
       IPC_CHANNELS.SYNC_SET_PAUSED,
       IPC_CHANNELS.SYNC_NOW,
@@ -218,7 +251,7 @@ describe("sync IPC handlers", () => {
     }
 
     fake.emitState({ ...changedState, pendingCount: 3 });
-    expect(aliveWin.webContents.send).toHaveBeenCalledTimes(1);
+    expect(aliveWin.webContents.send).toHaveBeenCalledTimes(2);
   });
 
   it("notifies sync of syncable Library mutations but not reads or local-only formatting", async () => {

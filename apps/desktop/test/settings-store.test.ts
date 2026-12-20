@@ -467,4 +467,42 @@ describe("SettingsStore storage settings", () => {
     });
     expect(new SettingsStore({ storageDir: dir }).get().storage.syncPaused).toBe(false);
   });
+
+  it("persists Google Drive provider metadata across reloads and clears it on disconnect", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    store.update({
+      storage: {
+        syncFolderPath: null,
+        syncProvider: "google-drive",
+        googleDriveConnection: { connectedAt: "2026-12-20T05:00:00.000Z" },
+        lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      },
+    });
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      syncProvider: "google-drive",
+      googleDriveConnection: { connectedAt: "2026-12-20T05:00:00.000Z" },
+    });
+
+    reloaded.update({
+      storage: {
+        syncFolderPath: null,
+        syncPaused: false,
+        lastSyncedAt: null,
+        syncProvider: null,
+        googleDriveConnection: null,
+      },
+    });
+    expect(new SettingsStore({ storageDir: dir }).get().storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+      syncProvider: null,
+      googleDriveConnection: null,
+    });
+  });
 });

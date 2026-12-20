@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   AppSettingsSchema,
   DEFAULT_APP_SETTINGS,
+  GoogleDriveConnectErrorReasonSchema,
+  GoogleDriveConnectPhaseSchema,
+  GoogleDriveConnectResultSchema,
   MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
@@ -25,6 +28,7 @@ import {
   SyncSnapshotSchema,
   SyncSpokenPlaceRecordSchema,
   SyncStateSnapshotSchema,
+  SyncStorageProviderSchema,
   pronunciationEntryId,
 } from "../src/index.js";
 import { IPC_CHANNELS } from "../src/ipc-channels.js";
@@ -771,6 +775,85 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(SyncStateSnapshotSchema.safeParse({ ...base, connectedFolderPath: "" }).success).toBe(
       false,
     );
+
+    expect(SyncStorageProviderSchema.parse("google-drive")).toBe("google-drive");
+    expect(SyncStorageProviderSchema.parse("local-folder")).toBe("local-folder");
+    expect(SyncStorageProviderSchema.safeParse("dropbox").success).toBe(false);
+    const googleState = {
+      ...base,
+      connectedFolderPath: null,
+      connectedProvider: "google-drive",
+    };
+    expect(SyncStateSnapshotSchema.parse(googleState)).toEqual(googleState);
+    expect(
+      SyncStateSnapshotSchema.safeParse({ ...googleState, connectedProvider: "other" }).success,
+    ).toBe(false);
+  });
+
+  it("validates Google Drive connect phases and result states", () => {
+    expect(GoogleDriveConnectPhaseSchema.parse("connecting")).toBe("connecting");
+    expect(GoogleDriveConnectPhaseSchema.parse("waiting")).toBe("waiting");
+    expect(GoogleDriveConnectPhaseSchema.safeParse("cancelled").success).toBe(false);
+
+    for (const result of [
+      { status: "connected" },
+      { status: "cancelled" },
+      { status: "denied" },
+      { status: "timeout" },
+      { status: "error", reason: "not-configured" },
+      { status: "error", reason: "browser-open-failed" },
+      { status: "error", reason: "state-mismatch" },
+      { status: "error", reason: "authorization-failed" },
+      { status: "error", reason: "offline" },
+      { status: "error", reason: "token-storage-failed" },
+      { status: "error", reason: "folder-unavailable" },
+      { status: "error", reason: "permission-denied" },
+      { status: "error", reason: "newer-format" },
+      { status: "error", reason: "corrupt-remote" },
+      { status: "error", reason: "write-failed" },
+      { status: "error", reason: "sync-failed" },
+    ] as const) {
+      expect(GoogleDriveConnectResultSchema.parse(result)).toEqual(result);
+    }
+    expect(
+      GoogleDriveConnectResultSchema.safeParse({ status: "error", reason: "unknown" }).success,
+    ).toBe(false);
+    expect(
+      GoogleDriveConnectResultSchema.safeParse({ status: "connected", extra: true }).success,
+    ).toBe(false);
+    expect(GoogleDriveConnectErrorReasonSchema.options).toContain("token-storage-failed");
+  });
+
+  it("persists optional Google Drive provider metadata independently of syncFolderPath", () => {
+    const legacy = AppSettingsSchema.parse({});
+    expect(legacy.storage).not.toHaveProperty("syncProvider");
+    expect(legacy.storage).not.toHaveProperty("googleDriveConnection");
+
+    const google = AppSettingsSchema.parse({
+      storage: {
+        syncFolderPath: null,
+        syncProvider: "google-drive",
+        googleDriveConnection: { connectedAt: "2026-12-20T05:00:00.000Z" },
+      },
+    });
+    expect(google.storage).toMatchObject({
+      syncFolderPath: null,
+      syncProvider: "google-drive",
+      googleDriveConnection: { connectedAt: "2026-12-20T05:00:00.000Z" },
+    });
+    expect(
+      AppSettingsSchema.safeParse({
+        storage: {
+          syncProvider: "google-drive",
+          googleDriveConnection: { connectedAt: "not-a-date" },
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      PartialAppSettingsSchema.safeParse({
+        storage: { syncProvider: "google-drive" },
+      }).success,
+    ).toBe(true);
   });
 
   it("validates folder candidates, folder pick results, and connect results", () => {

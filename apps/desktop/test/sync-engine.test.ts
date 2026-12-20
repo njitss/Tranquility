@@ -1507,6 +1507,30 @@ describe("SyncEngine lifecycle", () => {
     expect(harness.world.folderSnapshots(FOLDER).has(REMOTE_DEVICE)).toBe(true);
   });
 
+  it("aborts active sync work for pre-disconnect cleanup without clearing connection metadata", async () => {
+    const remote = emptyRecords();
+    remote.collections = [makeCollection("col-remote", "Remote")];
+    const harness = createHarness();
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote);
+    const readGate = deferred<void>();
+    harness.world.hooks.onRead = async () => {
+      await readGate.promise;
+    };
+    const run = harness.engine.syncNow();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const binding = harness.world.lastBinding();
+    await harness.engine.abortActiveSyncWork();
+    expect(binding.signal.aborted).toBe(true);
+    expect(binding.disposeCount).toBeGreaterThanOrEqual(1);
+    expect(harness.settings.get().storage.syncFolderPath).toBe(FOLDER);
+    expect(harness.engine.getSyncState().phase).not.toBe("not-connected");
+    readGate.resolve();
+    await run;
+    await harness.engine.dispose();
+  });
+
   it("maps folder, permission, timeout, corrupt remote, and write failures to structured error reasons without retry loops", async () => {
     const previousSync = "2026-12-19T00:00:00.000Z";
     const remote = emptyRecords();
