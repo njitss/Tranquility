@@ -310,6 +310,293 @@ describe("WorkerManager", () => {
     expect(manager.getInfo()).toBeNull();
   });
 
+  it("unloads STT and TTS models before terminating the managed worker process tree", async () => {
+    const order: string[] = [];
+    const fakeChild = new FakeChildProcess();
+    const originalKill = fakeChild.kill.bind(fakeChild);
+    fakeChild.kill = vi.fn((signal?: NodeJS.Signals | number) => {
+      order.push(`kill:${String(signal)}`);
+      return originalKill(signal);
+    });
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const fetchFn = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/v1/models/unload")) {
+        order.push(`unload:${String(JSON.parse(String(init?.body)).kind)}`);
+      }
+      return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+    });
+
+    const manager = new WorkerManager({
+      inferenceDir: "/tmp/inference",
+      mockMode: true,
+      pythonBin: "/usr/bin/python3",
+      spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+      allocatePortFn: async () => 19140,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await manager.start();
+    expect(spawnFn).toHaveBeenCalledWith(
+      "/usr/bin/python3",
+      expect.any(Array),
+      expect.objectContaining({ detached: process.platform !== "win32" }),
+    );
+    order.length = 0;
+    await manager.stop();
+
+    const unloadCalls = fetchFn.mock.calls.filter(([url]) =>
+      String(url).endsWith("/v1/models/unload"),
+    );
+    expect(unloadCalls).toHaveLength(2);
+    for (const [url, init] of unloadCalls) {
+      expect(String(url)).toBe("http://127.0.0.1:19140/v1/models/unload");
+      expect(init?.method).toBe("POST");
+      expect(init?.headers).toMatchObject({
+        Authorization: expect.stringMatching(/^Bearer [a-f0-9]{64}$/),
+        "Content-Type": "application/json",
+      });
+    }
+    expect(unloadCalls.map(([, init]) => JSON.parse(String(init?.body)).kind).sort()).toEqual([
+      "stt",
+      "tts",
+    ]);
+    expect(order.filter((entry) => entry.startsWith("unload:"))).toHaveLength(2);
+    expect(order.at(-1)).toBe("kill:SIGTERM");
+    expect(order.indexOf("kill:SIGTERM")).toBeGreaterThan(
+      order.findLastIndex((entry) => entry.startsWith("unload:")),
+    );
+  });
+
+  it("unloads models even for an attached worker without killing a process", async () => {
+    const spawnFn = vi.fn();
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+    const manager = new WorkerManager({
+      inferenceDir: "/tmp/inference",
+      mockMode: true,
+      attachUrl: "http://127.0.0.1:8765",
+      attachToken: "dev-token",
+      spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await manager.start();
+    await manager.stop();
+
+    const unloadCalls = fetchFn.mock.calls.filter(([url]) =>
+      String(url).endsWith("/v1/models/unload"),
+    );
+    expect(unloadCalls).toHaveLength(2);
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(manager.getInfo()).toBeNull();
+  });
+
+  it("bounds model unload requests and still kills a hung worker", async () => {
+    const fakeChild = new FakeChildProcess();
+    fakeChild.kill = vi.fn((signal?: NodeJS.Signals | number) => {
+      fakeChild.killSignals.push(signal);
+      return true;
+    });
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const fetchFn = vi.fn((url: string | URL) => {
+      if (String(url).endsWith("/v1/models/unload")) {
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+
+    const manager = new WorkerManager({
+      inferenceDir: "/tmp/inference",
+      mockMode: true,
+      pythonBin: "/usr/bin/python3",
+      shutdownTimeoutMs: 20,
+      unloadTimeoutMs: 15,
+      spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+      allocatePortFn: async () => 19141,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await manager.start();
+    await manager.stop();
+    expect(fakeChild.killSignals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("keeps SIGKILL escalation until the whole process group exits after a launcher child exits", async () => {
+    const fakeChild = new FakeChildProcess();
+    let groupAlive = true;
+    const signals: NodeJS.Signals[] = [];
+    const signalChildFn = vi.fn((_child: ChildProcess, signal: NodeJS.Signals) => {
+      signals.push(signal);
+      if (signal === "SIGTERM") {
+        fakeChild.emit("exit", null, "SIGTERM");
+      }
+      if (signal === "SIGKILL") {
+        groupAlive = false;
+      }
+    });
+    const isProcessGroupAlive = vi.fn(() => groupAlive);
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+
+    const manager = new WorkerManager({
+      inferenceDir: "/tmp/inference",
+      mockMode: true,
+      pythonBin: "/usr/bin/python3",
+      shutdownTimeoutMs: 20,
+      signalChildFn,
+      isProcessGroupAlive,
+      spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+      allocatePortFn: async () => 19143,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await manager.start();
+    await manager.stop();
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(isProcessGroupAlive).toHaveBeenCalled();
+  });
+
+  it("signals the whole worker process group through an injectable tree killer", async () => {
+    const fakeChild = new FakeChildProcess();
+    const childKill = vi.spyOn(fakeChild, "kill");
+    const signals: NodeJS.Signals[] = [];
+    const signalChildFn = vi.fn((_child: ChildProcess, signal: NodeJS.Signals) => {
+      signals.push(signal);
+      if (signal === "SIGTERM") {
+        fakeChild.emit("exit", null, signal);
+      }
+    });
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+
+    const manager = new WorkerManager({
+      inferenceDir: "/tmp/inference",
+      mockMode: true,
+      pythonBin: "/usr/bin/python3",
+      signalChildFn,
+      spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+      allocatePortFn: async () => 19142,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    await manager.start();
+    await manager.stop();
+    expect(signalChildFn).toHaveBeenCalledWith(fakeChild, "SIGTERM");
+    expect(signals).toEqual(["SIGTERM"]);
+    expect(childKill).not.toHaveBeenCalled();
+  });
+
+  it("writes TRANQUILITY_WORKER_PID_FILE on start and removes it on clean stop", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-wm-pidfile-"));
+    const pidFile = join(dir, "worker.pid");
+    process.env.TRANQUILITY_WORKER_PID_FILE = pidFile;
+    try {
+      const fakeChild = new FakeChildProcess();
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/inference",
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19144,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      expect(readFileSync(pidFile, "utf-8")).toBe("98765\n");
+      if (process.platform !== "win32") {
+        expect(statSync(pidFile).mode & 0o777).toBe(0o600);
+      }
+      await manager.stop();
+      expect(existsSync(pidFile)).toBe(false);
+    } finally {
+      Reflect.deleteProperty(process.env, "TRANQUILITY_WORKER_PID_FILE");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("retains and kills a live process group after the managed worker child exits unexpectedly", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-wm-retained-"));
+    const pidFile = join(dir, "worker.pid");
+    process.env.TRANQUILITY_WORKER_PID_FILE = pidFile;
+    try {
+      const fakeChild = new FakeChildProcess();
+      let groupAlive = true;
+      const signals: NodeJS.Signals[] = [];
+      const signalChildFn = vi.fn((_child: ChildProcess, signal: NodeJS.Signals) => {
+        signals.push(signal);
+        if (signal === "SIGKILL") {
+          groupAlive = false;
+        }
+      });
+      const isProcessGroupAlive = vi.fn(() => groupAlive);
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/inference",
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        shutdownTimeoutMs: 15,
+        signalChildFn,
+        isProcessGroupAlive,
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19145,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      expect(readFileSync(pidFile, "utf-8")).toBe("98765\n");
+      fakeChild.emit("exit", 1, null);
+      expect(manager.getInfo()).toBeNull();
+      expect(existsSync(pidFile)).toBe(true);
+
+      await manager.stop();
+      expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+      expect(signalChildFn).toHaveBeenCalledWith(fakeChild, "SIGTERM");
+      expect(signalChildFn).toHaveBeenCalledWith(fakeChild, "SIGKILL");
+      expect(existsSync(pidFile)).toBe(false);
+    } finally {
+      Reflect.deleteProperty(process.env, "TRANQUILITY_WORKER_PID_FILE");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("clears the worker pid file when a retained process group exits on its own", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-wm-retained-gone-"));
+    const pidFile = join(dir, "worker.pid");
+    process.env.TRANQUILITY_WORKER_PID_FILE = pidFile;
+    try {
+      const fakeChild = new FakeChildProcess();
+      let groupAlive = true;
+      const signalChildFn = vi.fn();
+      const isProcessGroupAlive = vi.fn(() => groupAlive);
+      const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+      const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+      const manager = new WorkerManager({
+        inferenceDir: "/tmp/inference",
+        mockMode: true,
+        pythonBin: "/usr/bin/python3",
+        retainedGroupPollMs: 5,
+        signalChildFn,
+        isProcessGroupAlive,
+        spawnFn: spawnFn as unknown as typeof import("node:child_process").spawn,
+        allocatePortFn: async () => 19146,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+
+      await manager.start();
+      fakeChild.emit("exit", 1, null);
+      expect(existsSync(pidFile)).toBe(true);
+      groupAlive = false;
+      await vi.waitFor(() => expect(existsSync(pidFile)).toBe(false));
+      await manager.stop();
+      expect(signalChildFn).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(process.env, "TRANQUILITY_WORKER_PID_FILE");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("models directory and discovery file lifecycle", () => {
     const tempDirs: string[] = [];
 

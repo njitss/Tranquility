@@ -618,7 +618,9 @@ describe("development macOS helper freshness", () => {
     const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
-    expect(pkg.scripts.dev).toBe("node scripts/ensure-macos-helper.cjs && electron-vite dev");
+    expect(pkg.scripts.dev).toBe(
+      "node scripts/ensure-macos-helper.cjs && node scripts/dev-supervisor.mjs",
+    );
   });
 });
 

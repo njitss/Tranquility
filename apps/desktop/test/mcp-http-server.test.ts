@@ -613,6 +613,44 @@ describe("McpHttpServerController", () => {
     }
   });
 
+  it("bounds hung speech-session cancellation on stop and remains error-safe", async () => {
+    const dir = makeDir();
+    const hangingPort = createFakeSpeechPort({
+      cancelOwnedSessions: vi.fn(() => new Promise<void>(() => {})),
+    });
+    const controller = new McpHttpServerController({
+      userDataDir: dir,
+      speechPort: hangingPort,
+      preferredPort: 0,
+      closeTimeoutMs: 20,
+    });
+    await controller.start();
+    const discoveryPath = join(dir, "mcp-server.json");
+    expect(existsSync(discoveryPath)).toBe(true);
+    const outcome = await Promise.race([
+      controller.stop().then((status) => status),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 250)),
+    ]);
+    expect(outcome).not.toBe("timeout");
+    expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
+    expect(existsSync(discoveryPath)).toBe(false);
+    expect(hangingPort.cancelOwnedSessions).toHaveBeenCalledTimes(1);
+
+    const rejectingDir = makeDir();
+    const rejectingPort = createFakeSpeechPort({
+      cancelOwnedSessions: vi.fn(async () => {
+        throw new Error("cancel failed");
+      }),
+    });
+    const rejectingController = new McpHttpServerController({
+      userDataDir: rejectingDir,
+      speechPort: rejectingPort,
+      preferredPort: 0,
+    });
+    await rejectingController.start();
+    await expect(rejectingController.stop()).resolves.toMatchObject({ status: "stopped" });
+  });
+
   it("serializes rapid enable/disable transitions and cleans up servers, discovery, and active clients", async () => {
     const dir = makeDir();
     const speechPort = createFakeSpeechPort();

@@ -154,6 +154,26 @@ function isAuthorized(req: IncomingMessage, expectedToken: string): boolean {
   return timingSafeEqual(providedBytes, expectedBytes);
 }
 
+function settleWithin(promise: Promise<unknown> | undefined, timeoutMs: number): Promise<void> {
+  const pending = Promise.resolve(promise).then(
+    () => undefined,
+    () => undefined,
+  );
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    void pending.then(finish);
+  });
+}
+
 function closeHttpServer(server: Server, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
@@ -411,7 +431,9 @@ export class McpHttpServerController {
 
     const transports = [...this.activeTransports];
     this.activeTransports.clear();
-    await Promise.all(transports.map((transport) => transport.close().catch(() => undefined)));
+    await Promise.all(
+      transports.map((transport) => settleWithin(transport.close(), this.closeTimeoutMs)),
+    );
 
     const server = this.server;
     this.server = null;
@@ -419,11 +441,10 @@ export class McpHttpServerController {
       await closeHttpServer(server, this.closeTimeoutMs).catch(() => undefined);
     }
 
-    try {
-      await this.options.speechPort.cancelOwnedSessions?.();
-    } catch {
-      // Best-effort cancellation of MCP-owned speech sessions.
-    }
+    await settleWithin(
+      Promise.resolve().then(() => this.options.speechPort.cancelOwnedSessions?.()),
+      this.closeTimeoutMs,
+    );
 
     this.removeDiscoveryFile();
     this.setStatus({ status: "stopped", url: null, token: null, error: null });

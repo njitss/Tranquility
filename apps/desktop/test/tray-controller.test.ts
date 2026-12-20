@@ -126,6 +126,7 @@ function createActions() {
   return {
     onOpenLibrary: vi.fn(),
     onOpenSettings: vi.fn(),
+    onReloadApp: vi.fn(),
     onQuit: vi.fn(),
     onReadAloudCommand: vi.fn(),
   } satisfies TrayControllerActions;
@@ -213,6 +214,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
     expect(template.every((item) => item.icon === undefined)).toBe(true);
@@ -229,10 +231,50 @@ describe("TrayController", () => {
     expect(actions.onOpenSettings).toHaveBeenCalledTimes(1);
 
     await clickAndFlush(template[3]);
+    expect(actions.onReloadApp).toHaveBeenCalledTimes(1);
+
+    await clickAndFlush(template[4]);
     expect(actions.onQuit).toHaveBeenCalledTimes(1);
 
     trayInstance?.handlers.click?.();
+    await Promise.resolve();
+    await flushMacrotask();
     expect(actions.onOpenSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("dispatching async menu actions logs failures without throwing", async () => {
+    const actions = createActions();
+    vi.mocked(actions.onReloadApp).mockRejectedValueOnce(new Error("reload failed"));
+    vi.mocked(actions.onOpenLibrary).mockImplementationOnce(() => {
+      throw new Error("library failed");
+    });
+    const stderrWrite = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const controller = new TrayController(actions, { platform: "darwin" });
+      controller.create();
+      const template = lastTemplate();
+
+      await clickAndFlush(template[0]);
+      await clickAndFlush(template[3]);
+      vi.mocked(actions.onOpenSettings).mockRejectedValueOnce(new Error("click failed"));
+      electronMocks.instances[0]?.handlers.click?.();
+      await Promise.resolve();
+      await flushMacrotask();
+
+      expect(stderrWrite).toHaveBeenCalledWith(
+        expect.stringContaining("Tranquility tray Open Library action failed"),
+      );
+      expect(stderrWrite).toHaveBeenCalledWith(
+        expect.stringContaining("Tranquility tray Reload App action failed: Error: reload failed"),
+      );
+      expect(stderrWrite).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Tranquility tray Open Settings action failed: Error: click failed",
+        ),
+      );
+    } finally {
+      stderrWrite.mockRestore();
+    }
   });
 
   it("prepends the exact playing Reading Room playback block with template icons and async command callbacks", async () => {
@@ -253,6 +295,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
 
@@ -334,6 +377,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
     expect(electronMocks.pathImages.some((image) => image.path.endsWith("playTemplate.png"))).toBe(
@@ -359,6 +403,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
 
@@ -381,6 +426,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
   });
@@ -481,6 +527,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
     const statusItem = template.find((item) => item.label === "Sleep timer: 14:52 remaining");
@@ -516,6 +563,7 @@ describe("TrayController", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
     controller.destroy();
@@ -557,6 +605,7 @@ describe("TrayController", () => {
         "Open Library",
         "Open Settings",
         "---",
+        "Reload App",
         "Quit Tranquility",
       ]);
       expect(template.some((item) => item.disabled === true)).toBe(false);

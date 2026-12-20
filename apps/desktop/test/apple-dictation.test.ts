@@ -448,6 +448,34 @@ describe("AppleDictationEngine capabilities", () => {
     vi.useRealTimers();
   });
 
+  it("disposes during a timed-out check helper without sending a duplicate SIGTERM", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
+    const { engine } = createEngine(() => child as unknown as ChildProcess, {
+      checkTimeoutMs: 100,
+    });
+    const statusPromise = engine.getStatus();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(statusPromise).resolves.toMatchObject({ reason: "helper-unavailable" });
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+
+    const disposePromise = engine.dispose();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(disposePromise).resolves.toBeUndefined();
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(child.kill.mock.calls.filter(([signal]) => signal === "SIGKILL")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
   it("drains capabilities stdout before mapping a simultaneous exit to helper-crashed", async () => {
     const child = new PendingStdoutChildProcess();
     const { engine } = createEngine(() => child as unknown as ChildProcess);
@@ -1007,6 +1035,27 @@ describe("AppleDictationEngine sessions", () => {
       disposeEngine.start({ sessionId: "after-dispose", language: "auto" }),
     ).rejects.toMatchObject({ code: "bad-request" });
   });
+
+  it("awaits active helper exit during dispose without duplicate termination signals", async () => {
+    const { engine, child } = await readySession();
+    child.kill = vi.fn(() => true);
+    let resolved = false;
+    const disposePromise = engine.dispose();
+    const secondDispose = engine.dispose();
+    expect(secondDispose).toBe(disposePromise);
+    const disposed = disposePromise.then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    child.emit("exit", null, "SIGTERM");
+    await disposed;
+    await secondDispose;
+    expect(resolved).toBe(true);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AppleDictationEngine language asset preparation", () => {
@@ -1124,6 +1173,35 @@ describe("AppleDictationEngine language asset preparation", () => {
     await expect(disposing.engine.prepareLanguage({ language: "en-US" })).rejects.toMatchObject({
       code: "bad-request",
     });
+  });
+
+  it("dispose waits for the dictation-prepare reservation-release grace before SIGKILL", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
+    const { engine } = createEngine(() => child as unknown as ChildProcess);
+    const preparePromise = engine.prepareLanguage({ language: "en-US" });
+    const rejection = preparePromise.catch((error: unknown) => error);
+    const disposePromise = engine.dispose();
+    await Promise.resolve();
+
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_PREPARE_FORCE_KILL_MS - 1);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(disposePromise).resolves.toBeUndefined();
+    await expect(rejection).resolves.toMatchObject({ code: "canceled" });
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(child.kill.mock.calls.filter(([signal]) => signal === "SIGKILL")).toHaveLength(1);
+    vi.useRealTimers();
   });
 
   it("times out silent preparation and escalates hung helpers to SIGKILL after helper cancellation grace", async () => {

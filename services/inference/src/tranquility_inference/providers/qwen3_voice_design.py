@@ -18,6 +18,7 @@ from tranquility_inference.providers._mlx_common import (
     default_mlx_seed,
     expressiveness_to_temperature,
     probe_mlx_runtime,
+    release_mlx_resources,
     stream_sync_results,
     voice_seed,
 )
@@ -124,6 +125,7 @@ class Qwen3VoiceDesignPreviewer:
     async def unload(self) -> None:
         async with self._lock:
             self._model = None
+            release_mlx_resources()
 
     async def _ensure_model(self, lifecycle: ModelLifecycleManager) -> Any:
         if self._model is not None:

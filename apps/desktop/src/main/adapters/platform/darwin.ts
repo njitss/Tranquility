@@ -121,6 +121,8 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
   private readonly timeoutMs: number;
   private readonly speechRequestTimeoutMs: number;
   private readonly env?: NodeJS.ProcessEnv;
+  private readonly activeChildren = new Set<ChildProcess>();
+  private disposePromise: Promise<void> | null = null;
 
   constructor(options: DarwinPermissionAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -150,6 +152,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
         resolve(null);
         return;
       }
+      trackActiveChild(this.activeChildren, child);
 
       let settled = false;
       let buffer = "";
@@ -230,6 +233,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
         resolve(null);
         return;
       }
+      trackActiveChild(this.activeChildren, child);
 
       let settled = false;
       let buffer = "";
@@ -389,6 +393,14 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     }
     return "granted";
   }
+
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
+    this.disposePromise = disposeActiveChildren(this.activeChildren);
+    return this.disposePromise;
+  }
 }
 
 export interface GlobalShortcutPort {
@@ -533,15 +545,25 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     }
   }
 
-  private stopHelper(): void {
+  private stopHelper(): Promise<void> | null {
     const child = this.helperChild;
     this.helperChild = null;
     this.helperBuffer = "";
     this.helperDownActions.clear();
     this.helperUpActions.clear();
     if (!child) {
-      return;
+      return null;
     }
+    if (hasChildExited(child)) {
+      return Promise.resolve();
+    }
+    const wait = waitForChildExitBounded(child, HELPER_FORCE_KILL_MS, () => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore termination failures for already-exited helpers.
+      }
+    });
     try {
       child.stdin?.end();
     } catch {
@@ -552,9 +574,10 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     } catch {
       // Ignore already-exited helpers.
     }
+    return wait;
   }
 
-  private releaseRegistrations(): void {
+  private releaseRegistrations(): Promise<void> {
     this.registrationGeneration += 1;
     const accelerators = this.ownedAccelerators;
     this.ownedAccelerators = [];
@@ -565,12 +588,13 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         // Ignore unregister failures during teardown.
       }
     }
-    this.stopHelper();
+    const helperStop = this.stopHelper();
     this.registeredFnBindings = [];
     this.registeredReleaseBindings = [];
     this.heldReleaseActions.clear();
     this.helperFailureReason = null;
     this.results = [];
+    return helperStop ?? Promise.resolve();
   }
 
   private unregisterAccelerator(accelerator: string): void {
@@ -691,7 +715,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
       timer = setTimeout(() => {
         if (this.helperChild === child) {
-          this.stopHelper();
+          void this.stopHelper();
         }
         finish({ status: "unavailable", reason: "helper-unavailable" });
       }, this.readyTimeoutMs);
@@ -718,11 +742,11 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
           const reason = mapHelperErrorReason(message.reason);
           this.helperFailureReason = reason;
           if (!settled) {
-            this.stopHelper();
+            void this.stopHelper();
             finish({ status: "unavailable", reason });
           } else {
             this.markHelperDependentBindingsUnavailable(reason);
-            this.stopHelper();
+            void this.stopHelper();
           }
           return;
         }
@@ -764,7 +788,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         if (this.helperChild !== child) {
           return;
         }
-        this.stopHelper();
+        void this.stopHelper();
         if (!settled) {
           finish({ status: "unavailable", reason: "helper-unavailable" });
         } else {
@@ -793,7 +817,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
-    this.releaseRegistrations();
+    void this.releaseRegistrations();
     const generation = this.registrationGeneration;
 
     const slots: Array<HotkeyRegistrationResult | null> = new Array(bindings.length).fill(null);
@@ -886,13 +910,14 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
   async dispose(): Promise<void> {
     const hadResults = this.results.length > 0;
-    this.releaseRegistrations();
+    const helperStop = this.releaseRegistrations();
     if (hadResults) {
       this.notifyRegistrationResults();
     }
     this.downListeners.clear();
     this.upListeners.clear();
     this.registrationListeners.clear();
+    await helperStop;
   }
 }
 
@@ -932,6 +957,8 @@ export class DarwinSelectionCaptureAdapter {
   private readonly spawnFn: typeof spawn;
   private readonly timeoutMs: number;
   private readonly env?: NodeJS.ProcessEnv;
+  private readonly activeChildren = new Set<ChildProcess>();
+  private disposePromise: Promise<void> | null = null;
 
   constructor(options: DarwinSelectionCaptureAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -961,6 +988,7 @@ export class DarwinSelectionCaptureAdapter {
         );
         return;
       }
+      trackActiveChild(this.activeChildren, child);
 
       let settled = false;
       let buffer = "";
@@ -1135,6 +1163,14 @@ export class DarwinSelectionCaptureAdapter {
       }, this.timeoutMs);
     });
   }
+
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
+    this.disposePromise = disposeActiveChildren(this.activeChildren);
+    return this.disposePromise;
+  }
 }
 
 export const APPLE_DICTATION_PREPARE_TIMEOUT_MS = 10 * 60_000;
@@ -1242,11 +1278,102 @@ function isChildStdoutStillOpen(child: ChildProcess): boolean {
   return stdout !== null && typeof stdout.readableEnded === "boolean" && !stdout.readableEnded;
 }
 
-function killHelperBounded(child: ChildProcess, exited: () => boolean): void {
+function hasChildExited(child: ChildProcess): boolean {
+  return typeof child.exitCode === "number" || typeof child.signalCode === "string";
+}
+
+function waitForChildExitBounded(
+  child: ChildProcess,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<void> {
+  if (hasChildExited(child)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const finish = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      child.off("exit", finish);
+      child.off("close", finish);
+      child.off("error", finish);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      try {
+        onTimeout?.();
+      } catch {
+        // Ignore termination failures for already-exited helpers.
+      }
+      finish();
+    }, timeoutMs);
+    child.once("exit", finish);
+    child.once("close", finish);
+    child.once("error", finish);
+  });
+}
+
+function trackActiveChild(activeChildren: Set<ChildProcess>, child: ChildProcess): void {
+  activeChildren.add(child);
+  const remove = (): void => {
+    activeChildren.delete(child);
+  };
+  child.once("exit", remove);
+  child.once("close", remove);
+  child.once("error", remove);
+}
+
+function disposeActiveChildren(activeChildren: Set<ChildProcess>): Promise<void> {
+  const children = [...activeChildren];
+  if (children.length === 0) {
+    return Promise.resolve();
+  }
+  return Promise.all(
+    children.map((child) => {
+      if (hasChildExited(child)) {
+        activeChildren.delete(child);
+        return Promise.resolve();
+      }
+      const wait = waitForChildExitBounded(child, HELPER_FORCE_KILL_MS, () => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore termination failures for already-exited helpers.
+        }
+      });
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore already-exited helpers.
+      }
+      return wait.then(() => {
+        activeChildren.delete(child);
+      });
+    }),
+  ).then(() => undefined);
+}
+
+function killHelperBounded(
+  child: ChildProcess,
+  exited: () => boolean,
+  onSignal?: () => void,
+): void {
   if (exited()) {
     return;
   }
   try {
+    onSignal?.();
     child.kill("SIGTERM");
   } catch {
     return;
@@ -1391,6 +1518,10 @@ export class AppleDictationEngine implements DictationEngine {
   private readonly checkTimeoutMs: number;
   private readonly prepareTimeoutMs: number;
   private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
+  private readonly activeChildren = new Set<ChildProcess>();
+  private readonly prepareChildren = new WeakSet<ChildProcess>();
+  private readonly signaledChildren = new WeakSet<ChildProcess>();
+  private disposePromise: Promise<void> | null = null;
   private lastApi: "speech-analyzer" | "sf-speech" | null = null;
   private session: AppleDictationSession | null = null;
   private prepareOperation: ApplePrepareOperation | null = null;
@@ -1450,6 +1581,7 @@ export class AppleDictationEngine implements DictationEngine {
         return;
       }
 
+      trackActiveChild(this.activeChildren, child);
       endHelperStdin(child);
       let settled = false;
       let exited = false;
@@ -1465,7 +1597,11 @@ export class AppleDictationEngine implements DictationEngine {
         }
         endHelperStdin(child);
         if (options.kill) {
-          killHelperBounded(child, () => exited);
+          killHelperBounded(
+            child,
+            () => exited,
+            () => this.signaledChildren.add(child),
+          );
         }
         if (status.api === "speech-analyzer" || status.api === "sf-speech") {
           this.lastApi = status.api;
@@ -1559,6 +1695,7 @@ export class AppleDictationEngine implements DictationEngine {
     }
     if (!session.killed) {
       session.killed = true;
+      this.signaledChildren.add(session.child);
       try {
         session.child.kill("SIGTERM");
       } catch {
@@ -1902,6 +2039,7 @@ export class AppleDictationEngine implements DictationEngine {
       this.markUnavailable("helper-unavailable");
       throw new DictationEngineError("helper-unavailable");
     }
+    trackActiveChild(this.activeChildren, child);
 
     let readyResolve!: () => void;
     let readyReject!: (error: Error) => void;
@@ -1982,6 +2120,7 @@ export class AppleDictationEngine implements DictationEngine {
     }
     if (!operation.killed) {
       operation.killed = true;
+      this.signaledChildren.add(operation.child);
       try {
         operation.child.kill("SIGTERM");
       } catch {
@@ -2046,6 +2185,8 @@ export class AppleDictationEngine implements DictationEngine {
     } catch {
       return Promise.reject(new DictationEngineError("helper-unavailable"));
     }
+    trackActiveChild(this.activeChildren, child);
+    this.prepareChildren.add(child);
 
     return new Promise<void>((resolve, reject) => {
       const operation: ApplePrepareOperation = {
@@ -2166,16 +2307,46 @@ export class AppleDictationEngine implements DictationEngine {
     });
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) {
-      return;
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
     }
     this.disposed = true;
+    const session = this.session;
+    const trackedBeforeCancel = [...this.activeChildren];
     this.cancelPrepareLanguage();
-    if (this.session) {
+    if (session) {
       this.cancel();
     }
     this.statusListeners.clear();
+    const remaining = trackedBeforeCancel.filter(
+      (child) => this.activeChildren.has(child) && !hasChildExited(child),
+    );
+    this.disposePromise = Promise.allSettled(
+      remaining.map((child) => {
+        if (!this.signaledChildren.has(child)) {
+          this.signaledChildren.add(child);
+          try {
+            child.kill("SIGTERM");
+          } catch {
+            // Ignore already-exited helpers.
+          }
+        }
+        if (this.prepareChildren.has(child)) {
+          // dictation-prepare must be allowed its 5s reservation-release grace; its
+          // existing cleanup timer escalates to SIGKILL after the prepare grace.
+          return waitForChildExitBounded(child, APPLE_DICTATION_PREPARE_FORCE_KILL_MS);
+        }
+        return waitForChildExitBounded(child, HELPER_FORCE_KILL_MS, () => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore termination failures for already-exited helpers.
+          }
+        });
+      }),
+    ).then(() => undefined);
+    return this.disposePromise;
   }
 
   subscribeToStatus(listener: (status: DictationEngineStatus) => void): () => void {
@@ -2198,6 +2369,8 @@ export class DarwinTextInjectorAdapter {
   private readonly spawnFn: typeof spawn;
   private readonly timeoutMs: number;
   private readonly env?: NodeJS.ProcessEnv;
+  private readonly activeChildren = new Set<ChildProcess>();
+  private disposePromise: Promise<void> | null = null;
 
   constructor(options: DarwinTextInjectorAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -2219,6 +2392,7 @@ export class DarwinTextInjectorAdapter {
         resolve({ status: "failed", reason: "helper-unavailable" });
         return;
       }
+      trackActiveChild(this.activeChildren, child);
 
       let settled = false;
       let exited = false;
@@ -2308,5 +2482,13 @@ export class DarwinTextInjectorAdapter {
       }
       endHelperStdin(child);
     });
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
+    this.disposePromise = disposeActiveChildren(this.activeChildren);
+    return this.disposePromise;
   }
 }

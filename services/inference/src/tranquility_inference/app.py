@@ -107,9 +107,15 @@ def create_app(
         try:
             yield
         finally:
-            await resolved_queue.shutdown()
-            await resolved_lifecycle.unload_all()
-            await resolved_voice_design.unload()
+            try:
+                with contextlib.suppress(Exception):
+                    await resolved_queue.shutdown()
+            finally:
+                try:
+                    await resolved_lifecycle.unload_all()
+                finally:
+                    with contextlib.suppress(Exception):
+                        await resolved_voice_design.unload()
 
     app = FastAPI(
         title="Tranquility Inference Worker",

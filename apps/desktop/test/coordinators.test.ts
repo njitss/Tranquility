@@ -285,6 +285,50 @@ describe("AppController & Coordinators", () => {
     }
   });
 
+  it("cancels active Read-Aloud, disposes adapters, unloads STT/TTS models, and closes the worker on dispose", async () => {
+    const { controller, workerClient, adapters } = await createHarness();
+    const hotkeyDispose = vi.spyOn(adapters.hotkeys, "dispose");
+    const selectionDispose = vi.fn(async () => {});
+    const injectorDispose = vi.fn(async () => {});
+    const audioDispose = vi.fn(async () => {});
+    (adapters.selectionCapture as { dispose?: () => Promise<void> }).dispose = selectionDispose;
+    (adapters.textInjector as { dispose?: () => Promise<void> }).dispose = injectorDispose;
+    (adapters.audioCapture as { dispose?: () => Promise<void> }).dispose = audioDispose;
+    const closeSpy = vi.spyOn(workerClient, "close");
+
+    await controller.speak({ text: "Active playback before quit." });
+    await controller.dispose();
+
+    expect(workerClient.controlCalls).toContainEqual({
+      action: "cancel",
+      session_id: "sess-1",
+    });
+    expect(hotkeyDispose).toHaveBeenCalledTimes(1);
+    expect(selectionDispose).toHaveBeenCalledTimes(1);
+    expect(injectorDispose).toHaveBeenCalledTimes(1);
+    expect(audioDispose).toHaveBeenCalledTimes(1);
+    expect(workerClient.unloadCalls.map((request) => request.kind).sort()).toEqual(["stt", "tts"]);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds hung model unload requests and still closes the worker during dispose", async () => {
+    vi.useFakeTimers();
+    try {
+      const { controller, workerClient } = await createHarness();
+      const closeSpy = vi.spyOn(workerClient, "close");
+      workerClient.unloadModel = vi.fn(() => new Promise<ModelStateResponse>(() => {}));
+      controller.tts.dispose = vi.fn(async () => {}) as typeof controller.tts.dispose;
+      const disposePromise = controller.dispose();
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(closeSpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(disposePromise).resolves.toBeUndefined();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("registers Option+Fn for speak-selection with Option+S fallback and clears bindings on dispose", async () => {
     const { controller, adapters } = await createHarness();
     expect(adapters.hotkeys.registeredBindings).toEqual([

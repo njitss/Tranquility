@@ -5,7 +5,7 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "node scripts/ensure-macos-helper.cjs && electron-vite dev",
+    "dev": "node scripts/ensure-macos-helper.cjs && node scripts/dev-supervisor.mjs",
     "build": "electron-vite build",
     "build:macos-helper": "bash native/macos/build-helper.sh",
     "dist:mac": "electron-vite build && electron-builder --mac --arm64",

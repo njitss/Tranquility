@@ -16,7 +16,11 @@ export interface WorkerManagerOptions {
   pythonBin?: string;
   startupTimeoutMs?: number;
   shutdownTimeoutMs?: number;
+  unloadTimeoutMs?: number;
+  retainedGroupPollMs?: number;
   spawnFn?: SpawnFn;
+  signalChildFn?: (child: ChildProcess, signal: NodeJS.Signals) => void;
+  isProcessGroupAlive?: (pid: number) => boolean;
   allocatePortFn?: () => Promise<number>;
   fetchFn?: typeof fetch;
 }
@@ -50,6 +54,38 @@ async function defaultAllocateLoopbackPort(): Promise<number> {
       });
     });
   });
+}
+
+function defaultIsProcessGroupAlive(pid: number): boolean {
+  if (process.platform === "win32") {
+    return false;
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function defaultSignalChildProcess(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (process.platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Fall back to signaling the direct child when the process group is already gone.
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Ignore already-exited children.
+  }
+}
+
+function hasChildExited(child: ChildProcess | null | undefined): boolean {
+  return typeof child?.exitCode === "number" || typeof child?.signalCode === "string";
 }
 
 function isBundledRuntimeLayout(inferenceDir: string): boolean {
@@ -91,16 +127,27 @@ export function resolvePythonInvocation(
 export class WorkerManager {
   private readonly options: WorkerManagerOptions;
   private readonly spawnFn: SpawnFn;
+  private readonly signalChildFn: (child: ChildProcess, signal: NodeJS.Signals) => void;
+  private readonly isProcessGroupAlive: (pid: number) => boolean;
+  private readonly unloadTimeoutMs: number;
+  private readonly retainedGroupPollMs: number;
   private readonly allocatePortFn: () => Promise<number>;
   private readonly fetchFn: typeof fetch;
   private child: ChildProcess | null = null;
   private info: RunningWorkerInfo | null = null;
   private stderrTail = "";
   private writtenDiscoveryPath: string | null = null;
+  private writtenWorkerPidPath: string | null = null;
+  private retainedProcessGroup: { child: ChildProcess; pid: number } | null = null;
+  private retainedGroupMonitor: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: WorkerManagerOptions) {
     this.options = options;
     this.spawnFn = options.spawnFn ?? spawn;
+    this.signalChildFn = options.signalChildFn ?? defaultSignalChildProcess;
+    this.isProcessGroupAlive = options.isProcessGroupAlive ?? defaultIsProcessGroupAlive;
+    this.unloadTimeoutMs = Math.max(1, options.unloadTimeoutMs ?? 1_000);
+    this.retainedGroupPollMs = Math.max(1, options.retainedGroupPollMs ?? 250);
     this.allocatePortFn = options.allocatePortFn ?? defaultAllocateLoopbackPort;
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -186,6 +233,7 @@ export class WorkerManager {
       shell: false,
       stdio: ["ignore", "ignore", "pipe"],
       env: workerEnv,
+      detached: process.platform !== "win32",
     });
     this.child = child;
     this.stderrTail = "";
@@ -203,6 +251,18 @@ export class WorkerManager {
         this.child = null;
         this.info = null;
         this.removeDiscoveryFile();
+        if (
+          typeof child.pid === "number" &&
+          child.pid > 0 &&
+          process.platform !== "win32" &&
+          this.isProcessGroupAlive(child.pid)
+        ) {
+          this.clearRetainedGroupMonitor();
+          this.retainedProcessGroup = { child, pid: child.pid };
+          this.monitorRetainedProcessGroup();
+        } else {
+          this.removeWorkerPidFile();
+        }
       }
     });
 
@@ -218,6 +278,7 @@ export class WorkerManager {
       pid: child.pid ?? null,
     };
     this.writeDiscoveryFile(this.info);
+    this.writeWorkerPidFile(this.info);
     return this.info;
   }
 
@@ -259,6 +320,64 @@ export class WorkerManager {
     }
     const targetPath = this.writtenDiscoveryPath;
     this.writtenDiscoveryPath = null;
+    try {
+      rmSync(targetPath, { force: true });
+    } catch {
+      // Ignore cleanup errors if the file was already removed.
+    }
+  }
+
+  private clearRetainedGroupMonitor(): void {
+    if (this.retainedGroupMonitor !== null) {
+      clearTimeout(this.retainedGroupMonitor);
+      this.retainedGroupMonitor = null;
+    }
+  }
+
+  private monitorRetainedProcessGroup(): void {
+    this.clearRetainedGroupMonitor();
+    const poll = (): void => {
+      this.retainedGroupMonitor = null;
+      const retained = this.retainedProcessGroup;
+      if (!retained) {
+        return;
+      }
+      if (!this.isProcessGroupAlive(retained.pid)) {
+        this.retainedProcessGroup = null;
+        this.removeWorkerPidFile();
+        return;
+      }
+      this.retainedGroupMonitor = setTimeout(poll, this.retainedGroupPollMs);
+      this.retainedGroupMonitor.unref?.();
+    };
+    this.retainedGroupMonitor = setTimeout(poll, this.retainedGroupPollMs);
+    this.retainedGroupMonitor.unref?.();
+  }
+
+  private resolveWorkerPidPath(): string | null {
+    const configured = process.env.TRANQUILITY_WORKER_PID_FILE?.trim();
+    return configured || null;
+  }
+
+  private writeWorkerPidFile(info: RunningWorkerInfo): void {
+    const targetPath = this.resolveWorkerPidPath();
+    if (!targetPath || typeof info.pid !== "number" || info.pid <= 0) {
+      return;
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, `${info.pid}\n`, { encoding: "utf-8", mode: 0o600 });
+    if (process.platform !== "win32") {
+      chmodSync(targetPath, 0o600);
+    }
+    this.writtenWorkerPidPath = targetPath;
+  }
+
+  private removeWorkerPidFile(): void {
+    const targetPath = this.writtenWorkerPidPath ?? this.resolveWorkerPidPath();
+    this.writtenWorkerPidPath = null;
+    if (!targetPath) {
+      return;
+    }
     try {
       rmSync(targetPath, { force: true });
     } catch {
@@ -319,39 +438,157 @@ export class WorkerManager {
     throw new Error(`Timed out waiting for inference worker at ${baseUrl}. ${this.stderrTail}`);
   }
 
-  async stop(): Promise<void> {
-    const child = this.child;
-    this.child = null;
-    this.info = null;
-    this.removeDiscoveryFile();
+  private unloadModelBestEffort(info: RunningWorkerInfo, kind: "stt" | "tts"): Promise<void> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const request = Promise.resolve()
+      .then(() =>
+        this.fetchFn(`${info.baseUrl}/v1/models/unload`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${info.token}`,
+          },
+          body: JSON.stringify({ kind }),
+          signal: controller.signal,
+        }),
+      )
+      .then(
+        () => undefined,
+        () => undefined,
+      );
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        controller.abort();
+        resolve();
+      };
+      timer = setTimeout(finish, this.unloadTimeoutMs);
+      timer.unref?.();
+      void request.then(finish);
+    });
+  }
 
-    if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) {
+  private async unloadAllModelsBestEffort(info: RunningWorkerInfo | null): Promise<void> {
+    if (!info) {
       return;
     }
+    await Promise.all([
+      this.unloadModelBestEffort(info, "stt"),
+      this.unloadModelBestEffort(info, "tts"),
+    ]);
+  }
 
+  private terminateProcessTarget(target: {
+    child: ChildProcess;
+    pid: number;
+    exitSeen: boolean;
+  }): Promise<void> {
+    const { child, pid } = target;
+    const trackProcessGroup = process.platform !== "win32";
     const shutdownTimeoutMs = this.options.shutdownTimeoutMs ?? 3_000;
-
-    await new Promise<void>((resolve) => {
+    return new Promise<void>((resolve) => {
       let finished = false;
-      const done = () => {
-        if (!finished) {
-          finished = true;
-          clearTimeout(killTimer);
-          child.off("exit", done);
-          resolve();
+      let exitSeen = target.exitSeen;
+      let killTimer: ReturnType<typeof setTimeout> | null = null;
+      let groupPollTimer: ReturnType<typeof setTimeout> | null = null;
+      const groupAlive = (): boolean => trackProcessGroup && this.isProcessGroupAlive(pid);
+      const done = (): void => {
+        if (finished) {
+          return;
         }
+        finished = true;
+        if (killTimer !== null) {
+          clearTimeout(killTimer);
+          killTimer = null;
+        }
+        if (groupPollTimer !== null) {
+          clearTimeout(groupPollTimer);
+          groupPollTimer = null;
+        }
+        child.off("exit", onExit);
+        resolve();
+      };
+      const pollGroupUntilGone = (): void => {
+        if (finished) {
+          return;
+        }
+        if (!groupAlive()) {
+          done();
+          return;
+        }
+        groupPollTimer = setTimeout(pollGroupUntilGone, 25);
+      };
+      const finishAfterChildExit = (): void => {
+        if (!exitSeen) {
+          return;
+        }
+        if (!groupAlive()) {
+          done();
+          return;
+        }
+        pollGroupUntilGone();
+      };
+      const onExit = (): void => {
+        exitSeen = true;
+        finishAfterChildExit();
       };
 
-      child.once("exit", done);
-
-      const killTimer = setTimeout(() => {
-        if (!finished) {
-          child.kill("SIGKILL");
-          done();
+      if (exitSeen && !groupAlive()) {
+        done();
+        return;
+      }
+      if (!exitSeen) {
+        child.once("exit", onExit);
+      }
+      killTimer = setTimeout(() => {
+        if (finished) {
+          return;
         }
+        this.signalChildFn(child, "SIGKILL");
+        done();
       }, shutdownTimeoutMs);
 
-      child.kill("SIGTERM");
+      this.signalChildFn(child, "SIGTERM");
+      if (!exitSeen && hasChildExited(child)) {
+        exitSeen = true;
+        finishAfterChildExit();
+      } else if (exitSeen) {
+        finishAfterChildExit();
+      }
     });
+  }
+
+  async stop(): Promise<void> {
+    const child = this.child;
+    const info = this.info;
+    this.clearRetainedGroupMonitor();
+    const retained = this.retainedProcessGroup;
+    this.child = null;
+    this.info = null;
+    this.retainedProcessGroup = null;
+    this.removeDiscoveryFile();
+
+    await this.unloadAllModelsBestEffort(info);
+
+    const targets: Array<{ child: ChildProcess; pid: number; exitSeen: boolean }> = [];
+    if (child?.pid) {
+      targets.push({ child, pid: child.pid, exitSeen: hasChildExited(child) });
+    }
+    if (retained && !targets.some((target) => target.pid === retained.pid)) {
+      targets.push({ child: retained.child, pid: retained.pid, exitSeen: true });
+    }
+    if (targets.length > 0) {
+      await Promise.all(targets.map((target) => this.terminateProcessTarget(target)));
+    }
+    this.removeWorkerPidFile();
   }
 }

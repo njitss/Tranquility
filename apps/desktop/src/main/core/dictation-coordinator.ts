@@ -38,6 +38,9 @@ export interface DictationCoordinatorDeps {
 
 type DictationPhase = "idle" | "starting" | "recording" | "transcribing";
 
+// Must exceed the macOS dictation-prepare reservation-release and force-kill grace (6s).
+export const DICTATION_SHUTDOWN_TIMEOUT_MS = 7_000;
+
 const DEFAULT_TIMERS: DictationTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -85,6 +88,7 @@ export class DictationCoordinator {
   private generation = 0;
   private sessionCounter = 0;
   private disposed = false;
+  private disposePromise: Promise<void> | null = null;
   private overlayOwned = false;
   private errorTimer: unknown = null;
 
@@ -342,9 +346,9 @@ export class DictationCoordinator {
     }
   }
 
-  dispose(): void {
-    if (this.disposed) {
-      return;
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
     }
     const wasActive =
       this.phase === "starting" || this.phase === "recording" || this.phase === "transcribing";
@@ -358,9 +362,50 @@ export class DictationCoordinator {
       unsub();
     }
     this.unsubscribers.length = 0;
+    const cleanups: Array<Promise<void>> = [];
     if (wasActive) {
-      void Promise.resolve(this.deps.engine.cancel()).catch(() => {});
+      try {
+        cleanups.push(
+          Promise.resolve(this.deps.engine.cancel()).then(
+            () => undefined,
+            () => undefined,
+          ),
+        );
+      } catch {
+        // Cancellation discards any engine failure.
+      }
     }
-    void Promise.resolve(this.deps.engine.dispose()).catch(() => {});
+    try {
+      cleanups.push(
+        Promise.resolve(this.deps.engine.dispose()).then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    } catch {
+      // Disposal is best-effort during shutdown.
+    }
+    const settled = Promise.all(cleanups).then(
+      () => undefined,
+      () => undefined,
+    );
+    this.disposePromise = new Promise<void>((resolve) => {
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
+      timer = setTimeout(finish, DICTATION_SHUTDOWN_TIMEOUT_MS);
+      void settled.then(finish);
+    });
+    return this.disposePromise;
   }
 }

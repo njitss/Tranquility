@@ -39,10 +39,12 @@ export interface HotkeyAdapter {
 
 export interface TextInjectorAdapter {
   injectText(text: string): Promise<TextInjectionResult>;
+  dispose?(): Promise<void> | void;
 }
 
 export interface SelectionCaptureAdapter {
   captureSelectedText(): Promise<string | null>;
+  dispose?(): Promise<void> | void;
 }
 
 export interface AudioCaptureResult {
@@ -55,6 +57,7 @@ export interface AudioCaptureAdapter {
   startCapture(): Promise<void>;
   stopCapture(): Promise<AudioCaptureResult>;
   isCapturing(): boolean;
+  dispose?(): Promise<void> | void;
 }
 
 export interface PermissionCheckResult {
@@ -71,6 +74,7 @@ export interface PermissionAdapter {
   requestAccessibilityPermission(): Promise<PermissionStatus>;
   requestInputMonitoringPermission(): Promise<PermissionStatus>;
   requestSpeechRecognitionPermission(): Promise<PermissionStatus>;
+  dispose?(): Promise<void> | void;
 }
 
 export interface AutostartAdapter {

@@ -6,6 +6,7 @@ import {
   DarwinHotkeyAdapter,
   DarwinPermissionAdapter,
   DarwinSelectionCaptureAdapter,
+  DarwinTextInjectorAdapter,
   type GlobalShortcutPort,
   INPUT_MONITORING_SETTINGS_URL,
   MICROPHONE_SETTINGS_URL,
@@ -172,6 +173,39 @@ describe("DarwinHotkeyAdapter", () => {
     expect(down).toHaveBeenCalledTimes(3);
     expect(up).toHaveBeenCalledTimes(2);
     expect(adapter.getRegistrationResults()).toEqual([]);
+  });
+
+  it("awaits helper termination on dispose and escalates to SIGKILL after the grace period", async () => {
+    const fakeChild = new FakeChildProcess();
+    fakeChild.kill = vi.fn(() => true);
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const registerPromise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+    ]);
+    fakeChild.emitStdout('{"type":"ready"}\n');
+    await registerPromise;
+
+    vi.useFakeTimers();
+    let resolved = false;
+    const disposePromise = adapter.dispose().then(() => {
+      resolved = true;
+    });
+    expect(fakeChild.kill).toHaveBeenCalledTimes(1);
+    expect(fakeChild.kill).toHaveBeenCalledWith("SIGTERM");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(resolved).toBe(false);
+    expect(fakeChild.kill).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fakeChild.kill).toHaveBeenCalledWith("SIGKILL");
+    await disposePromise;
+    expect(resolved).toBe(true);
   });
 
   it("registers ordinary bindings via globalShortcut and observes key-up releases via the helper", async () => {
@@ -848,6 +882,23 @@ describe("DarwinSelectionCaptureAdapter", () => {
     expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
   });
 
+  it("kills active capture helpers on dispose idempotently", async () => {
+    const fakeChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const adapter = new DarwinSelectionCaptureAdapter({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 5_000,
+    });
+
+    const pending = adapter.captureSelectedText().catch((error: unknown) => error);
+    await adapter.dispose();
+    await adapter.dispose();
+    expect(fakeChild.kill).toHaveBeenCalledTimes(1);
+    expect(fakeChild.kill).toHaveBeenCalledWith("SIGTERM");
+    await expect(pending).resolves.toBeInstanceOf(SelectionCaptureError);
+  });
+
   it("leaves timeout headroom for helper pasteboard restore before sending SIGTERM", async () => {
     vi.useFakeTimers();
     const timeoutChild = new FakeChildProcess();
@@ -869,6 +920,29 @@ describe("DarwinSelectionCaptureAdapter", () => {
     expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
   });
 });
+describe("DarwinTextInjectorAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("kills active inject helpers on dispose idempotently", async () => {
+    const fakeChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const adapter = new DarwinTextInjectorAdapter({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+      timeoutMs: 5_000,
+    });
+
+    const pending = adapter.injectText("Hello");
+    await adapter.dispose();
+    await adapter.dispose();
+    expect(fakeChild.kill).toHaveBeenCalledTimes(1);
+    expect(fakeChild.kill).toHaveBeenCalledWith("SIGTERM");
+    await expect(pending).resolves.toMatchObject({ status: "failed" });
+  });
+});
+
 describe("DarwinPermissionAdapter", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -1097,6 +1171,25 @@ describe("DarwinPermissionAdapter", () => {
     closedHarness.children.at(-1)?.emit("close", 1, null);
     await expect(closedPending).resolves.toBe("prompt");
     expect(closedHarness.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+  });
+
+  it("disposes active permission helper children idempotently", async () => {
+    const harness = createPermissionHarness();
+    const pending = harness.adapter.checkPermissions();
+    expect(harness.children).toHaveLength(2);
+    await harness.adapter.dispose();
+    await harness.adapter.dispose();
+    for (const child of harness.children) {
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+      child.emit("close", null, "SIGTERM");
+    }
+    await expect(pending).resolves.toMatchObject({
+      microphone: "granted",
+      accessibility: "granted",
+      inputMonitoring: "prompt",
+      speechRecognition: "prompt",
+    });
   });
 
   it("opens Microphone and Speech Recognition deep links on denied explicit requests and swallows failures", async () => {
