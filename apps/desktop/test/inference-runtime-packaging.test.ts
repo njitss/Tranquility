@@ -7,6 +7,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -70,6 +71,15 @@ interface BeforePackScript {
   ): Promise<void>;
 }
 
+interface EnsureMacosHelperScript {
+  ensureMacosHelper(options?: {
+    desktopDir?: string;
+    platform?: string;
+    exec?: (command: string, args: string[], options: Record<string, unknown>) => void;
+    log?: (message: string) => void;
+  }): { built: boolean; reason?: string };
+}
+
 interface RunCall {
   command: string;
   args: string[];
@@ -79,6 +89,8 @@ interface RunCall {
 const require = createRequire(import.meta.url);
 const bundleScript = require("../scripts/bundle-inference-runtime.cjs") as BundleScript;
 const beforePackScript = require("../scripts/before-pack.cjs") as BeforePackScript;
+const ensureMacosHelperScript =
+  require("../scripts/ensure-macos-helper.cjs") as EnsureMacosHelperScript;
 
 function writeFakeManagedPython(pythonRoot: string): void {
   mkdirSync(path.join(pythonRoot, "bin"), { recursive: true });
@@ -513,6 +525,100 @@ exec '${escapedExecPath}' "$SCRIPT_DIR/../fake-python.cjs" "$@"
       }
       rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+});
+
+describe("development macOS helper freshness", () => {
+  const helperSources = [
+    "native/macos/build-helper.sh",
+    "native/macos/tranquility-macos-helper.swift",
+    "native/macos/tranquility-modern-dictation.swift",
+  ];
+
+  function writeFakeHelperTree(options: {
+    sourceMtimeSec: number;
+    binaryMtimeSec?: number;
+  }): string {
+    const desktopDir = mkdtempSync(path.join(tmpdir(), "tranquility-helper-freshness-"));
+    mkdirSync(path.join(desktopDir, "native/macos/build"), { recursive: true });
+    for (const relativePath of helperSources) {
+      const sourcePath = path.join(desktopDir, relativePath);
+      writeFileSync(sourcePath, "// source\n");
+      utimesSync(sourcePath, options.sourceMtimeSec, options.sourceMtimeSec);
+    }
+    if (options.binaryMtimeSec !== undefined) {
+      const binaryPath = path.join(desktopDir, "native/macos/build/tranquility-macos-helper");
+      writeFileSync(binaryPath, "#!/bin/sh\n");
+      utimesSync(binaryPath, options.binaryMtimeSec, options.binaryMtimeSec);
+    }
+    return desktopDir;
+  }
+
+  it("rebuilds the helper when the dev binary is missing or older than any helper source", () => {
+    const missingDir = writeFakeHelperTree({ sourceMtimeSec: 200 });
+    const staleDir = writeFakeHelperTree({ sourceMtimeSec: 200, binaryMtimeSec: 100 });
+    try {
+      for (const desktopDir of [missingDir, staleDir]) {
+        const exec = vi.fn();
+        const log = vi.fn();
+        const result = ensureMacosHelperScript.ensureMacosHelper({
+          desktopDir,
+          platform: "darwin",
+          exec,
+          log,
+        });
+
+        expect(result).toEqual({ built: true });
+        expect(exec).toHaveBeenCalledTimes(1);
+        const [command, args, options] = exec.mock.calls[0] as unknown as [
+          string,
+          string[],
+          { stdio: string },
+        ];
+        expect(command).toBe("bash");
+        expect(args).toEqual([path.join(desktopDir, "native/macos/build-helper.sh")]);
+        expect(options).toEqual({ stdio: "inherit" });
+        expect(log).toHaveBeenCalledWith("Building macOS helper...");
+      }
+    } finally {
+      rmSync(missingDir, { recursive: true, force: true });
+      rmSync(staleDir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips rebuilding when the dev helper binary is up to date or the platform is not macOS", () => {
+    const freshDir = writeFakeHelperTree({ sourceMtimeSec: 100, binaryMtimeSec: 200 });
+    try {
+      const freshExec = vi.fn();
+      expect(
+        ensureMacosHelperScript.ensureMacosHelper({
+          desktopDir: freshDir,
+          platform: "darwin",
+          exec: freshExec,
+        }),
+      ).toEqual({ built: false, reason: "up-to-date" });
+      expect(freshExec).not.toHaveBeenCalled();
+
+      const linuxExec = vi.fn();
+      expect(
+        ensureMacosHelperScript.ensureMacosHelper({
+          desktopDir: freshDir,
+          platform: "linux",
+          exec: linuxExec,
+        }),
+      ).toEqual({ built: false, reason: "not-darwin" });
+      expect(linuxExec).not.toHaveBeenCalled();
+    } finally {
+      rmSync(freshDir, { recursive: true, force: true });
+    }
+  });
+
+  it("wires helper freshness checks into the desktop development script", () => {
+    const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts.dev).toBe("node scripts/ensure-macos-helper.cjs && electron-vite dev");
   });
 });
 

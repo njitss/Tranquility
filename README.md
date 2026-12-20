@@ -15,6 +15,7 @@ Cross-platform desktop voice and speech assistant built with a decoupled Electro
 - `pnpm >= 10`
 - Python `>= 3.11` (workspace pinned to `3.12`)
 - `uv`
+- Xcode Command Line Tools (`swiftc`) on macOS for the native macOS helper
 
 ## Setup
 
@@ -30,6 +31,8 @@ Start the desktop app and local Python worker together in deterministic mock mod
 ```bash
 pnpm dev
 ```
+
+On macOS, `pnpm dev` builds the native helper before launching Electron when `native/macos/build/tranquility-macos-helper` is missing or older than the Swift helper sources, so stale development binaries cannot make Settings report Dictation or Read-Aloud as unavailable. You can still rebuild it explicitly with `pnpm --filter @tranquility/desktop build:macos-helper`.
 
 To attach the desktop shell to an already running inference worker:
 
