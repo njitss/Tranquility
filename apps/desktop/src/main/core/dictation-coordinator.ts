@@ -56,6 +56,7 @@ function overlayState(
     phase,
     subtitle,
     sessionId: null,
+    source: "dictation",
     ownerBookId: null,
     sentenceIndex: null,
     totalSentences: null,
