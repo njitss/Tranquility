@@ -146,8 +146,6 @@ export function BookOptionsMenu({
       // Caller surfaces non-blocking error feedback.
     } finally {
       setPendingCollectionId(null);
-      resetSubmenu();
-      setOpen(false);
     }
   };
 
@@ -160,9 +158,10 @@ export function BookOptionsMenu({
     setSubmittingCollection(true);
     try {
       const created = await onCreateCollection(trimmed);
+      restoreNewCollectionFocusRef.current = true;
+      setCreatingCollection(false);
+      setNewCollectionName("");
       await onAssignCollection(book.id, created.id);
-      resetSubmenu();
-      setOpen(false);
     } catch {
       // Caller surfaces non-blocking error feedback.
     } finally {
