@@ -1310,13 +1310,21 @@ describe("LibraryView", () => {
           resolveAssign = resolve;
         }),
     );
-    fireEvent.click(within(collectionMenu).getByRole("button", { name: "Add to Ceramics" }));
+    const addCeramics = within(collectionMenu).getByRole("button", { name: "Add to Ceramics" });
+    addCeramics.focus();
+    expect(addCeramics).toHaveFocus();
+    fireEvent.click(addCeramics);
     await vi.waitFor(() => {
       expect(
         within(collectionMenu).getByRole("button", { name: "Add to Architecture" }),
-      ).toBeDisabled();
+      ).toHaveAttribute("aria-disabled", "true");
     });
-    expect(within(collectionMenu).getByRole("button", { name: "Add to Glaze" })).toBeDisabled();
+    expect(within(collectionMenu).getByRole("button", { name: "Add to Glaze" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(addCeramics).not.toHaveAttribute("disabled");
+    expect(addCeramics).toHaveFocus();
     const currentBook = await repository.getBook("book-sample-1");
     if (!currentBook) {
       throw new Error("Expected fixture book-sample-1");
@@ -1332,6 +1340,11 @@ describe("LibraryView", () => {
         within(collectionMenu).getByRole("button", { name: "Remove from Ceramics" }),
       ).toBeInTheDocument();
     });
+    const removeCeramics = within(collectionMenu).getByRole("button", {
+      name: "Remove from Ceramics",
+    });
+    expect(removeCeramics).not.toHaveAttribute("aria-disabled", "true");
+    expect(removeCeramics).toHaveFocus();
     expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
   });
@@ -1372,6 +1385,58 @@ describe("LibraryView", () => {
     ).toHaveTextContent("Remove");
     expect(within(collectionMenu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain(created?.id);
+  });
+
+  it("keeps both menus open and retries assignment when a new Collection is created but assigning it fails", async () => {
+    const { repository, spies } = createFakeRepository();
+    spies.assignBookToCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "Poetry" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Poetry" });
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Poetry",
+    );
+    expect(created).toBeDefined();
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", created?.id);
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to add book to Collection/i);
+    expect(within(collectionMenu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
+    expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+    const addPoetry = within(collectionMenu).getByRole("button", { name: "Add to Poetry" });
+    expect(addPoetry).toBeInTheDocument();
+    expect(
+      within(collectionMenu).queryByRole("button", { name: "Remove from Poetry" }),
+    ).not.toBeInTheDocument();
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).not.toContain(created?.id);
+
+    fireEvent.click(addPoetry);
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenNthCalledWith(2, "book-sample-1", created?.id);
+    });
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("button", { name: "Remove from Poetry" }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(collectionMenu).getByRole("button", { name: "Remove from Poetry" }),
+    ).toHaveTextContent("Remove");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
     expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
     expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain(created?.id);
   });
@@ -1608,6 +1673,53 @@ describe("LibraryView", () => {
     expect(within(collectionMenu).getByRole("button", { name: "New Collection" })).toHaveFocus();
     expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
     expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+  });
+
+  it("restores focus to the create input after failed creation so Escape only cancels create mode", async () => {
+    const { repository, spies } = createFakeRepository();
+    let rejectCreate: ((reason?: unknown) => void) | undefined;
+    spies.createCollection.mockImplementationOnce(
+      () =>
+        new Promise<Collection>((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+    );
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "Poetry" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await vi.waitFor(() => {
+      expect(within(collectionMenu).getByLabelText("New Collection name")).toBeDisabled();
+    });
+
+    // Chromium blurs a focused control when it becomes disabled.
+    within(card).getByRole("button", { name: "Book options" }).focus();
+    expect(input).not.toHaveFocus();
+
+    await act(async () => {
+      rejectCreate?.(new Error("Disk write failed"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to create Collection.");
+    await vi.waitFor(() => {
+      expect(within(collectionMenu).getByLabelText("New Collection name")).toHaveFocus();
+    });
+    const focusedInput = within(collectionMenu).getByLabelText("New Collection name");
+    expect(focusedInput).toHaveValue("Poetry");
+
+    fireEvent.keyDown(focusedInput, { key: "Escape" });
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).queryByLabelText("New Collection name"),
+      ).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
+    expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+    expect(within(collectionMenu).getByRole("button", { name: "New Collection" })).toHaveFocus();
   });
 
   it("edits Book details from the book options menu, falls back to defaults for blank fields, and refreshes the Library", async () => {
