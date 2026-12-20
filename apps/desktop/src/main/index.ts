@@ -210,6 +210,7 @@ async function bootstrapApplication(): Promise<void> {
   const appController = new AppController({
     settingsStore,
     customVoiceStore,
+    narrationSettingsReader: libraryRepository,
     workerClient,
     adapters,
     dictationEngine,
@@ -405,8 +406,8 @@ async function bootstrapApplication(): Promise<void> {
       await readerWindowManager.openBook(bookId);
     },
     {
-      onOpenSettings: async () => {
-        await settingsWindow?.openRoute("settings");
+      onOpenSettings: async (request) => {
+        await settingsWindow?.openRoute("settings", request?.section);
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),

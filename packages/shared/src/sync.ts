@@ -163,6 +163,34 @@ export const SyncBookmarkRecordSchema = z
   .strict();
 export type SyncBookmarkRecord = z.infer<typeof SyncBookmarkRecordSchema>;
 
+export const SyncNarrationSettingsRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    providerId: z.string().min(1).nullable(),
+    modelId: z.string().min(1).nullable(),
+    voiceId: z.string().min(1).nullable(),
+    speed: z.number().min(0.25).max(4.0).nullable(),
+    expressiveness: z.number().min(0).max(1).nullable(),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .refine((value) => value.id === value.bookId, {
+    message: "Narration Settings id must equal bookId",
+    path: ["id"],
+  })
+  .superRefine((value, ctx) => {
+    if ((value.providerId === null) !== (value.modelId === null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "providerId and modelId must both be set or both be null",
+        path: ["providerId"],
+      });
+    }
+  });
+export type SyncNarrationSettingsRecord = z.infer<typeof SyncNarrationSettingsRecordSchema>;
+
 export const SyncHighlightPaletteRecordSchema = z
   .object({
     id: HighlightPaletteIdSchema,

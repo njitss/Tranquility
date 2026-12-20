@@ -268,6 +268,32 @@ describe("@tranquility/design-system components", () => {
     expect(fieldset.firstElementChild?.tagName).toBe("LEGEND");
   });
 
+  it("renders Slider headerAction as an interactive sibling outside the range label", () => {
+    const onAction = vi.fn();
+    render(
+      <Slider
+        label="Expressiveness"
+        displayValue="35%"
+        min={0}
+        max={100}
+        value={35}
+        onChange={() => {}}
+        headerAction={
+          <button type="button" onClick={onAction}>
+            Use global
+          </button>
+        }
+      />,
+    );
+    expect(screen.getByText("Expressiveness")).toBeInTheDocument();
+    expect(screen.getByText("35%")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Expressiveness" })).toHaveValue("35");
+    const action = screen.getByRole("button", { name: "Use global" });
+    expect(action.closest("label")).toBeNull();
+    fireEvent.click(action);
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
   it("synchronizes data-theme on documentElement", () => {
     applyDocumentTheme("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
