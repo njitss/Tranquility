@@ -293,7 +293,8 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
-    expect(records).toEqual(repoRecords);
+    const { highlightPalette: _highlightPalette, ...repoBackupRecords } = repoRecords;
+    expect(records).toEqual(repoBackupRecords);
     expect(records.books.map((book) => book.id)).toEqual(["book-real", "book-tombstone"]);
     expect(records.books.find((book) => book.id === "book-tombstone")?.deletedAt).not.toBeNull();
     expect(records.bookmarks[0]?.deletedAt).not.toBeNull();
