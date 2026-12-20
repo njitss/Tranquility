@@ -1,4 +1,4 @@
-import { Icon, PenLine, cn } from "@tranquility/design-system";
+import { Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -37,29 +37,62 @@ export function BookGridCard({
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
   const annotationLabel = formatAnnotationCount(book.annotationCount);
+  const pending = book.pendingBlobs.length > 0;
 
   return (
     <article
       aria-label={book.title}
+      aria-busy={pending || undefined}
       className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
     >
       <button
         type="button"
         onClick={() => onOpenBook(book.id)}
-        aria-label={`${book.title} by ${book.author}`}
+        aria-label={
+          pending
+            ? `${book.title} by ${book.author}, Downloading…`
+            : `${book.title} by ${book.author}`
+        }
+        aria-busy={pending || undefined}
         className={cn(
           "aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
-          coverUrl ? "p-0" : "p-gutter-md",
+          pending
+            ? "p-gutter-md bg-surface-container-low/75 dark:bg-surface-container/60 border-dashed border-outline-variant"
+            : [
+                coverUrl ? "p-0" : "p-gutter-md",
+                tone.isLight
+                  ? "border-outline-variant/60 dark:border-outline-variant/40"
+                  : "border-outline-variant/40",
+                BOOK_SPINE_SHADOW_CLASS,
+              ],
           "group-hover:-translate-y-0.5 transition-transform duration-state-change ease-state-change",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-          tone.isLight
-            ? "border-outline-variant/60 dark:border-outline-variant/40"
-            : "border-outline-variant/40",
-          BOOK_SPINE_SHADOW_CLASS,
         )}
-        style={{ backgroundColor: tone.background, color: tone.foreground }}
+        style={pending ? undefined : { backgroundColor: tone.background, color: tone.foreground }}
       >
-        {coverUrl ? (
+        {pending ? (
+          <>
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                {book.category}
+              </span>
+              <Icon
+                icon={LoaderCircle}
+                size={15}
+                className="animate-spin text-primary"
+                aria-hidden="true"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <h2 className="m-0 font-headline text-body-lg font-medium leading-snug text-on-surface line-clamp-3">
+                {book.title}
+              </h2>
+              <span className="font-ui text-label-md text-on-surface-variant truncate">
+                {book.author}
+              </span>
+            </div>
+          </>
+        ) : coverUrl ? (
           <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
         ) : (
           <>
@@ -76,7 +109,11 @@ export function BookGridCard({
 
       <div className="flex items-center justify-between px-0.5">
         <div className="flex items-center gap-gutter-sm">
-          <BookStatusBadge book={book} />
+          {pending ? (
+            <span className="font-mono text-mono-sm text-primary">Downloading…</span>
+          ) : (
+            <BookStatusBadge book={book} />
+          )}
           {book.annotationCount > 0 ? (
             <span
               aria-label={annotationLabel}

@@ -140,6 +140,71 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     }
   });
 
+  it("wires pending Reading Room Try Again to bridge syncNow and opens the reader when the EPUB arrives", async () => {
+    const backendRepo = createTestLibraryRepository();
+    const seedBooks = await backendRepo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const pendingBook = {
+      ...seedBook,
+      id: "book-pending-window",
+      title: "The Rings of Saturn",
+      epubSha256: "f".repeat(64),
+      pendingBlobs: ["epub" as const],
+    };
+    const origGetBook = backendRepo.getBook.bind(backendRepo);
+    let currentBook = pendingBook;
+    backendRepo.getBook = async (id: string) =>
+      id === pendingBook.id ? currentBook : origGetBook(id);
+
+    const libraryCall = vi.fn(async (req: LibraryRpcRequest) => {
+      switch (req.method) {
+        case "getBook":
+          return backendRepo.getBook(req.bookId);
+        case "listAnnotations":
+          return backendRepo.listAnnotations(req.bookId);
+        case "getReaderFormatting":
+          return backendRepo.getReaderFormatting();
+        default:
+          return null;
+      }
+    });
+    const syncNow = vi.fn(async () => {
+      currentBook = { ...pendingBook, pendingBlobs: [] };
+    });
+    const original = window.tranquility;
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
+        onSettingsChanged: vi.fn(() => () => {}),
+        libraryCall,
+        onLibraryChanged: vi.fn(() => () => {}),
+        syncNow,
+      },
+    });
+
+    try {
+      render(<ReaderWindowApp bookId={pendingBook.id} />);
+      expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
+      expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+
+      await expect(screen.findByTestId("foliate-host")).resolves.toBeInTheDocument();
+      expect(syncNow).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
   it("applies custom App Theme root overrides and Reader Theme section precedence live", async () => {
     const backendRepo = createTestLibraryRepository();
     const originalTranquility = window.tranquility;

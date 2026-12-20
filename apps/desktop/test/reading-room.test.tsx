@@ -2,7 +2,11 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
-import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_READER_FORMATTING,
+  type LibraryChangeEvent,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
@@ -818,6 +822,160 @@ describe("ReadingRoomView", () => {
     expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
     expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
     expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();
+  });
+
+  it("shows a calm centered pending state with busy Try Again and opens the reader when the EPUB arrives", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const pendingBook = {
+      ...seedBook,
+      id: "book-pending-epub",
+      title: "The Rings of Saturn",
+      epubSha256: "c".repeat(64),
+      pendingBlobs: ["epub" as const],
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    let currentBook = pendingBook;
+    repo.getBook = async (id: string) => (id === pendingBook.id ? currentBook : origGetBook(id));
+    let resolveRetry: (() => void) | undefined;
+    const onRetryPendingBook = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRetry = resolve;
+        }),
+    );
+    onRetryPendingBook.mockResolvedValue(undefined);
+
+    render(
+      <ReadingRoomView
+        repository={repo}
+        bookId={pendingBook.id}
+        onRetryPendingBook={onRetryPendingBook}
+      />,
+    );
+
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    const pendingStatus = await within(region).findByRole("status", {
+      name: "Book downloading",
+    });
+    expect(pendingStatus).toHaveAttribute("aria-busy", "true");
+    expect(pendingStatus).toHaveTextContent("Downloading…");
+    expect(pendingStatus).toHaveTextContent("The Rings of Saturn");
+    expect(pendingStatus).toHaveTextContent(
+      "This book hasn’t finished downloading to this Mac yet. Tranquility will open it when it’s ready.",
+    );
+
+    const spinner = pendingStatus.querySelector("svg.animate-spin");
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveAttribute("aria-hidden", "true");
+    expect(
+      within(pendingStatus).queryByRole("button", { name: /Show Loaded Spread/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("reader-canvas")).not.toBeInTheDocument();
+
+    const tryAgain = within(pendingStatus).getByRole("button", { name: "Try Again" });
+    expect(tryAgain).toBeEnabled();
+    fireEvent.click(tryAgain);
+    expect(onRetryPendingBook).toHaveBeenCalledTimes(1);
+
+    const busyButton = await within(pendingStatus).findByRole("button", { name: "Trying…" });
+    expect(busyButton).toBeDisabled();
+    expect(busyButton).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => {
+      resolveRetry?.();
+    });
+    await vi.waitFor(() => {
+      expect(within(pendingStatus).getByRole("button", { name: "Try Again" })).toBeEnabled();
+    });
+    expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
+
+    currentBook = { ...pendingBook, pendingBlobs: [] };
+    fireEvent.click(within(pendingStatus).getByRole("button", { name: "Try Again" }));
+    expect(await screen.findByTestId("foliate-host")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
+  });
+
+  it("transitions from pending EPUB state to the normal reader on LIBRARY_CHANGED refresh", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const pendingBook = {
+      ...seedBook,
+      id: "book-pending-refresh",
+      title: "The Rings of Saturn",
+      epubSha256: "d".repeat(64),
+      pendingBlobs: ["epub" as const],
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    let currentBook = pendingBook;
+    repo.getBook = async (id: string) => (id === pendingBook.id ? currentBook : origGetBook(id));
+
+    const original = window.tranquility;
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
+        onSettingsChanged: vi.fn(() => () => {}),
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
+          libraryListener = listener;
+          return () => {};
+        }),
+      },
+    });
+
+    try {
+      render(<ReadingRoomView repository={repo} bookId={pendingBook.id} />);
+      expect(await screen.findByRole("status", { name: "Book downloading" })).toBeInTheDocument();
+      expect(screen.queryByTestId("foliate-host")).not.toBeInTheDocument();
+
+      currentBook = { ...pendingBook, pendingBlobs: [] };
+      await act(async () => {
+        libraryListener?.({ kind: "library" });
+      });
+
+      expect(await screen.findByTestId("foliate-host")).toBeInTheDocument();
+      expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
+  it("opens the normal reader for a cover-only pending book", async () => {
+    const repo = createTestLibraryRepository();
+    const seedBooks = await repo.listBooks();
+    const seedBook = seedBooks[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const coverPendingBook = {
+      ...seedBook,
+      id: "book-cover-pending",
+      title: "Harbor Sketches",
+      epubSha256: "e".repeat(64),
+      pendingBlobs: ["cover" as const],
+    };
+    const origGetBook = repo.getBook.bind(repo);
+    repo.getBook = async (id: string) =>
+      id === coverPendingBook.id ? coverPendingBook : origGetBook(id);
+
+    render(<ReadingRoomView repository={repo} bookId={coverPendingBook.id} />);
+
+    expect(await screen.findByTestId("foliate-host")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Book downloading" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Downloading…")).not.toBeInTheDocument();
   });
 
   it("hides Read-Aloud FAB on non-EPUB legacy fixtures and reserves Space for next-page navigation", async () => {
