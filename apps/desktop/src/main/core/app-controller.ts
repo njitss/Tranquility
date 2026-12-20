@@ -478,6 +478,10 @@ export class AppController {
     return this.tts.getActivePlayback();
   }
 
+  getLastOwnerPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getLastOwnerPlayback();
+  }
+
   getActiveSpeechSessionId(): string | null {
     return this.tts.getActiveSessionId();
   }

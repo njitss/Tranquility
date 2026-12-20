@@ -101,7 +101,9 @@ export class TTSQueueCoordinator {
   private activeSessionId: string | null = null;
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
+  private lastOwnerPlayback: { sessionId: string; ownerBookId: string } | null = null;
   private lastErrorSessionId: string | null = null;
+  private pendingInterruptSeq: number | null = null;
   private speakSeq = 0;
   private selectionSeq = 0;
   private lastSubtitle: string | null = null;
@@ -140,6 +142,38 @@ export class TTSQueueCoordinator {
 
   getActiveSessionId(): string | null {
     return this.activeSessionId;
+  }
+
+  getLastOwnerPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.lastOwnerPlayback ? { ...this.lastOwnerPlayback } : null;
+  }
+
+  private rememberActiveOwnerForLateStop(): void {
+    if (this.activeSessionId && this.activeOwnerBookId) {
+      this.lastOwnerPlayback = {
+        sessionId: this.activeSessionId,
+        ownerBookId: this.activeOwnerBookId,
+      };
+    } else if (this.activeSessionId !== null) {
+      this.lastOwnerPlayback = null;
+    }
+  }
+
+  private cancelPendingSpeechPreparation(): void {
+    const hadPendingPreparation =
+      this.pendingInterruptSeq !== null ||
+      this.pendingOwnerBookId !== null ||
+      this.modelLoadOperations.size > 0;
+    this.speakSeq += 1;
+    this.selectionSeq += 1;
+    this.pendingOwnerBookId = null;
+    this.pendingInterruptSeq = null;
+    if (!hadPendingPreparation) {
+      return;
+    }
+    this.cancelActiveModelOperations();
+    this.clearSessionCache();
+    this.updateOverlay(createIdleOverlay());
   }
 
   private clearSessionCache(): void {
@@ -224,6 +258,7 @@ export class TTSQueueCoordinator {
 
   private reportError(err: unknown, sessionId: string | null = null): void {
     const message = err instanceof Error ? err.message : String(err);
+    this.rememberActiveOwnerForLateStop();
     this.clearSessionCache();
     this.lastErrorSessionId = sessionId;
     this.updateOverlay({
@@ -379,6 +414,7 @@ export class TTSQueueCoordinator {
       case "completed":
       case "cancelled":
         this.recordSessionState(event.session_id, "terminal");
+        this.rememberActiveOwnerForLateStop();
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -393,6 +429,7 @@ export class TTSQueueCoordinator {
         break;
       case "error":
         this.recordSessionState(event.session_id, "terminal");
+        this.rememberActiveOwnerForLateStop();
         this.clearSessionCache();
         this.lastErrorSessionId = event.session_id;
         this.updateOverlay({
@@ -770,12 +807,19 @@ export class TTSQueueCoordinator {
       if (selectionToken === null) {
         this.selectionSeq += 1;
       }
+      this.lastOwnerPlayback = null;
       this.clearSessionCache();
       this.pendingOwnerBookId = ownerBookId;
+      this.pendingInterruptSeq = seq;
       if (hadPreviousOverlayState) {
         this.updateOverlay(createIdleOverlay());
       }
     }
+    const finishPendingInterrupt = (): void => {
+      if (!isAppend && this.pendingInterruptSeq === seq) {
+        this.pendingInterruptSeq = null;
+      }
+    };
     const isSuperseded = (): boolean =>
       !isAppend &&
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
@@ -797,6 +841,7 @@ export class TTSQueueCoordinator {
         });
       });
     } catch (error) {
+      finishPendingInterrupt();
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
       }
@@ -807,6 +852,7 @@ export class TTSQueueCoordinator {
     }
 
     if (this.disposed || isSuperseded()) {
+      finishPendingInterrupt();
       return createCancelledSpeakResponse();
     }
 
@@ -835,6 +881,7 @@ export class TTSQueueCoordinator {
         },
       });
     } catch (error) {
+      finishPendingInterrupt();
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
       }
@@ -845,9 +892,12 @@ export class TTSQueueCoordinator {
     }
 
     if (this.disposed) {
+      finishPendingInterrupt();
+      this.pendingOwnerBookId = null;
       return createCancelledSpeakResponse();
     }
     if (isSuperseded()) {
+      finishPendingInterrupt();
       this.recordSessionState(response.session_id, "terminal");
       // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
       if (this.activeSessionId === null) {
@@ -862,6 +912,7 @@ export class TTSQueueCoordinator {
     if (!isAppend) {
       this.pendingOwnerBookId = null;
     }
+    finishPendingInterrupt();
 
     const streamState = this.handledSessions.get(response.session_id);
     if (streamState === "terminal") {
@@ -1114,6 +1165,7 @@ export class TTSQueueCoordinator {
       });
     } catch (err) {
       if (request.action === "cancel" && this.shouldClearCancelledState(targetSessionId)) {
+        this.rememberActiveOwnerForLateStop();
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -1171,6 +1223,7 @@ export class TTSQueueCoordinator {
         this.recordSessionState(res.session_id, "terminal");
       }
       if (this.shouldClearCancelledState(targetSessionId, res.session_id)) {
+        this.rememberActiveOwnerForLateStop();
         this.clearSessionCache();
         this.updateOverlay(createIdleOverlay());
       }
@@ -1192,6 +1245,13 @@ export class TTSQueueCoordinator {
         return;
       }
       if (!sessionId || this.activeSessionId !== sessionId) {
+        if (
+          command === "stop" &&
+          this.activeSessionId === null &&
+          expectedSessionId === undefined
+        ) {
+          this.cancelPendingSpeechPreparation();
+        }
         return;
       }
       switch (command) {
@@ -1283,6 +1343,8 @@ export class TTSQueueCoordinator {
     this.disposed = true;
     this.speakSeq += 1;
     this.selectionSeq += 1;
+    this.pendingInterruptSeq = null;
+    this.lastOwnerPlayback = null;
     this.cancelTransientErrorTimer();
     this.unsubHotkey?.();
     this.unsubHotkey = null;

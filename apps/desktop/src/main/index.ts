@@ -229,6 +229,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
     getActivePlayback: () => appController.getActivePlayback(),
+    getLastOwnerPlayback: () => appController.getLastOwnerPlayback(),
     sendToReadingRoomWindow: (bookId, message) =>
       readerWindowManager.sendReadAloudCommand(bookId, message),
     dispatchGeneric: (command, options) =>

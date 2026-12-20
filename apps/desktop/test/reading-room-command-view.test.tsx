@@ -16,6 +16,7 @@ const controllerMocks = vi.hoisted(() => {
     handleReadAloudCommand: ReturnType<typeof vi.fn>;
     handleOverlayState: ReturnType<typeof vi.fn>;
     getActiveSessionId: ReturnType<typeof vi.fn>;
+    getSnapshot: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
   }> = [];
@@ -24,6 +25,7 @@ const controllerMocks = vi.hoisted(() => {
     handleReadAloudCommand = vi.fn(async () => {});
     handleOverlayState = vi.fn();
     getActiveSessionId = vi.fn<() => string | null>(() => null);
+    getSnapshot = vi.fn<() => { status: string }>(() => ({ status: "playing" }));
     stop = vi.fn(async () => {});
     dispose = vi.fn();
 
@@ -133,17 +135,25 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
       expect(controller?.handleOverlayState).toHaveBeenCalledWith(overlay);
       visibilitySpy.mockRestore();
 
-      // FAB Stop routes the owned session through the validated owner-aware stop bridge.
+      // FAB Stop resets the owning controller locally and also sends the owner-aware stop request.
       const fab = await screen.findByTestId("read-aloud-fab");
       controller?.getActiveSessionId.mockReturnValue("sess-1");
       fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-1" });
-      expect(controller?.stop).not.toHaveBeenCalled();
-
-      // Idle FAB Stop without an owned session stays a local controller no-op.
-      controller?.getActiveSessionId.mockReturnValue(null);
-      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
       expect(controller?.stop).toHaveBeenCalledTimes(1);
+      expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-1" });
+
+      // Idle FAB Stop stays local and never sends a global stop that could cancel another book.
+      controller?.getActiveSessionId.mockReturnValue(null);
+      controller?.getSnapshot.mockReturnValue({ status: "idle" });
+      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+      expect(controller?.stop).toHaveBeenCalledTimes(2);
+      expect(stopReadAloud).toHaveBeenCalledTimes(1);
+
+      // Loading/Preparing FAB Stop cancels the pending preparation through the same stop contract.
+      controller?.getSnapshot.mockReturnValue({ status: "loading" });
+      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+      expect(controller?.stop).toHaveBeenCalledTimes(3);
+      expect(stopReadAloud).toHaveBeenLastCalledWith({});
 
       unmount();
       expect(unsubCommand).toHaveBeenCalledTimes(1);

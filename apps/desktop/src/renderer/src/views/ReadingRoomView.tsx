@@ -1454,12 +1454,17 @@ export function ReadingRoomView({
     if (!controller) {
       return;
     }
+    const snapshot = controller.getSnapshot();
     const expectedSessionId = controller.getActiveSessionId();
-    if (expectedSessionId && typeof window.tranquility?.stopReadAloud === "function") {
-      void window.tranquility.stopReadAloud({ expectedSessionId }).catch(() => {});
+    void controller.stop();
+    if (typeof window.tranquility?.stopReadAloud !== "function") {
       return;
     }
-    void controller.stop();
+    if (expectedSessionId) {
+      void window.tranquility.stopReadAloud({ expectedSessionId }).catch(() => {});
+    } else if (snapshot.status === "loading") {
+      void window.tranquility.stopReadAloud({}).catch(() => {});
+    }
   };
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
