@@ -8,7 +8,7 @@ import {
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -132,6 +132,30 @@ CREATE INDEX IF NOT EXISTS idx_highlight_palette_active
   ON highlight_palette(deleted_at, sort_order, id);
 `;
 
+/**
+ * FROZEN migration 4 (v4): Pronunciation Lexicon entries for Read-Aloud.
+ *
+ * Append-only; never edit once released. Entries carry standard sync columns and
+ * a nullable book_id reserved for per-book overrides in a later app version.
+ */
+const V4_PRONUNCIATION_ENTRIES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pronunciation_entries (
+  id TEXT PRIMARY KEY,
+  book_id TEXT,
+  phrase TEXT NOT NULL,
+  respelling TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pronunciation_entries_scope
+  ON pronunciation_entries(book_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_pronunciation_entries_phrase
+  ON pronunciation_entries(phrase);
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -175,6 +199,12 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
           HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
         );
       }
+    },
+  }),
+  Object.freeze({
+    to: 4,
+    up(db: Database.Database): void {
+      db.exec(V4_PRONUNCIATION_ENTRIES_SCHEMA_SQL);
     },
   }),
 ]);

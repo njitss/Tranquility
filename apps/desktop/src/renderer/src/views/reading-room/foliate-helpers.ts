@@ -3,7 +3,14 @@ import {
   resolveReaderTheme,
   tokens,
 } from "@tranquility/design-system";
-import type { Chapter, ReaderFontFamily, ReaderFormatting } from "@tranquility/shared";
+import {
+  type Chapter,
+  type HighlightPaletteEntry,
+  type ReaderFontFamily,
+  type ReaderFormatting,
+  createDefaultHighlightPaletteEntries,
+  resolveHighlightPaletteEntry,
+} from "@tranquility/shared";
 
 export interface FoliateTocItem {
   label?: string;
@@ -68,16 +75,13 @@ export const FONT_FAMILY_MAP: Record<ReaderFontFamily, string> = {
   "red-hat-mono": tokens.fontFamily.mono,
 };
 
-const HIGHLIGHT_FILL_MAP: Record<string, string> = {
-  "botanical-sage": tokens.light["highlight-sage"],
-  "seafoam-teal": tokens.light["highlight-teal"],
-  cerulean: tokens.light["highlight-cerulean"],
-  "iris-plum": tokens.light["highlight-iris"],
-  "coral-rose": tokens.light["highlight-coral"],
-};
+const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = createDefaultHighlightPaletteEntries();
 
-export function getHighlightColorCss(color: string): string {
-  return HIGHLIGHT_FILL_MAP[color] ?? tokens.light["highlight-sage"];
+export function getHighlightColorCss(
+  color: string,
+  palette: readonly HighlightPaletteEntry[] = DEFAULT_HIGHLIGHT_PALETTE_ENTRIES,
+): string {
+  return resolveHighlightPaletteEntry(palette, color).foliateColor;
 }
 
 /**

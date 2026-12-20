@@ -333,6 +333,11 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 content={"code": "unknown_session", "message": str(exc)},
             )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
 
     @app.post(
         "/v1/tts/voice-design/preview",

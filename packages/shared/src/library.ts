@@ -23,6 +23,42 @@ import {
   SEED_HIGHLIGHTS,
   SEED_NOTES,
 } from "./library-seed.js";
+import {
+  CreatePronunciationEntryInputSchema,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  type PronunciationEntry,
+  PronunciationEntrySchema,
+  type UpdatePronunciationEntryInput,
+  UpdatePronunciationEntryInputSchema,
+  duplicatePronunciationMessage,
+  normalizePronunciationKey,
+  normalizePronunciationPhrase,
+  normalizePronunciationRespelling,
+  pronunciationEntryId,
+  validatePronunciationPhrase,
+  validatePronunciationRespelling,
+} from "./pronunciation.js";
+export {
+  CreatePronunciationEntryInputSchema,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  PronunciationEntrySchema,
+  duplicatePronunciationMessage,
+  pronunciationEntryId,
+  validatePronunciationPhrase,
+  validatePronunciationRespelling,
+};
+export type {
+  CreatePronunciationEntryInput,
+  PronunciationEntry,
+  PronunciationValidationErrors,
+  UpdatePronunciationEntryInput,
+} from "./pronunciation.js";
+import type {
+  CreatePronunciationEntryInput,
+  PronunciationValidationErrors,
+} from "./pronunciation.js";
 
 export const EpubCfiSchema = z
   .string()
@@ -565,6 +601,13 @@ export interface LibraryRepository {
   createBookmark(input: CreateBookmarkInput): Promise<Bookmark>;
   updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark>;
   deleteBookmark(bookmarkId: string): Promise<void>;
+  listPronunciationEntries(): Promise<PronunciationEntry[]>;
+  createPronunciationEntry(input: CreatePronunciationEntryInput): Promise<PronunciationEntry>;
+  updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry>;
+  deletePronunciationEntry(entryId: string): Promise<void>;
   importEpub(filePath?: string): Promise<ImportEpubResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
@@ -648,13 +691,24 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     patch: UpdateBookmarkInputSchema,
   }),
   z.object({ method: z.literal("deleteBookmark"), bookmarkId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("listPronunciationEntries") }),
+  z.object({
+    method: z.literal("createPronunciationEntry"),
+    input: CreatePronunciationEntryInputSchema,
+  }),
+  z.object({
+    method: z.literal("updatePronunciationEntry"),
+    entryId: NonEmptyIdSchema,
+    patch: UpdatePronunciationEntryInputSchema,
+  }),
+  z.object({ method: z.literal("deletePronunciationEntry"), entryId: NonEmptyIdSchema }),
   z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
   z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
 ]);
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
 
 export const LibraryChangeEventSchema = z.object({
-  kind: z.enum(["library", "formatting", "annotations", "palette"]),
+  kind: z.enum(["library", "formatting", "annotations", "palette", "pronunciation"]),
   bookId: NonEmptyIdSchema.optional(),
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
@@ -727,6 +781,9 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   private notes: Note[];
   private bookmarks: Bookmark[];
   private highlightPalette: StoredHighlightPaletteEntry[];
+  private pronunciationEntries: Array<
+    PronunciationEntry & { deletedAt: string | null; deviceId: string }
+  > = [];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
@@ -1251,11 +1308,155 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     deleteById(this.bookmarks, bookmarkId, "Bookmark");
   }
 
+  private toPronunciationEntrySnapshot(
+    entry: PronunciationEntry & { deletedAt?: string | null; deviceId?: string },
+  ): PronunciationEntry {
+    return {
+      id: entry.id,
+      bookId: entry.bookId,
+      phrase: entry.phrase,
+      respelling: entry.respelling,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    };
+  }
+
+  private activeGlobalPronunciationEntries(): Array<
+    PronunciationEntry & { deletedAt: string | null; deviceId: string }
+  > {
+    return this.pronunciationEntries.filter(
+      (entry) => entry.bookId === null && entry.deletedAt === null,
+    );
+  }
+
+  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
+    return this.activeGlobalPronunciationEntries()
+      .slice()
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((entry) => this.toPronunciationEntrySnapshot(entry));
+  }
+
+  async createPronunciationEntry(
+    input: CreatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const phrase = normalizePronunciationPhrase(parsed.phrase);
+    const key = normalizePronunciationKey(phrase);
+    const active = this.activeGlobalPronunciationEntries();
+    if (active.some((entry) => normalizePronunciationKey(entry.phrase) === key)) {
+      throw new Error(duplicatePronunciationMessage(phrase));
+    }
+    const id = pronunciationEntryId(null, phrase);
+    const existingTombstone = this.pronunciationEntries.find(
+      (entry) => entry.id === id && entry.bookId === null,
+    );
+    if (existingTombstone && existingTombstone.deletedAt === null) {
+      throw new Error(duplicatePronunciationMessage(phrase));
+    }
+    if (active.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+    }
+    const now = this.nowIso();
+    const entry: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
+      id,
+      bookId: null,
+      phrase,
+      respelling: normalizePronunciationRespelling(parsed.respelling),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      deviceId: "in-memory",
+    };
+    if (existingTombstone) {
+      Object.assign(existingTombstone, entry);
+      return this.toPronunciationEntrySnapshot(existingTombstone);
+    }
+    this.pronunciationEntries.push(entry);
+    return this.toPronunciationEntrySnapshot(entry);
+  }
+
+  async updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
+    const existing = this.pronunciationEntries.find(
+      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+    );
+    if (!existing) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? existing.phrase);
+    const nextRespelling = normalizePronunciationRespelling(
+      parsed.respelling ?? existing.respelling,
+    );
+    const nextId = pronunciationEntryId(null, nextPhrase);
+    const now = this.nowIso();
+
+    if (nextId === existing.id) {
+      existing.phrase = nextPhrase;
+      existing.respelling = nextRespelling;
+      existing.updatedAt = now;
+      return this.toPronunciationEntrySnapshot(existing);
+    }
+
+    const active = this.activeGlobalPronunciationEntries();
+    if (
+      active.some(
+        (entry) =>
+          entry.id !== existing.id &&
+          normalizePronunciationKey(entry.phrase) === normalizePronunciationKey(nextPhrase),
+      )
+    ) {
+      throw new Error(duplicatePronunciationMessage(nextPhrase));
+    }
+
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+    const existingTarget = this.pronunciationEntries.find(
+      (entry) => entry.id === nextId && entry.bookId === null,
+    );
+    if (existingTarget?.deletedAt === null) {
+      throw new Error(duplicatePronunciationMessage(nextPhrase));
+    }
+    const replacement: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
+      id: nextId,
+      bookId: null,
+      phrase: nextPhrase,
+      respelling: nextRespelling,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      deviceId: "in-memory",
+    };
+    if (existingTarget) {
+      Object.assign(existingTarget, replacement);
+      return this.toPronunciationEntrySnapshot(existingTarget);
+    }
+    this.pronunciationEntries.push(replacement);
+    return this.toPronunciationEntrySnapshot(replacement);
+  }
+
+  async deletePronunciationEntry(entryId: string): Promise<void> {
+    const existing = this.pronunciationEntries.find(
+      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+    );
+    if (!existing) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const now = this.nowIso();
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+  }
+
   async removeBook(bookId: string): Promise<void> {
     deleteById(this.books, bookId, "Book");
     this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
     this.notes = this.notes.filter((item) => item.bookId !== bookId);
     this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
+    this.pronunciationEntries = this.pronunciationEntries.filter(
+      (entry) => entry.bookId !== bookId,
+    );
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

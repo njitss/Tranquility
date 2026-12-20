@@ -164,6 +164,17 @@ describe("Library backup shared contracts", () => {
         readerFormatting: {},
       }).success,
     ).toBe(false);
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        pronunciationEntries: [],
+      }).success,
+    ).toBe(false);
   });
 
   it("validates preview summaries and discriminated export results", () => {

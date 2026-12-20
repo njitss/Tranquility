@@ -1,3 +1,4 @@
+import { forwardRef } from "react";
 import type {
   HTMLAttributes,
   InputHTMLAttributes,
@@ -35,9 +36,11 @@ export function FieldLabel({ className, htmlFor, children, ...props }: FieldLabe
   );
 }
 
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn(controlSurfaceClasses, className)} {...props} />;
-}
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Input({ className, ...props }, ref) {
+    return <input ref={ref} className={cn(controlSurfaceClasses, className)} {...props} />;
+  },
+);
 
 export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea className={cn(controlSurfaceClasses, "resize-y", className)} {...props} />;
