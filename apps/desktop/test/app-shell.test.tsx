@@ -683,6 +683,84 @@ describe("AppShell", () => {
     }
   });
 
+  it("renders custom icons in Move Collection destinations with selection styling and unset fallbacks", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-source", "Source", null, "2026-11-15T10:00:00.000Z"),
+        {
+          ...testCollection("col-lucid", "Lucid", null, "2026-11-16T10:00:00.000Z"),
+          icon: { kind: "lucide", name: "book-open", color: null },
+        },
+        {
+          ...testCollection("col-colored", "Colored", null, "2026-11-17T10:00:00.000Z"),
+          icon: { kind: "lucide", name: "star", color: "#3a7d44" },
+        },
+        {
+          ...testCollection("col-emoji", "Emoji", null, "2026-11-18T10:00:00.000Z"),
+          icon: { kind: "emoji", emoji: "📚" },
+        },
+        testCollection("col-unset", "Plain", null, "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const sourceRow = await within(nav).findByRole("group", { name: "Collection Source" });
+      const { menu } = await openCollectionOptions(sourceRow, "Source");
+      fireEvent.click(within(menu).getByRole("button", { name: "Move Collection Source" }));
+
+      const dialog = await screen.findByRole("dialog", { name: /Move Collection/ });
+      const destinations = within(dialog).getByRole("radiogroup", {
+        name: "Destination collection",
+      });
+      const topLevel = within(destinations).getByRole("radio", { name: "Top level" });
+      const lucid = within(destinations).getByRole("radio", { name: "Lucid" });
+      const colored = within(destinations).getByRole("radio", { name: "Colored" });
+      const emoji = within(destinations).getByRole("radio", { name: "Emoji" });
+      const plain = within(destinations).getByRole("radio", { name: "Plain" });
+
+      expect(
+        (topLevel.closest("label") as HTMLElement).querySelector("svg.lucide-folder"),
+      ).toHaveClass("text-primary");
+      await vi.waitFor(() => {
+        const icon = lucid.closest("label")?.querySelector("svg.lucide-book-open");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveClass("text-primary");
+      });
+
+      fireEvent.click(colored);
+      expect(colored).toBeChecked();
+      const coloredLabel = colored.closest("label") as HTMLElement;
+      await vi.waitFor(() => {
+        const icon = coloredLabel.querySelector("svg.lucide-star");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#3a7d44");
+        expect(icon).not.toHaveClass("text-primary");
+      });
+
+      fireEvent.click(emoji);
+      expect(emoji).toBeChecked();
+      const emojiIcon = (emoji.closest("label") as HTMLElement).querySelector(
+        '[data-collection-icon="emoji"]',
+      );
+      expect(emojiIcon).toHaveTextContent("📚");
+      expect(emojiIcon).not.toHaveClass("text-primary");
+
+      fireEvent.click(plain);
+      expect(plain).toBeChecked();
+      expect(
+        (plain.closest("label") as HTMLElement).querySelector("svg.lucide-folder"),
+      ).toHaveClass("text-primary");
+      expect(
+        screen.queryByRole("dialog", { name: /Change Collection icon/ }),
+      ).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
   it("moves an active Collection with busy and dismissal guards, keeps selection, auto-expands the destination, and restores row focus", async () => {
     const repository = createTestLibraryRepository({
       collections: [
