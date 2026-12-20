@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, mkdirSync } from "node:fs";
+import { createReadStream, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Annotation,
@@ -109,7 +109,7 @@ import {
 import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
-import { parseEpubFile } from "./epub-parser.js";
+import { type ParsedEpubDirectory, parseEpubDirectory, parseEpubFile } from "./epub-parser.js";
 import type {
   LibraryBackupRestoreStoragePort,
   LibraryBackupSource,
@@ -466,6 +466,14 @@ function hashFileSha256(filePath: string): Promise<string> {
     stream.on("end", () => resolve(hash.digest("hex")));
     stream.on("error", reject);
   });
+}
+
+function isDirectoryPath(targetPath: string): boolean {
+  try {
+    return statSync(targetPath).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -2938,10 +2946,18 @@ export class SqliteLibraryRepository
   private async importEpubFile(targetPath: string): Promise<ImportEpubResult> {
     let parsed: Awaited<ReturnType<typeof parseEpubFile>>;
     let epubSha256: string;
+    let directoryArchive: ParsedEpubDirectory | null = null;
     try {
-      parsed = await parseEpubFile(targetPath);
-      epubSha256 = await hashFileSha256(targetPath);
+      if (isDirectoryPath(targetPath)) {
+        directoryArchive = await parseEpubDirectory(targetPath);
+        parsed = directoryArchive.parsed;
+        epubSha256 = await hashFileSha256(directoryArchive.archivePath);
+      } else {
+        parsed = await parseEpubFile(targetPath);
+        epubSha256 = await hashFileSha256(targetPath);
+      }
     } catch (err) {
+      directoryArchive?.cleanup();
       return ImportEpubResultSchema.parse({
         status: "error",
         filePath: targetPath,
@@ -2949,6 +2965,24 @@ export class SqliteLibraryRepository
       });
     }
 
+    try {
+      return await this.importPreparedEpub(
+        targetPath,
+        parsed,
+        epubSha256,
+        directoryArchive?.archivePath ?? targetPath,
+      );
+    } finally {
+      directoryArchive?.cleanup();
+    }
+  }
+
+  private async importPreparedEpub(
+    targetPath: string,
+    parsed: Awaited<ReturnType<typeof parseEpubFile>>,
+    epubSha256: string,
+    sourceArchivePath: string,
+  ): Promise<ImportEpubResult> {
     const existing = this.db
       .prepare("SELECT * FROM books WHERE epub_sha256 = ? ORDER BY added_at DESC LIMIT 1")
       .get(epubSha256) as BookRow | undefined;
@@ -2966,7 +3000,7 @@ export class SqliteLibraryRepository
     let epubBlob: ReturnType<BookBlobStore["putEpubFromFile"]>;
     let coverBlob: ReturnType<BookBlobStore["putCover"]> | null;
     try {
-      epubBlob = this.blobStore.putEpubFromFile(targetPath, epubSha256);
+      epubBlob = this.blobStore.putEpubFromFile(sourceArchivePath, epubSha256);
       coverBlob = parsed.cover
         ? this.blobStore.putCover(parsed.cover.bytes, parsed.cover.ext)
         : null;

@@ -46,6 +46,10 @@ The tray menu includes **Reload App** directly above **Quit Tranquility**. In pa
 
 Quitting or reloading cleanly disposes active Read-Aloud and Dictation sessions, unloads STT/TTS models, stops the built-in MCP server, cancels sync and Google Drive work, terminates worker threads and macOS helper processes, and stops the local Python inference worker (unloading its models and killing its process group, with bounded SIGTERM-to-SIGKILL escalation) before exit or relaunch.
 
+## Library EPUB Import
+
+Library EPUB import supports both regular `.epub` zip archives and unpacked/exploded EPUB package directories, including Apple Books iCloud Documents `.epub` directories containing `mimetype`, `META-INF/container.xml`, and package content files; on macOS the native Import picker also allows selecting these directories directly. Unpacked directories are validated with the same EPUB parser rules as zip archives, safely traversed from regular files only (symlinks are skipped), and packaged into a deterministic, standards-valid `.epub` zip with `mimetype` first and uncompressed. The resulting archive is stored through the existing content-addressed `BookBlobStore`, so Reading Room rendering, cover extraction, duplicate detection, and sync continue to work unchanged; re-importing the same directory deduplicates by SHA-256. Invalid packages or directories missing `META-INF/container.xml` report a calm per-file error while the rest of a batch continues importing.
+
 ## macOS Distribution Packaging (Bundled Inference Runtime)
 
 Build distributable ad-hoc signed macOS Apple Silicon `.app`, DMG, and ZIP artifacts on a macOS arm64 host with Xcode Command Line Tools (`swiftc`), `uv`, Node, and pnpm installed. From a fresh clone, build the workspace packages before packaging the desktop app:
