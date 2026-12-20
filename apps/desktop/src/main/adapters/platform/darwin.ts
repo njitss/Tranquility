@@ -1519,6 +1519,7 @@ export class AppleDictationEngine implements DictationEngine {
   private readonly prepareTimeoutMs: number;
   private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
   private readonly activeChildren = new Set<ChildProcess>();
+  private readonly prepareChildren = new WeakSet<ChildProcess>();
   private readonly signaledChildren = new WeakSet<ChildProcess>();
   private disposePromise: Promise<void> | null = null;
   private lastApi: "speech-analyzer" | "sf-speech" | null = null;
@@ -2185,6 +2186,7 @@ export class AppleDictationEngine implements DictationEngine {
       return Promise.reject(new DictationEngineError("helper-unavailable"));
     }
     trackActiveChild(this.activeChildren, child);
+    this.prepareChildren.add(child);
 
     return new Promise<void>((resolve, reject) => {
       const operation: ApplePrepareOperation = {
@@ -2329,6 +2331,11 @@ export class AppleDictationEngine implements DictationEngine {
           } catch {
             // Ignore already-exited helpers.
           }
+        }
+        if (this.prepareChildren.has(child)) {
+          // dictation-prepare must be allowed its 5s reservation-release grace; its
+          // existing cleanup timer escalates to SIGKILL after the prepare grace.
+          return waitForChildExitBounded(child, APPLE_DICTATION_PREPARE_FORCE_KILL_MS);
         }
         return waitForChildExitBounded(child, HELPER_FORCE_KILL_MS, () => {
           try {

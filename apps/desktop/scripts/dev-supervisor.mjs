@@ -143,7 +143,7 @@ export function createDevSupervisor(options = {}) {
     exit(code);
   };
 
-  const reapWorkerGroupBeforeRestart = (onReady) => {
+  const reapWorkerGroupBeforeContinue = (onReady) => {
     const pidFile = getWorkerPidFile();
     const workerPid = readWorkerPid(pidFile);
     if (!killGroup || workerPid === null || !isWorkerGroupAlive(workerPid)) {
@@ -213,10 +213,11 @@ export function createDevSupervisor(options = {}) {
       if (code === DEV_RELAUNCH_EXIT_CODE) {
         restarts += 1;
         log("Tranquility Reload App requested; restarting electron-vite dev...");
-        reapWorkerGroupBeforeRestart(start);
+        reapWorkerGroupBeforeContinue(start);
         return;
       }
-      finishExit(code ?? (signal ? 1 : 0));
+      const exitCode = code ?? (signal ? 1 : 0);
+      reapWorkerGroupBeforeContinue(() => finishExit(exitCode));
     });
   };
 

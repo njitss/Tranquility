@@ -220,6 +220,38 @@ describe("dev supervisor", () => {
     expect(harness.supervisor.restarts).toBe(1);
   });
 
+  it("reaps a surviving detached worker group before exiting on a non-reload child close", async () => {
+    let workerAlive = true;
+    const harness = createHarness({
+      workerPid: 7777,
+      terminationTimeoutMs: 15,
+      groupPollIntervalMs: 5,
+      isWorkerGroupAlive: () => workerAlive,
+    });
+    harness.signalProcess.mockImplementation((target: unknown, signal: string) => {
+      if (
+        target &&
+        typeof target === "object" &&
+        "pid" in target &&
+        (target as { pid?: number }).pid === 7777 &&
+        signal === "SIGKILL"
+      ) {
+        workerAlive = false;
+      }
+    });
+    harness.supervisor.start();
+    harness.children[0]?.emit("close", 1, null);
+
+    expect(harness.exit).not.toHaveBeenCalled();
+    expect(harness.spawnFn).toHaveBeenCalledTimes(1);
+    expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGTERM", true);
+    await vi.waitFor(() =>
+      expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGKILL", true),
+    );
+    await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(1));
+    expect(harness.removeWorkerPidFile).toHaveBeenCalled();
+  });
+
   it("does not signal a stale worker pid whose process group is dead", () => {
     const harness = createHarness({
       workerPid: 7777,

@@ -1175,6 +1175,35 @@ describe("AppleDictationEngine language asset preparation", () => {
     });
   });
 
+  it("dispose waits for the dictation-prepare reservation-release grace before SIGKILL", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
+    const { engine } = createEngine(() => child as unknown as ChildProcess);
+    const preparePromise = engine.prepareLanguage({ language: "en-US" });
+    const rejection = preparePromise.catch((error: unknown) => error);
+    const disposePromise = engine.dispose();
+    await Promise.resolve();
+
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_PREPARE_FORCE_KILL_MS - 1);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(disposePromise).resolves.toBeUndefined();
+    await expect(rejection).resolves.toMatchObject({ code: "canceled" });
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(child.kill.mock.calls.filter(([signal]) => signal === "SIGKILL")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
   it("times out silent preparation and escalates hung helpers to SIGKILL after helper cancellation grace", async () => {
     expect(APPLE_DICTATION_PREPARE_FORCE_KILL_MS).toBeGreaterThan(5000);
     vi.useFakeTimers();
