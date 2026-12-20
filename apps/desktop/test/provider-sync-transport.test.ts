@@ -34,6 +34,9 @@ const emptyRecords = (): SyncRecords => ({
   notes: [],
   bookmarks: [],
   highlightPalette: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
 });
 
 function deferred<T>() {

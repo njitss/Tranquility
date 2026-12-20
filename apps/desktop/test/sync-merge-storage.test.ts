@@ -121,6 +121,9 @@ const emptyRecords = (): SyncRecords => ({
   notes: [],
   bookmarks: [],
   highlightPalette: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
 });
 
 const emptySnapshotRecords = () => {
@@ -132,6 +135,9 @@ const emptySnapshotRecords = () => {
     highlights: records.highlights,
     notes: records.notes,
     bookmarks: records.bookmarks,
+    narrationSettings: records.narrationSettings,
+    pronunciationEntries: records.pronunciationEntries,
+    spokenPlaces: records.spokenPlaces,
   };
 };
 
@@ -548,8 +554,7 @@ describe("SQLite sync merge integration", () => {
 
     const makeSnapshotFile = (records: SyncRecords) => ({
       fileName: `${REMOTE_DEVICE}.json`,
-      content: JSON.stringify({
-        formatVersion: 1,
+      content: serializeSyncSnapshot({
         writerDeviceId: REMOTE_DEVICE,
         appVersion: "0.1.0",
         exportedAt: "2026-12-20T05:00:00.000Z",
@@ -703,6 +708,9 @@ describe("SQLite sync merge integration", () => {
     expect(first).not.toContain("collectionIds");
     expect(first).not.toContain("annotationCount");
     expect(first).not.toContain("highlightPalette");
+    expect(first).toContain('"pronunciationEntries"');
+    expect(first).toContain('"narrationSettings"');
+    expect(first).toContain('"spokenPlaces"');
 
     const parsed = parseSyncSnapshotText(first, { expectedWriterDeviceId: storage.deviceId });
     expect(parsed.status).toBe("valid");
@@ -729,7 +737,7 @@ describe("SQLite sync merge integration", () => {
         {
           fileName: `${REMOTE_DEVICE}.json`,
           content: JSON.stringify({
-            formatVersion: 1,
+            formatVersion: 2,
             writerDeviceId: REMOTE_DEVICE,
             appVersion: "0.1.0",
             exportedAt: "2026-12-20T05:00:00.000Z",

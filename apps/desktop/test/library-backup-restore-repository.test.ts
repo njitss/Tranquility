@@ -9,6 +9,7 @@ import type {
   SyncBookRecord,
   SyncCollectionRecord,
 } from "@tranquility/shared";
+import { pronunciationEntryId } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
@@ -117,6 +118,9 @@ const emptyRecords = (overrides: Partial<LibraryBackupRecords> = {}): LibraryBac
   highlights: [],
   notes: [],
   bookmarks: [],
+  narrationSettings: [],
+  pronunciationEntries: [],
+  spokenPlaces: [],
   ...overrides,
 });
 
@@ -257,6 +261,7 @@ describe("SQLite Library restore transaction", () => {
     await repo.createPronunciationEntry({ phrase: "Kokoro", respelling: "ko-KO-ro" });
     const paletteBefore = repo.exportSyncRecords().highlightPalette;
     const pronunciationBefore = repo.exportSyncRecords().pronunciationEntries;
+    expect(pronunciationBefore).toHaveLength(1);
     const beforeRaw = readRawRows(userDataDir);
     const metaDeviceId = beforeRaw.meta("device_id")?.value;
     const seedBookBefore = beforeRaw.book("book-seed");
@@ -372,7 +377,20 @@ describe("SQLite Library restore transaction", () => {
     expect(afterRaw.highlight("hl-local-only-seed")).toEqual(seedHighlightBefore);
     expect(afterRaw.formatting()).toEqual(formattingBefore);
     expect(repo.exportSyncRecords().highlightPalette).toEqual(paletteBefore);
-    expect(repo.exportSyncRecords().pronunciationEntries).toEqual(pronunciationBefore);
+    const restoredPronunciation = repo
+      .exportSyncRecords()
+      .pronunciationEntries.find((entry) => entry.id === pronunciationBefore[0]?.id);
+    expect(restoredPronunciation).toMatchObject({
+      id: pronunciationBefore[0]?.id,
+      bookId: pronunciationBefore[0]?.bookId,
+      phrase: pronunciationBefore[0]?.phrase,
+      respelling: pronunciationBefore[0]?.respelling,
+      createdAt: pronunciationBefore[0]?.createdAt,
+      deviceId: repo.deviceId,
+    });
+    expect(restoredPronunciation?.deletedAt).not.toBeNull();
+    expect(restoredPronunciation?.deletedAt).toBe(restoredPronunciation?.updatedAt);
+    expect(restoredPronunciation?.updatedAt).not.toBe(pronunciationBefore[0]?.updatedAt);
   });
 
   it("stamps every restored syncable row with fresh monotonic timestamps and the current local device without adopting archive device IDs", async () => {
@@ -518,6 +536,279 @@ describe("SQLite Library restore transaction", () => {
     const created = await repo.createCollection({ name: "After Restore" });
     expect(Date.parse(created.createdAt)).toBeGreaterThan(maxRestoredUpdatedAt);
     expect(readRawRows(userDataDir).meta("device_id")?.value).toBe(metaBefore);
+  });
+
+  it("restores Read-Aloud Maturity active/tombstone/absent records with fresh stamps, preserves seed rows, and applies v1 replace semantics", async () => {
+    const { repo, userDataDir } = await openSeededRepo({
+      books: [
+        makeBook("book-real", { title: "Local Real" }),
+        makeBook("book-local-replaced", { title: "Local Replaced" }),
+        makeBook("book-seed", {
+          title: "Starter Seed",
+          epubSha256: null,
+          coverSha256: null,
+          coverExt: null,
+        }),
+      ],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    await repo.createHighlightPaletteEntry({ name: "Restore Palette", color: "#123456" });
+    await repo.updateNarrationSettings("book-real", { speed: 1.25, voiceId: "af_heart" });
+    await repo.updateNarrationSettings("book-seed", { speed: 1.5 });
+    await repo.createPronunciationEntry({ phrase: "Local", respelling: "Lo-kal" });
+    await repo.createPronunciationEntry({
+      phrase: "PerBook",
+      respelling: "Per-book",
+      bookId: "book-real",
+    });
+    await repo.createPronunciationEntry({
+      phrase: "Seedword",
+      respelling: "Seed-word",
+      bookId: "book-seed",
+    });
+    await repo.saveSpokenPlace("book-real", {
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Local spoken sentence.",
+      sectionIndex: 2,
+    });
+    await repo.saveSpokenPlace("book-seed", {
+      cfi: "epubcfi(/6/2!/4/2/1:0)",
+      quote: "Seed spoken sentence.",
+      sectionIndex: 1,
+    });
+    const paletteBefore = repo.exportSyncRecords().highlightPalette;
+
+    const archiveMax = "2099-12-31T23:59:59.999Z";
+    const archiveCreatedAt = "2025-05-01T00:00:00.000Z";
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        books: [
+          makeArchiveBook("book-archive", { updatedAt: archiveMax, deletedAt: null }),
+          makeArchiveBook("book-archive-tombstone", {
+            updatedAt: archiveMax,
+            deletedAt: archiveMax,
+          }),
+        ],
+        narrationSettings: [
+          {
+            id: "book-archive",
+            bookId: "book-archive",
+            providerId: "kokoro-tts",
+            modelId: "mlx-community/Kokoro-82M-bf16",
+            voiceId: "af_bella",
+            speed: 0.75,
+            expressiveness: null,
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+          {
+            id: "book-archive-tombstone",
+            bookId: "book-archive-tombstone",
+            providerId: null,
+            modelId: null,
+            voiceId: null,
+            speed: null,
+            expressiveness: null,
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: archiveMax,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        pronunciationEntries: [
+          {
+            id: pronunciationEntryId(null, "Archive"),
+            bookId: null,
+            phrase: "Archive",
+            respelling: "Ar-kive",
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+          {
+            id: pronunciationEntryId("book-archive", "ArchiveName"),
+            bookId: "book-archive",
+            phrase: "ArchiveName",
+            respelling: "Ar-kive-name",
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+          {
+            id: pronunciationEntryId(null, "Gone"),
+            bookId: null,
+            phrase: "Gone",
+            respelling: "Gawn",
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: archiveMax,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        spokenPlaces: [
+          {
+            id: "book-archive",
+            bookId: "book-archive",
+            cfi: "epubcfi(/6/4!/4/2/1:0)",
+            quote: "Archive spoken sentence.",
+            sectionIndex: 3,
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+          {
+            id: "book-archive-tombstone",
+            bookId: "book-archive-tombstone",
+            cfi: "epubcfi(/6/4!/4/2/1:0)",
+            quote: "Tombstoned spoken sentence.",
+            sectionIndex: 1,
+            createdAt: archiveCreatedAt,
+            updatedAt: archiveMax,
+            deletedAt: archiveMax,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+      }),
+    );
+
+    const records = repo.exportSyncRecords();
+    const restoredRows = [
+      ...records.narrationSettings,
+      ...records.pronunciationEntries,
+      ...records.spokenPlaces,
+    ];
+    expect(restoredRows.length).toBeGreaterThan(0);
+    for (const row of restoredRows) {
+      expect(row.deviceId).toBe(repo.deviceId);
+      expect(Date.parse(row.updatedAt)).toBeGreaterThan(Date.parse(archiveMax));
+      if (row.deletedAt !== null) {
+        expect(row.deletedAt).toBe(row.updatedAt);
+      }
+    }
+    expect(new Set(restoredRows.map((row) => row.updatedAt)).size).toBe(restoredRows.length);
+    expect(records.highlightPalette).toEqual(paletteBefore);
+
+    expect(records.narrationSettings.find((row) => row.id === "book-archive")).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_bella",
+      speed: 0.75,
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    const archiveNarrationTombstone = records.narrationSettings.find(
+      (row) => row.id === "book-archive-tombstone",
+    );
+    expect(archiveNarrationTombstone?.deletedAt).not.toBeNull();
+    expect(archiveNarrationTombstone?.deletedAt).toBe(archiveNarrationTombstone?.updatedAt);
+    const absentNarration = records.narrationSettings.find((row) => row.id === "book-real");
+    expect(absentNarration).toMatchObject({ speed: 1.25, voiceId: "af_heart" });
+    expect(absentNarration?.deletedAt).not.toBeNull();
+    expect(absentNarration?.deletedAt).toBe(absentNarration?.updatedAt);
+
+    expect(
+      records.pronunciationEntries.find((row) => row.id === pronunciationEntryId(null, "Archive")),
+    ).toMatchObject({
+      respelling: "Ar-kive",
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    const goneEntry = records.pronunciationEntries.find(
+      (row) => row.id === pronunciationEntryId(null, "Gone"),
+    );
+    expect(goneEntry?.deletedAt).not.toBeNull();
+    expect(goneEntry?.deletedAt).toBe(goneEntry?.updatedAt);
+    const absentLocalPronunciation = records.pronunciationEntries.find(
+      (row) => row.id === pronunciationEntryId(null, "Local"),
+    );
+    expect(absentLocalPronunciation).toMatchObject({ respelling: "Lo-kal" });
+    expect(absentLocalPronunciation?.deletedAt).not.toBeNull();
+    expect(absentLocalPronunciation?.deletedAt).toBe(absentLocalPronunciation?.updatedAt);
+    expect(
+      records.pronunciationEntries.find(
+        (row) => row.id === pronunciationEntryId("book-real", "PerBook"),
+      )?.deletedAt,
+    ).not.toBeNull();
+    expect(
+      records.pronunciationEntries.some(
+        (row) => row.id === pronunciationEntryId("book-seed", "Seedword"),
+      ),
+    ).toBe(false);
+
+    expect(records.spokenPlaces.find((row) => row.id === "book-archive")).toMatchObject({
+      quote: "Archive spoken sentence.",
+      sectionIndex: 3,
+      createdAt: archiveCreatedAt,
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    expect(records.spokenPlaces.find((row) => row.id === "book-archive-tombstone")?.deletedAt).toBe(
+      records.spokenPlaces.find((row) => row.id === "book-archive-tombstone")?.updatedAt,
+    );
+    const absentSpoken = records.spokenPlaces.find((row) => row.id === "book-real");
+    expect(absentSpoken).toMatchObject({ quote: "Local spoken sentence." });
+    expect(absentSpoken?.deletedAt).not.toBeNull();
+    expect(absentSpoken?.deletedAt).toBe(absentSpoken?.updatedAt);
+
+    await expect(repo.getNarrationSettings("book-seed")).resolves.toMatchObject({
+      speed: 1.5,
+    });
+    expect(await repo.listPronunciationEntries("book-seed")).toEqual([
+      expect.objectContaining({ phrase: "Seedword", respelling: "Seed-word" }),
+    ]);
+    await expect(repo.getSpokenPlace("book-seed")).resolves.toMatchObject({
+      quote: "Seed spoken sentence.",
+    });
+
+    const v1Archive = {
+      books: [makeArchiveBook("book-v1-archive", { updatedAt: archiveMax, deletedAt: null })],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    repo.restoreLibraryBackup(v1Archive as unknown as LibraryBackupRecords);
+
+    const afterV1 = repo.exportSyncRecords();
+    for (const row of [
+      ...afterV1.narrationSettings,
+      ...afterV1.pronunciationEntries,
+      ...afterV1.spokenPlaces,
+    ]) {
+      expect(row.deletedAt).not.toBeNull();
+      expect(row.deletedAt).toBe(row.updatedAt);
+      expect(row.deviceId).toBe(repo.deviceId);
+    }
+    await expect(repo.getNarrationSettings("book-real")).resolves.toBeNull();
+    expect(await repo.listPronunciationEntries(null)).toEqual([]);
+    await expect(repo.getSpokenPlace("book-archive")).resolves.toBeNull();
+    await expect(repo.getNarrationSettings("book-seed")).resolves.toMatchObject({ speed: 1.5 });
+    expect(await repo.listPronunciationEntries("book-seed")).toHaveLength(1);
+    await expect(repo.getSpokenPlace("book-seed")).resolves.toMatchObject({
+      quote: "Seed spoken sentence.",
+    });
+    expect(readRawRows(userDataDir).book("book-seed")).toBeDefined();
+
+    const created = await repo.createCollection({ name: "After Read-Aloud Restore" });
+    expect(Date.parse(created.createdAt)).toBeGreaterThan(
+      Date.parse(
+        [...afterV1.narrationSettings, ...afterV1.pronunciationEntries, ...afterV1.spokenPlaces]
+          .map((row) => row.updatedAt)
+          .sort()
+          .at(-1) ?? archiveMax,
+      ),
+    );
   });
 
   it("stages archive blobs locally and removes only old local blobs unreferenced after commit", async () => {

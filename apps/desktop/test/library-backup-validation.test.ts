@@ -209,6 +209,9 @@ const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords => ({
     },
   ],
   bookmarks: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
   ...overrides,
 });
 
@@ -322,7 +325,7 @@ describe("Library backup archive validation and staging security", () => {
     }
     expect(result.manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
-      formatVersion: 1,
+      formatVersion: 2,
       createdAt: "2026-12-20T10:00:00.000Z",
     });
     expect(result.records.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -338,12 +341,12 @@ describe("Library backup archive validation and staging security", () => {
       "newer.zip",
       entriesWithManifest(parts, {
         ...parts.manifest,
-        formatVersion: 2,
+        formatVersion: 3,
         futureField: true,
       }),
     );
     const newer = await validateLibraryBackupArchive(newerPath);
-    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 2 });
+    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 3 });
     if (newer.status === "newer-format") {
       expect(newer.message).toMatch(/newer version of Tranquility/i);
     }
@@ -363,6 +366,105 @@ describe("Library backup archive validation and staging security", () => {
     });
     await expect(validateLibraryBackupArchive(dir)).resolves.toMatchObject({
       status: "unavailable",
+    });
+  });
+
+  it("reads v1 archives and v2 archives with missing Read-Aloud arrays as empty, and rejects duplicate new records", async () => {
+    const dir = createTempDir();
+    const parts = makeParts();
+    const {
+      narrationSettings: _narrationSettings,
+      pronunciationEntries: _pronunciationEntries,
+      spokenPlaces: _spokenPlaces,
+      ...v1Records
+    } = parts.records;
+    const v1RecordsBytes = Buffer.from(JSON.stringify(v1Records), "utf8");
+    const v1Manifest = {
+      ...parts.manifest,
+      formatVersion: 1,
+      records: {
+        path: "records.json",
+        bytes: v1RecordsBytes.length,
+        sha256: sha256(v1RecordsBytes),
+      },
+    };
+    const v1Path = writeArchive(dir, "valid-v1.zip", [
+      { name: "manifest.json", data: Buffer.from(JSON.stringify(v1Manifest), "utf8") },
+      { name: "records.json", data: v1RecordsBytes },
+      ...parts.entries.slice(2),
+    ]);
+    const v1 = await validateLibraryBackupArchive(v1Path);
+    expect(v1.status).toBe("valid");
+    if (v1.status !== "valid") {
+      throw new Error("Expected valid v1 archive");
+    }
+    expect(v1.manifest.formatVersion).toBe(1);
+    expect(v1.records).toEqual({
+      ...v1Records,
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    });
+    expect(v1.summary).toEqual({
+      createdAt: "2026-12-20T10:00:00.000Z",
+      books: 1,
+      collections: 1,
+      annotations: 2,
+    });
+
+    const v2MissingArraysPath = writeArchive(
+      dir,
+      "v2-missing-read-aloud.zip",
+      entriesWithRecords(parts, v1RecordsBytes),
+    );
+    const v2MissingArrays = await validateLibraryBackupArchive(v2MissingArraysPath);
+    expect(v2MissingArrays.status).toBe("valid");
+    if (v2MissingArrays.status === "valid") {
+      expect(v2MissingArrays.manifest.formatVersion).toBe(2);
+      expect(v2MissingArrays.records).toEqual({
+        ...v1Records,
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      });
+    }
+
+    const duplicateNarration = makeParts({
+      records: makeRecords({
+        narrationSettings: [
+          {
+            id: "book-real",
+            bookId: "book-real",
+            providerId: null,
+            modelId: null,
+            voiceId: null,
+            speed: 1.25,
+            expressiveness: null,
+            createdAt: "2026-12-20T10:00:22.000Z",
+            updatedAt: "2026-12-20T10:00:22.000Z",
+            deletedAt: null,
+            deviceId: "device-local",
+          },
+          {
+            id: "book-real",
+            bookId: "book-real",
+            providerId: null,
+            modelId: null,
+            voiceId: null,
+            speed: 1.5,
+            expressiveness: null,
+            createdAt: "2026-12-20T10:00:22.000Z",
+            updatedAt: "2026-12-20T10:00:22.000Z",
+            deletedAt: null,
+            deviceId: "device-local",
+          },
+        ],
+      }),
+    });
+    const duplicatePath = writeArchive(dir, "duplicate-narration.zip", duplicateNarration.entries);
+    await expect(validateLibraryBackupArchive(duplicatePath)).resolves.toMatchObject({
+      status: "invalid",
+      reason: "duplicate-record",
     });
   });
 

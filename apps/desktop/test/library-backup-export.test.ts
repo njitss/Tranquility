@@ -74,6 +74,10 @@ const makeRecords = (books: SyncBookRecord[] = [makeBook()]): SyncRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
+  pronunciationEntries: [],
+  narrationSettings: [],
+  spokenPlaces: [],
 });
 
 describe("Library backup export flow", () => {

@@ -63,6 +63,18 @@ export const SYNC_ENTITY_REGISTRY: readonly SyncEntityRegistration[] = Object.fr
     createdAtColumn: "created_at",
     requiredColumns: Object.freeze(["id", "created_at", "updated_at", "deleted_at", "device_id"]),
   }),
+  Object.freeze({
+    entity: "narrationSettings",
+    tableName: "narration_settings",
+    createdAtColumn: "created_at",
+    requiredColumns: Object.freeze(["id", "created_at", "updated_at", "deleted_at", "device_id"]),
+  }),
+  Object.freeze({
+    entity: "spokenPlaces",
+    tableName: "spoken_places",
+    createdAtColumn: "created_at",
+    requiredColumns: Object.freeze(["id", "created_at", "updated_at", "deleted_at", "device_id"]),
+  }),
 ]);
 
 export function assertSyncEntityRegistrySchema(db: Database.Database): void {

@@ -24,6 +24,7 @@ import {
   type LibraryBackupPreview,
   type LibraryBackupRecords,
   LibraryBackupRecordsSchema,
+  LibraryBackupRecordsV1Schema,
   type SyncRecords,
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
@@ -281,6 +282,9 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     highlights: input.highlights,
     notes: input.notes,
     bookmarks: input.bookmarks,
+    narrationSettings: input.narrationSettings,
+    pronunciationEntries: input.pronunciationEntries,
+    spokenPlaces: input.spokenPlaces,
   });
   return {
     books: sortRecordsById(parsed.books),
@@ -289,6 +293,9 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     highlights: sortRecordsById(parsed.highlights),
     notes: sortRecordsById(parsed.notes),
     bookmarks: sortRecordsById(parsed.bookmarks),
+    narrationSettings: sortRecordsById(parsed.narrationSettings),
+    pronunciationEntries: sortRecordsById(parsed.pronunciationEntries),
+    spokenPlaces: sortRecordsById(parsed.spokenPlaces),
   };
 }
 
@@ -859,7 +866,7 @@ function parseManifestBuffer(buffer: Buffer):
   return { kind: "valid", manifest: parsed.data };
 }
 
-function parseRecordsBuffer(buffer: Buffer): LibraryBackupRecords {
+function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
   try {
@@ -867,13 +874,28 @@ function parseRecordsBuffer(buffer: Buffer): LibraryBackupRecords {
   } catch {
     throw new BackupValidationFailure("invalid-json", "The backup records are not valid JSON.");
   }
-  const parsed = LibraryBackupRecordsSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+  let records: LibraryBackupRecords;
+  if (formatVersion === 1) {
+    const parsed = LibraryBackupRecordsV1Schema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = {
+      ...parsed.data,
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    };
+  } else {
+    const parsed = LibraryBackupRecordsSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = parsed.data;
   }
-  for (const records of Object.values(parsed.data)) {
+  for (const entityRecords of Object.values(records)) {
     const seenIds = new Set<string>();
-    for (const record of records) {
+    for (const record of entityRecords) {
       if (seenIds.has(record.id)) {
         throw new BackupValidationFailure(
           "duplicate-record",
@@ -883,7 +905,7 @@ function parseRecordsBuffer(buffer: Buffer): LibraryBackupRecords {
       seenIds.add(record.id);
     }
   }
-  return parsed.data;
+  return records;
 }
 
 function summarizeRecords(createdAt: string, records: LibraryBackupRecords): LibraryBackupPreview {
@@ -933,7 +955,7 @@ function validateArchiveFacts(params: {
       "The backup does not match its manifest.",
     );
   }
-  const records = parseRecordsBuffer(params.recordsFact.buffer);
+  const records = parseRecordsBuffer(params.recordsFact.buffer, manifest.formatVersion);
 
   const manifestBlobs = new Map(manifest.blobs.map((blob) => [blob.path, blob]));
   for (const blobPath of params.blobFacts.keys()) {

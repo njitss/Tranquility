@@ -1,4 +1,4 @@
-import type { SyncRecords, SyncSnapshotRecords } from "@tranquility/shared";
+import type { SyncRecords, SyncSnapshotRecords, SyncSnapshotRecordsV1 } from "@tranquility/shared";
 
 export interface SyncRecordMergeMetadata {
   readonly id: string;
@@ -91,17 +91,25 @@ function mergeEntityRecords<T extends SyncRecordMergeMetadata>(
  * Pure, deterministic, idempotent, convergent merge of sync record sets by id.
  * Records are stored independently; merges never synthesize cascading tombstones.
  */
-export type SyncMergeRecordSet = SyncRecords | SyncSnapshotRecords;
+export type SyncMergeRecordSet = SyncRecords | SyncSnapshotRecords | SyncSnapshotRecordsV1;
 
 export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>): SyncRecords {
   const highlightPaletteRecordSets: Array<SyncRecords["highlightPalette"]> = [];
   const pronunciationRecordSets: Array<SyncRecords["pronunciationEntries"]> = [];
+  const narrationSettingsRecordSets: Array<SyncRecords["narrationSettings"]> = [];
+  const spokenPlacesRecordSets: Array<SyncRecords["spokenPlaces"]> = [];
   for (const records of recordSets) {
     if ("highlightPalette" in records) {
       highlightPaletteRecordSets.push(records.highlightPalette);
     }
     if ("pronunciationEntries" in records) {
       pronunciationRecordSets.push(records.pronunciationEntries);
+    }
+    if ("narrationSettings" in records) {
+      narrationSettingsRecordSets.push(records.narrationSettings);
+    }
+    if ("spokenPlaces" in records) {
+      spokenPlacesRecordSets.push(records.spokenPlaces);
     }
   }
   return {
@@ -113,5 +121,7 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
     bookmarks: mergeEntityRecords(recordSets.map((records) => records.bookmarks)),
     highlightPalette: mergeEntityRecords(highlightPaletteRecordSets),
     pronunciationEntries: mergeEntityRecords(pronunciationRecordSets),
+    narrationSettings: mergeEntityRecords(narrationSettingsRecordSets),
+    spokenPlaces: mergeEntityRecords(spokenPlacesRecordSets),
   };
 }

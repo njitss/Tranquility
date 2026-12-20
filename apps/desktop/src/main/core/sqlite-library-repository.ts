@@ -330,6 +330,9 @@ function findMaxRestoreTimestampMs(records: LibraryBackupRecords, floorMs: numbe
     records.highlights,
     records.notes,
     records.bookmarks,
+    records.narrationSettings,
+    records.pronunciationEntries,
+    records.spokenPlaces,
   ];
   for (const group of recordGroups) {
     for (const record of group) {
@@ -422,7 +425,24 @@ function buildRestoredSyncRecords(
       deviceId,
     ),
     highlightPalette: [],
-    pronunciationEntries: [],
+    narrationSettings: buildRestoredEntityRecords(
+      archive.narrationSettings,
+      local.narrationSettings,
+      nextTimestamp,
+      deviceId,
+    ),
+    pronunciationEntries: buildRestoredEntityRecords(
+      archive.pronunciationEntries,
+      local.pronunciationEntries,
+      nextTimestamp,
+      deviceId,
+    ),
+    spokenPlaces: buildRestoredEntityRecords(
+      archive.spokenPlaces,
+      local.spokenPlaces,
+      nextTimestamp,
+      deviceId,
+    ),
   };
 }
 
@@ -512,11 +532,7 @@ export class SqliteLibraryRepository
 
   private initializeTimestampClock(): void {
     let maxMs = this.lastTimestampMs;
-    const tables = [
-      ...SYNC_ENTITY_REGISTRY.map((registration) => registration.tableName),
-      "narration_settings",
-      "spoken_places",
-    ];
+    const tables = SYNC_ENTITY_REGISTRY.map((registration) => registration.tableName);
     for (const tableName of tables) {
       const rows = this.db.prepare(`SELECT updated_at FROM ${tableName}`).all() as Array<{
         updated_at: string;
@@ -581,6 +597,20 @@ export class SqliteLibraryRepository
         ORDER BY id ASC
       `)
       .all() as PronunciationEntryRow[];
+    const narrationSettingsRows = this.db
+      .prepare(`
+        SELECT * FROM narration_settings
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as NarrationSettingsRow[];
+    const spokenPlaceRows = this.db
+      .prepare(`
+        SELECT * FROM spoken_places
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as SpokenPlaceRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -668,6 +698,30 @@ export class SqliteLibraryRepository
         bookId: row.book_id,
         phrase: row.phrase,
         respelling: row.respelling,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      narrationSettings: narrationSettingsRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        providerId: row.provider_id,
+        modelId: row.model_id,
+        voiceId: row.voice_id,
+        speed: row.speed,
+        expressiveness: row.expressiveness,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      spokenPlaces: spokenPlaceRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        cfi: row.cfi,
+        quote: row.quote,
+        sectionIndex: row.section_index,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -790,6 +844,12 @@ export class SqliteLibraryRepository
       pronunciationEntries: parsedRecords.pronunciationEntries.filter(
         (entry) => entry.bookId === null || !localSeedBookIds.has(entry.bookId),
       ),
+      narrationSettings: parsedRecords.narrationSettings.filter(
+        (settings) => !localSeedBookIds.has(settings.bookId),
+      ),
+      spokenPlaces: parsedRecords.spokenPlaces.filter(
+        (place) => !localSeedBookIds.has(place.bookId),
+      ),
     };
     const records = mergeSyncRecords([filteredRecords]);
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
@@ -909,6 +969,37 @@ export class SqliteLibraryRepository
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertNarrationSettings = this.db.prepare(`
+      INSERT INTO narration_settings (
+        id, book_id, provider_id, model_id, voice_id, speed, expressiveness,
+        created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        provider_id = excluded.provider_id,
+        model_id = excluded.model_id,
+        voice_id = excluded.voice_id,
+        speed = excluded.speed,
+        expressiveness = excluded.expressiveness,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertSpokenPlace = this.db.prepare(`
+      INSERT INTO spoken_places (
+        id, book_id, cfi, quote, section_index, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        cfi = excluded.cfi,
+        quote = excluded.quote,
+        section_index = excluded.section_index,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -931,6 +1022,14 @@ export class SqliteLibraryRepository
       const winningPronunciationEntries = selectWinningRecords(
         records.pronunciationEntries,
         localRecords.pronunciationEntries,
+      );
+      const winningNarrationSettings = selectWinningRecords(
+        records.narrationSettings,
+        localRecords.narrationSettings,
+      );
+      const winningSpokenPlaces = selectWinningRecords(
+        records.spokenPlaces,
+        localRecords.spokenPlaces,
       );
       const effectivePronunciationEntries = new Map(
         localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
@@ -1046,6 +1145,34 @@ export class SqliteLibraryRepository
           entry.deviceId,
         );
       }
+      for (const settings of winningNarrationSettings) {
+        upsertNarrationSettings.run(
+          settings.id,
+          settings.bookId,
+          settings.providerId,
+          settings.modelId,
+          settings.voiceId,
+          settings.speed,
+          settings.expressiveness,
+          settings.createdAt,
+          settings.updatedAt,
+          settings.deletedAt,
+          settings.deviceId,
+        );
+      }
+      for (const place of winningSpokenPlaces) {
+        upsertSpokenPlace.run(
+          place.id,
+          place.bookId,
+          place.cfi,
+          place.quote,
+          place.sectionIndex,
+          place.createdAt,
+          place.updatedAt,
+          place.deletedAt,
+          place.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
@@ -1054,7 +1181,9 @@ export class SqliteLibraryRepository
           winningNotes.length +
           winningBookmarks.length +
           winningHighlightPalette.length +
-          winningPronunciationEntries.length >
+          winningPronunciationEntries.length +
+          winningNarrationSettings.length +
+          winningSpokenPlaces.length >
         0
       );
     });
@@ -1080,6 +1209,8 @@ export class SqliteLibraryRepository
       records.bookmarks,
       records.highlightPalette,
       records.pronunciationEntries,
+      records.narrationSettings,
+      records.spokenPlaces,
     ];
     for (const group of recordGroups) {
       for (const record of group) {

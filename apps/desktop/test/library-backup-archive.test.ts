@@ -16,6 +16,7 @@ import {
   LibraryBackupManifestSchema,
   LibraryBackupRecordsSchema,
   SyncRecordsSchema,
+  pronunciationEntryId,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
@@ -213,8 +214,39 @@ describe("Library backup archive core", () => {
     };
     const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore, seed });
     repos.push(repo);
+    await repo.updateNarrationSettings("book-tombstone", { speed: 0.75 });
+    await repo.saveSpokenPlace("book-tombstone", {
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Tombstoned book spoken place.",
+      sectionIndex: 1,
+    });
     await repo.removeBook("book-tombstone");
     await repo.deleteBookmark("bm-real");
+    await repo.updateNarrationSettings("book-real", { speed: 1.25, voiceId: "af_heart" });
+    await repo.updateNarrationSettings("book-local-seed", { speed: 1.5 });
+    await repo.createPronunciationEntry({ phrase: "Siobhan", respelling: "Shiv-awn" });
+    await repo.createPronunciationEntry({
+      phrase: "Kokoro",
+      respelling: "ko-KO-ro",
+      bookId: "book-real",
+    });
+    await repo.createPronunciationEntry({
+      phrase: "Seedword",
+      respelling: "Seed-word",
+      bookId: "book-local-seed",
+    });
+    await repo.createPronunciationEntry({ phrase: "Retired", respelling: "Re-tired" });
+    await repo.deletePronunciationEntry(pronunciationEntryId(null, "Retired"));
+    await repo.saveSpokenPlace("book-real", {
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "A quiet desk.",
+      sectionIndex: 2,
+    });
+    await repo.saveSpokenPlace("book-local-seed", {
+      cfi: "epubcfi(/6/2!/4/2/1:0)",
+      quote: "Seed sentence.",
+      sectionIndex: 1,
+    });
     return {
       repo,
       blobStore,
@@ -265,7 +297,7 @@ describe("Library backup archive core", () => {
     const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
     expect(manifest).toMatchObject({
       format: "tranquility-library-backup",
-      formatVersion: 1,
+      formatVersion: 2,
       createdAt: "2026-12-20T10:00:00.000Z",
       appVersion: "0.1.0",
       records: {
@@ -294,20 +326,39 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
-    const {
-      highlightPalette: _highlightPalette,
-      pronunciationEntries: _pronunciationEntries,
-      ...repoBackupRecords
-    } = repoRecords;
+    const { highlightPalette: _highlightPalette, ...repoBackupRecords } = repoRecords;
     expect(records).toEqual(repoBackupRecords);
     expect(records.books.map((book) => book.id)).toEqual(["book-real", "book-tombstone"]);
     expect(records.books.find((book) => book.id === "book-tombstone")?.deletedAt).not.toBeNull();
     expect(records.bookmarks[0]?.deletedAt).not.toBeNull();
+    expect(records.narrationSettings.map((record) => record.id)).toEqual([
+      "book-real",
+      "book-tombstone",
+    ]);
+    expect(
+      records.narrationSettings.find((record) => record.id === "book-tombstone")?.deletedAt,
+    ).not.toBeNull();
+    expect(records.pronunciationEntries.some((record) => record.bookId === null)).toBe(true);
+    expect(records.pronunciationEntries.some((record) => record.bookId === "book-real")).toBe(true);
+    expect(
+      records.pronunciationEntries.find(
+        (record) => record.id === pronunciationEntryId(null, "Retired"),
+      )?.deletedAt,
+    ).not.toBeNull();
+    expect(records.spokenPlaces.map((record) => record.id)).toEqual([
+      "book-real",
+      "book-tombstone",
+    ]);
+    expect(
+      records.spokenPlaces.find((record) => record.id === "book-tombstone")?.deletedAt,
+    ).not.toBeNull();
     expect(recordsBytes.toString("utf8")).not.toContain("book-local-seed");
     expect(recordsBytes.toString("utf8")).not.toContain("reader_formatting");
     expect(recordsBytes.toString("utf8")).not.toContain("pendingBlobs");
     expect(recordsBytes.toString("utf8")).not.toContain("highlightPalette");
-    expect(recordsBytes.toString("utf8")).not.toContain("pronunciationEntries");
+    expect(recordsBytes.toString("utf8")).toContain('"pronunciationEntries"');
+    expect(recordsBytes.toString("utf8")).toContain('"narrationSettings"');
+    expect(recordsBytes.toString("utf8")).toContain('"spokenPlaces"');
 
     // Exporting again with the same clock produces identical entry order/content.
     const secondPath = join(exportDir, "second.zip");
