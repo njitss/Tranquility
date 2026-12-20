@@ -120,11 +120,11 @@ export function BookOptionsMenu({
   };
 
   useEffect(() => {
-    if (!creatingCollection && restoreNewCollectionFocusRef.current) {
+    if (!creatingCollection && !submittingCollection && restoreNewCollectionFocusRef.current) {
       restoreNewCollectionFocusRef.current = false;
       newCollectionButtonRef.current?.focus();
     }
-  }, [creatingCollection]);
+  }, [creatingCollection, submittingCollection]);
 
   useEffect(() => {
     if (!submittingCollection && creatingCollection && restoreNewCollectionInputFocusRef.current) {
@@ -420,8 +420,14 @@ export function BookOptionsMenu({
                   ref={newCollectionButtonRef}
                   type="button"
                   aria-label="New Collection"
-                  onClick={() => setCreatingCollection(true)}
-                  className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  aria-disabled={submittingCollection}
+                  onClick={() => {
+                    if (submittingCollection) {
+                      return;
+                    }
+                    setCreatingCollection(true);
+                  }}
+                  className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <Icon icon={Plus} size="xs" />
                   <span>New Collection</span>
