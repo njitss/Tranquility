@@ -50,6 +50,7 @@ export const TTSSettingsSchema = z.object({
   sentencePauseMs: z.number().int().min(0).max(5000).default(200),
   providerConfig: z.record(z.record(z.unknown())).default({}),
 });
+export type TTSSettings = z.infer<typeof TTSSettingsSchema>;
 
 const stripUndefined = <T extends Record<string, unknown>>(obj: T): T =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;

@@ -65,6 +65,10 @@ function createFakeRepository() {
     createBookmark: (input) => inner.createBookmark(input),
     updateBookmark: (bookmarkId, patch) => inner.updateBookmark(bookmarkId, patch),
     deleteBookmark: (bookmarkId) => inner.deleteBookmark(bookmarkId),
+    getNarrationSettings: (bookId) => inner.getNarrationSettings(bookId),
+    updateNarrationSettings: (bookId, patch) => inner.updateNarrationSettings(bookId, patch),
+    clearNarrationSetting: (bookId, field) => inner.clearNarrationSetting(bookId, field),
+    resetNarrationSettings: (bookId) => inner.resetNarrationSettings(bookId),
     importEpub,
     lookupDefinition: (term) => inner.lookupDefinition(term),
   };

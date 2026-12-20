@@ -584,6 +584,9 @@ describe("registerIpcHandlers", () => {
 
     await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "read-aloud" });
+    expect(onOpenSettings).toHaveBeenLastCalledWith({ section: "read-aloud" });
+    expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "pitch" })).toThrow();
   });
 
   it("toggles audioHostConnected on subscribe/detach and validates TTS_PLAYBACK_PROGRESS payloads", async () => {

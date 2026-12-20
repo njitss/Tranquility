@@ -1,14 +1,17 @@
-import type {
-  ActiveSlotStatus,
-  ModelEvent,
-  OverlayViewState,
-  ReadAloudCommand,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSPlaybackProgress,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
-  TTSStreamEvent,
+import {
+  type ActiveSlotStatus,
+  type ModelEvent,
+  type NarrationSettings,
+  type OverlayViewState,
+  type ProviderDescriptor,
+  type ReadAloudCommand,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSPlaybackProgress,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type TTSStreamEvent,
+  resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
 import type { SettingsStore } from "./settings-store.js";
@@ -86,12 +89,31 @@ export interface SpeechWaitResult {
   terminal: SpeechTerminalOutcome;
 }
 
+export interface NarrationSettingsReader {
+  getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
+}
+
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
   workerClient: InferenceWorkerClientPort;
   hotkeys: HotkeyAdapter;
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  narrationSettingsReader?: NarrationSettingsReader;
+  getTtsProviders?: () => readonly ProviderDescriptor[];
+}
+
+interface EffectiveSpeechSettings {
+  providerId: string;
+  modelId: string;
+  voiceId: string;
+  speed: number;
+  expressiveness: number | null;
+  supportsExpressiveness: boolean;
+  providerConfig: Record<string, unknown>;
+  pitch: number;
+  volume: number;
+  sentencePauseMs: number;
 }
 
 export class TTSQueueCoordinator {
@@ -411,10 +433,64 @@ export class TTSQueueCoordinator {
 
   async preloadSelectedModel(): Promise<void> {
     try {
-      await this.ensureTtsModelReady();
+      const effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
+      await this.ensureTtsModelReady(undefined, effective);
     } catch {
       // Background preload failures stay out of the Overlay Pill; speech reports its own errors.
     }
+  }
+
+  private resolveGlobalTtsSettings(
+    settings: ReturnType<SettingsStore["get"]>,
+  ): EffectiveSpeechSettings {
+    const providers = this.deps.getTtsProviders?.() ?? [];
+    const provider = providers.find((candidate) => candidate.id === settings.tts.providerId);
+    const supportsExpressiveness = provider ? Boolean(provider.capabilities.expressiveness) : true;
+    return {
+      providerId: settings.tts.providerId,
+      modelId: settings.tts.modelId,
+      voiceId: settings.tts.voiceId,
+      speed: settings.tts.speed,
+      expressiveness: supportsExpressiveness ? settings.tts.expressiveness : null,
+      supportsExpressiveness,
+      providerConfig: settings.tts.providerConfig[settings.tts.providerId] ?? {},
+      pitch: settings.tts.pitch,
+      volume: settings.tts.volume,
+      sentencePauseMs: settings.tts.sentencePauseMs,
+    };
+  }
+
+  private async resolveSpeechSettings(
+    ownerBookId: string | null,
+  ): Promise<EffectiveSpeechSettings> {
+    const settings = this.deps.settingsStore.get();
+    if (!ownerBookId || !this.deps.narrationSettingsReader) {
+      return this.resolveGlobalTtsSettings(settings);
+    }
+    let override: NarrationSettings | null = null;
+    try {
+      override = await this.deps.narrationSettingsReader.getNarrationSettings(ownerBookId);
+    } catch {
+      override = null;
+    }
+    const providers = this.deps.getTtsProviders?.() ?? [];
+    const resolved = resolveEffectiveNarrationSettings({
+      override,
+      global: settings.tts,
+      providers,
+    });
+    return {
+      providerId: resolved.providerId,
+      modelId: resolved.modelId,
+      voiceId: resolved.voiceId,
+      speed: resolved.speed,
+      expressiveness: resolved.expressiveness,
+      supportsExpressiveness: resolved.supportsExpressiveness,
+      providerConfig: settings.tts.providerConfig[resolved.providerId] ?? {},
+      pitch: settings.tts.pitch,
+      volume: settings.tts.volume,
+      sentencePauseMs: settings.tts.sentencePauseMs,
+    };
   }
 
   private assertModelOperationActive(operation: ModelLoadOperation): void {
@@ -491,13 +567,17 @@ export class TTSQueueCoordinator {
     }
   }
 
-  async ensureTtsModelReady(onPreparing?: () => void): Promise<void> {
+  async ensureTtsModelReady(
+    onPreparing?: () => void,
+    effective?: EffectiveSpeechSettings,
+  ): Promise<void> {
     if (this.disposed) {
       throw new TtsModelWaitCancelledError();
     }
     const settings = this.deps.settingsStore.get();
-    const providerId = settings.tts.providerId;
-    const modelId = settings.tts.modelId;
+    const resolvedEffective = effective ?? this.resolveGlobalTtsSettings(settings);
+    const providerId = resolvedEffective.providerId;
+    const modelId = resolvedEffective.modelId;
     const key = `${providerId}:${modelId}`;
     let operation = this.modelLoadOperations.get(key);
     if (!operation || operation.cancelled) {
@@ -510,13 +590,16 @@ export class TTSQueueCoordinator {
       };
       operation = created;
       this.modelLoadOperations.set(key, created);
-      created.promise = this.loadTtsModelForSpeech(providerId, modelId, settings, created).finally(
-        () => {
-          if (this.modelLoadOperations.get(key) === created) {
-            this.modelLoadOperations.delete(key);
-          }
-        },
-      );
+      created.promise = this.loadTtsModelForSpeech(
+        providerId,
+        modelId,
+        resolvedEffective,
+        created,
+      ).finally(() => {
+        if (this.modelLoadOperations.get(key) === created) {
+          this.modelLoadOperations.delete(key);
+        }
+      });
     }
 
     const activeOperation = operation;
@@ -548,7 +631,7 @@ export class TTSQueueCoordinator {
   private async loadTtsModelForSpeech(
     providerId: string,
     modelId: string,
-    settings: ReturnType<SettingsStore["get"]>,
+    effective: EffectiveSpeechSettings,
     operation: ModelLoadOperation,
   ): Promise<void> {
     this.assertModelOperationActive(operation);
@@ -582,8 +665,10 @@ export class TTSQueueCoordinator {
         provider_id: providerId,
         model_id: modelId,
         config: {
-          ...(settings.tts.providerConfig[providerId] ?? {}),
-          expressiveness: settings.tts.expressiveness,
+          ...effective.providerConfig,
+          ...(effective.supportsExpressiveness && effective.expressiveness !== null
+            ? { expressiveness: effective.expressiveness }
+            : {}),
         },
       }),
     );
@@ -780,6 +865,16 @@ export class TTSQueueCoordinator {
       !isAppend &&
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
 
+    let effective: EffectiveSpeechSettings;
+    try {
+      effective = await this.resolveSpeechSettings(ownerBookId ?? null);
+    } catch {
+      effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
+    }
+    if (this.disposed || isSuperseded()) {
+      return createCancelledSpeakResponse();
+    }
+
     try {
       await this.ensureTtsModelReady(() => {
         if (this.disposed || isSuperseded()) {
@@ -795,7 +890,7 @@ export class TTSQueueCoordinator {
           activeWord: null,
           errorMessage: null,
         });
-      });
+      }, effective);
     } catch (error) {
       if (!isAppend && seq === this.speakSeq) {
         this.pendingOwnerBookId = null;
@@ -810,28 +905,34 @@ export class TTSQueueCoordinator {
       return createCancelledSpeakResponse();
     }
 
-    const settings = this.deps.settingsStore.get();
-    const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
+    const providerConfig = effective.providerConfig;
     const rawInstruct = providerConfig.instruct;
     const configuredInstruct =
       typeof rawInstruct === "string" && rawInstruct.trim().length > 0
         ? rawInstruct.trim()
         : undefined;
     const instruct = request.instruct ?? configuredInstruct;
+    const requestOptions = effective.supportsExpressiveness
+      ? { ...(request.options ?? {}) }
+      : Object.fromEntries(
+          Object.entries(request.options ?? {}).filter(([key]) => key !== "expressiveness"),
+        );
     let response: TTSSpeakResponse;
     try {
       response = await this.deps.workerClient.speak({
         ...request,
-        voice_id: request.voice_id ?? settings.tts.voiceId,
-        speed: request.speed ?? settings.tts.speed,
-        pitch: request.pitch ?? settings.tts.pitch,
-        volume: request.volume ?? settings.tts.volume,
-        sentence_pause_ms: request.sentence_pause_ms ?? settings.tts.sentencePauseMs,
+        voice_id: request.voice_id ?? effective.voiceId,
+        speed: request.speed ?? effective.speed,
+        pitch: request.pitch ?? effective.pitch,
+        volume: request.volume ?? effective.volume,
+        sentence_pause_ms: request.sentence_pause_ms ?? effective.sentencePauseMs,
         ...(instruct ? { instruct } : {}),
         options: {
           ...providerConfig,
-          expressiveness: settings.tts.expressiveness,
-          ...(request.options ?? {}),
+          ...(effective.supportsExpressiveness && effective.expressiveness !== null
+            ? { expressiveness: effective.expressiveness }
+            : {}),
+          ...requestOptions,
         },
       });
     } catch (error) {

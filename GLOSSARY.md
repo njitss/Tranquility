@@ -46,7 +46,7 @@ _Avoid_: Voice typing, STT capture
 
 **Read-Aloud**:
 Text-to-speech playback of written text.
-_Avoid_: Speech synthesis, narration
+_Avoid_: Speech synthesis; use “Narration” only for per-book **Narration Settings** and their controls, not as a synonym for the Read-Aloud feature
 
 **Paragraph**:
 A filtered contiguous block-level speech unit produced by **Read-Aloud** sentence extraction (`p`, headings `h1`–`h6`, `li`, each block inside `blockquote`, table cells `td`/`th`, `pre`, or a direct inline run around nested blocks in a `div`) used for Previous/Next Paragraph navigation.
@@ -55,6 +55,14 @@ _Avoid_: Text chunk, speech block
 **Overlay Pill**:
 The compact, non-focusable floating status capsule that displays live **Dictation** and **Read-Aloud** state over other windows.
 _Avoid_: Ambient Pill, status bar, HUD
+
+**Narration Settings**:
+Per-book **Read-Aloud** overrides for a book's **Speech Engine**, **Voice**, speed, and expressiveness, stored as sync-ready Library data and inheriting global **Settings** defaults when unset.
+_Avoid_: Book voice profile, per-book TTS settings
+
+**Pronunciation Lexicon**:
+A mapping of words or phrases to readable phonetic respellings applied before **Read-Aloud** synthesis.
+_Avoid_: Pronunciation dictionary, pronunciation guide
 
 **Speech Engine**:
 A backend system that converts text into spoken audio for **Read-Aloud**, such as Kokoro, Qwen3-TTS, or Apple system voices.

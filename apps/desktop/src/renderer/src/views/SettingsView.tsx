@@ -9,11 +9,12 @@ import {
   type PartialAppSettings,
   type PlaybackStatus,
   STOPPED_MCP_SERVER_STATUS,
+  type SettingsSection,
   type TTSControlAction,
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import { ReadAloudSection } from "./settings/ReadAloudSection.js";
@@ -23,6 +24,7 @@ export interface SettingsViewProps {
   bridge?: TranquilityBridge;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  focusRequest?: { section: SettingsSection; token: number } | null;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
@@ -66,6 +68,7 @@ export function SettingsView({
   bridge,
   settings,
   onUpdateSettings,
+  focusRequest = null,
   updateState,
   onCheckForUpdates,
   onOpenUpdateRelease,
@@ -89,6 +92,18 @@ export function SettingsView({
     tts: true,
     stt: true,
   });
+  const readAloudSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (focusRequest?.section !== "read-aloud") {
+      return;
+    }
+    setSearchQuery("");
+    setOpenSections((prev) => (prev.tts ? prev : { ...prev, tts: true }));
+    const node = readAloudSectionRef.current;
+    node?.focus?.();
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, [focusRequest]);
 
   useEffect(() => {
     if (!bridge) {
@@ -603,28 +618,35 @@ export function SettingsView({
       ) : null}
 
       {ttsMatches ? (
-        <ReadAloudSection
-          settings={settings}
-          providers={desktopState.providers.tts}
-          activeSlot={desktopState.workerHealth?.active_tts ?? null}
-          downloadProgress={ttsDownloadProgress}
-          playbackPhase={activePlaybackPhase}
-          hasBridge={Boolean(bridge)}
-          open={isSearching ? true : openSections.tts}
-          onOpenChange={(open) => setSectionOpen("tts", open)}
-          searchQuery={searchQuery}
-          sectionMatches={ttsTitleMatch}
-          modelBusy={ttsModelBusy}
-          cacheBusy={cacheBusy}
-          playbackBusy={playbackBusy}
-          onUpdateSettings={onUpdateSettings}
-          onLoadModel={() => void handleLoadTtsModel()}
-          onUnloadModel={() => void handleUnloadTtsModel()}
-          onCancelDownload={() => void handleCancelDownload()}
-          onDeleteCache={() => void handleDeleteCache()}
-          onSpeak={(text) => void handleSpeak(text)}
-          onControlSpeech={(action) => void handleControlSpeech(action)}
-        />
+        <div
+          ref={readAloudSectionRef}
+          tabIndex={-1}
+          className="rounded-shell outline-none"
+          data-testid="read-aloud-settings-anchor"
+        >
+          <ReadAloudSection
+            settings={settings}
+            providers={desktopState.providers.tts}
+            activeSlot={desktopState.workerHealth?.active_tts ?? null}
+            downloadProgress={ttsDownloadProgress}
+            playbackPhase={activePlaybackPhase}
+            hasBridge={Boolean(bridge)}
+            open={isSearching ? true : openSections.tts}
+            onOpenChange={(open) => setSectionOpen("tts", open)}
+            searchQuery={searchQuery}
+            sectionMatches={ttsTitleMatch}
+            modelBusy={ttsModelBusy}
+            cacheBusy={cacheBusy}
+            playbackBusy={playbackBusy}
+            onUpdateSettings={onUpdateSettings}
+            onLoadModel={() => void handleLoadTtsModel()}
+            onUnloadModel={() => void handleUnloadTtsModel()}
+            onCancelDownload={() => void handleCancelDownload()}
+            onDeleteCache={() => void handleDeleteCache()}
+            onSpeak={(text) => void handleSpeak(text)}
+            onControlSpeech={(action) => void handleControlSpeech(action)}
+          />
+        </div>
       ) : null}
 
       {sttMatches ? (

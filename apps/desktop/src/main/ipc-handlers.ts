@@ -8,6 +8,8 @@ import {
   type LibraryRepository,
   LoadModelRequestSchema,
   type McpServerStatus,
+  type OpenSettingsRequest,
+  OpenSettingsRequestSchema,
   PartialAppSettingsSchema,
   STOPPED_MCP_SERVER_STATUS,
   TTSControlRequestSchema,
@@ -42,7 +44,7 @@ export interface UpdateServiceIpcPort {
 }
 
 export interface IpcHandlerOptions {
-  onOpenSettings?: () => Promise<void>;
+  onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
   mcpServer?: McpServerIpcPort;
   updateService?: UpdateServiceIpcPort;
@@ -169,11 +171,13 @@ export function registerIpcHandlers(
     return onOpenBookWindow(bookId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, () => {
+  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, (_event, rawRequest?: unknown) => {
+    const request =
+      rawRequest === undefined ? undefined : OpenSettingsRequestSchema.parse(rawRequest);
     if (!options.onOpenSettings) {
       return Promise.reject(new Error("SettingsWindowController is unavailable"));
     }
-    return options.onOpenSettings();
+    return request === undefined ? options.onOpenSettings() : options.onOpenSettings(request);
   });
 
   ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());

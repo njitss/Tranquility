@@ -13,6 +13,8 @@ import type {
   LibraryRepository,
   LibraryRpcRequest,
   ListBooksQuery,
+  NarrationSettings,
+  NarrationSettingsField,
   Note,
   PartialReaderFormatting,
   ReaderFormatting,
@@ -21,6 +23,7 @@ import type {
   UpdateBookmarkInput,
   UpdateCollectionInput,
   UpdateHighlightInput,
+  UpdateNarrationSettingsInput,
   UpdateNoteInput,
   UpdateReadingProgressInput,
 } from "@tranquility/shared";
@@ -77,6 +80,14 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
       call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
     deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
+    getNarrationSettings: (bookId: string) =>
+      call<NarrationSettings | null>({ method: "getNarrationSettings", bookId }),
+    updateNarrationSettings: (bookId: string, patch: UpdateNarrationSettingsInput) =>
+      call<NarrationSettings | null>({ method: "updateNarrationSettings", bookId, patch }),
+    clearNarrationSetting: (bookId: string, field: NarrationSettingsField) =>
+      call<NarrationSettings | null>({ method: "clearNarrationSetting", bookId, field }),
+    resetNarrationSettings: (bookId: string) =>
+      call<void>({ method: "resetNarrationSettings", bookId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),

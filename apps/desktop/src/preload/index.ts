@@ -9,8 +9,10 @@ import type {
   LibraryRpcRequest,
   LoadModelRequest,
   McpServerStatus,
+  OpenSettingsRequest,
   PartialAppSettings,
   ReadAloudCommandMessage,
+  SettingsSection,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSPlaybackProgress,
@@ -58,7 +60,10 @@ const bridge: TranquilityBridge = {
   onNavigate: (listener: (route: AppRoute) => void) =>
     subscribeChannel(IPC_CHANNELS.NAVIGATE, listener),
   openBookWindow: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, bookId),
-  openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS),
+  openSettings: (request?: OpenSettingsRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, request),
+  onSettingsFocus: (listener: (section: SettingsSection) => void) =>
+    subscribeChannel(IPC_CHANNELS.SETTINGS_FOCUS, listener),
   libraryCall: (request: LibraryRpcRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>

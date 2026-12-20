@@ -6,6 +6,15 @@ import {
   SEED_HIGHLIGHTS,
   SEED_NOTES,
 } from "./library-seed.js";
+import {
+  type NarrationSettings,
+  type NarrationSettingsField,
+  NarrationSettingsFieldSchema,
+  NarrationSettingsSchema,
+  type UpdateNarrationSettingsInput,
+  UpdateNarrationSettingsInputSchema,
+  hasNarrationOverrides,
+} from "./narration-settings.js";
 
 export const EpubCfiSchema = z
   .string()
@@ -485,6 +494,16 @@ export interface LibraryRepository {
   createBookmark(input: CreateBookmarkInput): Promise<Bookmark>;
   updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark>;
   deleteBookmark(bookmarkId: string): Promise<void>;
+  getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
+  updateNarrationSettings(
+    bookId: string,
+    patch: UpdateNarrationSettingsInput,
+  ): Promise<NarrationSettings | null>;
+  clearNarrationSetting(
+    bookId: string,
+    field: NarrationSettingsField,
+  ): Promise<NarrationSettings | null>;
+  resetNarrationSettings(bookId: string): Promise<void>;
   importEpub(filePath?: string): Promise<ImportEpubResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
@@ -548,13 +567,25 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     patch: UpdateBookmarkInputSchema,
   }),
   z.object({ method: z.literal("deleteBookmark"), bookmarkId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("getNarrationSettings"), bookId: NonEmptyIdSchema }),
+  z.object({
+    method: z.literal("updateNarrationSettings"),
+    bookId: NonEmptyIdSchema,
+    patch: UpdateNarrationSettingsInputSchema,
+  }),
+  z.object({
+    method: z.literal("clearNarrationSetting"),
+    bookId: NonEmptyIdSchema,
+    field: NarrationSettingsFieldSchema,
+  }),
+  z.object({ method: z.literal("resetNarrationSettings"), bookId: NonEmptyIdSchema }),
   z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
   z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
 ]);
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
 
 export const LibraryChangeEventSchema = z.object({
-  kind: z.enum(["library", "formatting", "annotations"]),
+  kind: z.enum(["library", "formatting", "annotations", "narration"]),
   bookId: NonEmptyIdSchema.optional(),
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
@@ -610,6 +641,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   private notes: Note[];
   private bookmarks: Bookmark[];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
+  private narrationSettings = new Map<string, NarrationSettings>();
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -902,6 +934,67 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
     this.notes = this.notes.filter((item) => item.bookId !== bookId);
     this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
+    this.narrationSettings.delete(bookId);
+  }
+
+  async getNarrationSettings(bookId: string): Promise<NarrationSettings | null> {
+    if (!this.books.some((book) => book.id === bookId)) {
+      return null;
+    }
+    const record = this.narrationSettings.get(bookId);
+    return record ? structuredClone(record) : null;
+  }
+
+  async updateNarrationSettings(
+    bookId: string,
+    patch: UpdateNarrationSettingsInput,
+  ): Promise<NarrationSettings | null> {
+    const parsedPatch = UpdateNarrationSettingsInputSchema.parse(patch);
+    requireById(this.books, bookId, "Book");
+    const current = this.narrationSettings.get(bookId);
+    const next = NarrationSettingsSchema.parse({
+      id: bookId,
+      bookId,
+      providerId:
+        parsedPatch.providerId !== undefined
+          ? parsedPatch.providerId
+          : (current?.providerId ?? null),
+      modelId: parsedPatch.modelId !== undefined ? parsedPatch.modelId : (current?.modelId ?? null),
+      voiceId: parsedPatch.voiceId !== undefined ? parsedPatch.voiceId : (current?.voiceId ?? null),
+      speed: parsedPatch.speed !== undefined ? parsedPatch.speed : (current?.speed ?? null),
+      expressiveness:
+        parsedPatch.expressiveness !== undefined
+          ? parsedPatch.expressiveness
+          : (current?.expressiveness ?? null),
+    });
+    if (!hasNarrationOverrides(next)) {
+      this.narrationSettings.delete(bookId);
+      return null;
+    }
+    this.narrationSettings.set(bookId, next);
+    return structuredClone(next);
+  }
+
+  async clearNarrationSetting(
+    bookId: string,
+    field: NarrationSettingsField,
+  ): Promise<NarrationSettings | null> {
+    const parsedField = NarrationSettingsFieldSchema.parse(field);
+    switch (parsedField) {
+      case "engine":
+        return this.updateNarrationSettings(bookId, { providerId: null, modelId: null });
+      case "voice":
+        return this.updateNarrationSettings(bookId, { voiceId: null });
+      case "speed":
+        return this.updateNarrationSettings(bookId, { speed: null });
+      case "expressiveness":
+        return this.updateNarrationSettings(bookId, { expressiveness: null });
+    }
+  }
+
+  async resetNarrationSettings(bookId: string): Promise<void> {
+    requireById(this.books, bookId, "Book");
+    this.narrationSettings.delete(bookId);
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

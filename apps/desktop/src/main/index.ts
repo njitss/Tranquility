@@ -157,9 +157,15 @@ async function bootstrapApplication(): Promise<void> {
   });
 
   let mcpServer: McpHttpServerController | null = null;
+  let openedLibraryRepository: SqliteLibraryRepository | null = null;
+  const narrationSettingsReader = {
+    getNarrationSettings: async (bookId: string) =>
+      openedLibraryRepository ? openedLibraryRepository.getNarrationSettings(bookId) : null,
+  };
   const appController = new AppController({
     settingsStore,
     customVoiceStore,
+    narrationSettingsReader,
     workerClient,
     adapters,
     onOverlayVisibilityChange: (visible) => {
@@ -222,6 +228,7 @@ async function bootstrapApplication(): Promise<void> {
     },
   });
   cleanupSteps.push(() => libraryRepository.close());
+  openedLibraryRepository = libraryRepository;
   const readerWindowManager = new ReaderWindowManager({
     preloadPath,
     rendererHtmlPath,
@@ -305,8 +312,8 @@ async function bootstrapApplication(): Promise<void> {
       await readerWindowManager.openBook(bookId);
     },
     {
-      onOpenSettings: async () => {
-        await settingsWindow?.openRoute("settings");
+      onOpenSettings: async (request) => {
+        await settingsWindow?.openRoute("settings", request?.section);
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),

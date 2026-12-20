@@ -406,11 +406,12 @@ describe("Window Controllers", () => {
     const win = electronMocks.instances[0];
     expect(win?.show).not.toHaveBeenCalled();
 
-    await settingsController.openRoute("settings");
+    await settingsController.openRoute("settings", "read-aloud");
 
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
     expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.NAVIGATE, "settings");
+    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, "read-aloud");
   });
 
   it("SettingsWindowController.openRoute defers navigation until initial load finishes", async () => {

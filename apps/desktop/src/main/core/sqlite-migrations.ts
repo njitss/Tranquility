@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -111,6 +111,28 @@ CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 `;
 
+/**
+ * Append-only migration 2 (v2 narration_settings).
+ * Never edit after release; append a new migration instead.
+ */
+const NARRATION_SETTINGS_V2_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS narration_settings (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL UNIQUE,
+  provider_id TEXT,
+  model_id TEXT,
+  voice_id TEXT,
+  speed REAL,
+  expressiveness REAL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_narration_settings_book ON narration_settings(book_id, deleted_at);
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -121,6 +143,12 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
     to: 1,
     up(db: Database.Database): void {
       db.exec(BASELINE_V1_SCHEMA_SQL);
+    },
+  }),
+  Object.freeze({
+    to: 2,
+    up(db: Database.Database): void {
+      db.exec(NARRATION_SETTINGS_V2_SCHEMA_SQL);
     },
   }),
 ]);

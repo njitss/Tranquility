@@ -36,6 +36,16 @@ export { IPC_CHANNELS } from "./ipc-channels.js";
 export const AppRouteSchema = z.enum(["library", "voice-design", "settings"]);
 export type AppRoute = z.infer<typeof AppRouteSchema>;
 
+export const SettingsSectionSchema = z.enum(["read-aloud"]);
+export type SettingsSection = z.infer<typeof SettingsSectionSchema>;
+
+export const OpenSettingsRequestSchema = z
+  .object({
+    section: SettingsSectionSchema.optional(),
+  })
+  .strict();
+export type OpenSettingsRequest = z.infer<typeof OpenSettingsRequestSchema>;
+
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
 
@@ -122,7 +132,8 @@ export interface TranquilityBridge {
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
   openBookWindow?(bookId: string): Promise<void>;
-  openSettings?(): Promise<void>;
+  openSettings?(request?: OpenSettingsRequest): Promise<void>;
+  onSettingsFocus?(listener: (section: SettingsSection) => void): () => void;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;

@@ -35,7 +35,7 @@ import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/i
 import type { CustomVoiceStore } from "./custom-voice-store.js";
 import { DictationCoordinator } from "./dictation-coordinator.js";
 import type { SettingsStore } from "./settings-store.js";
-import { TTSQueueCoordinator } from "./tts-coordinator.js";
+import { type NarrationSettingsReader, TTSQueueCoordinator } from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
 const KOKORO_FALLBACK_TTS = {
@@ -53,6 +53,7 @@ const MOCK_FALLBACK_TTS = {
 export interface AppControllerDeps {
   settingsStore: SettingsStore;
   customVoiceStore?: CustomVoiceStore;
+  narrationSettingsReader?: NarrationSettingsReader;
   workerClient: InferenceWorkerClientPort;
   adapters: PlatformAdapterSet;
   onOverlayVisibilityChange?: (visible: boolean) => void;
@@ -156,6 +157,8 @@ export class AppController {
       hotkeys: this.adapters.hotkeys,
       selectionCapture: this.adapters.selectionCapture,
       onOverlayUpdate: updateOverlay,
+      narrationSettingsReader: deps.narrationSettingsReader,
+      getTtsProviders: () => this.state.providers.tts,
     });
     ttsCoordinator = this.tts;
   }
