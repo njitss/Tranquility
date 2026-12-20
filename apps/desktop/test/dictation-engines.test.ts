@@ -32,9 +32,13 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   public transcribeCalls: STTTranscribeRequest[] = [];
   public failTranscribe = false;
   public failHealth = false;
+  public healthGate: Promise<void> | null = null;
 
   async health(): Promise<HealthResponse> {
     this.healthCalls += 1;
+    if (this.healthGate) {
+      await this.healthGate;
+    }
     if (this.failHealth) {
       throw new Error("worker offline");
     }
@@ -137,6 +141,7 @@ class ControlledAudioCapture implements AudioCaptureAdapter {
   public stopCalls = 0;
   private nextStartGate: Promise<void> | null = null;
   private resolveNextStart: (() => void) | null = null;
+  private nextStopGate: Promise<void> | null = null;
 
   deferNextStart(): () => void {
     let resolve!: () => void;
@@ -148,6 +153,17 @@ class ControlledAudioCapture implements AudioCaptureAdapter {
       };
     });
     this.resolveNextStart = resolve;
+    return resolve;
+  }
+
+  deferNextStop(): () => void {
+    let resolve!: () => void;
+    this.nextStopGate = new Promise<void>((res) => {
+      resolve = () => {
+        this.nextStopGate = null;
+        res();
+      };
+    });
     return resolve;
   }
 
@@ -165,6 +181,10 @@ class ControlledAudioCapture implements AudioCaptureAdapter {
 
   async stopCapture(): Promise<AudioCaptureResult> {
     this.stopCalls += 1;
+    const gate = this.nextStopGate;
+    if (gate) {
+      await gate;
+    }
     this.capturing = false;
     return { pcmBytes: new Uint8Array([1, 2]), sampleRate: 16000, durationMs: 1 };
   }
@@ -352,6 +372,59 @@ describe("WorkerDictationEngine", () => {
     await engine.start({ sessionId: "next", language: "auto" });
     expect(audioCapture.isCapturing()).toBe(true);
     await expect(engine.stop()).resolves.toEqual({ text: " Hello from worker. " });
+  });
+
+  it("advances cancellation for a second cancel while a slow first capture stop is in flight", async () => {
+    const workerClient = new FakeWorkerClient();
+    const audioCapture = new ControlledAudioCapture();
+    const engine = new WorkerDictationEngine({
+      workerClient,
+      audioCapture,
+      settingsStore: createSettings(),
+      status: WORKER_STATUS,
+    });
+
+    await engine.start({ sessionId: "active", language: "auto" });
+    expect(audioCapture.isCapturing()).toBe(true);
+    const resolveStop = audioCapture.deferNextStop();
+    const firstCancel = engine.cancel();
+    const secondStart = engine.start({ sessionId: "overlapping", language: "auto" });
+    const secondCancel = engine.cancel();
+    resolveStop();
+    await Promise.all([firstCancel, secondCancel]);
+
+    await expect(secondStart).rejects.toMatchObject({ code: "canceled" });
+    expect(audioCapture.stopCalls).toBe(1);
+    expect(audioCapture.isCapturing()).toBe(false);
+
+    await engine.start({ sessionId: "after-cancels", language: "auto" });
+    expect(audioCapture.isCapturing()).toBe(true);
+    await expect(engine.stop()).resolves.toEqual({ text: " Hello from worker. " });
+  });
+
+  it("discards stop results when cancelled during worker awaits", async () => {
+    const workerClient = new FakeWorkerClient();
+    const audioCapture = new SyntheticAudioCaptureAdapter();
+    const engine = new WorkerDictationEngine({
+      workerClient,
+      audioCapture,
+      settingsStore: createSettings(),
+      status: WORKER_STATUS,
+    });
+
+    await engine.start({ sessionId: "stop-cancel", language: "auto" });
+    let resolveHealth!: () => void;
+    workerClient.healthGate = new Promise<void>((resolve) => {
+      resolveHealth = resolve;
+    });
+    const stopPromise = engine.stop();
+    await vi.waitFor(() => expect(workerClient.healthCalls).toBeGreaterThan(0));
+    await engine.cancel();
+    resolveHealth();
+
+    await expect(stopPromise).rejects.toMatchObject({ code: "canceled" });
+    expect(workerClient.transcribeCalls).toEqual([]);
+    expect(audioCapture.isCapturing()).toBe(false);
   });
 
   it("disposes during a pending start and avoids duplicate cancellation after an explicit cancel", async () => {

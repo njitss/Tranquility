@@ -101,6 +101,38 @@ describe("Window Controllers", () => {
     }
   });
 
+  it("OverlayController sizes the window for the longest quiet Dictation error within screen bounds", async () => {
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 100, y: 50, width: 1440, height: 900 },
+    });
+    const wideController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+    await wideController.create(true);
+    expect(electronMocks.browserWindowCalls[0]).toMatchObject({
+      width: 600,
+      height: 84,
+      x: 520,
+      y: 50 + 900 - 84 - 24,
+    });
+
+    electronMocks.browserWindowCalls.length = 0;
+    electronMocks.instances.length = 0;
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 0, y: 0, width: 480, height: 800 },
+    });
+    const narrowController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+    await narrowController.create(true);
+    expect(electronMocks.browserWindowCalls[0]).toMatchObject({
+      width: 456,
+      x: 12,
+    });
+  });
+
   it("OverlayController.create(true) stays hidden while idle and shows when active Read-Aloud starts", async () => {
     const overlayController = new OverlayController({
       preloadPath: "/tmp/preload.cjs",

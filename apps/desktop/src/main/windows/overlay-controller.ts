@@ -40,7 +40,7 @@ export class OverlayController {
     this.ignoreMouseEvents = true;
 
     const display = screen.getPrimaryDisplay();
-    const width = 380;
+    const width = Math.min(600, Math.max(1, display.workArea.width - 24));
     const height = 84;
     const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
     const y = Math.round(display.workArea.y + display.workArea.height - height - 24);

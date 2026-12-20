@@ -98,7 +98,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
             as="span"
             variant={isError ? "label-md" : "label-lg"}
             className={cn(
-              "text-on-surface truncate whitespace-nowrap",
+              "text-on-surface whitespace-nowrap",
               isError && "font-medium leading-tight",
             )}
             data-testid="overlay-subtitle"
@@ -113,7 +113,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
   return (
     <div className="w-screen h-screen flex items-center justify-center p-1.5">
       <div
-        className="tq-pill-glass flex items-center gap-2.5 w-full min-h-[54px] px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
+        className="tq-pill-glass flex items-center gap-2.5 w-full max-w-[368px] min-h-[54px] px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
         data-testid="overlay-pill"
       >
         <span

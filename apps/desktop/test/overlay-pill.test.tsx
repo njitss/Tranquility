@@ -7,7 +7,7 @@ import type {
   OverlayViewState,
   TranquilityBridge,
 } from "@tranquility/shared";
-import { DEFAULT_SETTINGS } from "@tranquility/shared";
+import { DEFAULT_SETTINGS, DICTATION_ERROR_CODES, dictationErrorCopy } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayPill } from "../src/renderer/src/components/OverlayPill.js";
 import { OverlayApp } from "../src/renderer/src/overlay-main.js";
@@ -164,6 +164,34 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.getByTestId("overlay-pill")).toHaveClass("border-error/35");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+  });
+
+  it("renders the longest mapped Dictation error copy in full without truncation", () => {
+    const longestErrorCopy = DICTATION_ERROR_CODES.map(dictationErrorCopy).reduce(
+      (longest, copy) => (copy.length > longest.length ? copy : longest),
+    );
+    expect(longestErrorCopy).toBe(
+      "On-device Dictation isn’t available for this language on this Mac.",
+    );
+
+    render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          source: "dictation",
+          errorMessage: longestErrorCopy,
+        })}
+      />,
+    );
+
+    const pill = screen.getByTestId("overlay-pill");
+    const subtitle = screen.getByTestId("overlay-subtitle");
+    expect(subtitle).toHaveTextContent(longestErrorCopy);
+    expect(subtitle).not.toHaveClass("truncate");
+    expect(subtitle).toHaveClass("whitespace-nowrap");
+    expect(pill).toHaveClass("inline-flex", "max-w-full", "rounded-full", "tq-glass");
+    expect(pill).not.toHaveClass("overflow-hidden");
   });
 
   it("preserves prior Read-Aloud transient error rendering when sessionId is null", () => {

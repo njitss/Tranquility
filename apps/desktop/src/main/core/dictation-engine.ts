@@ -174,6 +174,18 @@ export class WorkerDictationEngine implements DictationEngine {
     if (this.disposed || this.activeSession || this.startingGeneration !== null) {
       throw new DictationEngineError("bad-request");
     }
+    if (this.cancelInFlight) {
+      const entryGeneration = this.generation;
+      await this.cancelInFlight;
+      if (
+        this.disposed ||
+        entryGeneration !== this.generation ||
+        this.activeSession !== null ||
+        this.startingGeneration !== null
+      ) {
+        throw new DictationEngineError("canceled");
+      }
+    }
     const generation = ++this.generation;
     this.startingGeneration = generation;
     try {
@@ -212,10 +224,18 @@ export class WorkerDictationEngine implements DictationEngine {
     if (!active) {
       return { text: "", emptyReason: "canceled" };
     }
+    const generation = this.generation;
+    const assertCurrent = (): void => {
+      if (this.disposed || generation !== this.generation || this.activeSession !== active) {
+        throw new DictationEngineError("canceled");
+      }
+    };
     try {
       const captured = await this.audioCapture.stopCapture();
+      assertCurrent();
       const settings = this.settingsStore.get();
       const health = await this.workerClient.health();
+      assertCurrent();
       if (
         health.active_stt.state !== "ready" ||
         health.active_stt.provider_id !== settings.stt.providerId ||
@@ -227,6 +247,7 @@ export class WorkerDictationEngine implements DictationEngine {
           model_id: settings.stt.modelId,
           config: settings.stt.providerConfig[settings.stt.providerId] ?? {},
         });
+        assertCurrent();
       }
       const audioBase64 = Buffer.from(captured.pcmBytes).toString("base64");
       const result = await this.workerClient.transcribe({
@@ -235,8 +256,12 @@ export class WorkerDictationEngine implements DictationEngine {
         language: active.language || settings.stt.language,
         options: settings.stt.providerConfig[settings.stt.providerId] ?? {},
       });
+      assertCurrent();
       return { text: result.text };
     } catch (error) {
+      if (this.disposed || generation !== this.generation || this.activeSession !== active) {
+        throw new DictationEngineError("canceled", undefined, { cause: error });
+      }
       if (error instanceof DictationEngineError) {
         throw error;
       }
@@ -251,13 +276,13 @@ export class WorkerDictationEngine implements DictationEngine {
   }
 
   cancel(): Promise<void> {
-    if (this.cancelInFlight) {
-      return this.cancelInFlight;
-    }
     this.cancelCalls += 1;
     this.generation += 1;
     this.startingGeneration = null;
     this.activeSession = null;
+    if (this.cancelInFlight) {
+      return this.cancelInFlight;
+    }
     const stopCapture = this.audioCapture.isCapturing()
       ? Promise.resolve()
           .then(() => this.audioCapture.stopCapture())
@@ -278,13 +303,11 @@ export class WorkerDictationEngine implements DictationEngine {
       return;
     }
     this.disposed = true;
-    if (
-      this.activeSession !== null ||
-      this.startingGeneration !== null ||
-      this.cancelInFlight !== null ||
-      this.audioCapture.isCapturing()
-    ) {
+    const hasActiveState = this.activeSession !== null || this.startingGeneration !== null;
+    if (hasActiveState || (!this.cancelInFlight && this.audioCapture.isCapturing())) {
       await this.cancel();
+    } else if (this.cancelInFlight) {
+      await this.cancelInFlight;
     }
     this.listeners.clear();
     this.disposeCalls += 1;
