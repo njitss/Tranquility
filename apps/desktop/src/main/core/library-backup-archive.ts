@@ -22,8 +22,8 @@ import {
   type LibraryBackupManifest,
   LibraryBackupManifestSchema,
   type LibraryBackupPreview,
+  type LibraryBackupRecords,
   LibraryBackupRecordsSchema,
-  SYNC_ENTITY_NAMES,
   type SyncRecords,
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
@@ -87,7 +87,7 @@ export type LibraryBackupValidationFailure =
 export interface ValidLibraryBackupArchive {
   readonly status: "valid";
   readonly manifest: LibraryBackupManifest;
-  readonly records: SyncRecords;
+  readonly records: LibraryBackupRecords;
   readonly summary: LibraryBackupPreview;
 }
 
@@ -273,8 +273,15 @@ function sortRecordsById<T extends { readonly id: string }>(records: readonly T[
   return [...records].sort((a, b) => compareCodePoints(a.id, b.id));
 }
 
-function sortAndValidateRecords(input: SyncRecords): SyncRecords {
-  const parsed = LibraryBackupRecordsSchema.parse(input);
+function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
+  const parsed = LibraryBackupRecordsSchema.parse({
+    books: input.books,
+    collections: input.collections,
+    bookCollections: input.bookCollections,
+    highlights: input.highlights,
+    notes: input.notes,
+    bookmarks: input.bookmarks,
+  });
   return {
     books: sortRecordsById(parsed.books),
     collections: sortRecordsById(parsed.collections),
@@ -286,7 +293,7 @@ function sortAndValidateRecords(input: SyncRecords): SyncRecords {
 }
 
 function buildRequiredBlobs(
-  records: SyncRecords,
+  records: LibraryBackupRecords,
 ): Map<string, { kind: "epub" | "cover"; sha256: string; ext?: string }> {
   const required = new Map<string, { kind: "epub" | "cover"; sha256: string; ext?: string }>();
   for (const book of records.books) {
@@ -347,7 +354,7 @@ function toManifestBlobEntry(blob: {
 
 async function writeLibraryBackupArchiveFile(options: {
   readonly targetPath: string;
-  readonly records: SyncRecords;
+  readonly records: LibraryBackupRecords;
   readonly blobs: readonly {
     readonly kind: "epub" | "cover";
     readonly sha256: string;
@@ -852,7 +859,7 @@ function parseManifestBuffer(buffer: Buffer):
   return { kind: "valid", manifest: parsed.data };
 }
 
-function parseRecordsBuffer(buffer: Buffer): SyncRecords {
+function parseRecordsBuffer(buffer: Buffer): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
   try {
@@ -864,9 +871,9 @@ function parseRecordsBuffer(buffer: Buffer): SyncRecords {
   if (!parsed.success) {
     throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
   }
-  for (const entity of SYNC_ENTITY_NAMES) {
+  for (const records of Object.values(parsed.data)) {
     const seenIds = new Set<string>();
-    for (const record of parsed.data[entity]) {
+    for (const record of records) {
       if (seenIds.has(record.id)) {
         throw new BackupValidationFailure(
           "duplicate-record",
@@ -879,7 +886,7 @@ function parseRecordsBuffer(buffer: Buffer): SyncRecords {
   return parsed.data;
 }
 
-function summarizeRecords(createdAt: string, records: SyncRecords): LibraryBackupPreview {
+function summarizeRecords(createdAt: string, records: LibraryBackupRecords): LibraryBackupPreview {
   return {
     createdAt,
     books: records.books.filter((book) => book.deletedAt === null).length,
@@ -897,7 +904,7 @@ function validateArchiveFacts(params: {
   readonly blobFacts: ReadonlyMap<string, BlobEntryFact>;
 }): {
   readonly manifest: LibraryBackupManifest;
-  readonly records: SyncRecords;
+  readonly records: LibraryBackupRecords;
   readonly summary: LibraryBackupPreview;
   readonly blobFacts: ReadonlyMap<string, BlobEntryFact>;
 } {
