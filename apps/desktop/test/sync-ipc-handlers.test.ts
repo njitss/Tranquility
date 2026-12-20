@@ -29,7 +29,11 @@ vi.mock("electron", () => ({
 }));
 
 import type { AppController } from "../src/main/core/app-controller.js";
-import { type StorageSyncIpcPort, registerIpcHandlers } from "../src/main/ipc-handlers.js";
+import {
+  type LibraryBackupIpcPort,
+  type StorageSyncIpcPort,
+  registerIpcHandlers,
+} from "../src/main/ipc-handlers.js";
 
 function invoke(channel: string, ...args: unknown[]) {
   const handler = electronMocks.handlers.get(channel);
@@ -241,6 +245,86 @@ describe("sync IPC handlers", () => {
       input: { name: "Syncable" },
     });
     expect(onLibraryMutated).toHaveBeenCalledWith({ kind: "library" });
+  });
+
+  it("delegates dedicated Library backup channels to the injected backup port and validates restore tokens", async () => {
+    const summary = {
+      createdAt: "2026-12-20T10:00:00.000Z",
+      books: 2,
+      collections: 1,
+      annotations: 3,
+    };
+    const port: LibraryBackupIpcPort = {
+      exportLibraryBackup: vi.fn(async () => ({ status: "exported" as const })),
+      prepareLibraryRestore: vi.fn(async () => ({
+        status: "ready" as const,
+        restoreToken: "restore-token-1",
+        summary,
+      })),
+      confirmLibraryRestore: vi.fn(async () => ({ status: "restored" as const })),
+      cancelLibraryRestore: vi.fn(async () => undefined),
+    };
+    const unregister = registerIpcHandlers(
+      createFakeController() as unknown as AppController,
+      vi.fn(async () => true),
+      undefined,
+      undefined,
+      { libraryBackup: port },
+    );
+
+    await expect(invoke(IPC_CHANNELS.LIBRARY_BACKUP_EXPORT)).resolves.toEqual({
+      status: "exported",
+    });
+    expect(port.exportLibraryBackup).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE)).resolves.toEqual({
+      status: "ready",
+      restoreToken: "restore-token-1",
+      summary,
+    });
+    expect(port.prepareLibraryRestore).toHaveBeenCalledTimes(1);
+
+    await expect(
+      invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, "restore-token-1"),
+    ).resolves.toEqual({ status: "restored" });
+    expect(port.confirmLibraryRestore).toHaveBeenCalledWith("restore-token-1");
+
+    await invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL, "restore-token-1");
+    expect(port.cancelLibraryRestore).toHaveBeenCalledWith("restore-token-1");
+
+    expect(() => invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, "")).toThrow();
+    expect(() => invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, 7)).toThrow();
+    expect(() => invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL, "")).toThrow();
+    expect(port.confirmLibraryRestore).toHaveBeenCalledTimes(1);
+    expect(port.cancelLibraryRestore).toHaveBeenCalledTimes(1);
+
+    unregister();
+    for (const channel of [
+      IPC_CHANNELS.LIBRARY_BACKUP_EXPORT,
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE,
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM,
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL,
+    ]) {
+      expect(electronMocks.removeHandler).toHaveBeenCalledWith(channel);
+    }
+  });
+
+  it("rejects Library backup IPC calls consistently when no backup service is available", async () => {
+    registerIpcHandlers(
+      createFakeController() as unknown as AppController,
+      vi.fn(async () => true),
+    );
+
+    for (const [channel, args] of [
+      [IPC_CHANNELS.LIBRARY_BACKUP_EXPORT, []],
+      [IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE, []],
+      [IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, ["restore-token-1"]],
+      [IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL, ["restore-token-1"]],
+    ] as const) {
+      await expect(Promise.resolve(invoke(channel, ...args))).rejects.toThrow(
+        "Library backup service is unavailable.",
+      );
+    }
   });
 
   it("keeps the general DesktopAppState contract free of sync state fields", () => {
