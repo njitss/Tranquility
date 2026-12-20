@@ -558,7 +558,41 @@ export function findSentenceIndexForRange(
 }
 
 /**
- * Finds a sentence index by matching its CFI or falling back to normalized quote match.
+ * Finds a sentence index by matching its raw CFI or falling back to a normalized raw quote match.
+ * Returns null when the raw saved location cannot be resolved in the current sentence list.
+ */
+export function findSentenceIndexForCfiOrQuoteMatch(
+  sentences: readonly ReadAloudSentence[],
+  cfi?: string | null,
+  quote?: string | null,
+): number | null {
+  if (sentences.length === 0) {
+    return null;
+  }
+  if (cfi) {
+    const exact = sentences.findIndex((s) => s.cfi === cfi);
+    if (exact !== -1) {
+      return exact;
+    }
+  }
+  if (quote) {
+    const normalized = quote.trim().replace(/\s+/g, " ");
+    if (normalized) {
+      const byQuote = sentences.findIndex((s) => {
+        const raw = s.text.trim().replace(/\s+/g, " ");
+        return raw === normalized;
+      });
+      if (byQuote !== -1) {
+        return byQuote;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds a sentence index by matching its CFI or falling back to a normalized quote match.
+ * Passage selections may be partial quotes, so this retains containment matching.
  */
 export function findSentenceIndexForCfiOrQuote(
   sentences: readonly ReadAloudSentence[],
@@ -577,9 +611,10 @@ export function findSentenceIndexForCfiOrQuote(
   if (quote) {
     const normalized = quote.trim().replace(/\s+/g, " ");
     if (normalized) {
-      const byQuote = sentences.findIndex(
-        (s) => s.text.includes(normalized) || normalized.includes(s.text),
-      );
+      const byQuote = sentences.findIndex((s) => {
+        const raw = s.text.trim().replace(/\s+/g, " ");
+        return raw.includes(normalized) || normalized.includes(raw);
+      });
       if (byQuote !== -1) {
         return byQuote;
       }

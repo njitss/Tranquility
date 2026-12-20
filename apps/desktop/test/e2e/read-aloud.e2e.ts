@@ -399,7 +399,7 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
       .toBe(true);
 
     // Play resumes from the paused-Paragraph target.
-    await clickFabButton(fab, "Play Read-Aloud");
+    await clickFabButton(fab, "Resume Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
     await expect
       .poll(readOverlaySubtitle, { timeout: 10_000 })
@@ -675,7 +675,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
       .poll(async () => (await mainPage.evaluate(() => window.tranquility.getSettings())).tts.speed)
       .toBe(1.25);
 
-    await clickFabButton(fab, "Play Read-Aloud");
+    await clickFabButton(fab, "Resume Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 
     // Focusing the main window puts Reading Room Read-Aloud in the background -> Overlay Pill appears.

@@ -385,6 +385,44 @@ describe("ReadAloudFab", () => {
     );
   });
 
+  it("changes Play to Resume Read-Aloud with resume tooltip when a saved spoken place exists and reverts when cleared", () => {
+    const onPlay = vi.fn();
+    const baseProps = {
+      autoFollow: true,
+      speed: 1.0,
+      errorMessage: null,
+      isUnsupportedLanguage: false,
+      onPlay,
+      onPause: vi.fn(),
+      onStop: vi.fn(),
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onPrevParagraph: vi.fn(),
+      onNextParagraph: vi.fn(),
+      onSpeedChange: vi.fn(),
+      onReturnToAudio: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onDismissError: vi.fn(),
+      narrationSettingsOpen: false,
+      onOpenNarrationSettings: vi.fn(),
+    };
+    const { rerender } = render(
+      <ReadAloudFab status="idle" {...baseProps} hasSpokenPlace={true} />,
+    );
+    const resumeButton = screen.getByRole("button", { name: "Resume Read-Aloud" });
+    expect(resumeButton).toHaveAttribute("title", "Resume from last spoken sentence");
+    fireEvent.click(resumeButton);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+
+    rerender(<ReadAloudFab status="idle" {...baseProps} hasSpokenPlace={false} />);
+    const playButton = screen.getByRole("button", { name: "Play Read-Aloud" });
+    expect(playButton).toHaveAttribute("title", "Play Read-Aloud");
+    expect(screen.queryByRole("button", { name: "Resume Read-Aloud" })).not.toBeInTheDocument();
+
+    rerender(<ReadAloudFab status="playing" {...baseProps} hasSpokenPlace={true} />);
+    expect(screen.getByRole("button", { name: "Pause Read-Aloud" })).toBeInTheDocument();
+  });
+
   it("opens the color palette from focused Annotate and supports arrow-key navigation", () => {
     render(
       <TextSelectionPopover
