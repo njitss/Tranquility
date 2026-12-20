@@ -36,6 +36,7 @@ export default defineConfig({
     "tranquility/no-electron-outside-desktop-shell": "error",
     "tranquility/no-node-builtins-in-sandboxed-code": "error",
     "tranquility/no-zod-in-ipc-preload": "error",
+    "tranquility/no-type-escapes": "error",
     "tranquility/typed-suppression": "error",
   },
 });

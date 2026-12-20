@@ -170,6 +170,10 @@ interface PendingBookRemovalUndo {
   retainedBlobs: RetainedBookBlob[];
 }
 
+function parseJsonColumn(raw: string): unknown {
+  return JSON.parse(raw);
+}
+
 interface BookRow {
   id: string;
   title: string;
@@ -685,7 +689,7 @@ export class SqliteLibraryRepository
         currentChapterId: row.current_chapter_id,
         currentCfi: row.current_cfi,
         ...(row.resume_quote !== null ? { resumeQuote: row.resume_quote } : {}),
-        chapters: JSON.parse(row.chapters_json) as unknown,
+        chapters: parseJsonColumn(row.chapters_json),
         addedAt: row.added_at,
         lastOpenedAt: row.last_opened_at,
         updatedAt: row.updated_at,
@@ -715,7 +719,7 @@ export class SqliteLibraryRepository
         id: row.id,
         bookId: row.book_id,
         color: row.color,
-        anchor: JSON.parse(row.anchor_json) as unknown,
+        anchor: parseJsonColumn(row.anchor_json),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -734,7 +738,7 @@ export class SqliteLibraryRepository
       bookmarks: bookmarkRows.map((row) => ({
         id: row.id,
         bookId: row.book_id,
-        anchor: JSON.parse(row.anchor_json) as unknown,
+        anchor: parseJsonColumn(row.anchor_json),
         label: row.label,
         createdAt: row.created_at,
         updatedAt: row.updated_at,

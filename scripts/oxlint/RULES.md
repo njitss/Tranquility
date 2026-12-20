@@ -8,6 +8,7 @@ Custom `tranquility/*` rules run at `error` under `oxlint --max-warnings 0`. Eve
 | --- | --- | --- | --- |
 | [`tranquility/no-electron-outside-desktop-shell`](#tranquilityno-electron-outside-desktop-shell) | architecture | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Allow `electron` imports only in the desktop main entry/bootstrap/IPC registration/window modules and the preload bridge; forbid them everywhere else in production source. |
 | [`tranquility/no-node-builtins-in-sandboxed-code`](#tranquilityno-node-builtins-in-sandboxed-code) | architecture | desktop-renderer, desktop-preload, shared | Forbid Node built-in module imports in production desktop renderer, preload, and shared package source files. |
+| [`tranquility/no-type-escapes`](#tranquilityno-type-escapes) | safety | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Forbid `as any`, `as unknown`, `as never`, explicit `any` type annotations, and `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` directives in production source; allow `as const`, ordinary `as SomeType`, and non-null `!` assertions. Test files are exempt. |
 | [`tranquility/no-zod-in-ipc-preload`](#tranquilityno-zod-in-ipc-preload) | architecture | desktop-preload, shared | Forbid `zod` imports in the shared IPC channel definitions and preload bridge production source. |
 | [`tranquility/rule-via-factory`](#tranquilityrule-via-factory) | consistency | oxlint-rule | Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules. |
 | [`tranquility/typed-suppression`](#tranquilitytyped-suppression) | consistency | all non-generated files | Require every lint-disable comment to name a specific rule and include `-- <reason>`; reject bare disables and production @ts-ignore/@ts-expect-error/@ts-nocheck directives. |
@@ -52,6 +53,51 @@ Good example:
 ```ts
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 export const channels = IPC_CHANNELS;
+```
+
+### tranquility/no-type-escapes
+
+Forbid `as any`, `as unknown`, `as never`, explicit `any` type annotations, and `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` directives in production source; allow `as const`, ordinary `as SomeType`, and non-null `!` assertions. Test files are exempt.
+
+- Reason: safety
+- Why: Production type escapes step around the compiler instead of modelling the contract. `as any`, `as unknown`, and `as never` erase useful types; explicit `any` annotations spread that erasure; and `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` hide real errors. Use typed guards, interfaces, or narrow wrappers instead.
+- Scope: desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge
+- Cases: 12 (2 bypass checks)
+
+Messages:
+
+- `forbiddenCast`: Do not use `as {{kind}}` in production source; model the value with a typed guard, interface, or narrow wrapper instead. Good example: export const roles = ["reader", "editor"] as const;
+export const readName = (raw: unknown): string => {
+  if (typeof raw !== "string") {
+    throw new Error("Expected a string.");
+  }
+  return raw;
+};
+- `forbiddenAny`: Explicit `any` is forbidden in production source; use a concrete type, a generic, or `unknown` with runtime validation. Good example: export const roles = ["reader", "editor"] as const;
+export const readName = (raw: unknown): string => {
+  if (typeof raw !== "string") {
+    throw new Error("Expected a string.");
+  }
+  return raw;
+};
+- `forbiddenTsDirective`: Do not use @ts-ignore, @ts-expect-error, or @ts-nocheck in production source. Fix the underlying type error instead. Good example: export const roles = ["reader", "editor"] as const;
+export const readName = (raw: unknown): string => {
+  if (typeof raw !== "string") {
+    throw new Error("Expected a string.");
+  }
+  return raw;
+};
+
+Good example:
+
+```ts
+export const roles = ["reader", "editor"] as const;
+export const readName = (raw: unknown): string => {
+  if (typeof raw !== "string") {
+    throw new Error("Expected a string.");
+  }
+  return raw;
+};
 ```
 
 ### tranquility/no-zod-in-ipc-preload
