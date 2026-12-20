@@ -24,6 +24,7 @@ function makeProvider(
   modelId: string,
   voices: string[],
   expressiveness: boolean,
+  nativeSpeed = true,
 ): ProviderDescriptor {
   const voiceDescriptors = voices.map((voiceId) => ({
     id: voiceId,
@@ -40,7 +41,7 @@ function makeProvider(
     capabilities: {
       streaming_input: false,
       streaming_output: true,
-      native_speed: true,
+      native_speed: nativeSpeed,
       voice_cloning: false,
       offline: true,
       native_pitch: false,
@@ -90,12 +91,14 @@ const PROVIDERS: ProviderDescriptor[] = [
     "mlx-community/Kokoro-82M-bf16",
     ["af_heart", "af_bella"],
     false,
+    false,
   ),
 ];
 
 async function createHarness(
   overrides: Record<string, NarrationSettings> = {},
   settings = structuredClone(DEFAULT_APP_SETTINGS),
+  onActiveOwnerChanged?: (ownerBookId: string | null) => void,
 ) {
   let activeSlot: HealthResponse["active_tts"] = {
     provider_id: null,
@@ -171,6 +174,7 @@ async function createHarness(
     onOverlayUpdate: (overlay) => overlays.push(overlay),
     narrationSettingsReader: reader,
     getTtsProviders: () => PROVIDERS,
+    onActiveOwnerChanged,
   });
   coordinator.start();
   return { coordinator, workerClient, reader, adapters, speakCalls, loadCalls, overlays };
@@ -281,6 +285,67 @@ describe("Narration Settings resolution at the main speech seam", () => {
       config: {},
     });
     second.dispose();
+  });
+
+  it("resolves active-owner playback config with per-book speed/native-speed rules and global config when ownerless", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.speed = 1.2;
+    settings.tts.volume = 0.8;
+    const ownerChanges: Array<string | null> = [];
+    const { coordinator } = await createHarness(
+      {
+        "book-native": {
+          id: "book-native",
+          bookId: "book-native",
+          providerId: "kokoro-tts",
+          modelId: "mlx-community/Kokoro-82M-bf16",
+          voiceId: "af_bella",
+          speed: 1.4,
+          expressiveness: null,
+        },
+      },
+      settings,
+      (ownerBookId) => ownerChanges.push(ownerBookId),
+    );
+
+    await expect(coordinator.getEffectivePlaybackConfig()).resolves.toEqual({
+      speed: 1.2,
+      volume: 0.8,
+      nativeSpeed: true,
+      ownerBookId: null,
+    });
+    await expect(coordinator.getEffectivePlaybackConfig("book-client")).resolves.toEqual({
+      speed: 1.2,
+      volume: 0.8,
+      nativeSpeed: true,
+      ownerBookId: "book-client",
+    });
+    await expect(coordinator.getEffectivePlaybackConfig("book-native")).resolves.toEqual({
+      speed: 1.4,
+      volume: 0.8,
+      nativeSpeed: false,
+      ownerBookId: "book-native",
+    });
+
+    await coordinator.speakText({ text: "Owned sentence." }, "book-native");
+    expect(ownerChanges).toEqual(["book-native"]);
+    await expect(coordinator.getEffectivePlaybackConfig()).resolves.toEqual({
+      speed: 1.4,
+      volume: 0.8,
+      nativeSpeed: false,
+      ownerBookId: "book-native",
+    });
+
+    await coordinator.control({ action: "cancel" });
+    expect(ownerChanges).toEqual(["book-native", null]);
+    await expect(coordinator.getEffectivePlaybackConfig()).resolves.toEqual({
+      speed: 1.2,
+      volume: 0.8,
+      nativeSpeed: true,
+      ownerBookId: null,
+    });
+    expect(settings.tts.speed).toBe(1.2);
+    coordinator.dispose();
   });
 
   it("uses the session owner book for append requests", async () => {

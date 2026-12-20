@@ -209,6 +209,51 @@ describe("preload bridge", () => {
     );
   });
 
+  it("retrieves and subscribes to active-book TTS playback config", async () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    expect(bridge).not.toBeNull();
+
+    const config = {
+      speed: 1.25,
+      volume: 0.8,
+      nativeSpeed: false,
+      ownerBookId: "book-1",
+    };
+    await bridge?.getTtsPlaybackConfig?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET,
+    );
+
+    const listener = vi.fn();
+    const unsubscribe = bridge?.onTtsPlaybackConfigChanged?.(listener);
+    expect(unsubscribe).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+    ) ?? []) {
+      handler({}, config);
+    }
+    expect(listener).toHaveBeenCalledWith(config);
+
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+    ) ?? []) {
+      handler({}, config);
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("maps dedicated sync bridge methods to IPC channels and unsubscribes state listeners cleanly", async () => {
     const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
     expect(preloadSource).not.toMatch(/from\s+["']zod["']/);

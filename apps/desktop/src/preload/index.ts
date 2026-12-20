@@ -20,6 +20,7 @@ import type {
   SyncStateSnapshot,
   TTSAudioStreamFrame,
   TTSControlRequest,
+  TTSPlaybackConfig,
   TTSPlaybackProgress,
   TTSSpeakRequest,
   TTSStreamAck,
@@ -86,6 +87,9 @@ const bridge: TranquilityBridge = {
     };
   },
   ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
+  getTtsPlaybackConfig: () => ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET),
+  onTtsPlaybackConfigChanged: (listener: (config: TTSPlaybackConfig) => void) =>
+    subscribeChannel(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED, listener),
   reportTtsPlaybackProgress: (progress: TTSPlaybackProgress) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, progress),
   listCustomVoices: () => ipcRenderer.invoke(IPC_CHANNELS.VOICES_LIST),

@@ -225,6 +225,14 @@ export const TTSPlaybackProgressSchema = z.object({
 });
 export type TTSPlaybackProgress = z.infer<typeof TTSPlaybackProgressSchema>;
 
+export const TTSPlaybackConfigSchema = z.object({
+  speed: z.number().min(0.25).max(4.0),
+  volume: z.number().min(0).max(1.5),
+  nativeSpeed: z.boolean(),
+  ownerBookId: z.string().min(1).nullable(),
+});
+export type TTSPlaybackConfig = z.infer<typeof TTSPlaybackConfigSchema>;
+
 export const TTSStreamEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("started"),

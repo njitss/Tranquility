@@ -15,6 +15,8 @@ export const IPC_CHANNELS = {
   TTS_AUDIO_UNSUBSCRIBE: "tranquility:tts:audio-unsubscribe",
   TTS_AUDIO_FRAME: "tranquility:tts:audio-frame",
   TTS_AUDIO_ACK: "tranquility:tts:audio-ack",
+  TTS_PLAYBACK_CONFIG_GET: "tranquility:tts:playback-config-get",
+  TTS_PLAYBACK_CONFIG_CHANGED: "tranquility:tts:playback-config-changed",
   TTS_PLAYBACK_PROGRESS: "tranquility:tts:playback-progress",
   READ_ALOUD_COMMAND: "tranquility:read-aloud:command",
   READ_ALOUD_STOP: "tranquility:read-aloud:stop",

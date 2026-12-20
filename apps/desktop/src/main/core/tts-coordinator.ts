@@ -11,6 +11,7 @@ import {
   type ReadAloudCommand,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -121,6 +122,7 @@ export interface TTSQueueCoordinatorDeps {
     | readonly PronunciationEntry[];
   narrationSettingsReader?: NarrationSettingsReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
+  onActiveOwnerChanged?: (ownerBookId: string | null) => void;
 }
 
 interface EffectiveSpeechSettings {
@@ -182,6 +184,32 @@ export class TTSQueueCoordinator {
 
   getActiveOwnerBookId(): string | null {
     return this.activeOwnerBookId;
+  }
+
+  private setActiveOwnerBookId(ownerBookId: string | null): void {
+    if (this.activeOwnerBookId === ownerBookId) {
+      return;
+    }
+    this.activeOwnerBookId = ownerBookId;
+    this.deps.onActiveOwnerChanged?.(ownerBookId);
+  }
+
+  async getEffectivePlaybackConfig(ownerBookId?: string | null): Promise<TTSPlaybackConfig> {
+    const resolvedOwner = ownerBookId === undefined ? this.activeOwnerBookId : ownerBookId;
+    let effective: EffectiveSpeechSettings;
+    try {
+      effective = await this.resolveSpeechSettings(resolvedOwner);
+    } catch {
+      effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
+    }
+    const providers = this.deps.getTtsProviders?.() ?? [];
+    const provider = providers.find((candidate) => candidate.id === effective.providerId);
+    return {
+      speed: effective.speed,
+      volume: effective.volume,
+      nativeSpeed: provider?.capabilities.native_speed ?? true,
+      ownerBookId: resolvedOwner,
+    };
   }
 
   getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
@@ -273,7 +301,7 @@ export class TTSQueueCoordinator {
       this.sentenceCache.delete(this.activeSessionId);
     }
     this.activeSessionId = null;
-    this.activeOwnerBookId = null;
+    this.setActiveOwnerBookId(null);
     this.lastErrorSessionId = null;
     this.lastErrorOwnerBookId = null;
     this.lastSubtitle = null;
@@ -426,7 +454,7 @@ export class TTSQueueCoordinator {
       case "started": {
         const alreadyActive = this.activeSessionId === event.session_id;
         if (!alreadyActive) {
-          this.activeOwnerBookId = this.pendingOwnerBookId;
+          this.setActiveOwnerBookId(this.pendingOwnerBookId);
         }
         this.activeSessionId = event.session_id;
         this.isPaused = false;
@@ -447,7 +475,7 @@ export class TTSQueueCoordinator {
       }
       case "sentence":
         if (this.activeSessionId !== event.session_id) {
-          this.activeOwnerBookId = this.pendingOwnerBookId;
+          this.setActiveOwnerBookId(this.pendingOwnerBookId);
         }
         this.activeSessionId = event.session_id;
         this.recordSessionState(event.session_id, "active");
@@ -1216,7 +1244,7 @@ export class TTSQueueCoordinator {
 
     if (streamState !== "active") {
       this.activeSessionId = response.session_id;
-      this.activeOwnerBookId = resolvedOwner;
+      this.setActiveOwnerBookId(resolvedOwner);
       this.lastSubtitle = rawDisplayText;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
@@ -1631,7 +1659,7 @@ export class TTSQueueCoordinator {
       return;
     }
     if (this.activeSessionId !== progress.session_id) {
-      this.activeOwnerBookId = this.pendingOwnerBookId;
+      this.setActiveOwnerBookId(this.pendingOwnerBookId);
       this.activeSessionId = progress.session_id;
       this.isPaused = false;
       this.recordSessionState(progress.session_id, "active");

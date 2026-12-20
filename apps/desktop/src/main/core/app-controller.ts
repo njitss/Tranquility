@@ -29,6 +29,7 @@ import {
   type TTSAudioStreamFrame,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -161,6 +162,9 @@ export class AppController {
 
   private readonly stateListeners = new Set<(state: DesktopAppState) => void>();
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
+  private readonly playbackConfigListeners = new Set<(config: TTSPlaybackConfig) => void>();
+  private playbackConfigSeq = 0;
+  private lastPlaybackConfigKey: string | null = null;
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
   private unsubDictationStatus: (() => void) | null = null;
@@ -218,6 +222,9 @@ export class AppController {
       getPronunciationEntries: deps.getPronunciationEntries,
       narrationSettingsReader: deps.narrationSettingsReader,
       getTtsProviders: () => this.state.providers.tts,
+      onActiveOwnerChanged: () => {
+        this.refreshTtsPlaybackConfig();
+      },
     });
     ttsCoordinator = this.tts;
   }
@@ -268,6 +275,7 @@ export class AppController {
       for (const listener of this.settingsListeners) {
         listener(settings);
       }
+      this.refreshTtsPlaybackConfig();
     });
 
     this.hotkeyResults = await this.adapters.hotkeys.register([
@@ -422,6 +430,7 @@ export class AppController {
         permissions,
       });
     }
+    this.refreshTtsPlaybackConfig();
     return this.getState();
   }
 
@@ -431,6 +440,7 @@ export class AppController {
     if (seq === this.providersSeq) {
       this.setState({ providers });
     }
+    this.refreshTtsPlaybackConfig();
     return providers;
   }
 
@@ -631,6 +641,37 @@ export class AppController {
     this.tts.setAudioHostConnected(connected);
   }
 
+  async getTtsPlaybackConfig(): Promise<TTSPlaybackConfig> {
+    return this.tts.getEffectivePlaybackConfig();
+  }
+
+  refreshTtsPlaybackConfig(): void {
+    const seq = ++this.playbackConfigSeq;
+    void this.tts
+      .getEffectivePlaybackConfig()
+      .then((config) => {
+        if (seq !== this.playbackConfigSeq) {
+          return;
+        }
+        const key = JSON.stringify(config);
+        if (key === this.lastPlaybackConfigKey) {
+          return;
+        }
+        this.lastPlaybackConfigKey = key;
+        for (const listener of this.playbackConfigListeners) {
+          listener(config);
+        }
+      })
+      .catch(() => {});
+  }
+
+  onTtsPlaybackConfigChanged(listener: (config: TTSPlaybackConfig) => void): () => void {
+    this.playbackConfigListeners.add(listener);
+    return () => {
+      this.playbackConfigListeners.delete(listener);
+    };
+  }
+
   reportTtsPlaybackProgress(progress: TTSPlaybackProgress): void {
     this.tts.handleAudioSentenceStarted(progress);
   }
@@ -662,5 +703,6 @@ export class AppController {
     this.workerClient.close();
     this.stateListeners.clear();
     this.settingsListeners.clear();
+    this.playbackConfigListeners.clear();
   }
 }

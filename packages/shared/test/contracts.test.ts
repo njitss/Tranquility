@@ -25,6 +25,7 @@ import {
   STTTranscribeResponseSchema,
   TTSControlRequestSchema,
   TTSControlResponseSchema,
+  TTSPlaybackConfigSchema,
   TTSSpeakRequestSchema,
   TTSSpeakResponseSchema,
   TTSStreamAckSchema,
@@ -155,6 +156,46 @@ describe("@tranquility/shared contracts and fixtures", () => {
       TTSSpeakRequestSchema.parse({
         text: "Siobhan reads.",
         pronunciation_overlay: { phrase: "Siobhan.", respelling: "Shiv-awn" },
+      }),
+    ).toThrow();
+  });
+
+  it("validates effective TTS playback config bounds and owner context", () => {
+    expect(
+      TTSPlaybackConfigSchema.parse({
+        speed: 1.5,
+        volume: 0.8,
+        nativeSpeed: false,
+        ownerBookId: "book-a",
+      }),
+    ).toEqual({
+      speed: 1.5,
+      volume: 0.8,
+      nativeSpeed: false,
+      ownerBookId: "book-a",
+    });
+    expect(
+      TTSPlaybackConfigSchema.parse({
+        speed: 1.0,
+        volume: 1.0,
+        nativeSpeed: true,
+        ownerBookId: null,
+      }),
+    ).toEqual({ speed: 1.0, volume: 1.0, nativeSpeed: true, ownerBookId: null });
+    expect(() =>
+      TTSPlaybackConfigSchema.parse({
+        speed: 4.01,
+        volume: 1.0,
+        nativeSpeed: true,
+        ownerBookId: null,
+      }),
+    ).toThrow();
+    expect(() =>
+      TTSPlaybackConfigSchema.parse({
+        speed: 1.0,
+        volume: 1.0,
+        nativeSpeed: true,
+        ownerBookId: "",
       }),
     ).toThrow();
   });
