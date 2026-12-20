@@ -1,0 +1,393 @@
+import type {
+  SyncBookRecord,
+  SyncBookmarkRecord,
+  SyncCollectionRecord,
+  SyncHighlightRecord,
+  SyncNoteRecord,
+  SyncRecords,
+} from "@tranquility/shared";
+import { describe, expect, it } from "vitest";
+import { mergeSyncRecords } from "../src/main/core/sync-merge.js";
+
+const REAL_SHA = "a".repeat(64);
+
+const emptyRecords = (): SyncRecords => ({
+  books: [],
+  collections: [],
+  bookCollections: [],
+  highlights: [],
+  notes: [],
+  bookmarks: [],
+});
+
+const makeBook = (
+  overrides: Partial<SyncBookRecord> & Pick<SyncBookRecord, "id">,
+): SyncBookRecord => ({
+  title: "Lanterns at Dusk",
+  author: "Clara Vance",
+  category: "Essays",
+  coverTone: "sage",
+  epubSha256: REAL_SHA,
+  coverSha256: null,
+  coverExt: null,
+  totalPages: 60,
+  currentPage: 12,
+  progressPercent: 20,
+  currentChapterId: "ch-1",
+  currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  chapters: [
+    {
+      id: "ch-1",
+      title: "I. Morning",
+      order: 0,
+      startPage: 1,
+      endPage: 60,
+      parentChapterId: null,
+      pages: [
+        {
+          pageNumber: 1,
+          cfi: "epubcfi(/6/2!/4/2/1:0)",
+          paragraphs: ["Early light enters the room."],
+        },
+      ],
+    },
+  ],
+  addedAt: "2026-11-16T08:00:00.000Z",
+  lastOpenedAt: "2026-12-10T09:30:00.000Z",
+  updatedAt: "2026-12-10T09:30:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+const makeCollection = (
+  overrides: Partial<SyncCollectionRecord> & Pick<SyncCollectionRecord, "id">,
+): SyncCollectionRecord => ({
+  name: "Field Notes",
+  parentId: null,
+  createdAt: "2026-11-15T10:00:00.000Z",
+  updatedAt: "2026-11-15T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+const makeBookCollection = (bookId: string, collectionId: string, overrides = {}) => ({
+  id: `${bookId}::${collectionId}`,
+  bookId,
+  collectionId,
+  createdAt: "2026-11-15T10:00:00.000Z",
+  updatedAt: "2026-11-15T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+const makeHighlight = (
+  overrides: Partial<SyncHighlightRecord> & Pick<SyncHighlightRecord, "id">,
+): SyncHighlightRecord => ({
+  bookId: "book-1",
+  color: "botanical-sage",
+  anchor: {
+    cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
+    chapterId: "ch-1",
+    pageNumber: 1,
+    quote: "Early light",
+  },
+  createdAt: "2026-12-09T19:10:00.000Z",
+  updatedAt: "2026-12-09T19:10:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+const makeNote = (
+  overrides: Partial<SyncNoteRecord> & Pick<SyncNoteRecord, "id">,
+): SyncNoteRecord => ({
+  bookId: "book-1",
+  highlightId: "hl-1",
+  body: "Opening image.",
+  createdAt: "2026-12-09T19:12:00.000Z",
+  updatedAt: "2026-12-09T19:12:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+const makeBookmark = (
+  overrides: Partial<SyncBookmarkRecord> & Pick<SyncBookmarkRecord, "id">,
+): SyncBookmarkRecord => ({
+  bookId: "book-1",
+  anchor: {
+    cfi: "epubcfi(/6/4!/4/2/1:0)",
+    chapterId: "ch-1",
+    pageNumber: 12,
+  },
+  label: "Chapter stop",
+  createdAt: "2026-12-10T09:30:00.000Z",
+  updatedAt: "2026-12-10T09:30:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
+  ...overrides,
+});
+
+describe("pure sync record merge", () => {
+  it("merges by record id with newer updatedAt winning and preserving winning metadata", () => {
+    const local = emptyRecords();
+    local.books = [makeBook({ id: "book-1", title: "Local Title" })];
+    local.notes = [makeNote({ id: "note-1", body: "Local note", highlightId: "missing" })];
+
+    const remote = emptyRecords();
+    remote.books = [
+      makeBook({
+        id: "book-1",
+        title: "Remote Tombstone",
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: "device-b",
+      }),
+      makeBook({
+        id: "book-2",
+        title: "Older Remote",
+        updatedAt: "2026-12-08T09:30:00.000Z",
+        deviceId: "device-b",
+      }),
+    ];
+
+    const merged = mergeSyncRecords([local, remote]);
+    expect(merged.books).toEqual([
+      {
+        ...remote.books[0],
+      },
+      {
+        ...remote.books[1],
+      },
+    ]);
+    expect(merged.books[0]).toMatchObject({
+      title: "Remote Tombstone",
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      updatedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: "device-b",
+    });
+    // Orphans are stored independently; merge never synthesizes cascading tombstones.
+    expect(merged.notes).toEqual(local.notes);
+
+    const downgradeAttempt = mergeSyncRecords([
+      merged,
+      {
+        ...emptyRecords(),
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Stale Live Record",
+            updatedAt: "2026-12-10T09:30:00.000Z",
+            deviceId: "device-c",
+          }),
+        ],
+      },
+    ]);
+    expect(downgradeAttempt.books.find((book) => book.id === "book-1")).toEqual(merged.books[0]);
+  });
+
+  it("applies equal-time device tie-breaking and the conservative tombstone rule", () => {
+    const equalTime = "2026-12-10T09:30:00.000Z";
+    const liveFromA = makeBook({ id: "book-1", title: "A", deviceId: "device-a" });
+    const liveFromB = makeBook({
+      id: "book-1",
+      title: "B",
+      updatedAt: equalTime,
+      deviceId: "device-b",
+    });
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [liveFromA] },
+        { ...emptyRecords(), books: [liveFromB] },
+      ]).books[0],
+    ).toEqual(liveFromB);
+
+    const tombstoneFromB = makeBook({
+      id: "book-1",
+      title: "Tombstone B",
+      updatedAt: equalTime,
+      deletedAt: equalTime,
+      deviceId: "device-b",
+    });
+    // Equal-time live wins over tombstone even when the tombstone's device ID sorts later.
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [tombstoneFromB] },
+        { ...emptyRecords(), books: [liveFromA] },
+      ]).books[0],
+    ).toEqual(liveFromA);
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [liveFromB] },
+        { ...emptyRecords(), books: [tombstoneFromB] },
+      ]).books[0],
+    ).toEqual(liveFromB);
+
+    // Tombstones still tie-break by device ID among themselves.
+    const tombstoneFromA = makeBook({
+      id: "book-1",
+      title: "Tombstone A",
+      updatedAt: equalTime,
+      deletedAt: equalTime,
+      deviceId: "device-a",
+    });
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [tombstoneFromA] },
+        { ...emptyRecords(), books: [tombstoneFromB] },
+      ]).books[0],
+    ).toEqual(tombstoneFromB);
+
+    // A strictly newer tombstone beats a live record and a strictly newer live resurrects.
+    const newerTombstone = makeBook({
+      id: "book-1",
+      title: "Newer Tombstone",
+      updatedAt: "2026-12-11T09:30:00.000Z",
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: "device-a",
+    });
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [liveFromB] },
+        { ...emptyRecords(), books: [newerTombstone] },
+      ]).books[0],
+    ).toEqual(newerTombstone);
+    const newestLive = makeBook({
+      id: "book-1",
+      title: "Newest Live",
+      updatedAt: "2026-12-12T09:30:00.000Z",
+      deviceId: "device-a",
+    });
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), books: [newerTombstone] },
+        { ...emptyRecords(), books: [newestLive] },
+      ]).books[0],
+    ).toEqual(newestLive);
+  });
+
+  it("is deterministic, idempotent, associative, and convergent across scan orders", () => {
+    const devices = ["device-a", "device-b", "device-c"];
+    const timestamps = [
+      "2026-12-10T09:30:00.000Z",
+      "2026-12-10T09:30:00.000Z",
+      "2026-12-11T09:30:00.000Z",
+      "2026-12-12T09:30:00.000Z",
+    ];
+    const sets: SyncRecords[] = [];
+    for (let setIndex = 0; setIndex < 8; setIndex += 1) {
+      const records = emptyRecords();
+      for (let recordIndex = 0; recordIndex < 12; recordIndex += 1) {
+        const id = `book-${recordIndex % 5}`;
+        const timestamp = timestamps[(recordIndex + setIndex) % timestamps.length] as string;
+        const isDeleted = (recordIndex + setIndex) % 3 === 0;
+        records.books.push(
+          makeBook({
+            id,
+            title: `Title ${setIndex}-${recordIndex}`,
+            updatedAt: timestamp,
+            deletedAt: isDeleted ? timestamp : null,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+      }
+      for (let recordIndex = 0; recordIndex < 4; recordIndex += 1) {
+        records.collections.push(
+          makeCollection({
+            id: `col-${recordIndex}`,
+            name: `Collection ${setIndex}-${recordIndex}`,
+            updatedAt: timestamps[(recordIndex + setIndex) % timestamps.length] as string,
+            deletedAt: (recordIndex + setIndex) % 2 === 0 ? timestamps[0] : null,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+        records.bookCollections.push(
+          makeBookCollection(`book-${recordIndex}`, `col-${recordIndex}`, {
+            updatedAt: timestamps[(recordIndex + setIndex) % timestamps.length] as string,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+        records.highlights.push(
+          makeHighlight({
+            id: `hl-${recordIndex}`,
+            updatedAt: timestamps[(recordIndex + setIndex) % timestamps.length] as string,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+        records.notes.push(
+          makeNote({
+            id: `note-${recordIndex}`,
+            updatedAt: timestamps[(recordIndex + setIndex) % timestamps.length] as string,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+        records.bookmarks.push(
+          makeBookmark({
+            id: `bm-${recordIndex}`,
+            updatedAt: timestamps[(recordIndex + setIndex) % timestamps.length] as string,
+            deviceId: devices[(recordIndex + setIndex) % devices.length] as string,
+          }),
+        );
+      }
+      sets.push(records);
+    }
+
+    const merged = mergeSyncRecords(sets);
+    for (const key of [
+      "books",
+      "collections",
+      "bookCollections",
+      "highlights",
+      "notes",
+      "bookmarks",
+    ] as const) {
+      const ids = merged[key].map((record) => record.id);
+      expect(ids).toEqual([...ids].sort());
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+
+    const reversed = mergeSyncRecords([...sets].reverse());
+    expect(reversed).toEqual(merged);
+    const rotated = mergeSyncRecords([...sets.slice(3), ...sets.slice(0, 3)]);
+    expect(rotated).toEqual(merged);
+    expect(mergeSyncRecords([merged])).toEqual(merged);
+
+    const [first, second, third, ...rest] = sets;
+    if (!first || !second || !third) {
+      throw new Error("Expected fixture sets");
+    }
+    expect(mergeSyncRecords([mergeSyncRecords([first, second]), third])).toEqual(
+      mergeSyncRecords([first, mergeSyncRecords([second, third])]),
+    );
+    expect(mergeSyncRecords([mergeSyncRecords(sets), ...rest])).toEqual(merged);
+  });
+
+  it("stores orphaned records independently while sorting each entity by id", () => {
+    const orphanSet = emptyRecords();
+    orphanSet.bookCollections = [
+      makeBookCollection("missing-book", "missing-collection"),
+      makeBookCollection("book-1", "deleted-collection", {
+        deletedAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+      }),
+    ];
+    orphanSet.highlights = [makeHighlight({ id: "hl-orphan", bookId: "missing-book" })];
+    orphanSet.notes = [makeNote({ id: "note-orphan", highlightId: "missing-highlight" })];
+    orphanSet.bookmarks = [makeBookmark({ id: "bm-orphan", bookId: "missing-book" })];
+
+    const merged = mergeSyncRecords([orphanSet]);
+    expect(merged).toEqual({
+      ...orphanSet,
+      bookCollections: [...orphanSet.bookCollections].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    });
+    expect(merged.books).toEqual([]);
+    expect(merged.collections).toEqual([]);
+    expect(merged.bookCollections.map((record) => record.id)).toEqual([
+      "book-1::deleted-collection",
+      "missing-book::missing-collection",
+    ]);
+  });
+});
