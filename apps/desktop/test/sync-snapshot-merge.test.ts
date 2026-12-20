@@ -468,6 +468,136 @@ describe("pure sync record merge", () => {
     });
   });
 
+  it("treats missing legacy v1/v2 Collection parentId as null during merge", () => {
+    const legacy = {
+      books: [],
+      collections: [
+        {
+          id: "col-legacy",
+          name: "Legacy Collection",
+          createdAt: "2026-11-15T10:00:00.000Z",
+          updatedAt: "2026-11-15T10:00:00.000Z",
+          deletedAt: null,
+          deviceId: "device-a",
+        },
+      ],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    const merged = mergeSyncRecords([legacy as unknown as SyncRecords]);
+    expect(merged.collections[0]?.parentId).toBeNull();
+  });
+
+  it("merges nested Collection parentId as whole-record LWW without rewriting orphans, cycles, or cascading tombstones", () => {
+    const local = emptyRecords();
+    local.collections = [
+      makeCollection({
+        id: "col-parent",
+        name: "Parent",
+        parentId: null,
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deviceId: "device-a",
+      }),
+      makeCollection({
+        id: "col-child",
+        name: "Child",
+        parentId: "col-parent",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deviceId: "device-a",
+      }),
+      makeCollection({
+        id: "col-cycle-a",
+        name: "Cycle A",
+        parentId: "col-cycle-b",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deviceId: "device-a",
+      }),
+      makeCollection({
+        id: "col-cycle-b",
+        name: "Cycle B",
+        parentId: "col-cycle-a",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deviceId: "device-a",
+      }),
+    ];
+
+    const remote = emptyRecords();
+    remote.collections = [
+      makeCollection({
+        id: "col-parent",
+        name: "Parent Moved",
+        parentId: "col-missing",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+        deviceId: "device-b",
+      }),
+      makeCollection({
+        id: "col-child",
+        name: "Child Stale Move",
+        parentId: "col-elsewhere",
+        updatedAt: "2026-12-09T00:00:00.000Z",
+        deviceId: "device-b",
+      }),
+      makeCollection({
+        id: "col-parent-tombstone",
+        name: "Tombstoned Parent",
+        parentId: "col-root",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+        deletedAt: "2026-12-11T00:00:00.000Z",
+        deviceId: "device-b",
+      }),
+    ];
+
+    const merged = mergeSyncRecords([local, remote]);
+    expect(
+      merged.collections.map(({ id, parentId, updatedAt, deletedAt, deviceId }) => ({
+        id,
+        parentId,
+        updatedAt,
+        deletedAt,
+        deviceId,
+      })),
+    ).toEqual([
+      {
+        id: "col-child",
+        parentId: "col-parent",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+      {
+        id: "col-cycle-a",
+        parentId: "col-cycle-b",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+      {
+        id: "col-cycle-b",
+        parentId: "col-cycle-a",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: "device-a",
+      },
+      {
+        id: "col-parent",
+        parentId: "col-missing",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: "device-b",
+      },
+      {
+        id: "col-parent-tombstone",
+        parentId: "col-root",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+        deletedAt: "2026-12-11T00:00:00.000Z",
+        deviceId: "device-b",
+      },
+    ]);
+    expect(merged.collections.find((item) => item.id === "col-child")?.deletedAt).toBeNull();
+  });
+
   it("stores orphaned records independently while sorting each entity by id", () => {
     const orphanSet = emptyRecords();
     orphanSet.bookCollections = [
