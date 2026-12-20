@@ -20,6 +20,7 @@ import type {
   TranquilityBridge,
   UnloadModelRequest,
   UpdateCustomVoiceRequest,
+  UpdateStateSnapshot,
   VoiceDesignPreviewRequest,
 } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
@@ -99,6 +100,11 @@ const bridge: TranquilityBridge = {
   regenerateMcpServerToken: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN),
   onMcpServerStatusChanged: (listener: (status: McpServerStatus) => void) =>
     subscribeChannel(IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED, listener),
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_STATE_GET),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_CHECK),
+  openUpdateRelease: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASE),
+  onUpdateStateChanged: (listener: (state: UpdateStateSnapshot) => void) =>
+    subscribeChannel(IPC_CHANNELS.UPDATE_STATE_CHANGED, listener),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

@@ -5,4 +5,6 @@ export * from "./library.js";
 export * from "./mcp.js";
 export * from "./providers.js";
 export * from "./settings.js";
+export * from "./sync.js";
+export * from "./updates.js";
 export * from "./voices.js";

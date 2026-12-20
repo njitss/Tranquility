@@ -1,7 +1,8 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ReadAloudCommand } from "@tranquility/shared";
-import { net, app, dialog, nativeTheme, protocol } from "electron";
+import { net, app, dialog, nativeTheme, protocol, shell } from "electron";
+import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
   resolveMacHelperPath,
@@ -17,6 +18,7 @@ import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
+import { UpdateService } from "./core/update-service.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
 import { registerIpcHandlers } from "./ipc-handlers.js";
@@ -84,6 +86,17 @@ async function bootstrapApplication(): Promise<void> {
       resourcesPath: process.resourcesPath,
     }),
   });
+
+  const updateService = new UpdateService({
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    mockMode: runtime.mockMode,
+    headlessE2e: runtime.headlessE2e,
+    env: process.env,
+    checker: new GitHubReleasesChecker(),
+    openExternal: (url) => shell.openExternal(url),
+  });
+  cleanupSteps.push(() => updateService.dispose());
 
   const workerManager = new WorkerManager({
     inferenceDir: runtime.inferenceDir,
@@ -189,7 +202,7 @@ async function bootstrapApplication(): Promise<void> {
     protocol.unhandle("tranquility-blob");
   });
 
-  const libraryRepository = new SqliteLibraryRepository({
+  const libraryRepository = await SqliteLibraryRepository.open({
     userDataDir: runtime.userDataDir,
     blobStore,
     pickEpubFile: async () => {
@@ -304,6 +317,7 @@ async function bootstrapApplication(): Promise<void> {
         readAloudCommandDispatcher.dispatch("stop", {
           expectedSessionId: request.expectedSessionId,
         }),
+      updateService,
     },
   );
   cleanupSteps.push(() => unregisterIpc());
@@ -325,6 +339,10 @@ async function bootstrapApplication(): Promise<void> {
     return;
   }
   await settingsWindow.createOrShow(dockPolicy.shouldShowWindowInitially());
+  if (isQuitting) {
+    return;
+  }
+  updateService.scheduleLaunchCheck();
 }
 
 app.on("activate", () => {

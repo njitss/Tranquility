@@ -39,4 +39,8 @@ export const IPC_CHANNELS = {
   MCP_SERVER_STATUS_CHANGED: "tranquility:mcp-server:status-changed",
   MCP_SERVER_RETRY: "tranquility:mcp-server:retry",
   MCP_SERVER_REGENERATE_TOKEN: "tranquility:mcp-server:regenerate-token",
+  UPDATE_STATE_GET: "tranquility:updates:state-get",
+  UPDATE_CHECK: "tranquility:updates:check",
+  UPDATE_OPEN_RELEASE: "tranquility:updates:open-release",
+  UPDATE_STATE_CHANGED: "tranquility:updates:state-changed",
 } as const;
