@@ -89,8 +89,16 @@ export interface LibrarySidebarProps {
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
-  onCreateCollection: (name: string, parentId?: string | null) => Promise<void> | void;
-  onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
+  onCreateCollection: (
+    name: string,
+    parentId?: string | null,
+    icon?: CollectionIcon | null,
+  ) => Promise<void> | void;
+  onRenameCollection: (
+    collectionId: string,
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<void> | void;
   onUpdateCollectionIcon: (
     collectionId: string,
     icon: CollectionIcon | null,
@@ -147,6 +155,12 @@ export function LibrarySidebar({
   const [submitting, setSubmitting] = useState(false);
   const [renamingCollectionId, setRenamingCollectionId] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
+  const [renameIcon, setRenameIcon] = useState<CollectionIcon | null>(null);
+  const [renameIconTouched, setRenameIconTouched] = useState(false);
+  const [createIcon, setCreateIcon] = useState<CollectionIcon | null>(null);
+  const [formIconPickerTarget, setFormIconPickerTarget] = useState<"create" | "rename" | null>(
+    null,
+  );
   const [renaming, setRenaming] = useState(false);
   const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -189,6 +203,13 @@ export function LibrarySidebar({
         ? null
         : (collections.find((collection) => collection.id === iconPickerCollectionId) ?? null),
     [collections, iconPickerCollectionId],
+  );
+  const renamingCollection = useMemo(
+    () =>
+      renamingCollectionId === null
+        ? null
+        : (collections.find((collection) => collection.id === renamingCollectionId) ?? null),
+    [collections, renamingCollectionId],
   );
   const collectionParents = useMemo(
     () => new Map(collections.map((collection) => [collection.id, collection.parentId])),
@@ -270,6 +291,9 @@ export function LibrarySidebar({
     }
     setRenamingCollectionId(null);
     setRenameName("");
+    setRenameIcon(null);
+    setRenameIconTouched(false);
+    setCreateIcon(null);
     setCollectionName("");
     setCreatingParentId(parentId);
     setCreatingCollection(true);
@@ -280,19 +304,26 @@ export function LibrarySidebar({
 
   const closeCreationForm = () => {
     setCollectionName("");
+    setCreateIcon(null);
     setCreatingCollection(false);
     setCreatingParentId(null);
+    setFormIconPickerTarget((previous) => (previous === "create" ? null : previous));
   };
 
   const openRenameForm = (collection: Collection) => {
     closeCreationForm();
     setRenameName(collection.name);
+    setRenameIcon(collection.icon);
+    setRenameIconTouched(false);
     setRenamingCollectionId(collection.id);
   };
 
   const closeRenameForm = () => {
     setRenamingCollectionId(null);
     setRenameName("");
+    setRenameIcon(null);
+    setRenameIconTouched(false);
+    setFormIconPickerTarget((previous) => (previous === "rename" ? null : previous));
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -303,7 +334,7 @@ export function LibrarySidebar({
     }
     setSubmitting(true);
     try {
-      await onCreateCollection(trimmed, creatingParentId);
+      await onCreateCollection(trimmed, creatingParentId, createIcon);
       closeCreationForm();
     } catch {
       // Caller surfaces non-blocking error feedback; keep the form open.
@@ -320,7 +351,7 @@ export function LibrarySidebar({
     }
     setRenaming(true);
     try {
-      await onRenameCollection(collectionId, trimmed);
+      await onRenameCollection(collectionId, trimmed, renameIconTouched ? renameIcon : undefined);
       closeRenameForm();
     } catch {
       // Caller surfaces non-blocking error feedback; keep the form open.
@@ -845,6 +876,10 @@ export function LibrarySidebar({
                         onRenameSubmit={handleRenameSubmit}
                         onCloseRenameForm={closeRenameForm}
                         onOpenIconPicker={setIconPickerCollectionId}
+                        createIcon={createIcon}
+                        renameIcon={renameIcon}
+                        onOpenCreateIconPicker={() => setFormIconPickerTarget("create")}
+                        onOpenRenameIconPicker={() => setFormIconPickerTarget("rename")}
                         onOpenRenameForm={openRenameForm}
                         onOpenCreationForm={openCreationForm}
                         onCloseCreationForm={closeCreationForm}
@@ -867,6 +902,8 @@ export function LibrarySidebar({
                       variant="top-level"
                       value={collectionName}
                       submitting={submitting}
+                      icon={createIcon}
+                      onChooseIcon={() => setFormIconPickerTarget("create")}
                       onChange={setCollectionName}
                       onSubmit={handleSubmit}
                       onCancel={closeCreationForm}
@@ -1001,6 +1038,28 @@ export function LibrarySidebar({
           primaryColor={primaryColor}
           onApply={(icon) => onUpdateCollectionIcon(iconPickerCollection.id, icon)}
           onClose={() => setIconPickerCollectionId(null)}
+        />
+      ) : null}
+
+      {formIconPickerTarget ? (
+        <CollectionIconPickerModal
+          key={formIconPickerTarget}
+          collectionName={
+            formIconPickerTarget === "create"
+              ? collectionName.trim() || "New Collection"
+              : (renamingCollection?.name ?? "Collection")
+          }
+          icon={formIconPickerTarget === "create" ? createIcon : renameIcon}
+          primaryColor={primaryColor}
+          onApply={(nextIcon) => {
+            if (formIconPickerTarget === "create") {
+              setCreateIcon(nextIcon);
+            } else {
+              setRenameIcon(nextIcon);
+              setRenameIconTouched(true);
+            }
+          }}
+          onClose={() => setFormIconPickerTarget(null)}
         />
       ) : null}
     </aside>

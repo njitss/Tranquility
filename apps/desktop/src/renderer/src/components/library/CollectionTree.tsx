@@ -7,7 +7,7 @@ import {
   Plus,
   cn,
 } from "@tranquility/design-system";
-import type { AppRoute, Collection } from "@tranquility/shared";
+import type { AppRoute, Collection, CollectionIcon } from "@tranquility/shared";
 import type { DragEvent, FormEvent, RefObject } from "react";
 import {
   type CollectionTreeNode,
@@ -15,6 +15,7 @@ import {
   MAX_COLLECTION_INDENT_STEPS,
 } from "../../lib/collection-tree.js";
 import { CollectionIcon as CollectionIconRenderer } from "../CollectionIcon.js";
+import { CollectionIconFormButton } from "../CollectionIconFormButton.js";
 import { CollectionOptionsMenu } from "./CollectionOptionsMenu.js";
 import { InlineCollectionComposer } from "./InlineCollectionComposer.js";
 
@@ -31,7 +32,9 @@ export interface CollectionTreeProps {
   activeCollectionId: string | null;
   renamingCollectionId: string | null;
   renameName: string;
+  renameIcon: CollectionIcon | null;
   renaming: boolean;
+  createIcon: CollectionIcon | null;
   creatingCollection: boolean;
   creatingParentId: string | null;
   collectionName: string;
@@ -50,6 +53,8 @@ export interface CollectionTreeProps {
   onRenameSubmit: (event: FormEvent<HTMLFormElement>, collectionId: string) => Promise<void> | void;
   onCloseRenameForm: () => void;
   onOpenIconPicker: (collectionId: string) => void;
+  onOpenCreateIconPicker: () => void;
+  onOpenRenameIconPicker: () => void;
   onOpenRenameForm: (collection: Collection) => void;
   onOpenCreationForm: (parentId: string | null) => void;
   onCloseCreationForm: () => void;
@@ -77,7 +82,9 @@ export function CollectionTree({
   activeCollectionId,
   renamingCollectionId,
   renameName,
+  renameIcon,
   renaming,
+  createIcon,
   creatingCollection,
   creatingParentId,
   collectionName,
@@ -96,6 +103,8 @@ export function CollectionTree({
   onRenameSubmit,
   onCloseRenameForm,
   onOpenIconPicker,
+  onOpenCreateIconPicker,
+  onOpenRenameIconPicker,
   onOpenRenameForm,
   onOpenCreationForm,
   onCloseCreationForm,
@@ -153,19 +162,28 @@ export function CollectionTree({
                     dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
                   )}
                 >
-                  <Input
-                    aria-label="Collection name"
-                    placeholder="Collection name"
-                    value={renameName}
-                    onChange={(event) => onRenameNameChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        onCloseRenameForm();
-                      }
-                    }}
-                    autoFocus
-                    disabled={renaming}
-                  />
+                  <div className="flex items-center gap-gutter-xs">
+                    <div className="min-w-0 flex-1">
+                      <Input
+                        aria-label="Collection name"
+                        placeholder="Collection name"
+                        value={renameName}
+                        onChange={(event) => onRenameNameChange(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            onCloseRenameForm();
+                          }
+                        }}
+                        autoFocus
+                        disabled={renaming}
+                      />
+                    </div>
+                    <CollectionIconFormButton
+                      icon={renameIcon}
+                      disabled={renaming}
+                      onClick={onOpenRenameIconPicker}
+                    />
+                  </div>
                   <div className="flex items-center justify-end gap-gutter-xs">
                     <Button
                       type="button"
@@ -279,7 +297,9 @@ export function CollectionTree({
                   activeCollectionId={activeCollectionId}
                   renamingCollectionId={renamingCollectionId}
                   renameName={renameName}
+                  renameIcon={renameIcon}
                   renaming={renaming}
+                  createIcon={createIcon}
                   creatingCollection={creatingCollection}
                   creatingParentId={creatingParentId}
                   collectionName={collectionName}
@@ -298,6 +318,8 @@ export function CollectionTree({
                   onRenameSubmit={onRenameSubmit}
                   onCloseRenameForm={onCloseRenameForm}
                   onOpenIconPicker={onOpenIconPicker}
+                  onOpenCreateIconPicker={onOpenCreateIconPicker}
+                  onOpenRenameIconPicker={onOpenRenameIconPicker}
                   onOpenRenameForm={onOpenRenameForm}
                   onOpenCreationForm={onOpenCreationForm}
                   onCloseCreationForm={onCloseCreationForm}
@@ -319,6 +341,8 @@ export function CollectionTree({
                 variant="nested"
                 value={collectionName}
                 submitting={submitting}
+                icon={createIcon}
+                onChooseIcon={onOpenCreateIconPicker}
                 inputRef={creationInputRef}
                 className={
                   depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md pr-gutter-xs" : "px-gutter-xs"
