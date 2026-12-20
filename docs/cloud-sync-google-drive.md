@@ -17,23 +17,29 @@ Tranquility's Storage → Sync & Backup card lists **iCloud Drive**, **Google Dr
 
 ## OAuth client configuration and Google Cloud setup
 
-The client is configured at the `GoogleDriveOAuthClient` construction seam (injected in tests) and from the environment in the Electron main process:
+Tranquility bundles an app-owned public Google Desktop app OAuth client ID as its default configuration:
+
+`267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com`
+
+**Connect Google Drive…** therefore works out of the box with no environment variable or Google Cloud setup required. This is a public installed-app client ID, not a secret. **No client secret is embedded in source or build config, stored, or sent** to the token endpoint; the desktop client flow is public-client Authorization Code + PKCE, so only this public client ID, endpoints, and scope belong in the app.
+
+The client is configured at the `GoogleDriveOAuthClient` construction seam (injected in tests) and resolved from the process environment in the Electron main process. The existing environment variables remain optional development/test overrides; normal dev and packaged launches require none:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` | Yes | Public desktop-app OAuth client ID. Missing value disables **Connect Google Drive…** and shows a clear `not-configured` error state; local-folder sync remains available. |
+| `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` | No | Optional public desktop-app OAuth client ID override for development/tests. A non-empty value overrides the bundled public client ID. |
 | `TRANQUILITY_GOOGLE_OAUTH_AUTH_URI` | No | Authorization endpoint override for development/tests. |
 | `TRANQUILITY_GOOGLE_OAUTH_TOKEN_URI` | No | Token endpoint override for development/tests. |
 | `TRANQUILITY_GOOGLE_OAUTH_REVOKE_URI` | No | Revoke endpoint override for development/tests. |
 | `TRANQUILITY_GOOGLE_OAUTH_SCOPE` | No | Scope override; production must use `https://www.googleapis.com/auth/drive.appdata`. |
 
-Google Cloud Console setup for production:
+The bundled client is registered in the **Tranquility** Google Cloud project as a Desktop app OAuth client. Google Cloud Console setup/rotation reference:
 
 1. Create or select a Google Cloud project and enable the **Google Drive API**.
-2. Configure the OAuth consent screen (External with test users for staged verification, or Internal for a Workspace-only app). Add the `drive.appdata` scope.
+2. Configure the OAuth consent screen (External with test users for staged verification, or Internal for a Workspace-only app). Add `https://www.googleapis.com/auth/drive.appdata`.
 3. Create an OAuth client ID with application type **Desktop app** (installed application). Do not use a Web application client and do not embed or commit a client secret; the desktop client flow here is public-client Authorization Code + PKCE without a secret.
 4. Desktop app clients authorize loopback redirects on `http://127.0.0.1` with an ephemeral port; no fixed redirect port is registered because the listener binds port `0`. If an organization policy requires explicit redirect registration, register the loopback IP redirect form required by that policy rather than switching to a confidential/web client with an embedded secret.
-5. Supply `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` in the launch environment of the Electron main process. For development, prefix `pnpm dev` or the built app launch. For packaged macOS builds, export it in the GUI launch environment (for example with `launchctl setenv` for the current user's GUI session, or through the deployment launcher/wrapper). The client ID is public; no client secret, refresh token, or other credential belongs in the repository, build config, or CI.
+5. To rotate or replace the app-owned client, update the bundled public client ID in source, or supply `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` as an optional override for a development/test launch. Normal dev and packaged launches do not require any `TRANQUILITY_GOOGLE_OAUTH_*` environment variable. The bundled client ID is public; no client secret, refresh token, or other credential belongs in the repository, tests, docs, logs, build config, or CI.
 
 ## Token storage and connection metadata
 
@@ -76,9 +82,9 @@ SQLite databases are never placed in Google Drive. The local `library.db` stays 
 
 CI runs deterministic fake OAuth loopback, fake token fetch, fake Drive API/fetch, in-memory fake Drive client, and real transport/SyncEngine integration tests with no live Google credentials or external network access. The loopback listener is exercised over local `127.0.0.1` only. Coverage includes PKCE/state validation (including denied/error callbacks), deny/cancel/timeout/offline/browser/token-storage failures, cancel during post-authorization connect sync, refresh/rotation/revoke and refresh-clear races, failed-reconnect token restoration, token encryption and plaintext refusal, Drive listing/upload/update/download/resumable/retry/403 rate-limit/upload-session-origin/error mapping, response-body timeout/abort and retry-backoff abort, snapshot/blob merge and propagation, pending counts, read-only newer-format refusal with zero remote writes, pause/sync-now, restart persistence, disconnect without remote deletion, UI states/search/accessibility/disconnect errors, and preload/IPC wiring.
 
-**Remaining manual verification gate (live Google account):** because no real Google OAuth client ID or live account credentials are available in the repository/CI, before shipping a live integration perform these checks on a Mac with a configured Desktop OAuth client:
+**Remaining manual verification gate (live Google account):** because no live Google account credentials are available in the repository/CI, before shipping a live integration perform these checks on a Mac with a live Google account using the bundled public Desktop OAuth client:
 
-1. Enable Google Drive API, configure the consent screen, create a Desktop app client, and launch with `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` set; confirm Settings → Storage → Sync & Backup shows the inline **Google Drive** option with **Connect Google Drive…** and that no client secret is present in the packaged app.
+1. Launch Tranquility normally with no `TRANQUILITY_GOOGLE_OAUTH_*` environment variables set; confirm Settings → Storage → Sync & Backup shows the inline **Google Drive** option with **Connect Google Drive…** enabled out of the box, and that only the bundled public Desktop OAuth client ID is present and no client secret appears in source or the packaged app.
 2. Click **Connect Google Drive…**: confirm the system browser opens Google's consent screen with only `drive.appdata`, the loopback redirect succeeds, connecting states clear, and the Sync & Backup card shows **Sync provider: Google Drive** and Synced.
 3. Inspect Drive's app data folder (for example in Google Drive API Explorer) and confirm the `Tranquility/devices` and `Tranquility/blobs/{epubs,covers}` layout, no SQLite files, and no unexpected files outside the app data folder.
 4. Verify a second Mac signed into the same Google account merges snapshots and downloads EPUB/cover blobs; verify pause/resume, **Sync now**, and debounced Library updates.

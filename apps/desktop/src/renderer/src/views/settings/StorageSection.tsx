@@ -69,8 +69,6 @@ export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
   "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
 
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
-  "not-configured":
-    "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
   "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
   "state-mismatch": "Google Drive sign-in couldn’t be verified. Try again.",
   "authorization-failed": "Couldn’t connect to Google Drive. Try again.",
@@ -160,7 +158,6 @@ export interface StorageSectionProps {
   onClearConnectError?: () => void;
   onPickFolder: () => Promise<SyncFolderPickResult>;
   onConnectFolder: (path: string) => Promise<SyncConnectResult>;
-  googleDriveAvailable?: boolean;
   googleDriveConnectPhase?: GoogleDriveConnectPhase | null;
   onConnectGoogleDrive?: () => Promise<GoogleDriveConnectResult>;
   onCancelGoogleDriveConnect?: () => Promise<void>;
@@ -225,7 +222,6 @@ export function StorageSection({
   onClearConnectError,
   onPickFolder,
   onConnectFolder,
-  googleDriveAvailable = true,
   googleDriveConnectPhase = null,
   onConnectGoogleDrive,
   onCancelGoogleDriveConnect,
@@ -284,13 +280,7 @@ export function StorageSection({
   const iCloudConnecting = effectiveConnecting && connectingPath === iCloudCandidate?.path;
   const connectedFolderUsesICloud =
     iCloudCandidate !== null && syncState.connectedFolderPath === iCloudCandidate.path;
-  const googleDriveOutcome =
-    googleDriveConnecting || isConnected
-      ? null
-      : (googleDriveOutcomeState ??
-        (!googleDriveAvailable
-          ? ({ status: "error", reason: "not-configured" } as GoogleDriveConnectResult)
-          : null));
+  const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
   const statusBadgeIcon = status.busy
     ? LoaderCircle
     : syncState.phase === "synced"
@@ -415,17 +405,13 @@ export function StorageSection({
     if (connectFlowBusy || isConnected) {
       return;
     }
-    if (!googleDriveAvailable) {
-      setGoogleDriveOutcome({ status: "error", reason: "not-configured" });
-      return;
-    }
     setGoogleDriveConnecting(true);
     setGoogleDriveOutcome(null);
     clearConnectError();
     try {
       const result: GoogleDriveConnectResult = onConnectGoogleDrive
         ? await onConnectGoogleDrive()
-        : { status: "error", reason: "not-configured" };
+        : { status: "error", reason: "authorization-failed" };
       if (result.status === "connected") {
         setLocalConnectError(null);
         setGoogleDriveOutcome(null);
@@ -711,7 +697,7 @@ export function StorageSection({
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={connectFlowBusy || !googleDriveAvailable}
+                            disabled={connectFlowBusy}
                             aria-busy={googleDriveBusy ? true : undefined}
                             onClick={() => void handleConnectGoogleDrive()}
                           >

@@ -532,7 +532,6 @@ export const GoogleDriveConnectPhaseSchema = z.enum(["connecting", "waiting"]);
 export type GoogleDriveConnectPhase = z.infer<typeof GoogleDriveConnectPhaseSchema>;
 
 export const GoogleDriveConnectErrorReasonSchema = z.enum([
-  "not-configured",
   "browser-open-failed",
   "state-mismatch",
   "authorization-failed",

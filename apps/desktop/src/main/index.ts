@@ -479,7 +479,7 @@ async function bootstrapApplication(): Promise<void> {
       }
       return result;
     },
-    getGoogleDriveAvailability: () => googleDriveOAuthConfig !== null,
+    getGoogleDriveAvailability: () => true,
     connectGoogleDrive: () =>
       googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),

@@ -771,33 +771,6 @@ describe("GoogleDriveConnectionService", () => {
     expect(connectSync).not.toHaveBeenCalled();
     expect(closed).toBe(true);
   });
-
-  it("requires a configured client ID and returns not-configured without starting loopback", async () => {
-    const tokenStore = new GoogleDriveTokenStore({
-      storageDir: makeServiceTempDir("tranquility-gd-not-configured-"),
-      cipher: createReversibleCipher(),
-    });
-    const startLoopback = vi.fn();
-    const oauth = new GoogleDriveOAuthClient({
-      config: null,
-      tokenStore,
-      startLoopback,
-      openExternal: vi.fn(),
-      fetch: vi.fn(),
-    });
-    const service = new GoogleDriveConnectionService({
-      oauth,
-      createTransport: createGoogleDriveSyncTransportFactory({
-        getAccessToken: (options) => oauth.getAccessToken(options),
-        client: new FakeGoogleDriveClient(),
-      }),
-    });
-    await expect(service.connect(vi.fn())).resolves.toEqual({
-      status: "error",
-      reason: "not-configured",
-    });
-    expect(startLoopback).not.toHaveBeenCalled();
-  });
 });
 
 describe("SyncEngine Google Drive appDataFolder integration", () => {

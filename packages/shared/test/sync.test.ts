@@ -800,7 +800,6 @@ describe("Sync state, folder, and storage settings contracts", () => {
       { status: "cancelled" },
       { status: "denied" },
       { status: "timeout" },
-      { status: "error", reason: "not-configured" },
       { status: "error", reason: "browser-open-failed" },
       { status: "error", reason: "state-mismatch" },
       { status: "error", reason: "authorization-failed" },

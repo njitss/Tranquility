@@ -9,6 +9,8 @@ import {
 import type { GoogleDriveTokenStore, GoogleDriveTokens } from "./google-drive-token-store.js";
 
 export const GOOGLE_DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+export const DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID =
+  "267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com";
 export const DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 export const DEFAULT_GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 export const DEFAULT_GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
@@ -36,13 +38,10 @@ function envValue(env: Record<string, string | undefined>, key: string): string 
 
 export function resolveGoogleDriveOAuthConfig(
   env: Record<string, string | undefined> = process.env,
-): GoogleDriveOAuthConfig | null {
-  const clientId = envValue(env, GOOGLE_DRIVE_OAUTH_ENV.clientId);
-  if (!clientId) {
-    return null;
-  }
+): GoogleDriveOAuthConfig {
   return {
-    clientId,
+    clientId:
+      envValue(env, GOOGLE_DRIVE_OAUTH_ENV.clientId) ?? DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
     authorizationEndpoint:
       envValue(env, GOOGLE_DRIVE_OAUTH_ENV.authorizationEndpoint) ??
       DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
@@ -57,7 +56,6 @@ export function resolveGoogleDriveOAuthConfig(
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
 export type GoogleDriveOAuthErrorReason =
-  | "not-configured"
   | "browser-open-failed"
   | "state-mismatch"
   | "authorization-failed"
@@ -72,7 +70,6 @@ export type GoogleDriveAuthorizationResult =
   | { status: "error"; reason: GoogleDriveOAuthErrorReason };
 
 export type GoogleDriveAccessTokenErrorCode =
-  | "not-configured"
   | "not-connected"
   | "refresh-failed"
   | "offline"
@@ -90,7 +87,7 @@ export class GoogleDriveAccessTokenError extends Error {
 }
 
 export interface GoogleDriveOAuthClientOptions {
-  config: GoogleDriveOAuthConfig | null;
+  config: GoogleDriveOAuthConfig;
   tokenStore: GoogleDriveTokenStore;
   openExternal: (url: string) => Promise<void>;
   startLoopback?: StartOAuthLoopbackServer;
@@ -163,7 +160,7 @@ async function parseJsonBody(response: Response): Promise<unknown> {
  */
 export class GoogleDriveOAuthClient {
   private readonly options: GoogleDriveOAuthClientOptions;
-  private readonly config: GoogleDriveOAuthConfig | null;
+  private readonly config: GoogleDriveOAuthConfig;
   private readonly tokenStore: GoogleDriveTokenStore;
   private readonly fetchFn: FetchLike;
   private readonly clock: () => number;
@@ -204,9 +201,6 @@ export class GoogleDriveOAuthClient {
     } = {},
   ): Promise<GoogleDriveAuthorizationResult> {
     const config = this.config;
-    if (!config) {
-      return { status: "error", reason: "not-configured" };
-    }
     if (options.signal?.aborted) {
       return { status: "cancelled" };
     }
@@ -536,12 +530,6 @@ export class GoogleDriveOAuthClient {
     requestGeneration: number,
   ): Promise<string> {
     const config = this.config;
-    if (!config) {
-      throw new GoogleDriveAccessTokenError(
-        "not-configured",
-        "Google Drive OAuth is not configured.",
-      );
-    }
     const body = new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: tokens.refreshToken,
@@ -658,7 +646,7 @@ export class GoogleDriveOAuthClient {
         return { tokens, cleared: true };
       },
     );
-    if (captured.cleared && this.config && captured.tokens) {
+    if (captured.cleared && captured.tokens) {
       await this.revokeTokenBestEffort(
         captured.tokens.refreshToken || captured.tokens.accessToken,
         options.signal,
@@ -705,7 +693,7 @@ export class GoogleDriveOAuthClient {
         return { discarded, updated: true };
       },
     );
-    if (captured.updated && this.config && captured.discarded) {
+    if (captured.updated && captured.discarded) {
       await this.revokeTokenBestEffort(
         captured.discarded.refreshToken || captured.discarded.accessToken,
       );
@@ -713,9 +701,6 @@ export class GoogleDriveOAuthClient {
   }
 
   private async revokeTokenBestEffort(token: string, signal?: AbortSignal): Promise<void> {
-    if (!this.config) {
-      return;
-    }
     try {
       await this.fetchWithTimeout(
         this.config.revokeEndpoint,
