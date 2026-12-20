@@ -11,6 +11,11 @@ import {
   type PronunciationEntry,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
+  type SyncConnectErrorReason,
+  type SyncConnectResult,
+  type SyncFolderCandidate,
+  type SyncFolderPickResult,
+  type SyncStateSnapshot,
   type TTSSpeakRequest,
   type TranquilityBridge,
   type UpdateStateSnapshot,
@@ -25,6 +30,7 @@ import {
   type PronunciationLexiconDraft,
 } from "./settings/PronunciationLexiconCard.js";
 import { ReadAloudSection } from "./settings/ReadAloudSection.js";
+import { StorageSection } from "./settings/StorageSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
 export interface SettingsViewProps {
@@ -37,7 +43,46 @@ export interface SettingsViewProps {
   onOpenUpdateRelease?: () => Promise<void> | void;
 }
 
-type SettingsSectionKey = "general" | "appearance" | "tts" | "stt";
+type SettingsSectionKey = "general" | "appearance" | "storage" | "tts" | "stt";
+
+const NOT_CONNECTED_SYNC_STATE: SyncStateSnapshot = {
+  phase: "not-connected",
+  connectedFolderPath: null,
+  lastSyncedAt: null,
+  pendingCount: 0,
+  errorReason: null,
+};
+
+const STORAGE_SEARCH_TERMS = [
+  "Storage",
+  "Sync",
+  "Syncing",
+  "Synced",
+  "Paused",
+  "Pause",
+  "Resume",
+  "Disconnect",
+  "Connect Folder",
+  "Connected folder",
+  "Sync folder",
+  "iCloud",
+  "iCloud Drive",
+  "Google Drive",
+  "CloudStorage",
+  "OneDrive",
+  "Dropbox",
+  "Tranquility folder",
+  "Folder",
+  "Backup",
+  "Back up",
+  "Restore",
+  "Library backup",
+  "Export",
+  "Import",
+  "Last synced",
+  "Downloading",
+  "Pending",
+] as const;
 
 type PreviewTarget = { kind: "draft" } | { kind: "entry"; entryId: string };
 
@@ -115,9 +160,14 @@ export function SettingsView({
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
     appearance: true,
+    storage: true,
     tts: true,
     stt: true,
   });
+  const [syncState, setSyncState] = useState<SyncStateSnapshot>(NOT_CONNECTED_SYNC_STATE);
+  const [syncCandidates, setSyncCandidates] = useState<SyncFolderCandidate[]>([]);
+  const [syncConnecting, setSyncConnecting] = useState(false);
+  const [syncConnectError, setSyncConnectError] = useState<SyncConnectErrorReason | null>(null);
   const readAloudSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -175,6 +225,54 @@ export function SettingsView({
       active = false;
       window.removeEventListener("focus", handleWindowFocus);
       unsubscribe?.();
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge) {
+      return;
+    }
+
+    let active = true;
+    if (typeof bridge.getSyncState === "function") {
+      void bridge
+        .getSyncState()
+        .then((nextState) => {
+          if (active && nextState) {
+            setSyncState(nextState);
+          }
+        })
+        .catch(() => {});
+    }
+    const unsubscribe =
+      typeof bridge.onSyncStateChanged === "function"
+        ? bridge.onSyncStateChanged((nextState) => {
+            if (active && nextState) {
+              setSyncState(nextState);
+            }
+          })
+        : undefined;
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || typeof bridge.detectSyncFolders !== "function") {
+      return;
+    }
+    let active = true;
+    void bridge
+      .detectSyncFolders()
+      .then((candidates) => {
+        if (active && candidates) {
+          setSyncCandidates(candidates);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
   }, [bridge]);
 
@@ -287,6 +385,7 @@ export function SettingsView({
 
   const generalTitleMatch = matchesSearch(searchQuery, "General");
   const appearanceTitleMatch = matchesSearch(searchQuery, "Appearance");
+  const storageTitleMatch = matchesSearch(searchQuery, "Storage");
   const ttsTitleMatch = matchesSearch(searchQuery, "Read-Aloud", "Text-to-Speech", "TTS");
   const sttTitleMatch = matchesSearch(searchQuery, "Dictation", "Speech-to-Text", "STT");
 
@@ -367,6 +466,8 @@ export function SettingsView({
       "Custom",
     );
 
+  const storageMatches = storageTitleMatch || matchesSearch(searchQuery, ...STORAGE_SEARCH_TERMS);
+
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
   const ttsModel = ttsProvider?.models.find((m) => m.id === settings.tts.modelId);
   const ttsSchemaTerms = collectSchemaSearchTerms(ttsProvider, ttsModel);
@@ -406,7 +507,8 @@ export function SettingsView({
     sttTitleMatch ||
     matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
 
-  const anySectionVisible = generalMatches || appearanceMatches || ttsMatches || sttMatches;
+  const anySectionVisible =
+    generalMatches || appearanceMatches || storageMatches || ttsMatches || sttMatches;
 
   useEffect(() => {
     if (pendingReadAloudFocusToken === null || searchQuery.trim() !== "" || !ttsMatches) {
@@ -824,6 +926,97 @@ export function SettingsView({
     }
   };
 
+  const handleSyncNow = async () => {
+    if (!bridge || typeof bridge.syncNow !== "function") {
+      return;
+    }
+    try {
+      const nextState = await bridge.syncNow();
+      if (nextState) {
+        setSyncState(nextState);
+      }
+    } catch {
+      // Main process remains authoritative via onSyncStateChanged.
+    }
+  };
+
+  const handlePauseSync = async () => {
+    if (!bridge || typeof bridge.setSyncPaused !== "function") {
+      return;
+    }
+    try {
+      const nextState = await bridge.setSyncPaused(true);
+      if (nextState) {
+        setSyncState(nextState);
+      }
+    } catch {
+      // Main process remains authoritative via onSyncStateChanged.
+    }
+  };
+
+  const handleResumeSync = async () => {
+    if (!bridge || typeof bridge.setSyncPaused !== "function") {
+      return;
+    }
+    try {
+      const nextState = await bridge.setSyncPaused(false);
+      if (nextState) {
+        setSyncState(nextState);
+      }
+    } catch {
+      // Main process remains authoritative via onSyncStateChanged.
+    }
+  };
+
+  const handleDisconnectSync = async () => {
+    if (!bridge || typeof bridge.disconnectSyncFolder !== "function") {
+      setSyncState(NOT_CONNECTED_SYNC_STATE);
+      return;
+    }
+    try {
+      const nextState = await bridge.disconnectSyncFolder();
+      setSyncConnectError(null);
+      if (nextState) {
+        setSyncState(nextState);
+      }
+    } catch {
+      // Main process remains authoritative via onSyncStateChanged.
+    }
+  };
+
+  const handlePickSyncFolder = async (): Promise<SyncFolderPickResult> => {
+    if (!bridge || typeof bridge.pickSyncFolder !== "function") {
+      return { status: "cancelled" };
+    }
+    try {
+      return await bridge.pickSyncFolder();
+    } catch {
+      setSyncConnectError("folder-unavailable");
+      return { status: "cancelled" };
+    }
+  };
+
+  const handleConnectSyncFolder = async (path: string): Promise<SyncConnectResult> => {
+    setSyncConnecting(true);
+    setSyncConnectError(null);
+    try {
+      const result: SyncConnectResult =
+        bridge && typeof bridge.connectSyncFolder === "function"
+          ? await bridge.connectSyncFolder(path)
+          : { status: "error", reason: "folder-unavailable" };
+      if (result.status === "error") {
+        setSyncConnectError(result.reason);
+      }
+      return result;
+    } catch {
+      const failure: SyncConnectResult = { status: "error", reason: "folder-unavailable" };
+      setSyncConnectError(failure.reason);
+      return failure;
+    } finally {
+      setSyncConnecting(false);
+    }
+  };
+
   return (
     <section
       aria-label="Settings"
@@ -920,6 +1113,24 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={appearanceTitleMatch}
           onUpdateSettings={onUpdateSettings}
+        />
+      ) : null}
+
+      {storageMatches ? (
+        <StorageSection
+          open={isSearching ? true : openSections.storage}
+          onOpenChange={(open) => setSectionOpen("storage", open)}
+          syncState={syncState}
+          candidates={syncCandidates}
+          connecting={syncConnecting}
+          connectError={syncConnectError}
+          onClearConnectError={() => setSyncConnectError(null)}
+          onPickFolder={handlePickSyncFolder}
+          onConnectFolder={handleConnectSyncFolder}
+          onSyncNow={handleSyncNow}
+          onPause={handlePauseSync}
+          onResume={handleResumeSync}
+          onDisconnect={handleDisconnectSync}
         />
       ) : null}
 
