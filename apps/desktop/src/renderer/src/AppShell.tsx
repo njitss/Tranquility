@@ -15,6 +15,7 @@ import {
   type LibraryRepository,
   type PartialAppSettings,
   type UpdateStateSnapshot,
+  resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
@@ -62,6 +63,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
+  const activeCustomAppTheme = settings
+    ? resolveActiveCustomTheme(settings.appearance.appTheme)
+    : null;
   const resolvedAppTheme = useMemo(
     () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
     [currentTheme, settings?.appearance],
@@ -279,6 +283,18 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const handleCycleTheme = () => {
     const index = THEME_CYCLE.indexOf(currentTheme);
     const nextTheme = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? "system";
+    if (settings && activeCustomAppTheme) {
+      void handleUpdateSettings({
+        general: { theme: nextTheme },
+        appearance: {
+          appTheme: {
+            ...settings.appearance.appTheme,
+            activeCustomThemeId: null,
+          },
+        },
+      });
+      return;
+    }
     void handleUpdateSettings({ general: { theme: nextTheme } });
   };
 
@@ -385,6 +401,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         activeRoute={route}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
+        customThemeActive={Boolean(activeCustomAppTheme)}
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
