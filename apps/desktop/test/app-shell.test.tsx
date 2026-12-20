@@ -808,6 +808,21 @@ describe("AppShell", () => {
       ...idleState,
       phase: "up-to-date",
     };
+    const checkingState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "checking",
+      checkingTrigger: "manual",
+    };
+    const unavailableState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "unavailable",
+      failure: { reason: "network", trigger: "automatic" },
+    };
+    const disabledState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "disabled",
+      disabledReason: "mock",
+    };
 
     let updateListener: ((state: UpdateStateSnapshot) => void) | null = null;
     const unsubscribe = vi.fn();
@@ -880,8 +895,44 @@ describe("AppShell", () => {
       expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
       expect(within(screen.getByTestId("updates-row")).getByText("Up to date")).toBeVisible();
 
+      for (const state of [checkingState, unavailableState, disabledState]) {
+        act(() => {
+          updateListener?.(structuredClone(state));
+        });
+        expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+      }
+
       unmount();
       expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not fabricate an Updates row or sidebar dot while update state is unresolved", async () => {
+    const repository = createTestLibraryRepository();
+    const getUpdateState = vi.fn(() => new Promise<UpdateStateSnapshot>(() => {}));
+    const onUpdateStateChanged = vi.fn().mockReturnValue(() => {});
+    const { restore } = installBridgeMock({
+      getUpdateState,
+      onUpdateStateChanged,
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => expect(getUpdateState).toHaveBeenCalledTimes(1));
+      expect(onUpdateStateChanged).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Settings$/ }));
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.queryByTestId("updates-row")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Updates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^v0\.1\.0$/)).not.toBeInTheDocument();
     } finally {
       restore();
     }

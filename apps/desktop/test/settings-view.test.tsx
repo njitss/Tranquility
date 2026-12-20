@@ -1645,4 +1645,21 @@ describe("SettingsView", () => {
     ).not.toBeInTheDocument();
     expect(within(general).queryByText(/Last checked/i)).not.toBeInTheDocument();
   });
+
+  it("omits the Updates row when update state is missing instead of fabricating a version", () => {
+    const { bridge } = createBridgeMock();
+
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("updates-row")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Updates")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^v0\.1\.0$/)).not.toBeInTheDocument();
+  });
 });

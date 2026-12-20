@@ -74,15 +74,6 @@ export interface GeneralSectionProps {
   onOpenUpdateRelease?: () => Promise<void> | void;
 }
 
-const FALLBACK_UPDATE_STATE: UpdateStateSnapshot = {
-  phase: "idle",
-  currentVersion: "0.1.0",
-  checkingTrigger: null,
-  release: null,
-  failure: null,
-  disabledReason: null,
-};
-
 interface UpdateStatusPresentation {
   icon: LucideIcon;
   label: string;
@@ -222,7 +213,7 @@ export function GeneralSection({
   onRetryMcpServer,
   mcpServerRegenerating = false,
   onRegenerateMcpServerToken,
-  updateState = FALLBACK_UPDATE_STATE,
+  updateState,
   onCheckForUpdates,
   onOpenUpdateRelease,
 }: GeneralSectionProps) {
@@ -317,21 +308,26 @@ export function GeneralSection({
     "token",
   );
 
-  const showUpdates = shouldShowRow(
-    searchQuery,
-    sectionMatches,
-    "Updates",
-    "Update",
-    "Version",
-    "Release notes",
-    "GitHub",
-    "Check for updates",
-  );
+  const resolvedUpdateState =
+    updateState && updateState.currentVersion.trim().length > 0 ? updateState : null;
+  const showUpdates =
+    resolvedUpdateState !== null &&
+    shouldShowRow(
+      searchQuery,
+      sectionMatches,
+      "Updates",
+      "Update",
+      "Version",
+      "Release notes",
+      "GitHub",
+      "Check for updates",
+    );
 
   const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
   const showPermissions = showMic;
-  const updateStatus = updateStatusPresentation(updateState);
-  const updateRelease = updateState.phase === "update-available" ? updateState.release : null;
+  const updateStatus = resolvedUpdateState ? updateStatusPresentation(resolvedUpdateState) : null;
+  const updateRelease =
+    resolvedUpdateState?.phase === "update-available" ? resolvedUpdateState.release : null;
 
   const showShortcutCard = shouldShowRow(
     searchQuery,
@@ -360,7 +356,7 @@ export function GeneralSection({
         onOpenChange={onOpenChange}
       >
         <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
-          {showUpdates ? (
+          {resolvedUpdateState && updateStatus && showUpdates ? (
             <div
               data-testid="updates-row"
               className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
@@ -376,7 +372,7 @@ export function GeneralSection({
                 />
                 <span className="font-ui text-[13px] leading-snug text-on-surface">Updates</span>
                 <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
-                  v{updateState.currentVersion}
+                  v{resolvedUpdateState.currentVersion}
                 </span>
                 {updateStatus.label ? (
                   updateStatus.announce === "status" ? (
