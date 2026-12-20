@@ -39,12 +39,21 @@ import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 const PAGE_MEASURE_DEBOUNCE_MS = 150;
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
+export const TRANSIENT_SEARCH_MATCH_KEY = "tranquility-search-match";
 
 export function getTransientReadAloudColor(
   theme: "light" | "dark",
   resolvedSelectionColor?: string,
 ): string {
   return resolvedSelectionColor ?? tokens[theme].selection;
+}
+
+export function getTransientSearchMatchColor(theme: "light" | "dark"): string {
+  return theme === "dark" ? tokens.dark.primary : tokens.light.primary;
+}
+
+export function getTransientSearchMatchOpacity(theme: "light" | "dark"): string {
+  return theme === "dark" ? "0.24" : "0.22";
 }
 
 export function getTransientReadAloudOpacity(theme: "light" | "dark"): string {
@@ -104,10 +113,13 @@ export interface FoliateReaderHandle {
   goTo: (target: string | number) => Promise<void>;
   getCurrentSection: () => CurrentSectionInfo | null;
   getSectionCount: () => number;
+  getSectionHref: (sectionIndex: number) => string | null;
   getBookLanguage: () => string | undefined;
   getCfiForRange: (sectionIndex: number, range: Range) => EpubCfi | null;
   setTransientHighlight: (sectionIndex: number, range: Range | null) => void;
   clearTransientHighlight: () => void;
+  revealSearchMatch: (cfi: EpubCfi) => Promise<boolean>;
+  clearSearchHighlight: () => void;
   scrollToRange: (sectionIndex: number, range: Range, cfi?: EpubCfi) => Promise<void>;
   goToSection: (
     sectionIndex: number,
@@ -186,10 +198,16 @@ function applyFoliateRendererSettings(
   renderer.render?.();
 }
 
+interface ResolvedFoliateNavigation {
+  index?: number;
+  anchor?: unknown;
+}
+
 interface FoliateViewElement extends HTMLElement {
   book?: FoliatePageBookLike & {
     toc?: FoliateTocItem[];
     metadata?: { language?: string | string[] };
+    resolveCFI?: (cfi: string) => ResolvedFoliateNavigation | null | undefined;
   };
   lastLocation?: { range?: Range };
   renderer?: FoliateRendererElement;
@@ -198,10 +216,45 @@ interface FoliateViewElement extends HTMLElement {
   prev: () => Promise<void>;
   next: () => Promise<void>;
   goTo: (target: string | number) => Promise<unknown>;
+  resolveCFI?: (cfi: string) => ResolvedFoliateNavigation | null | undefined;
   close: () => void;
   getCFI: (index: number, range: Range) => string;
   addAnnotation: (annotation: { value: string; color?: string; id?: string }) => Promise<unknown>;
   deleteAnnotation: (annotation: { value: string }) => Promise<unknown>;
+}
+
+function resolveFoliateCfiTarget(
+  view: FoliateViewElement,
+  cfi: EpubCfi,
+): ResolvedFoliateNavigation | null {
+  try {
+    if (typeof view.resolveCFI === "function") {
+      return view.resolveCFI(cfi) ?? null;
+    }
+    if (typeof view.book?.resolveCFI === "function") {
+      return view.book.resolveCFI(cfi) ?? null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function resolveAnchorRange(anchor: unknown, doc: Document): Range | null {
+  try {
+    const value =
+      typeof anchor === "function" ? (anchor as (document: Document) => unknown)(doc) : anchor;
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const range = value as Range;
+    if (typeof range.toString !== "function" || !range.startContainer || !range.endContainer) {
+      return null;
+    }
+    return range;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -236,6 +289,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       ((rects: DOMRect[], options?: FoliateHighlightOptions) => SVGElement) | null
     >(null);
     const activeTransientRef = useRef<{ sectionIndex: number; range: Range } | null>(null);
+    const activeSearchRef = useRef<{ cfi: EpubCfi; sectionIndex: number } | null>(null);
+    const searchRevealSeqRef = useRef(0);
     const [ready, setReady] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [readerBox, setReaderBox] = useState({ width: 0, height: 0 });
@@ -490,6 +545,73 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       [],
     );
 
+    const applySearchHighlightToOverlayer = useCallback(
+      (sectionIndex: number, range: Range | null): void => {
+        const view = viewRef.current;
+        const drawFn = overlayerDrawRef.current;
+        const contents = view?.renderer?.getContents?.() ?? [];
+        for (const entry of contents) {
+          entry.overlayer?.remove(TRANSIENT_SEARCH_MATCH_KEY);
+        }
+        if (!range || !drawFn) {
+          return;
+        }
+        const target = contents.find((entry) => entry.index === sectionIndex);
+        if (target?.overlayer) {
+          try {
+            target.overlayer.add(TRANSIENT_SEARCH_MATCH_KEY, range, drawFn, {
+              color: getTransientSearchMatchColor(formattingRef.current.resolvedTheme),
+              opacity: getTransientSearchMatchOpacity(formattingRef.current.resolvedTheme),
+              ...TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS,
+            });
+          } catch {
+            // Ignore detached range errors during rapid section transitions.
+          }
+        }
+      },
+      [],
+    );
+
+    const resolveLiveSearchRange = useCallback(
+      (cfi: EpubCfi): { sectionIndex: number; range: Range } | null => {
+        const view = viewRef.current;
+        if (!view) {
+          return null;
+        }
+        const resolved = resolveFoliateCfiTarget(view, cfi);
+        if (!resolved || typeof resolved.index !== "number") {
+          return null;
+        }
+        const entry = view.renderer
+          ?.getContents?.()
+          .find((item) => item.index === resolved.index && item.doc);
+        if (!entry?.doc) {
+          return null;
+        }
+        const range = resolveAnchorRange(resolved.anchor, entry.doc);
+        if (!range) {
+          return null;
+        }
+        return { sectionIndex: resolved.index, range };
+      },
+      [],
+    );
+
+    const reapplySearchHighlight = useCallback((): boolean => {
+      const active = activeSearchRef.current;
+      if (!active) {
+        applySearchHighlightToOverlayer(-1, null);
+        return false;
+      }
+      const live = resolveLiveSearchRange(active.cfi);
+      if (!live) {
+        applySearchHighlightToOverlayer(-1, null);
+        return false;
+      }
+      applySearchHighlightToOverlayer(live.sectionIndex, live.range);
+      return true;
+    }, [applySearchHighlightToOverlayer, resolveLiveSearchRange]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -520,6 +642,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           };
         },
         getSectionCount: () => viewRef.current?.book?.sections?.length ?? 0,
+        getSectionHref: (sectionIndex: number) =>
+          viewRef.current?.book?.sections?.[sectionIndex]?.id ?? null,
         getBookLanguage: () => normalizeLanguageCode(viewRef.current?.book?.metadata?.language),
         getCfiForRange: (sectionIndex: number, range: Range) => {
           const view = viewRef.current;
@@ -538,6 +662,62 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         },
         clearTransientHighlight: () => {
           applyTransientHighlightToOverlayer(-1, null);
+        },
+        revealSearchMatch: async (cfi: EpubCfi) => {
+          const token = ++searchRevealSeqRef.current;
+          const view = viewRef.current;
+          if (!view) {
+            return false;
+          }
+          const preResolved = resolveFoliateCfiTarget(view, cfi);
+          if (!preResolved || typeof preResolved.index !== "number") {
+            return false;
+          }
+          let goResult: unknown;
+          try {
+            goResult = await view.goTo(cfi);
+          } catch {
+            return false;
+          }
+          if (searchRevealSeqRef.current !== token) {
+            return false;
+          }
+          const resultNavigation =
+            goResult && typeof goResult === "object"
+              ? (goResult as ResolvedFoliateNavigation)
+              : null;
+          const freshResolved =
+            resultNavigation && typeof resultNavigation.anchor !== "undefined"
+              ? resultNavigation
+              : (resolveFoliateCfiTarget(view, cfi) ?? resultNavigation ?? preResolved);
+          const targetIndex =
+            typeof resultNavigation?.index === "number"
+              ? resultNavigation.index
+              : typeof freshResolved?.index === "number"
+                ? freshResolved.index
+                : preResolved.index;
+          const anchor = freshResolved?.anchor ?? preResolved.anchor;
+          const entry = view.renderer
+            ?.getContents?.()
+            .find((item) => item.index === targetIndex && item.doc);
+          if (!entry?.doc) {
+            return false;
+          }
+          const range = resolveAnchorRange(anchor, entry.doc);
+          if (!range) {
+            return false;
+          }
+          if (searchRevealSeqRef.current !== token) {
+            return false;
+          }
+          activeSearchRef.current = { cfi, sectionIndex: targetIndex };
+          applySearchHighlightToOverlayer(targetIndex, range);
+          return true;
+        },
+        clearSearchHighlight: () => {
+          searchRevealSeqRef.current += 1;
+          activeSearchRef.current = null;
+          applySearchHighlightToOverlayer(-1, null);
         },
         scrollToRange: async (sectionIndex: number, range: Range, cfi?: EpubCfi) => {
           const view = viewRef.current;
@@ -612,6 +792,9 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             return null;
           }
           const doc = await section.createDocument();
+          if (!doc) {
+            return null;
+          }
           return {
             doc,
             language:
@@ -619,7 +802,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           };
         },
       }),
-      [applyTransientHighlightToOverlayer],
+      [applySearchHighlightToOverlayer, applyTransientHighlightToOverlayer],
     );
 
     useEffect(() => {
@@ -632,6 +815,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       let activeDocCleanup: (() => void) | null = null;
 
       generationRef.current += 1;
+      activeSearchRef.current = null;
+      searchRevealSeqRef.current += 1;
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -865,6 +1050,21 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 activeTransient.range,
               );
             }
+            const activeSearch = activeSearchRef.current;
+            if (activeSearch && detail?.index === activeSearch.sectionIndex) {
+              const token = searchRevealSeqRef.current;
+              const expectedCfi = activeSearch.cfi;
+              // view.js emits create-overlay before paginator assigns the new live #view.
+              queueMicrotask(() => {
+                if (searchRevealSeqRef.current !== token) {
+                  return;
+                }
+                if (activeSearchRef.current?.cfi !== expectedCfi) {
+                  return;
+                }
+                reapplySearchHighlight();
+              });
+            }
           });
 
           view.addEventListener("draw-annotation", (event) => {
@@ -946,7 +1146,13 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           mountedView.remove();
         }
       };
-    }, [epubSha256, bookTitle, initialCfi, applyTransientHighlightToOverlayer]);
+    }, [
+      epubSha256,
+      bookTitle,
+      initialCfi,
+      applyTransientHighlightToOverlayer,
+      reapplySearchHighlight,
+    ]);
 
     useEffect(() => {
       const view = viewRef.current;
@@ -964,6 +1170,9 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       if (activeTransient) {
         applyTransientHighlightToOverlayer(activeTransient.sectionIndex, activeTransient.range);
       }
+      if (activeSearchRef.current) {
+        reapplySearchHighlight();
+      }
     }, [
       ready,
       formatting,
@@ -971,6 +1180,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       viewportWidth,
       effectiveReaderColors,
       applyTransientHighlightToOverlayer,
+      reapplySearchHighlight,
     ]);
 
     useEffect(() => {
@@ -1068,6 +1278,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         disposedRef.current = true;
         measuringRef.current = false;
         generationRef.current += 1;
+        activeSearchRef.current = null;
+        searchRevealSeqRef.current += 1;
         startRequestedRef.current = false;
         if (debounceTimerRef.current !== null) {
           clearTimeout(debounceTimerRef.current);
