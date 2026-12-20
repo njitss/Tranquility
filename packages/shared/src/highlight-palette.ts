@@ -149,6 +149,21 @@ export function createDefaultHighlightPaletteEntries(): HighlightPaletteEntry[] 
   }));
 }
 
+/**
+ * Canonical active archive records used when restoring pre-v4 backups, which
+ * predate stored Highlight Palette records. Restore stamps fresh updatedAt and
+ * the current local deviceId while preserving this fixed creation timestamp.
+ */
+export function createLegacyHighlightPaletteArchiveRecords() {
+  return createDefaultHighlightPaletteEntries().map((entry) => ({
+    ...entry,
+    createdAt: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+    updatedAt: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+    deletedAt: null,
+    deviceId: HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+  }));
+}
+
 export const HIGHLIGHT_PALETTE_FALLBACK_LABEL = "Unavailable color";
 export const HIGHLIGHT_PALETTE_FALLBACK_COLOR = "#8C8479";
 export const HIGHLIGHT_SYNTHETIC_BACKGROUND_ALPHA = 0.25;

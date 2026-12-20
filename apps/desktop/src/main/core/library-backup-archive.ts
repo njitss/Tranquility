@@ -26,7 +26,9 @@ import {
   LibraryBackupRecordsSchema,
   LibraryBackupRecordsV1Schema,
   LibraryBackupRecordsV2Schema,
+  LibraryBackupRecordsV3Schema,
   type SyncRecords,
+  createLegacyHighlightPaletteArchiveRecords,
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 import { ZipFile as YazlZipFile } from "yazl";
@@ -283,6 +285,7 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     highlights: input.highlights,
     notes: input.notes,
     bookmarks: input.bookmarks,
+    highlightPalette: input.highlightPalette,
     narrationSettings: input.narrationSettings,
     pronunciationEntries: input.pronunciationEntries,
     spokenPlaces: input.spokenPlaces,
@@ -294,6 +297,7 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     highlights: sortRecordsById(parsed.highlights),
     notes: sortRecordsById(parsed.notes),
     bookmarks: sortRecordsById(parsed.bookmarks),
+    highlightPalette: sortRecordsById(parsed.highlightPalette),
     narrationSettings: sortRecordsById(parsed.narrationSettings),
     pronunciationEntries: sortRecordsById(parsed.pronunciationEntries),
     spokenPlaces: sortRecordsById(parsed.spokenPlaces),
@@ -867,7 +871,7 @@ function parseManifestBuffer(buffer: Buffer):
   return { kind: "valid", manifest: parsed.data };
 }
 
-function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3): LibraryBackupRecords {
+function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3 | 4): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
   try {
@@ -883,6 +887,7 @@ function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3): LibraryBa
     }
     records = {
       ...parsed.data,
+      highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
@@ -892,7 +897,19 @@ function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3): LibraryBa
     if (!parsed.success) {
       throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
     }
-    records = parsed.data;
+    records = {
+      ...parsed.data,
+      highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
+    };
+  } else if (formatVersion === 3) {
+    const parsed = LibraryBackupRecordsV3Schema.safeParse(raw);
+    if (!parsed.success) {
+      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
+    }
+    records = {
+      ...parsed.data,
+      highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
+    };
   } else {
     const parsed = LibraryBackupRecordsSchema.safeParse(raw);
     if (!parsed.success) {

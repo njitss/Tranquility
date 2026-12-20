@@ -233,6 +233,10 @@ export const SyncHighlightPaletteRecordSchema = z
   .strict();
 export type SyncHighlightPaletteRecord = z.infer<typeof SyncHighlightPaletteRecordSchema>;
 
+const HighlightPaletteRecordsArraySchema = z
+  .array(SyncHighlightPaletteRecordSchema)
+  .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS);
+
 export const SyncPronunciationEntryRecordSchema = z
   .object({
     id: z.string().min(1),
@@ -274,10 +278,7 @@ export const SyncRecordsSchema = z
     highlights: z.array(SyncHighlightRecordSchema),
     notes: z.array(SyncNoteRecordSchema),
     bookmarks: z.array(SyncBookmarkRecordSchema),
-    highlightPalette: z
-      .array(SyncHighlightPaletteRecordSchema)
-      .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
-      .default([]),
+    highlightPalette: HighlightPaletteRecordsArraySchema.default([]),
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
     narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
     spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
@@ -294,7 +295,7 @@ export const SyncRecordsSchema = z
   });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 3;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 4;
 
 const snapshotEntitySchemas = {
   books: z.array(SyncBookRecordSchema),
@@ -377,8 +378,37 @@ export const SyncSnapshotRecordsV3Schema = z
     }
   });
 export type SyncSnapshotRecordsV3 = z.infer<typeof SyncSnapshotRecordsV3Schema>;
-export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV3Schema;
-export type SyncSnapshotRecords = SyncSnapshotRecordsV3;
+
+/**
+ * Snapshot format v4 keeps the v3 Collections shape and adds the required raw
+ * Highlight Palette records array (active and tombstoned entries).
+ */
+export const SyncSnapshotRecordsV4Schema = z
+  .object({
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
+    highlightPalette: HighlightPaletteRecordsArraySchema,
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
+    }
+  });
+export type SyncSnapshotRecordsV4 = z.infer<typeof SyncSnapshotRecordsV4Schema>;
+export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV4Schema;
+export type SyncSnapshotRecords = SyncSnapshotRecordsV4;
 
 export const SyncSnapshotV1Schema = z
   .object({
@@ -413,10 +443,22 @@ export const SyncSnapshotV3Schema = z
   .strict();
 export type SyncSnapshotV3 = z.infer<typeof SyncSnapshotV3Schema>;
 
+export const SyncSnapshotV4Schema = z
+  .object({
+    formatVersion: z.literal(4),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsV4Schema,
+  })
+  .strict();
+export type SyncSnapshotV4 = z.infer<typeof SyncSnapshotV4Schema>;
+
 export const SyncSnapshotSchema = z.discriminatedUnion("formatVersion", [
   SyncSnapshotV1Schema,
   SyncSnapshotV2Schema,
   SyncSnapshotV3Schema,
+  SyncSnapshotV4Schema,
 ]);
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 

@@ -12,7 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import type { SyncBookRecord, SyncRecords } from "@tranquility/shared";
-import { LIBRARY_BACKUP_FORMAT, LIBRARY_BACKUP_FORMAT_VERSION } from "@tranquility/shared";
+import {
+  LIBRARY_BACKUP_FORMAT,
+  LIBRARY_BACKUP_FORMAT_VERSION,
+  createLegacyHighlightPaletteArchiveRecords,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_LIBRARY_BACKUP_ARCHIVE_LIMITS,
@@ -217,6 +221,7 @@ const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords => ({
     },
   ],
   bookmarks: [],
+  highlightPalette: [],
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
@@ -333,7 +338,7 @@ describe("Library backup archive validation and staging security", () => {
     }
     expect(result.manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
-      formatVersion: 3,
+      formatVersion: 4,
       createdAt: "2026-12-20T10:00:00.000Z",
     });
     expect(result.records.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -349,12 +354,12 @@ describe("Library backup archive validation and staging security", () => {
       "newer.zip",
       entriesWithManifest(parts, {
         ...parts.manifest,
-        formatVersion: 4,
+        formatVersion: 5,
         futureField: true,
       }),
     );
     const newer = await validateLibraryBackupArchive(newerPath);
-    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 4 });
+    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 5 });
     if (newer.status === "newer-format") {
       expect(newer.message).toMatch(/newer version of Tranquility/i);
     }
@@ -377,10 +382,12 @@ describe("Library backup archive validation and staging security", () => {
     });
   });
 
-  it("reads v1/v2 archives with missing Collection parentId as null and missing Read-Aloud arrays as empty, requires v3 parentId, and rejects duplicate new records", async () => {
+  it("reads v1/v2/v3 archives with legacy palette defaults, missing Collection parentId as null and missing Read-Aloud arrays as empty, requires v3 parentId, and rejects duplicate new records", async () => {
     const dir = createTempDir();
     const parts = makeParts();
+    const legacyPalette = createLegacyHighlightPaletteArchiveRecords();
     const {
+      highlightPalette: _highlightPalette,
       narrationSettings: _narrationSettings,
       pronunciationEntries: _pronunciationEntries,
       spokenPlaces: _spokenPlaces,
@@ -416,11 +423,19 @@ describe("Library backup archive validation and staging security", () => {
     expect(v1.records).toEqual({
       ...v1ExpectedRecords,
       collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
+      highlightPalette: legacyPalette,
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
     });
     expect(v1.records.collections[0]?.parentId).toBeNull();
+    expect(v1.records.highlightPalette.map((record) => record.id)).toEqual([
+      "botanical-sage",
+      "seafoam-teal",
+      "cerulean",
+      "iris-plum",
+      "coral-rose",
+    ]);
     expect(v1.summary).toEqual({
       createdAt: "2026-12-20T10:00:00.000Z",
       books: 1,
@@ -449,6 +464,7 @@ describe("Library backup archive validation and staging security", () => {
       expect(v2MissingArrays.records).toEqual({
         ...v1ExpectedRecords,
         collections: [{ ...v1ExpectedRecords.collections[0], parentId: null }],
+        highlightPalette: legacyPalette,
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
@@ -456,9 +472,10 @@ describe("Library backup archive validation and staging security", () => {
       expect(v2MissingArrays.records.collections[0]?.parentId).toBeNull();
     }
 
+    const { highlightPalette: _v3HighlightPalette, ...v3BaseRecords } = parts.records;
     const v3MissingParentIdBytes = Buffer.from(
       JSON.stringify({
-        ...parts.records,
+        ...v3BaseRecords,
         collections: v1Records.collections,
       }),
       "utf8",
@@ -469,6 +486,17 @@ describe("Library backup archive validation and staging security", () => {
       entriesWithRecords(parts, v3MissingParentIdBytes),
     );
     await expect(validateLibraryBackupArchive(v3MissingParentIdPath)).resolves.toMatchObject({
+      status: "invalid",
+      reason: "invalid-records",
+    });
+
+    const v4MissingPaletteBytes = Buffer.from(JSON.stringify(v1Records), "utf8");
+    const v4MissingPalettePath = writeArchive(
+      dir,
+      "v4-missing-palette.zip",
+      entriesWithRecords(parts, v4MissingPaletteBytes),
+    );
+    await expect(validateLibraryBackupArchive(v4MissingPalettePath)).resolves.toMatchObject({
       status: "invalid",
       reason: "invalid-records",
     });
@@ -512,9 +540,9 @@ describe("Library backup archive validation and staging security", () => {
     });
   });
 
-  it("validates frozen v1/v2/v3 backup records fixtures with legacy null parentId and v3 nested/tombstoned hierarchy", async () => {
+  it("validates frozen v1/v2/v3/v4 backup records fixtures with legacy null parentId, palette defaults, and v4 palette records", async () => {
     const dir = createTempDir();
-    for (const version of [1, 2, 3] as const) {
+    for (const version of [1, 2, 3, 4] as const) {
       const recordsBytes = readFileSync(
         new URL(`./fixtures/library-backup-v${version}-records.json`, import.meta.url),
       );
@@ -542,7 +570,10 @@ describe("Library backup archive validation and staging security", () => {
       expect(result.manifest.formatVersion).toBe(version);
       if (version < 3) {
         expect(result.records.collections[0]?.parentId).toBeNull();
-      } else {
+        expect(result.records.highlightPalette).toEqual(
+          createLegacyHighlightPaletteArchiveRecords(),
+        );
+      } else if (version === 3) {
         expect(
           result.records.collections.map(({ id, parentId, deletedAt }) => ({
             id,
@@ -557,6 +588,25 @@ describe("Library backup archive validation and staging security", () => {
             parentId: "col-root",
             deletedAt: "2026-12-02T10:00:00.000Z",
           },
+        ]);
+        expect(result.records.highlightPalette).toEqual(
+          createLegacyHighlightPaletteArchiveRecords(),
+        );
+      } else {
+        expect(result.records.collections).toEqual([
+          expect.objectContaining({ id: "col-root", parentId: null, deletedAt: null }),
+        ]);
+        expect(result.records.highlightPalette).toEqual([
+          expect.objectContaining({
+            id: "botanical-sage",
+            name: "Botanical Sage",
+            deletedAt: null,
+          }),
+          expect.objectContaining({
+            id: "hlc-retired-rose",
+            name: "Retired Rose",
+            deletedAt: "2026-12-02T10:00:00.000Z",
+          }),
         ]);
       }
     }

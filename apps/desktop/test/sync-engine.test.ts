@@ -164,11 +164,11 @@ const makeBookmark = (id: string, bookId: string): SyncBookmarkRecord => ({
 function makeSnapshotText(
   writerDeviceId: string,
   records: SyncRecords,
-  formatVersion = 3,
+  formatVersion = 4,
   appVersion = "0.1.0",
   exportedAt = "2026-12-20T04:00:00.000Z",
 ): string {
-  if (formatVersion !== 3) {
+  if (formatVersion !== 4) {
     return JSON.stringify({
       formatVersion,
       writerDeviceId,
@@ -434,7 +434,7 @@ class FakeSyncWorld {
     return map;
   }
 
-  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 3) {
+  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 4) {
     this.folderSnapshots(folderPath).set(
       deviceId,
       makeSnapshotText(deviceId, records, formatVersion),
@@ -654,7 +654,7 @@ describe("SyncEngine lifecycle", () => {
     ).toHaveLength(1);
   });
 
-  it("upgrades an unchanged v1 own snapshot to formatVersion 3 and merges v1 and v2 remote records", async () => {
+  it("upgrades an unchanged v1 own snapshot to formatVersion 4 and merges v1 and v2 remote records", async () => {
     const local = emptyRecords();
     const localCollection = makeCollection("col-local", "Local", { deviceId: DEVICE_ID });
     local.collections = [localCollection];
@@ -727,13 +727,14 @@ describe("SyncEngine lifecycle", () => {
     expect(harness.world.ops("write")).toHaveLength(1);
     const ownContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
     const parsed = SyncSnapshotSchema.parse(JSON.parse(ownContent));
-    expect(parsed.formatVersion).toBe(3);
+    expect(parsed.formatVersion).toBe(4);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-local",
       "col-v1-remote",
       "col-v2-remote",
     ]);
     expect(parsed.records).toMatchObject({
+      highlightPalette: [],
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
@@ -749,7 +750,7 @@ describe("SyncEngine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 4);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
 
     await harness.engine.syncNow();
     expect(harness.engine.getSyncState()).toEqual({
@@ -1020,7 +1021,7 @@ describe("SyncEngine lifecycle", () => {
     const remote = emptyRecords();
     remote.collections = [makeCollection("col-remote", "Remote")];
     const harness = createHarness({ folderPath: null, localRecords: local });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 4);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 5);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1072,7 +1073,7 @@ describe("SyncEngine lifecycle", () => {
     const previousState = harness.engine.getSyncState();
     const writesBefore = harness.world.ops("write").length;
     const blobCallsBefore = harness.blobPass.mock.calls.length;
-    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 4);
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
 
     await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
       status: "error",
@@ -1094,7 +1095,7 @@ describe("SyncEngine lifecycle", () => {
     const harness = createHarness();
     await harness.engine.syncNow();
     const writesBefore = harness.world.ops("write").length;
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 4);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 5);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -1117,7 +1118,7 @@ describe("SyncEngine lifecycle", () => {
     local.collections = [makeCollection("col-valid", "Valid", { deviceId: DEVICE_ID })];
     const harness = createHarness({ localRecords: local });
     const damagedOwn = JSON.stringify({
-      formatVersion: 3,
+      formatVersion: 4,
       writerDeviceId: DEVICE_ID,
       appVersion: "0.1.0",
       exportedAt: "2026-12-20T04:00:00.000Z",
@@ -1131,6 +1132,7 @@ describe("SyncEngine lifecycle", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
+        highlightPalette: [],
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],

@@ -8,6 +8,7 @@ import {
   LibraryBackupRecordsSchema,
   LibraryBackupRecordsV1Schema,
   LibraryBackupRecordsV2Schema,
+  LibraryBackupRecordsV3Schema,
   LibraryBackupRestoreConfirmResultSchema,
   LibraryBackupRestorePrepareResultSchema,
 } from "../src/index.js";
@@ -49,7 +50,7 @@ describe("Library backup shared contracts", () => {
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
     ).toBe(false);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(3);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(4);
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 1 }).success,
     ).toBe(true);
@@ -57,7 +58,10 @@ describe("Library backup shared contracts", () => {
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 2 }).success,
     ).toBe(true);
     expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 4 }).success,
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 3 }).success,
+    ).toBe(true);
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 5 }).success,
     ).toBe(false);
     expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
       false,
@@ -144,6 +148,7 @@ describe("Library backup shared contracts", () => {
       highlights: [],
       notes: [],
       bookmarks: [],
+      highlightPalette: [],
     });
     expect(parsed).toEqual({
       books: [],
@@ -152,6 +157,7 @@ describe("Library backup shared contracts", () => {
       highlights: [],
       notes: [],
       bookmarks: [],
+      highlightPalette: [],
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
@@ -164,7 +170,6 @@ describe("Library backup shared contracts", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
-        highlightPalette: [],
       }).success,
     ).toBe(false);
     expect(
@@ -175,6 +180,7 @@ describe("Library backup shared contracts", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
+        highlightPalette: [],
         readerFormatting: {},
       }).success,
     ).toBe(false);
@@ -186,12 +192,13 @@ describe("Library backup shared contracts", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
+        highlightPalette: [],
         pronunciationEntries: [],
       }).success,
     ).toBe(true);
   });
 
-  it("requires Collection parentId in v3 backup records while v1/v2 records default it to null", () => {
+  it("requires Collection parentId in v3/v4 backup records while v1/v2 records default it to null", () => {
     const collection = {
       id: "col-1",
       name: "Field Notes",
@@ -211,11 +218,19 @@ describe("Library backup shared contracts", () => {
     for (const schema of [LibraryBackupRecordsV1Schema, LibraryBackupRecordsV2Schema]) {
       expect(schema.parse(base).collections[0]?.parentId).toBeNull();
     }
+    expect(LibraryBackupRecordsV3Schema.safeParse(base).success).toBe(false);
+    expect(
+      LibraryBackupRecordsV3Schema.parse({
+        ...base,
+        collections: [{ ...collection, parentId: "col-parent" }],
+      }).collections[0]?.parentId,
+    ).toBe("col-parent");
     expect(LibraryBackupRecordsSchema.safeParse(base).success).toBe(false);
     expect(
       LibraryBackupRecordsSchema.parse({
         ...base,
         collections: [{ ...collection, parentId: "col-parent" }],
+        highlightPalette: [],
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],

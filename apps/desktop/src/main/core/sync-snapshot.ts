@@ -12,6 +12,8 @@ import {
   SyncCollectionRecordV1Schema,
   SyncDeviceIdSchema,
   type SyncEntityName,
+  type SyncHighlightPaletteRecord,
+  SyncHighlightPaletteRecordSchema,
   type SyncHighlightRecord,
   SyncHighlightRecordSchema,
   type SyncNarrationSettingsRecord,
@@ -27,10 +29,14 @@ import {
   SyncSnapshotRecordsV1Schema,
   type SyncSnapshotRecordsV2,
   SyncSnapshotRecordsV2Schema,
+  type SyncSnapshotRecordsV3,
   SyncSnapshotRecordsV3Schema,
+  SyncSnapshotRecordsV4Schema,
   type SyncSnapshotV2,
   type SyncSnapshotV3,
   SyncSnapshotV3Schema,
+  type SyncSnapshotV4,
+  SyncSnapshotV4Schema,
   type SyncSpokenPlaceRecord,
   SyncSpokenPlaceRecordSchema,
   SyncTimestampSchema,
@@ -116,6 +122,28 @@ function createSnapshotV2PlusEnvelopeSchema<const Version extends 2 | 3>(version
 
 const SyncSnapshotV2EnvelopeSchema = createSnapshotV2PlusEnvelopeSchema(2);
 const SyncSnapshotV3EnvelopeSchema = createSnapshotV2PlusEnvelopeSchema(3);
+const SyncSnapshotV4EnvelopeSchema = z
+  .object({
+    formatVersion: z.literal(4),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: z
+      .object({
+        books: z.array(z.unknown()),
+        collections: z.array(z.unknown()),
+        bookCollections: z.array(z.unknown()),
+        highlights: z.array(z.unknown()),
+        notes: z.array(z.unknown()),
+        bookmarks: z.array(z.unknown()),
+        highlightPalette: z.array(z.unknown()),
+        narrationSettings: z.array(z.unknown()).optional(),
+        pronunciationEntries: z.array(z.unknown()).optional(),
+        spokenPlaces: z.array(z.unknown()).optional(),
+      })
+      .strict(),
+  })
+  .strict();
 
 export interface SyncSnapshotWriteInput {
   readonly writerDeviceId: string;
@@ -124,6 +152,7 @@ export interface SyncSnapshotWriteInput {
   readonly records:
     | SyncRecords
     | SyncSnapshotRecords
+    | SyncSnapshotRecordsV3
     | SyncSnapshotRecordsV2
     | SyncSnapshotRecordsV1;
 }
@@ -224,9 +253,9 @@ function sortRecordsById<T extends { readonly id: string }>(records: readonly T[
   return [...records].sort((a, b) => compareCodePoints(a.id, b.id));
 }
 
-export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV3 {
+export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV4 {
   const records = input.records;
-  const parsed = SyncSnapshotV3Schema.parse({
+  const parsed = SyncSnapshotV4Schema.parse({
     formatVersion: SYNC_SNAPSHOT_FORMAT_VERSION,
     writerDeviceId: input.writerDeviceId,
     appVersion: input.appVersion,
@@ -238,6 +267,7 @@ export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV
       highlights: records.highlights,
       notes: records.notes,
       bookmarks: records.bookmarks,
+      highlightPalette: "highlightPalette" in records ? records.highlightPalette : [],
       narrationSettings: "narrationSettings" in records ? records.narrationSettings : [],
       pronunciationEntries: "pronunciationEntries" in records ? records.pronunciationEntries : [],
       spokenPlaces: "spokenPlaces" in records ? records.spokenPlaces : [],
@@ -255,6 +285,7 @@ export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshotV
       highlights: sortRecordsById(parsed.records.highlights),
       notes: sortRecordsById(parsed.records.notes),
       bookmarks: sortRecordsById(parsed.records.bookmarks),
+      highlightPalette: sortRecordsById(parsed.records.highlightPalette),
       narrationSettings: sortRecordsById(parsed.records.narrationSettings),
       pronunciationEntries: sortRecordsById(parsed.records.pronunciationEntries),
       spokenPlaces: sortRecordsById(parsed.records.spokenPlaces),
@@ -365,7 +396,7 @@ export function parseSyncSnapshotText(
   ) {
     return { status: "newer-format", formatVersion };
   }
-  if (formatVersion !== 1 && formatVersion !== 2 && formatVersion !== 3) {
+  if (formatVersion !== 1 && formatVersion !== 2 && formatVersion !== 3 && formatVersion !== 4) {
     return { status: "invalid", reason: "invalid-format-version" };
   }
 
@@ -476,7 +507,41 @@ export function parseSyncSnapshotText(
     };
   }
 
-  const envelopeResult = SyncSnapshotV3EnvelopeSchema.safeParse(raw);
+  if (formatVersion === 3) {
+    const envelopeResult = SyncSnapshotV3EnvelopeSchema.safeParse(raw);
+    if (!envelopeResult.success) {
+      return { status: "invalid", reason: "invalid-schema" };
+    }
+    const envelope = envelopeResult.data;
+    if (
+      options.expectedWriterDeviceId !== undefined &&
+      envelope.writerDeviceId !== options.expectedWriterDeviceId
+    ) {
+      return { status: "invalid", reason: "writer-mismatch" };
+    }
+    const parsedRecords = parseV2PlusSnapshotRecords(envelope.records, collectionSchema, limits);
+    if (parsedRecords.status === "invalid") {
+      return parsedRecords;
+    }
+    const recordsResult = SyncSnapshotRecordsV3Schema.safeParse(parsedRecords.records);
+    if (!recordsResult.success) {
+      return { status: "invalid", reason: "record-cap" };
+    }
+    return {
+      status: "valid",
+      snapshot: {
+        formatVersion: 3,
+        writerDeviceId: envelope.writerDeviceId,
+        appVersion: envelope.appVersion,
+        exportedAt: envelope.exportedAt,
+        records: recordsResult.data,
+      },
+      skippedRecordCount: parsedRecords.skippedRecordCount,
+      skippedRecordsByEntity: parsedRecords.skippedRecordsByEntity,
+    };
+  }
+
+  const envelopeResult = SyncSnapshotV4EnvelopeSchema.safeParse(raw);
   if (!envelopeResult.success) {
     return { status: "invalid", reason: "invalid-schema" };
   }
@@ -487,18 +552,23 @@ export function parseSyncSnapshotText(
   ) {
     return { status: "invalid", reason: "writer-mismatch" };
   }
-  const parsedRecords = parseV2PlusSnapshotRecords(envelope.records, collectionSchema, limits);
+  const parsedRecords = parseV2PlusSnapshotRecords(
+    envelope.records,
+    SyncCollectionRecordSchema,
+    limits,
+    envelope.records.highlightPalette,
+  );
   if (parsedRecords.status === "invalid") {
     return parsedRecords;
   }
-  const recordsResult = SyncSnapshotRecordsV3Schema.safeParse(parsedRecords.records);
+  const recordsResult = SyncSnapshotRecordsV4Schema.safeParse(parsedRecords.records);
   if (!recordsResult.success) {
     return { status: "invalid", reason: "record-cap" };
   }
   return {
     status: "valid",
     snapshot: {
-      formatVersion: 3,
+      formatVersion: 4,
       writerDeviceId: envelope.writerDeviceId,
       appVersion: envelope.appVersion,
       exportedAt: envelope.exportedAt,
@@ -523,11 +593,14 @@ function parseV2PlusSnapshotRecords(
   },
   collectionSchema: RecordSchema<SyncCollectionRecord>,
   limits: SyncSnapshotLimits,
+  rawHighlightPalette?: readonly unknown[],
 ):
   | { readonly status: "invalid"; readonly reason: "record-cap" }
   | {
       readonly status: "valid";
-      readonly records: SyncSnapshotRecords;
+      readonly records: SyncSnapshotRecordsV3 & {
+        readonly highlightPalette?: SyncHighlightPaletteRecord[];
+      };
       readonly skippedRecordCount: number;
       readonly skippedRecordsByEntity: Partial<Record<SyncEntityName, number>>;
     } {
@@ -541,6 +614,9 @@ function parseV2PlusSnapshotRecords(
           entity,
           count: envelopeRecords[entity].length,
         })),
+        ...(rawHighlightPalette === undefined
+          ? []
+          : [{ entity: "highlightPalette", count: rawHighlightPalette.length }]),
         { entity: "narrationSettings", count: rawNarrationSettings.length },
         { entity: "pronunciationEntries", count: rawPronunciationEntries.length },
         { entity: "spokenPlaces", count: rawSpokenPlaces.length },
@@ -569,6 +645,13 @@ function parseV2PlusSnapshotRecords(
     envelopeRecords.bookmarks,
     SyncBookmarkRecordSchema,
   );
+  const highlightPalette =
+    rawHighlightPalette === undefined
+      ? null
+      : parseEntityRecords<SyncHighlightPaletteRecord>(
+          rawHighlightPalette,
+          SyncHighlightPaletteRecordSchema,
+        );
   const narrationSettings = parseEntityRecords<SyncNarrationSettingsRecord>(
     rawNarrationSettings,
     SyncNarrationSettingsRecordSchema,
@@ -588,6 +671,7 @@ function parseV2PlusSnapshotRecords(
     ["highlights", highlights.skipped],
     ["notes", notes.skipped],
     ["bookmarks", bookmarks.skipped],
+    ...(highlightPalette ? ([["highlightPalette", highlightPalette.skipped]] as const) : []),
     ["narrationSettings", narrationSettings.skipped],
     ["pronunciationEntries", pronunciationEntries.skipped],
     ["spokenPlaces", spokenPlaces.skipped],
@@ -601,6 +685,7 @@ function parseV2PlusSnapshotRecords(
       highlights: highlights.records,
       notes: notes.records,
       bookmarks: bookmarks.records,
+      ...(highlightPalette ? { highlightPalette: highlightPalette.records } : {}),
       narrationSettings: narrationSettings.records,
       pronunciationEntries: pronunciationEntries.records,
       spokenPlaces: spokenPlaces.records,

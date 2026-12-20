@@ -2,6 +2,7 @@ import type {
   SyncBookRecord,
   SyncBookmarkRecord,
   SyncCollectionRecord,
+  SyncHighlightPaletteRecord,
   SyncHighlightRecord,
   SyncNoteRecord,
   SyncRecords,
@@ -84,6 +85,19 @@ const makeBookCollection = (bookId: string, collectionId: string, overrides = {}
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
   deviceId: "device-a",
+  ...overrides,
+});
+
+const makePalette = (
+  overrides: Partial<SyncHighlightPaletteRecord> & Pick<SyncHighlightPaletteRecord, "id">,
+): SyncHighlightPaletteRecord => ({
+  name: "Botanical Sage",
+  color: "#597D58",
+  sortOrder: 0,
+  createdAt: "2000-01-01T00:00:00.000Z",
+  updatedAt: "2000-01-01T00:00:00.000Z",
+  deletedAt: null,
+  deviceId: "00000000-0000-0000-0000-000000000000",
   ...overrides,
 });
 
@@ -596,6 +610,146 @@ describe("pure sync record merge", () => {
       },
     ]);
     expect(merged.collections.find((item) => item.id === "col-child")?.deletedAt).toBeNull();
+  });
+
+  it("merges Highlight palette records with LWW, equal-time live-wins, strict-newer tombstones, and device tie-breaking", () => {
+    const equalTime = "2026-12-10T09:30:00.000Z";
+    const local = emptyRecords();
+    local.highlightPalette = [
+      makePalette({
+        id: "hlc-id",
+        name: "Local Name",
+        color: "#112233",
+        sortOrder: 5,
+        updatedAt: equalTime,
+        deviceId: "device-a",
+      }),
+      makePalette({
+        id: "hlc-typo",
+        name: "Tie A",
+        updatedAt: equalTime,
+        deviceId: "device-a",
+      }),
+      makePalette({
+        id: "hlc-deleted",
+        name: "Deleted Default",
+        updatedAt: "2026-12-05T00:00:00.000Z",
+        deletedAt: "2026-12-05T00:00:00.000Z",
+        deviceId: "device-a",
+      }),
+    ];
+    const remote = emptyRecords();
+    remote.highlightPalette = [
+      makePalette({
+        id: "hlc-id",
+        name: "Remote Rename",
+        color: "#445566",
+        sortOrder: 5,
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: "device-b",
+      }),
+      makePalette({
+        id: "hlc-typo",
+        name: "Tie B",
+        updatedAt: equalTime,
+        deviceId: "device-b",
+      }),
+      // Strictly newer tombstone beats the older live seed default.
+      makePalette({
+        id: "hlc-deleted",
+        name: "Deleted Default",
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: "device-b",
+      }),
+      makePalette({
+        id: "hlc-live-tie",
+        name: "Live Wins",
+        updatedAt: equalTime,
+        deviceId: "device-a",
+      }),
+    ];
+    const tombstoneTie = emptyRecords();
+    tombstoneTie.highlightPalette = [
+      makePalette({
+        id: "hlc-live-tie",
+        name: "Tombstone Loses",
+        updatedAt: equalTime,
+        deletedAt: equalTime,
+        deviceId: "zzzzzzzz",
+      }),
+      makePalette({
+        id: "hlc-tombstone-tie",
+        name: "Tombstone Tie Z",
+        updatedAt: equalTime,
+        deletedAt: equalTime,
+        deviceId: "zzzzzzzz",
+      }),
+      makePalette({
+        id: "hlc-typo",
+        name: "Tie Tombstone Loses",
+        updatedAt: equalTime,
+        deletedAt: equalTime,
+        deviceId: "zzzzzzzz",
+      }),
+    ];
+
+    const merged = mergeSyncRecords([local, remote, tombstoneTie]);
+    expect(merged.highlightPalette.map((record) => record.id)).toEqual([
+      "hlc-deleted",
+      "hlc-id",
+      "hlc-live-tie",
+      "hlc-tombstone-tie",
+      "hlc-typo",
+    ]);
+    expect(merged.highlightPalette.find((record) => record.id === "hlc-id")).toMatchObject({
+      name: "Remote Rename",
+      color: "#445566",
+      sortOrder: 5,
+      updatedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: "device-b",
+    });
+    expect(merged.highlightPalette.find((record) => record.id === "hlc-deleted")).toMatchObject({
+      updatedAt: "2026-12-11T09:30:00.000Z",
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: "device-b",
+    });
+    expect(merged.highlightPalette.find((record) => record.id === "hlc-live-tie")).toMatchObject({
+      name: "Live Wins",
+      deletedAt: null,
+      deviceId: "device-a",
+    });
+    expect(
+      merged.highlightPalette.find((record) => record.id === "hlc-tombstone-tie"),
+    ).toMatchObject({
+      name: "Tombstone Tie Z",
+      deletedAt: equalTime,
+      deviceId: "zzzzzzzz",
+    });
+    expect(merged.highlightPalette.find((record) => record.id === "hlc-typo")).toMatchObject({
+      name: "Tie B",
+      deviceId: "device-b",
+      deletedAt: null,
+    });
+
+    const legacy = {
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    expect(mergeSyncRecords([legacy]).highlightPalette).toEqual([]);
+    expect(
+      mergeSyncRecords([
+        legacy,
+        {
+          ...emptyRecords(),
+          highlightPalette: [remote.highlightPalette[0] as SyncHighlightPaletteRecord],
+        },
+      ]).highlightPalette,
+    ).toHaveLength(1);
   });
 
   it("stores orphaned records independently while sorting each entity by id", () => {

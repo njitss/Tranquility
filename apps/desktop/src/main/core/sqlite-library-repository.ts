@@ -89,6 +89,7 @@ import {
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
   compareByRecent,
+  createLegacyHighlightPaletteArchiveRecords,
   decodeBookCoverBase64,
   duplicatePronunciationMessage,
   hasNarrationOverrides,
@@ -330,6 +331,7 @@ function findMaxRestoreTimestampMs(records: LibraryBackupRecords, floorMs: numbe
     records.highlights,
     records.notes,
     records.bookmarks,
+    records.highlightPalette,
     records.narrationSettings,
     records.pronunciationEntries,
     records.spokenPlaces,
@@ -424,7 +426,12 @@ function buildRestoredSyncRecords(
       nextTimestamp,
       deviceId,
     ),
-    highlightPalette: [],
+    highlightPalette: buildRestoredEntityRecords(
+      archive.highlightPalette,
+      local.highlightPalette,
+      nextTimestamp,
+      deviceId,
+    ),
     narrationSettings: buildRestoredEntityRecords(
       archive.narrationSettings,
       local.narrationSettings,
@@ -777,8 +784,12 @@ export class SqliteLibraryRepository
   }
 
   restoreLibraryBackup(input: LibraryBackupRecords): void {
+    const isLegacyPalette = !("highlightPalette" in input) || input.highlightPalette === undefined;
     const parsed = LibraryBackupRecordsSchema.parse({
       ...input,
+      highlightPalette: isLegacyPalette
+        ? createLegacyHighlightPaletteArchiveRecords()
+        : input.highlightPalette,
       collections: input.collections.map((collection) => ({
         ...collection,
         parentId: collection.parentId ?? null,
