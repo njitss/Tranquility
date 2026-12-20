@@ -151,17 +151,12 @@ Optionally include the short tag-named prelude at `docs/releases/v0.1.0.md`; the
 
 - Push the annotated `v0.1.0` tag from up-to-date `main` and record the Actions run URL (`https://github.com/njitss/Tranquility/actions/runs/<run-id>`).
 - Record the release page URL (`https://github.com/njitss/Tranquility/releases/tag/v0.1.0`), title `Tranquility v0.1.0`, non-draft/non-prerelease status, and note order (optional prelude, fixed Installation section, generated notes).
-- Record the asset filenames and sizes, and optionally `sha256` digests: exactly `Tranquility-0.1.0-arm64.dmg` and `Tranquility-0.1.0-arm64-mac.zip` (no blockmaps and no checksum asset).
+- Record the asset filenames and sizes: exactly `Tranquility-0.1.0-arm64.dmg` and `Tranquility-0.1.0-arm64-mac.zip` (no blockmaps and no checksum asset).
+- On a local arm64 macOS host, download the assets with `gh release download`, optionally record `sha256` digests, and verify them:
 
   ```bash
   gh release download v0.1.0 --repo njitss/Tranquility --pattern 'Tranquility-0.1.0-arm64*' --dir tranquility-v0.1.0
   shasum -a 256 tranquility-v0.1.0/Tranquility-0.1.0-arm64.dmg tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip
-  ```
-
-- On a local arm64 macOS host, download the assets with `gh release download` and verify them:
-
-  ```bash
-  gh release download v0.1.0 --repo njitss/Tranquility --pattern 'Tranquility-0.1.0-arm64*' --dir tranquility-v0.1.0
   hdiutil verify tranquility-v0.1.0/Tranquility-0.1.0-arm64.dmg
   unzip -tq tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip
   unzip -q tranquility-v0.1.0/Tranquility-0.1.0-arm64-mac.zip -d tranquility-v0.1.0/unzipped
