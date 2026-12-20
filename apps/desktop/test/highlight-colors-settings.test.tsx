@@ -10,6 +10,7 @@ import {
   createDefaultHighlightPaletteEntries,
   evaluateHighlightPaletteContrast,
 } from "@tranquility/shared";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 import { HighlightColorsSection } from "../src/renderer/src/views/settings/HighlightColorsSection.js";
@@ -106,6 +107,69 @@ describe("Highlight Colors Settings subsection", () => {
     expect(await screen.findByText("5 / 6")).toBeInTheDocument();
     expect(screen.getByTestId("highlight-colors-panel")).toHaveAttribute("hidden");
     expect(repository.listHighlightPalette).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the current palette under StrictMode instead of sticking on Loading highlight colors…", async () => {
+    const pending = deferred<HighlightPaletteEntry[]>();
+    const repository = createPaletteRepository({
+      listHighlightPalette: vi.fn(() => pending.promise),
+    });
+    render(
+      <StrictMode>
+        <HighlightColorsSection repository={repository} lastHighlightColor="botanical-sage" />
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Highlight Colors/i }));
+
+    await act(async () => {});
+    expect(repository.listHighlightPalette).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Loading highlight colors…")).toBeInTheDocument();
+
+    const entries = createDefaultHighlightPaletteEntries()
+      .slice(0, 2)
+      .concat([
+        {
+          id: "hlc-study-blue",
+          name: "Study Blue",
+          color: "#3A7D44",
+          sortOrder: 2,
+          createdAt: "2026-12-20T00:00:00.000Z",
+          updatedAt: "2026-12-20T00:00:00.000Z",
+        },
+      ]);
+    await act(async () => {
+      pending.resolve(entries);
+    });
+
+    expect(screen.queryByText("Loading highlight colors…")).not.toBeInTheDocument();
+    expect(screen.getByText("3 / 6")).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Highlight colors" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("Study Blue")).toBeInTheDocument();
+  });
+
+  it("shows a load error under StrictMode and retries into the current palette", async () => {
+    const entries = createDefaultHighlightPaletteEntries().slice(0, 3);
+    const listHighlightPalette = vi
+      .fn<() => Promise<HighlightPaletteEntry[]>>()
+      .mockRejectedValueOnce(new Error("load failed"))
+      .mockResolvedValueOnce(entries);
+    const repository = createPaletteRepository({ listHighlightPalette });
+    render(
+      <StrictMode>
+        <HighlightColorsSection repository={repository} lastHighlightColor="botanical-sage" />
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Highlight Colors/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load highlight colors.");
+    expect(screen.queryByText("Loading highlight colors…")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+
+    expect(await screen.findByRole("list", { name: "Highlight colors" })).toBeInTheDocument();
+    expect(screen.getByText("3 / 6")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn’t load highlight colors.")).not.toBeInTheDocument();
+    expect(listHighlightPalette).toHaveBeenCalledTimes(2);
   });
 
   it("renders load error with retry, empty state with available add row, cap helper, and one-active delete guard", async () => {
@@ -820,6 +884,55 @@ describe("Highlight Colors Settings subsection", () => {
       general: { lastHighlightColor: "botanical-sage" },
     });
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("shows the current persisted palette from the IPC bridge in the Settings modal under StrictMode", async () => {
+    const backendRepo = createTestLibraryRepository({ highlights: [] });
+    await backendRepo.createHighlightPaletteEntry({ name: "Study Blue", color: "#3a7d44" });
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "listHighlightPalette") {
+        return backendRepo.listHighlightPalette();
+      }
+      throw new Error(`Unexpected RPC ${request.method}`);
+    });
+    const bridge = {
+      getSettings: vi.fn(),
+      updateSettings: vi.fn(),
+      getState: vi.fn().mockResolvedValue(undefined),
+      refreshWorker: vi.fn(),
+      listProviders: vi.fn(),
+      loadModel: vi.fn(),
+      unloadModel: vi.fn(),
+      speak: vi.fn(),
+      controlSpeech: vi.fn(),
+      toggleOverlay: vi.fn(),
+      onSettingsChanged: vi.fn().mockReturnValue(() => {}),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      onNavigate: vi.fn().mockReturnValue(() => {}),
+      libraryCall,
+    } as unknown as TranquilityBridge;
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.general.lastHighlightColor = "cerulean";
+    render(
+      <StrictMode>
+        <SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />
+      </StrictMode>,
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+        name: "Appearance",
+      }),
+    );
+    const appearance = screen.getByTestId("appearance-section");
+    const subsection = within(appearance).getByTestId("highlight-colors-subsection");
+    fireEvent.click(within(subsection).getByRole("button", { name: /^Highlight Colors/i }));
+
+    const list = await within(subsection).findByRole("list", { name: "Highlight colors" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(list).getByText("Study Blue")).toBeInTheDocument();
+    expect(within(subsection).getByText("6 / 6")).toBeInTheDocument();
+    expect(screen.queryByText("Loading highlight colors…")).not.toBeInTheDocument();
+    expect(libraryCall).toHaveBeenCalledWith({ method: "listHighlightPalette" });
   });
 
   it("matches Highlight palette search terms and auto-expands the matching subsection", async () => {
