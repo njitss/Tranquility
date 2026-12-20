@@ -12,6 +12,7 @@ import {
   type ReadAloudStopRequest,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -43,6 +44,16 @@ export { IPC_CHANNELS } from "./ipc-channels.js";
 
 export const AppRouteSchema = z.enum(["library", "voice-design", "settings"]);
 export type AppRoute = z.infer<typeof AppRouteSchema>;
+
+export const SettingsSectionSchema = z.enum(["read-aloud"]);
+export type SettingsSection = z.infer<typeof SettingsSectionSchema>;
+
+export const OpenSettingsRequestSchema = z
+  .object({
+    section: SettingsSectionSchema.optional(),
+  })
+  .strict();
+export type OpenSettingsRequest = z.infer<typeof OpenSettingsRequestSchema>;
 
 export const PermissionStatusSchema = z.enum(["granted", "denied", "prompt"]);
 export type PermissionStatus = z.infer<typeof PermissionStatusSchema>;
@@ -114,6 +125,7 @@ export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 export interface TTSAudioStreamFrame {
   event: TTSStreamEvent;
   pcmBytes?: Uint8Array;
+  playbackConfig?: TTSPlaybackConfig;
 }
 
 export interface TranquilityBridge {
@@ -133,13 +145,16 @@ export interface TranquilityBridge {
   onStateChanged(listener: (state: DesktopAppState) => void): () => void;
   onNavigate(listener: (route: AppRoute) => void): () => void;
   openBookWindow?(bookId: string): Promise<void>;
-  openSettings?(): Promise<void>;
+  openSettings?(request?: OpenSettingsRequest): Promise<void>;
+  onSettingsFocus?(listener: (section: SettingsSection) => void): () => void;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
   stopReadAloud?(request?: ReadAloudStopRequest): Promise<void>;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
+  getTtsPlaybackConfig?(): Promise<TTSPlaybackConfig>;
+  onTtsPlaybackConfigChanged?(listener: (config: TTSPlaybackConfig) => void): () => void;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
   listCustomVoices?(): Promise<CustomVoice[]>;
   createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
@@ -150,6 +165,7 @@ export interface TranquilityBridge {
   requestMicrophonePermission?(): Promise<PermissionStatus>;
   requestAccessibilityPermission?(): Promise<PermissionStatus>;
   requestInputMonitoringPermission?(): Promise<PermissionStatus>;
+  requestSpeechRecognitionPermission?(): Promise<PermissionStatus>;
   refreshPermissions?(): Promise<DesktopAppState>;
   getMcpServerStatus?(): Promise<McpServerStatus>;
   retryMcpServer?(): Promise<McpServerStatus>;

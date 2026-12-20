@@ -10,12 +10,14 @@ import { net, BrowserWindow, app, dialog, nativeTheme, protocol, shell } from "e
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
+  createDictationEngineForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
+import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
@@ -87,13 +89,19 @@ async function bootstrapApplication(): Promise<void> {
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
+  const helperPath = resolveMacHelperPath({
+    appRootDir,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  });
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
-    helperPath: resolveMacHelperPath({
-      appRootDir,
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-    }),
+    helperPath,
+  });
+  const dictationEngine = createDictationEngineForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath,
+    getLanguage: () => settingsStore.get().stt.language,
   });
 
   const updateService = new UpdateService({
@@ -202,8 +210,11 @@ async function bootstrapApplication(): Promise<void> {
   const appController = new AppController({
     settingsStore,
     customVoiceStore,
+    narrationSettingsReader: libraryRepository,
+    previewBookReader: libraryRepository,
     workerClient,
     adapters,
+    dictationEngine,
     onOverlayVisibilityChange: (visible) => {
       overlayController.setEnabled(visible);
     },
@@ -216,7 +227,7 @@ async function bootstrapApplication(): Promise<void> {
     onMcpServerEnabledChange: async (enabled) => {
       await mcpServer?.setEnabled(enabled);
     },
-    getPronunciationEntries: () => libraryRepository.listPronunciationEntries(),
+    getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
   });
   cleanupSteps.push(() => appController.dispose());
 
@@ -235,6 +246,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const broadcastLibraryChanged = (): void => {
     appController.invalidatePronunciationLexiconCache();
+    appController.refreshTtsPlaybackConfig();
     const changeEvent: LibraryChangeEvent = { kind: "library" };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
@@ -251,12 +263,14 @@ async function bootstrapApplication(): Promise<void> {
     storage: libraryRepository,
     appVersion: app.getVersion(),
     createTransport: createSyncTransport,
+    runBlobPass: createBookBlobPass(blobStore),
     onLibraryChanged: broadcastLibraryChanged,
   });
   cleanupSteps.push(() => syncEngine.dispose());
   const onBrowserWindowFocus = (): void => {
     if (!isQuitting) {
       syncEngine.notifyAppFocused();
+      void appController.refreshPermissions().catch(() => {});
     }
   };
   app.on("browser-window-focus", onBrowserWindowFocus);
@@ -395,8 +409,8 @@ async function bootstrapApplication(): Promise<void> {
       await readerWindowManager.openBook(bookId);
     },
     {
-      onOpenSettings: async () => {
-        await settingsWindow?.openRoute("settings");
+      onOpenSettings: async (request) => {
+        await settingsWindow?.openRoute("settings", request?.section);
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),

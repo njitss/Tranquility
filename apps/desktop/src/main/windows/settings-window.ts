@@ -1,4 +1,4 @@
-import type { AppRoute } from "@tranquility/shared";
+import type { AppRoute, SettingsSection } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { BrowserWindow } from "electron";
 
@@ -126,13 +126,16 @@ export class SettingsWindowController {
     return win;
   }
 
-  async openRoute(route: AppRoute): Promise<void> {
+  async openRoute(route: AppRoute, focusSection?: SettingsSection): Promise<void> {
     this.pendingRoute = route;
     const win = await this.createOrShow(true);
     if (!win.isDestroyed() && this.isLoaded && this.pendingRoute !== null) {
       const target = this.pendingRoute;
       this.pendingRoute = null;
       win.webContents.send(IPC_CHANNELS.NAVIGATE, target);
+      if (focusSection) {
+        win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, focusSection);
+      }
     }
   }
 

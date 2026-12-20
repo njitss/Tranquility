@@ -9,6 +9,8 @@ import {
   type LibraryRepository,
   LoadModelRequestSchema,
   type McpServerStatus,
+  type OpenSettingsRequest,
+  OpenSettingsRequestSchema,
   PartialAppSettingsSchema,
   type ReadAloudStopRequest,
   ReadAloudStopRequestSchema,
@@ -60,7 +62,7 @@ export interface StorageSyncIpcPort {
 }
 
 export interface IpcHandlerOptions {
-  onOpenSettings?: () => Promise<void>;
+  onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
   mcpServer?: McpServerIpcPort;
   stopReadAloud?: (request: ReadAloudStopRequest, requesterBookId?: string) => Promise<void> | void;
@@ -120,6 +122,24 @@ export function registerIpcHandlers(
       typeof event?.sender?.id === "number"
         ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
         : undefined;
+    if (req.preview_book_id !== undefined) {
+      if (ownerBookId !== undefined) {
+        throw new Error(
+          "Preview book scope cannot be combined with an owned Reading Room request.",
+        );
+      }
+      if (req.policy === "append") {
+        throw new Error("Preview book scope cannot be used with append speech.");
+      }
+      return Promise.resolve()
+        .then(() => libraryRepository.getBook(req.preview_book_id as string))
+        .then((book) => {
+          if (!book) {
+            throw new Error(`Preview book not found: ${req.preview_book_id}`);
+          }
+          return controller.speak(req);
+        });
+    }
     return ownerBookId !== undefined ? controller.speak(req, ownerBookId) : controller.speak(req);
   });
 
@@ -180,6 +200,8 @@ export function registerIpcHandlers(
     controller.sendTtsAck(ack);
   });
 
+  ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET, () => controller.getTtsPlaybackConfig());
+
   ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, (_event, rawProgress: unknown) => {
     const progress = TTSPlaybackProgressSchema.parse(rawProgress);
     controller.reportTtsPlaybackProgress(progress);
@@ -194,6 +216,9 @@ export function registerIpcHandlers(
     dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
       if (changeEvent.kind === "pronunciation" || changeEvent.kind === "library") {
         controller.invalidatePronunciationLexiconCache?.();
+      }
+      if (changeEvent.kind === "narration") {
+        controller.refreshTtsPlaybackConfig?.();
       }
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
       if (changeEvent.kind !== "formatting") {
@@ -210,11 +235,13 @@ export function registerIpcHandlers(
     return onOpenBookWindow(bookId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, () => {
+  ipcMain.handle(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, (_event, rawRequest?: unknown) => {
+    const request =
+      rawRequest === undefined ? undefined : OpenSettingsRequestSchema.parse(rawRequest);
     if (!options.onOpenSettings) {
       return Promise.reject(new Error("SettingsWindowController is unavailable"));
     }
-    return options.onOpenSettings();
+    return request === undefined ? options.onOpenSettings() : options.onOpenSettings(request);
   });
 
   ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());
@@ -246,6 +273,9 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING, () =>
     controller.requestInputMonitoringPermission(),
+  );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION, () =>
+    controller.requestSpeechRecognitionPermission(),
   );
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
 
@@ -337,6 +367,11 @@ export function registerIpcHandlers(
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
 
+  const unsubPlaybackConfig =
+    controller.onTtsPlaybackConfigChanged?.((config) => {
+      broadcast(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED, config);
+    }) ?? (() => {});
+
   const unsubState = controller.onStateChanged((state) => {
     broadcast(IPC_CHANNELS.STATE_CHANGED, state);
   });
@@ -362,6 +397,7 @@ export function registerIpcHandlers(
   return () => {
     detachAudioHost();
     unsubSettings();
+    unsubPlaybackConfig();
     unsubState();
     unsubMcpStatus();
     unsubUpdateState();

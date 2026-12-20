@@ -44,11 +44,15 @@ function createFakeController() {
   const settingsListeners = new Set<(settings: unknown) => void>();
   const stateListeners = new Set<(state: unknown) => void>();
   const audioListeners = new Set<(frame: unknown) => void>();
+  const playbackConfigListeners = new Set<(config: unknown) => void>();
   const unsubSettings = vi.fn((listener: (settings: unknown) => void) => {
     settingsListeners.delete(listener);
   });
   const unsubState = vi.fn((listener: (state: unknown) => void) => {
     stateListeners.delete(listener);
+  });
+  const unsubPlaybackConfig = vi.fn((listener: (config: unknown) => void) => {
+    playbackConfigListeners.delete(listener);
   });
 
   const controller = {
@@ -72,6 +76,17 @@ function createFakeController() {
     sendTtsAck: vi.fn(),
     setAudioHostConnected: vi.fn(),
     reportTtsPlaybackProgress: vi.fn(),
+    getTtsPlaybackConfig: vi.fn(async () => ({
+      speed: 1,
+      volume: 1,
+      nativeSpeed: true,
+      ownerBookId: null,
+    })),
+    refreshTtsPlaybackConfig: vi.fn(),
+    onTtsPlaybackConfigChanged: vi.fn((listener: (config: unknown) => void) => {
+      playbackConfigListeners.add(listener);
+      return () => unsubPlaybackConfig(listener);
+    }),
     listCustomVoices: vi.fn(() => []),
     createCustomVoice: vi.fn(async (req: unknown) => ({ id: "voice-1", req })),
     updateCustomVoice: vi.fn(async (req: unknown) => ({ updated: req })),
@@ -88,6 +103,7 @@ function createFakeController() {
     requestMicrophonePermission: vi.fn(async () => "granted"),
     requestAccessibilityPermission: vi.fn(async () => "granted"),
     requestInputMonitoringPermission: vi.fn(async () => "prompt"),
+    requestSpeechRecognitionPermission: vi.fn(async () => "denied"),
     refreshPermissions: vi.fn(async () => ({ workerConnected: true, refreshed: true })),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
@@ -116,8 +132,14 @@ function createFakeController() {
         listener(frame);
       }
     },
+    emitPlaybackConfig: (config: unknown) => {
+      for (const listener of playbackConfigListeners) {
+        listener(config);
+      }
+    },
     unsubSettings,
     unsubState,
+    unsubPlaybackConfig,
   };
 }
 
@@ -431,6 +453,48 @@ describe("registerIpcHandlers", () => {
       kind: "library",
       bookId,
     });
+
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
+    const savedSpokenPlace = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "saveSpokenPlace",
+      bookId,
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space.",
+        sectionIndex: 1,
+      },
+    })) as Record<string, unknown>;
+    expect(savedSpokenPlace).toEqual({
+      id: bookId,
+      bookId,
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Inhabited space.",
+      sectionIndex: 1,
+    });
+    expect(Object.keys(savedSpokenPlace).sort()).toEqual([
+      "bookId",
+      "cfi",
+      "id",
+      "quote",
+      "sectionIndex",
+    ]);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId })).toEqual(
+      savedSpokenPlace,
+    );
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "clearSpokenPlace", bookId });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
 
     const createdHighlight = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "createHighlight",
@@ -750,6 +814,70 @@ describe("registerIpcHandlers", () => {
 
     await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "read-aloud" });
+    expect(onOpenSettings).toHaveBeenLastCalledWith({ section: "read-aloud" });
+    expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "pitch" })).toThrow();
+  });
+
+  it("retrieves and broadcasts active-book playback config and refreshes after narration mutations", async () => {
+    const { controller, emitPlaybackConfig, unsubPlaybackConfig } = createFakeController();
+    const config = {
+      speed: 1.5,
+      volume: 0.9,
+      nativeSpeed: false,
+      ownerBookId: "book-sample-1",
+    };
+    controller.getTtsPlaybackConfig.mockResolvedValue(config);
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    const destroyedWin = {
+      isDestroyed: () => true,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin, destroyedWin);
+    const libraryRepository = createTestLibraryRepository();
+
+    const unregister = registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      libraryRepository,
+    );
+
+    await expect(invoke(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET)).resolves.toEqual(config);
+    expect(controller.getTtsPlaybackConfig).toHaveBeenCalledTimes(1);
+
+    emitPlaybackConfig(config);
+    expect(aliveWin.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+      config,
+    );
+    expect(destroyedWin.webContents.send).not.toHaveBeenCalled();
+
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateNarrationSettings",
+      bookId: "book-sample-1",
+      patch: { speed: 1.5 },
+    });
+    expect(controller.refreshTtsPlaybackConfig).toHaveBeenCalled();
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "clearNarrationSetting",
+      bookId: "book-sample-1",
+      field: "speed",
+    });
+    expect(controller.refreshTtsPlaybackConfig).toHaveBeenCalledTimes(2);
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "resetNarrationSettings",
+      bookId: "book-sample-1",
+    });
+    expect(controller.refreshTtsPlaybackConfig).toHaveBeenCalledTimes(3);
+
+    aliveWin.webContents.send.mockClear();
+    unregister();
+    expect(unsubPlaybackConfig).toHaveBeenCalledTimes(1);
+    emitPlaybackConfig(config);
+    expect(aliveWin.webContents.send).not.toHaveBeenCalled();
   });
 
   it("toggles audioHostConnected on subscribe/detach and validates TTS_PLAYBACK_PROGRESS payloads", async () => {
@@ -955,10 +1083,66 @@ describe("registerIpcHandlers", () => {
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING)).resolves.toBe("prompt");
     expect(controller.requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
 
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION)).resolves.toBe(
+      "denied",
+    );
+    expect(controller.requestSpeechRecognitionPermission).toHaveBeenCalledTimes(1);
+
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REFRESH)).resolves.toEqual({
       workerConnected: true,
       refreshed: true,
     });
     expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {
+    const repo = createTestLibraryRepository();
+    const { controller } = createFakeController();
+    registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      repo,
+      undefined,
+      {
+        resolveOwnerBookId: (webContentsId) => (webContentsId === 42 ? "book-sample-1" : null),
+      },
+    );
+    const speakHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_SPEAK);
+
+    await speakHandler?.(
+      { sender: { id: 99 } },
+      { text: "Hello preview.", preview_book_id: "book-sample-1" },
+    );
+    expect(controller.speak).toHaveBeenLastCalledWith({
+      text: "Hello preview.",
+      preview_book_id: "book-sample-1",
+    });
+
+    await expect(
+      speakHandler?.(
+        { sender: { id: 99 } },
+        { text: "Hello preview.", preview_book_id: "missing-book" },
+      ),
+    ).rejects.toThrow(/Preview book not found/i);
+    expect(controller.speak).toHaveBeenCalledTimes(1);
+
+    expect(() =>
+      speakHandler?.(
+        { sender: { id: 42 } },
+        { text: "Hello preview.", preview_book_id: "book-sample-1" },
+      ),
+    ).toThrow(/owned Reading Room request/i);
+    expect(() =>
+      speakHandler?.(
+        { sender: { id: 99 } },
+        {
+          text: "Hello preview.",
+          policy: "append",
+          session_id: "sess-1",
+          preview_book_id: "book-sample-1",
+        },
+      ),
+    ).toThrow(/append speech/i);
+    expect(controller.speak).toHaveBeenCalledTimes(1);
   });
 });

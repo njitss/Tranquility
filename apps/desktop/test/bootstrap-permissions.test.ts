@@ -62,14 +62,26 @@ vi.mock("node:child_process", () => ({
 
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { FakeHotkeyAdapter, FakeSelectionCaptureAdapter } from "../src/main/adapters/mocks.js";
+import {
+  FakeHotkeyAdapter,
+  FakeSelectionCaptureAdapter,
+  RecordingTextInjectorAdapter,
+} from "../src/main/adapters/mocks.js";
 import {
   ACCESSIBILITY_SETTINGS_URL,
+  AppleDictationEngine,
   DarwinHotkeyAdapter,
   DarwinSelectionCaptureAdapter,
+  DarwinTextInjectorAdapter,
   INPUT_MONITORING_SETTINGS_URL,
+  SPEECH_RECOGNITION_SETTINGS_URL,
 } from "../src/main/adapters/platform/darwin.js";
-import { createAdaptersForRuntime, resolveMacHelperPath } from "../src/main/bootstrap.js";
+import {
+  createAdaptersForRuntime,
+  createDictationEngineForRuntime,
+  resolveMacHelperPath,
+} from "../src/main/bootstrap.js";
+import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
 
 class FakeHelperCheckChild extends EventEmitter {
   public stdout = new EventEmitter();
@@ -83,7 +95,14 @@ class FakeHelperCheckChild extends EventEmitter {
 
 function mockHelperCheck(
   payload: { accessibility: boolean; inputMonitoring: boolean; postEvent: boolean } | null,
+  options: {
+    speechRecognitionStatus?: "granted" | "denied" | "prompt" | "restricted";
+    requestResult?: "granted" | "denied";
+  } = {},
 ) {
+  const speechRecognitionStatus = options.speechRecognitionStatus ?? "prompt";
+  const requestResult =
+    options.requestResult ?? (speechRecognitionStatus === "granted" ? "granted" : "denied");
   electronMocks.spawnMock.mockImplementation((_command: unknown, args?: unknown) => {
     const child = new FakeHelperCheckChild();
     if (payload && Array.isArray(args) && args[0] === "check") {
@@ -93,6 +112,48 @@ function mockHelperCheck(
     } else if (Array.isArray(args) && args[0] === "check") {
       queueMicrotask(() => {
         child.emit("error", Object.assign(new Error("helper unavailable"), { code: "ENOENT" }));
+      });
+    } else if (Array.isArray(args) && args[0] === "dictation-check") {
+      queueMicrotask(() => {
+        if (payload === null) {
+          child.emit("error", Object.assign(new Error("helper unavailable"), { code: "ENOENT" }));
+          return;
+        }
+        child.stdout.emit(
+          "data",
+          Buffer.from(
+            `${JSON.stringify({
+              type: "capabilities",
+              protocolVersion: 1,
+              requestedLocale: "auto",
+              locale: "en-US",
+              engine: "apple-speech",
+              api: "speech-analyzer",
+              engineAvailable: true,
+              localeSupported: true,
+              localeInstalled: true,
+              assetStatus: "installed",
+              microphoneStatus: "granted",
+              speechRecognitionStatus,
+              maxReservedLocales: 5,
+              reason: null,
+              supportedLanguages: [],
+            })}\n`,
+          ),
+        );
+      });
+    } else if (Array.isArray(args) && args[0] === "dictation-request-speech") {
+      queueMicrotask(() => {
+        child.stdout.emit(
+          "data",
+          Buffer.from(
+            `${JSON.stringify({
+              type: "result",
+              protocolVersion: 1,
+              status: requestResult,
+            })}\n`,
+          ),
+        );
       });
     }
     return child as unknown as ChildProcess;
@@ -264,6 +325,28 @@ describe("bootstrap macOS microphone permissions", () => {
     expect(electronMocks.openExternal).toHaveBeenCalledWith(ACCESSIBILITY_SETTINGS_URL);
   });
 
+  it("checks Speech Recognition silently via dictation-check and requests it explicitly through dictation-request-speech", async () => {
+    mockHelperCheck(
+      { accessibility: true, inputMonitoring: true, postEvent: true },
+      { speechRecognitionStatus: "denied", requestResult: "denied" },
+    );
+    const adapters = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
+    await expect(adapters.permissions.checkPermissions()).resolves.toMatchObject({
+      speechRecognition: "denied",
+    });
+    expect(electronMocks.openExternal).not.toHaveBeenCalled();
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+
+    electronMocks.openExternal.mockRejectedValueOnce(new Error("deep link failed"));
+    await expect(adapters.permissions.requestSpeechRecognitionPermission()).resolves.toBe("denied");
+    expect(electronMocks.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+    expect(electronMocks.spawnMock).toHaveBeenCalledWith(
+      "/fake/helper",
+      ["dictation-request-speech"],
+      expect.objectContaining({ shell: false }),
+    );
+  });
+
   it("keeps silent permission checks non-prompting when the helper check is unavailable", async () => {
     mockHelperCheck(null);
     const adapters = createAdaptersForRuntime(false, "darwin", { helperPath: "/missing/helper" });
@@ -284,6 +367,7 @@ describe("bootstrap macOS microphone permissions", () => {
     const live = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
     expect(live.hotkeys).toBeInstanceOf(DarwinHotkeyAdapter);
     expect(live.selectionCapture).toBeInstanceOf(DarwinSelectionCaptureAdapter);
+    expect(live.textInjector).toBeInstanceOf(DarwinTextInjectorAdapter);
     expect(electronMocks.registerGlobalShortcut).not.toHaveBeenCalled();
 
     await live.hotkeys.register([{ id: "dictate", accelerator: "Alt+Space", action: "dictate" }]);
@@ -323,11 +407,40 @@ describe("bootstrap macOS microphone permissions", () => {
     ]) {
       expect(adapters.hotkeys).toBeInstanceOf(FakeHotkeyAdapter);
       expect(adapters.selectionCapture).toBeInstanceOf(FakeSelectionCaptureAdapter);
+      expect(adapters.textInjector).toBeInstanceOf(RecordingTextInjectorAdapter);
       await adapters.hotkeys.register([
         { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       ]);
     }
     expect(electronMocks.registerGlobalShortcut).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires AppleDictationEngine only in live non-mock macOS with no eager spawn or TCC", async () => {
+    electronMocks.spawnMock.mockClear();
+    const liveEngine = createDictationEngineForRuntime(false, "darwin", {
+      helperPath: "/fake/helper",
+      headlessE2e: false,
+      getLanguage: () => "auto",
+    });
+    expect(liveEngine).toBeInstanceOf(AppleDictationEngine);
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+
+    process.env.TRANQUILITY_E2E_HEADLESS = "1";
+    const headlessEngine = createDictationEngineForRuntime(false, "darwin", {
+      helperPath: "/fake/helper",
+    });
+    Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
+    expect(headlessEngine).toBeInstanceOf(MockDictationEngine);
+    expect(createDictationEngineForRuntime(true, "darwin")).toBeInstanceOf(MockDictationEngine);
+    expect(createDictationEngineForRuntime(false, "linux")).toBeInstanceOf(MockDictationEngine);
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+    expect(electronMocks.getMediaAccessStatus).not.toHaveBeenCalled();
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+
+    expect(() => createDictationEngineForRuntime(false, "darwin", { headlessE2e: false })).toThrow(
+      /helperPath is required/,
+    );
   });
 
   it("resolves development and packaged macOS helper paths from explicit inputs", () => {

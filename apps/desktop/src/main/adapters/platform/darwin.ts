@@ -1,6 +1,25 @@
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
-import type { PermissionStatus } from "@tranquility/shared";
+import {
+  DICTATION_PROTOCOL_VERSION,
+  type DictationEngine,
+  DictationEngineError,
+  type DictationEngineStartRequest,
+  DictationEngineStartRequestSchema,
+  type DictationEngineStatus,
+  DictationEngineStatusSchema,
+  type DictationErrorCode,
+  type DictationHelperCapabilitiesEvent,
+  DictationHelperCapabilitiesEventSchema,
+  DictationHelperInjectResultSchema,
+  DictationHelperSessionEventSchema,
+  DictationHelperSpeechAuthorizationResultSchema,
+  type DictationLanguageAssetStatus,
+  type DictationStopResult,
+  type DictationUnavailableReason,
+  type PermissionStatus,
+  type TextInjectionResult,
+} from "@tranquility/shared";
 import type {
   HotkeyAction,
   HotkeyAdapter,
@@ -15,6 +34,10 @@ export const ACCESSIBILITY_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 export const INPUT_MONITORING_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+export const MICROPHONE_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+export const SPEECH_RECOGNITION_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition";
 
 export interface DarwinSystemPreferencesPort {
   getMediaAccessStatus(mediaType: "microphone"): string;
@@ -42,6 +65,18 @@ interface HelperPermissionCheck {
 }
 
 function mapMediaAccessStatus(status: string): PermissionStatus {
+  if (status === "granted") {
+    return "granted";
+  }
+  if (status === "denied" || status === "restricted") {
+    return "denied";
+  }
+  return "prompt";
+}
+
+function mapHelperSpeechStatus(
+  status: "granted" | "denied" | "prompt" | "restricted",
+): PermissionStatus {
   if (status === "granted") {
     return "granted";
   }
@@ -82,6 +117,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
   private readonly shell: DarwinShellPort;
   private readonly spawnFn: typeof spawn;
   private readonly timeoutMs: number;
+  private readonly speechRequestTimeoutMs: number;
   private readonly env?: NodeJS.ProcessEnv;
 
   constructor(options: DarwinPermissionAdapterOptions) {
@@ -90,6 +126,8 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     this.shell = options.shell;
     this.spawnFn = options.spawnFn ?? spawn;
     this.timeoutMs = options.timeoutMs ?? 1000;
+    // Explicit Speech Recognition authorization waits for the user to respond to the OS prompt.
+    this.speechRequestTimeoutMs = options.timeoutMs ?? 60_000;
     this.env = options.env;
   }
 
@@ -173,6 +211,105 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     });
   }
 
+  private runDictationHelper<T>(
+    args: string[],
+    parse: (payload: unknown) => T | null,
+    timeoutMs: number,
+  ): Promise<T | null> {
+    return new Promise((resolve) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.helperPath, args, {
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: this.env ?? process.env,
+        });
+      } catch {
+        resolve(null);
+        return;
+      }
+
+      let settled = false;
+      let buffer = "";
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (value: T | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(value);
+      };
+
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore already-exited helpers.
+        }
+        finish(null);
+      }, timeoutMs);
+
+      const consume = (line: string): boolean => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line.trim());
+        } catch {
+          return false;
+        }
+        const value = parse(parsed);
+        if (value === null) {
+          return false;
+        }
+        finish(value);
+        return true;
+      };
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (settled) {
+          return;
+        }
+        buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        let newlineIndex = buffer.indexOf("\n");
+        while (newlineIndex !== -1) {
+          const line = buffer.slice(0, newlineIndex).replace(/\r$/, "");
+          buffer = buffer.slice(newlineIndex + 1);
+          if (line.trim().length > 0 && consume(line)) {
+            return;
+          }
+          newlineIndex = buffer.indexOf("\n");
+        }
+      });
+
+      child.once("error", () => {
+        finish(null);
+      });
+      child.once("close", () => {
+        if (!settled) {
+          if (buffer.trim().length > 0) {
+            consume(buffer);
+          }
+          finish(null);
+        }
+      });
+    });
+  }
+
+  private async checkSpeechRecognition(): Promise<PermissionStatus> {
+    const capabilities = await this.runDictationHelper(
+      ["dictation-check"],
+      (payload) => {
+        const parsed = DictationHelperCapabilitiesEventSchema.safeParse(payload);
+        return parsed.success ? parsed.data : null;
+      },
+      this.timeoutMs,
+    );
+    return capabilities ? mapHelperSpeechStatus(capabilities.speechRecognitionStatus) : "prompt";
+  }
+
   private async openSettings(url: string): Promise<void> {
     try {
       await this.shell.openExternal(url);
@@ -182,7 +319,10 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
   }
 
   async checkPermissions(): Promise<PermissionCheckResult> {
-    const helper = await this.checkHelper();
+    const [helper, speechRecognition] = await Promise.all([
+      this.checkHelper(),
+      this.checkSpeechRecognition(),
+    ]);
     const microphone = mapMediaAccessStatus(
       this.systemPreferences.getMediaAccessStatus("microphone"),
     );
@@ -190,7 +330,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     return {
       microphone,
       accessibility,
-      speechRecognition: "prompt",
+      speechRecognition,
       inputMonitoring: helper?.inputMonitoring ? "granted" : "prompt",
       postEvent: helper?.postEvent ? "granted" : "prompt",
     };
@@ -198,7 +338,11 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
 
   async requestMicrophonePermission(): Promise<PermissionStatus> {
     const current = mapMediaAccessStatus(this.systemPreferences.getMediaAccessStatus("microphone"));
-    if (current === "granted" || current === "denied") {
+    if (current === "granted") {
+      return current;
+    }
+    if (current === "denied") {
+      await this.openSettings(MICROPHONE_SETTINGS_URL);
       return current;
     }
     const allowed = await this.systemPreferences.askForMediaAccess("microphone");
@@ -222,6 +366,26 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
       await this.openSettings(INPUT_MONITORING_SETTINGS_URL);
     }
     return current;
+  }
+
+  async requestSpeechRecognitionPermission(): Promise<PermissionStatus> {
+    const result = await this.runDictationHelper(
+      ["dictation-request-speech"],
+      (payload) => {
+        const parsed = DictationHelperSpeechAuthorizationResultSchema.safeParse(payload);
+        return parsed.success ? parsed.data : null;
+      },
+      this.speechRequestTimeoutMs,
+    );
+    if (!result) {
+      await this.openSettings(SPEECH_RECOGNITION_SETTINGS_URL);
+      return "prompt";
+    }
+    if (result.status === "denied") {
+      await this.openSettings(SPEECH_RECOGNITION_SETTINGS_URL);
+      return "denied";
+    }
+    return "granted";
   }
 }
 
@@ -291,12 +455,15 @@ function mapHelperErrorReason(raw: unknown): HotkeyRegistrationReason {
   return "helper-unavailable";
 }
 
-function isReleaseDependentAction(action: HotkeyAction): boolean {
-  return action === "dictate";
+function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
+  return binding.action === "dictate" && binding.requiresRelease !== false;
 }
 
-function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
-  return isReleaseDependentAction(binding.action);
+function requiresReleaseObservation(binding: HotkeyBinding): boolean {
+  if (binding.action === "dictate") {
+    return binding.requiresRelease !== false;
+  }
+  return true;
 }
 
 export class DarwinHotkeyAdapter implements HotkeyAdapter {
@@ -308,6 +475,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
   private readonly downListeners = new Set<(action: HotkeyAction) => void>();
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
+  private readonly registrationListeners = new Set<(results: HotkeyRegistrationResult[]) => void>();
   private ownedAccelerators: string[] = [];
   private registeredFnBindings: HotkeyBinding[] = [];
   private registeredReleaseBindings: HotkeyBinding[] = [];
@@ -328,8 +496,19 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     this.env = options.env;
   }
 
+  private notifyRegistrationResults(): void {
+    const snapshot = this.getRegistrationResults();
+    for (const listener of this.registrationListeners) {
+      listener(snapshot);
+    }
+  }
+
   private emitDown(action: HotkeyAction): void {
-    if (isReleaseDependentAction(action)) {
+    if (
+      this.registeredReleaseBindings.some(
+        (binding) => binding.action === action && isReleaseDependentBinding(binding),
+      )
+    ) {
       this.heldReleaseActions.add(action);
     }
     for (const listener of this.downListeners) {
@@ -455,6 +634,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         : result;
     });
     this.unregisterReleaseDependentBindings();
+    this.notifyRegistrationResults();
   }
 
   private async registerHelperBindings(
@@ -628,7 +808,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       }
       const result = this.registerOrdinary(binding);
       slots[index] = result;
-      if (result.status === "registered") {
+      if (result.status === "registered" && requiresReleaseObservation(binding)) {
         releaseBindings.push(binding);
       }
     });
@@ -671,11 +851,21 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       return results.map((result) => ({ ...result }));
     }
     this.results = results;
+    this.notifyRegistrationResults();
     return this.getRegistrationResults();
   }
 
   getRegistrationResults(): HotkeyRegistrationResult[] {
     return this.results.map((result) => ({ ...result }));
+  }
+
+  subscribeToRegistrationResults(
+    listener: (results: HotkeyRegistrationResult[]) => void,
+  ): () => void {
+    this.registrationListeners.add(listener);
+    return () => {
+      this.registrationListeners.delete(listener);
+    };
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -693,9 +883,14 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   async dispose(): Promise<void> {
+    const hadResults = this.results.length > 0;
     this.releaseRegistrations();
+    if (hadResults) {
+      this.notifyRegistrationResults();
+    }
     this.downListeners.clear();
     this.upListeners.clear();
+    this.registrationListeners.clear();
   }
 }
 
@@ -936,6 +1131,977 @@ export class DarwinSelectionCaptureAdapter {
           // Ignore already-exited helpers.
         }
       }, this.timeoutMs);
+    });
+  }
+}
+
+export const APPLE_DICTATION_READY_TIMEOUT_MS = 3000;
+export const APPLE_DICTATION_FINALIZATION_TIMEOUT_MS = 5000;
+export const APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS = 55_000;
+export const DARWIN_TEXT_INJECTION_TIMEOUT_MS = 3000;
+
+const HELPER_MAX_LINE_BYTES = 64 * 1024;
+const HELPER_FORCE_KILL_MS = 500;
+
+class HelperLineReader {
+  private buffer = Buffer.alloc(0);
+  private discarding = false;
+
+  constructor(private readonly onLine: (line: string) => void) {}
+
+  push(chunk: Buffer | string): void {
+    const data = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    let offset = 0;
+    while (offset < data.length) {
+      if (this.discarding) {
+        const newline = data.indexOf(0x0a, offset);
+        if (newline === -1) {
+          return;
+        }
+        this.discarding = false;
+        offset = newline + 1;
+        continue;
+      }
+      const newline = data.indexOf(0x0a, offset);
+      if (newline === -1) {
+        const remaining = data.subarray(offset);
+        if (this.buffer.length + remaining.length > HELPER_MAX_LINE_BYTES) {
+          this.buffer = Buffer.alloc(0);
+          this.discarding = true;
+        } else if (this.buffer.length === 0) {
+          this.buffer = Buffer.from(remaining);
+        } else {
+          this.buffer = Buffer.concat([this.buffer, remaining]);
+        }
+        return;
+      }
+      const segment = data.subarray(offset, newline);
+      offset = newline + 1;
+      if (this.buffer.length + segment.length > HELPER_MAX_LINE_BYTES) {
+        this.buffer = Buffer.alloc(0);
+        continue;
+      }
+      let lineBuffer =
+        this.buffer.length === 0 ? Buffer.from(segment) : Buffer.concat([this.buffer, segment]);
+      this.buffer = Buffer.alloc(0);
+      if (lineBuffer.length > 0 && lineBuffer[lineBuffer.length - 1] === 0x0d) {
+        lineBuffer = lineBuffer.subarray(0, lineBuffer.length - 1);
+      }
+      if (lineBuffer.length === 0) {
+        continue;
+      }
+      const line = lineBuffer.toString("utf8");
+      if (line.trim().length === 0) {
+        continue;
+      }
+      this.onLine(line);
+    }
+  }
+}
+
+function writeHelperJsonLine(child: ChildProcess, command: unknown): boolean {
+  try {
+    const stdin = child.stdin;
+    if (!stdin || stdin.destroyed) {
+      return false;
+    }
+    stdin.write(`${JSON.stringify(command)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function endHelperStdin(child: ChildProcess): void {
+  try {
+    child.stdin?.end();
+  } catch {
+    // Ignore closed stdin handles.
+  }
+}
+
+function attachHelperStdinErrorHandler(child: ChildProcess, listener: () => void): void {
+  const stdin = child.stdin as
+    | (NodeJS.WritableStream & {
+        on?: (event: string, handler: (...args: unknown[]) => void) => unknown;
+      })
+    | null;
+  if (stdin && typeof stdin.on === "function") {
+    stdin.on("error", () => listener());
+  }
+}
+
+function isChildStdoutStillOpen(child: ChildProcess): boolean {
+  const stdout = child.stdout as (NodeJS.ReadableStream & { readableEnded?: boolean }) | null;
+  return stdout !== null && typeof stdout.readableEnded === "boolean" && !stdout.readableEnded;
+}
+
+function killHelperBounded(child: ChildProcess, exited: () => boolean): void {
+  if (exited()) {
+    return;
+  }
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    return;
+  }
+  if (exited()) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!exited()) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore already-exited helpers.
+      }
+    }
+  }, HELPER_FORCE_KILL_MS);
+  timer.unref?.();
+}
+
+function mapHelperAssetStatus(
+  status: "installed" | "supported" | "downloading" | "unsupported" | "n/a",
+): DictationLanguageAssetStatus {
+  if (status === "supported") {
+    return "downloadable";
+  }
+  if (status === "n/a") {
+    return "unknown";
+  }
+  return status;
+}
+
+function normalizeSupportedLanguages(
+  entries: ReadonlyArray<{
+    id: string;
+    label: string;
+    onDevice: boolean;
+    assetStatus: "installed" | "supported" | "downloading" | "unsupported" | "n/a";
+  }>,
+): DictationEngineStatus["supportedLanguages"] {
+  const seen = new Set<string>();
+  const normalized: DictationEngineStatus["supportedLanguages"] = [];
+  for (const entry of entries) {
+    if (!entry.onDevice || seen.has(entry.id)) {
+      continue;
+    }
+    const assetStatus = mapHelperAssetStatus(entry.assetStatus);
+    if (assetStatus === "unsupported") {
+      continue;
+    }
+    seen.add(entry.id);
+    normalized.push({
+      id: entry.id,
+      label: entry.label,
+      onDevice: true,
+      assetStatus,
+    });
+  }
+  return normalized;
+}
+
+function deriveCapabilityReason(
+  event: DictationHelperCapabilitiesEvent,
+): DictationUnavailableReason | null {
+  if (event.reason) {
+    return event.reason;
+  }
+  if (!event.engineAvailable || !event.localeSupported) {
+    return "locale-unsupported";
+  }
+  if (event.assetStatus === "unsupported") {
+    return "locale-unsupported";
+  }
+  if (event.assetStatus === "downloading") {
+    return "assets-downloading";
+  }
+  if (!event.localeInstalled || event.assetStatus === "supported") {
+    return "assets-missing";
+  }
+  return null;
+}
+
+type AppleSessionTerminal =
+  | { kind: "final"; result: DictationStopResult }
+  | { kind: "error"; code: DictationErrorCode };
+
+interface AppleDictationSession {
+  sessionId: string;
+  child: ChildProcess;
+  readyPromise: Promise<void>;
+  readyResolve?: () => void;
+  readyReject?: (error: Error) => void;
+  readySettled: boolean;
+  stopCommandSent: boolean;
+  stoppingPromise: Promise<DictationStopResult> | null;
+  stopResolve?: (result: DictationStopResult) => void;
+  stopReject?: (error: Error) => void;
+  terminal: AppleSessionTerminal | null;
+  intentionalClose: boolean;
+  exited: boolean;
+  killed: boolean;
+  timers: {
+    ready: NodeJS.Timeout | null;
+    finalization: NodeJS.Timeout | null;
+    autoFinalize: NodeJS.Timeout | null;
+    forceKill: NodeJS.Timeout | null;
+  };
+}
+
+export interface AppleDictationEngineOptions {
+  helperPath: string;
+  getLanguage?: () => string;
+  spawnFn?: typeof spawn;
+  env?: NodeJS.ProcessEnv;
+  readyTimeoutMs?: number;
+  finalizationTimeoutMs?: number;
+  fallbackAutoFinalizeMs?: number;
+  checkTimeoutMs?: number;
+}
+
+export class AppleDictationEngine implements DictationEngine {
+  private readonly helperPath: string;
+  private readonly getLanguage: () => string;
+  private readonly spawnFn: typeof spawn;
+  private readonly env?: NodeJS.ProcessEnv;
+  private readonly readyTimeoutMs: number;
+  private readonly finalizationTimeoutMs: number;
+  private readonly fallbackAutoFinalizeMs: number;
+  private readonly checkTimeoutMs: number;
+  private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
+  private lastApi: "speech-analyzer" | "sf-speech" | null = null;
+  private session: AppleDictationSession | null = null;
+  private disposed = false;
+
+  constructor(options: AppleDictationEngineOptions) {
+    this.helperPath = options.helperPath;
+    this.getLanguage = options.getLanguage ?? (() => "auto");
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.env = options.env;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? APPLE_DICTATION_READY_TIMEOUT_MS;
+    this.finalizationTimeoutMs =
+      options.finalizationTimeoutMs ?? APPLE_DICTATION_FINALIZATION_TIMEOUT_MS;
+    this.fallbackAutoFinalizeMs =
+      options.fallbackAutoFinalizeMs ?? APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS;
+    this.checkTimeoutMs = options.checkTimeoutMs ?? 3000;
+  }
+
+  private publishStatus(status: DictationEngineStatus): void {
+    for (const listener of this.statusListeners) {
+      listener(status);
+    }
+  }
+
+  private buildUnavailableStatus(reason: DictationUnavailableReason): DictationEngineStatus {
+    const requestedLanguage = this.getLanguage() || "auto";
+    return DictationEngineStatusSchema.parse({
+      engine: "apple-speech",
+      api: this.lastApi ?? "speech-analyzer",
+      state: "unavailable",
+      reason,
+      requestedLanguage,
+      resolvedLocale: null,
+      supportedLanguages: [],
+    });
+  }
+
+  private markUnavailable(reason: DictationUnavailableReason): void {
+    this.publishStatus(this.buildUnavailableStatus(reason));
+  }
+
+  async getStatus(): Promise<DictationEngineStatus> {
+    const language = this.getLanguage() || "auto";
+    return new Promise<DictationEngineStatus>((resolve) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.helperPath, ["dictation-check", "--locale", language], {
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: this.env ?? process.env,
+        });
+      } catch {
+        const status = this.buildUnavailableStatus("helper-unavailable");
+        this.publishStatus(status);
+        resolve(status);
+        return;
+      }
+
+      endHelperStdin(child);
+      let settled = false;
+      let exited = false;
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (status: DictationEngineStatus, options: { kill?: boolean } = {}): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        endHelperStdin(child);
+        if (options.kill) {
+          killHelperBounded(child, () => exited);
+        }
+        if (status.api === "speech-analyzer" || status.api === "sf-speech") {
+          this.lastApi = status.api;
+        }
+        this.publishStatus(status);
+        resolve(status);
+      };
+
+      const reader = new HelperLineReader((line) => {
+        if (settled) {
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          return;
+        }
+        const capabilities = DictationHelperCapabilitiesEventSchema.safeParse(parsed);
+        if (!capabilities.success) {
+          return;
+        }
+        const event = capabilities.data;
+        const reason = deriveCapabilityReason(event);
+        const status = DictationEngineStatusSchema.parse({
+          engine: event.engine,
+          api: event.api,
+          state:
+            event.engineAvailable && event.localeSupported && reason === null
+              ? "ready"
+              : "unavailable",
+          reason,
+          requestedLanguage: event.requestedLocale,
+          resolvedLocale: event.locale,
+          supportedLanguages: normalizeSupportedLanguages(event.supportedLanguages),
+        });
+        finish(status);
+      });
+
+      timer = setTimeout(() => {
+        finish(this.buildUnavailableStatus("helper-unavailable"), { kill: true });
+      }, this.checkTimeoutMs);
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (!settled) {
+          reader.push(chunk);
+        }
+      });
+      child.stderr?.on("data", () => {
+        // Diagnostics are never surfaced or stored.
+      });
+      child.once("error", () => {
+        exited = true;
+        finish(this.buildUnavailableStatus("helper-unavailable"));
+      });
+      child.once("close", () => {
+        exited = true;
+        finish(this.buildUnavailableStatus("helper-crashed"));
+      });
+      child.once("exit", () => {
+        exited = true;
+        if (isChildStdoutStillOpen(child)) {
+          return;
+        }
+        finish(this.buildUnavailableStatus("helper-crashed"));
+      });
+    });
+  }
+
+  private clearSessionTimers(session: AppleDictationSession): void {
+    for (const key of ["ready", "finalization", "autoFinalize"] as const) {
+      const timer = session.timers[key];
+      if (timer) {
+        clearTimeout(timer);
+        session.timers[key] = null;
+      }
+    }
+  }
+
+  private clearForceKillTimer(session: AppleDictationSession): void {
+    if (session.timers.forceKill) {
+      clearTimeout(session.timers.forceKill);
+      session.timers.forceKill = null;
+    }
+  }
+
+  private cleanupChild(session: AppleDictationSession): void {
+    endHelperStdin(session.child);
+    if (session.exited) {
+      return;
+    }
+    if (!session.killed) {
+      session.killed = true;
+      try {
+        session.child.kill("SIGTERM");
+      } catch {
+        // Ignore already-exited helpers.
+      }
+    }
+    if (!session.exited && !session.timers.forceKill) {
+      const timer = setTimeout(() => {
+        session.timers.forceKill = null;
+        if (!session.exited) {
+          try {
+            session.child.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited helpers.
+          }
+        }
+      }, HELPER_FORCE_KILL_MS);
+      timer.unref?.();
+      session.timers.forceKill = timer;
+    }
+  }
+
+  private rejectReady(session: AppleDictationSession, error: Error): void {
+    if (session.readySettled) {
+      return;
+    }
+    session.readySettled = true;
+    const reject = session.readyReject;
+    session.readyResolve = undefined;
+    session.readyReject = undefined;
+    reject?.(error);
+  }
+
+  private rejectStop(session: AppleDictationSession, error: Error): void {
+    const reject = session.stopReject;
+    session.stopResolve = undefined;
+    session.stopReject = undefined;
+    session.stoppingPromise = null;
+    reject?.(error);
+  }
+
+  private abortSession(
+    session: AppleDictationSession,
+    error: Error,
+    options: { statusReason?: DictationUnavailableReason; preserveTerminal?: boolean } = {},
+  ): void {
+    const preserveTerminal =
+      options.preserveTerminal ??
+      (session.readySettled && !session.stoppingPromise && !session.terminal);
+    if (preserveTerminal && !session.terminal) {
+      session.terminal = {
+        kind: "error",
+        code: error instanceof DictationEngineError ? error.code : "helper-crash",
+      };
+    }
+    if (!preserveTerminal && this.session === session) {
+      this.session = null;
+    }
+    session.intentionalClose = true;
+    this.clearSessionTimers(session);
+    this.rejectReady(session, error);
+    if (!preserveTerminal || session.stoppingPromise) {
+      this.rejectStop(session, error);
+    }
+    this.cleanupChild(session);
+    if (options.statusReason) {
+      this.markUnavailable(options.statusReason);
+    }
+  }
+
+  private clearSession(session: AppleDictationSession): void {
+    session.intentionalClose = true;
+    this.clearSessionTimers(session);
+    if (this.session === session) {
+      this.session = null;
+    }
+    this.cleanupChild(session);
+  }
+
+  private handleSessionLine(session: AppleDictationSession, line: string): void {
+    if (session.intentionalClose) {
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const parsed = DictationHelperSessionEventSchema.safeParse(raw);
+    if (!parsed.success) {
+      return;
+    }
+    const event = parsed.data;
+    if (event.sessionId !== session.sessionId) {
+      return;
+    }
+    switch (event.type) {
+      case "ready": {
+        if (session.readySettled) {
+          return;
+        }
+        session.readySettled = true;
+        if (session.timers.ready) {
+          clearTimeout(session.timers.ready);
+          session.timers.ready = null;
+        }
+        if (event.api === "speech-analyzer" || event.api === "sf-speech") {
+          this.lastApi = event.api;
+        }
+        const resolve = session.readyResolve;
+        session.readyResolve = undefined;
+        session.readyReject = undefined;
+        resolve?.();
+        if (event.api === "sf-speech" && this.fallbackAutoFinalizeMs > 0) {
+          session.timers.autoFinalize = setTimeout(() => {
+            session.timers.autoFinalize = null;
+            if (
+              this.session === session &&
+              !session.terminal &&
+              !session.stoppingPromise &&
+              !session.intentionalClose
+            ) {
+              this.requestAutoStop(session);
+            }
+          }, this.fallbackAutoFinalizeMs);
+        }
+        return;
+      }
+      case "partial":
+        return;
+      case "final": {
+        if (session.terminal) {
+          return;
+        }
+        const result: DictationStopResult = {
+          text: event.text,
+          ...(event.emptyReason ? { emptyReason: event.emptyReason } : {}),
+        };
+        session.terminal = { kind: "final", result };
+        if (!session.readySettled) {
+          this.abortSession(session, new DictationEngineError("helper-crash"), {
+            statusReason: "helper-crashed",
+          });
+          return;
+        }
+        if (session.stoppingPromise) {
+          session.intentionalClose = true;
+          this.clearSessionTimers(session);
+          this.cleanupChild(session);
+          if (this.session === session) {
+            this.session = null;
+          }
+          const resolve = session.stopResolve;
+          session.stopResolve = undefined;
+          session.stopReject = undefined;
+          session.stoppingPromise = null;
+          resolve?.(result);
+        } else {
+          session.intentionalClose = true;
+          this.clearSessionTimers(session);
+          this.cleanupChild(session);
+        }
+        return;
+      }
+      case "error": {
+        if (session.terminal) {
+          return;
+        }
+        const error = new DictationEngineError(event.code);
+        session.terminal = { kind: "error", code: event.code };
+        if (!session.readySettled) {
+          this.abortSession(session, error);
+          return;
+        }
+        if (session.stoppingPromise) {
+          session.intentionalClose = true;
+          this.clearSessionTimers(session);
+          this.cleanupChild(session);
+          if (this.session === session) {
+            this.session = null;
+          }
+          this.rejectStop(session, error);
+        } else {
+          session.intentionalClose = true;
+          this.clearSessionTimers(session);
+          this.cleanupChild(session);
+        }
+        return;
+      }
+    }
+  }
+
+  private attachSessionListeners(session: AppleDictationSession): void {
+    const reader = new HelperLineReader((line) => this.handleSessionLine(session, line));
+    session.child.stdout?.on("data", (chunk: Buffer | string) => {
+      if (!session.intentionalClose) {
+        reader.push(chunk);
+      }
+    });
+    session.child.stderr?.on("data", () => {
+      // Diagnostics are never surfaced or stored.
+    });
+    attachHelperStdinErrorHandler(session.child, () => {
+      if (session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+    });
+    const finalizeUnexpectedExit = (): void => {
+      if (session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+    };
+    session.child.once("error", () => {
+      session.exited = true;
+      if (session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("helper-unavailable"), {
+        statusReason: "helper-unavailable",
+      });
+    });
+    session.child.once("close", () => {
+      session.exited = true;
+      this.clearForceKillTimer(session);
+      finalizeUnexpectedExit();
+    });
+    session.child.once("exit", () => {
+      session.exited = true;
+      this.clearForceKillTimer(session);
+      if (isChildStdoutStillOpen(session.child)) {
+        return;
+      }
+      finalizeUnexpectedExit();
+    });
+  }
+
+  private writeStopCommand(session: AppleDictationSession): boolean {
+    if (session.stopCommandSent) {
+      return true;
+    }
+    session.stopCommandSent = true;
+    if (session.timers.autoFinalize) {
+      clearTimeout(session.timers.autoFinalize);
+      session.timers.autoFinalize = null;
+    }
+    return writeHelperJsonLine(session.child, {
+      type: "stop",
+      protocolVersion: DICTATION_PROTOCOL_VERSION,
+      sessionId: session.sessionId,
+    });
+  }
+
+  private scheduleFinalizationTimeout(session: AppleDictationSession): void {
+    if (session.timers.finalization) {
+      return;
+    }
+    session.timers.finalization = setTimeout(() => {
+      session.timers.finalization = null;
+      if (this.session !== session || session.terminal || session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("timeout"));
+    }, this.finalizationTimeoutMs);
+  }
+
+  private requestAutoStop(session: AppleDictationSession): void {
+    if (
+      session.terminal ||
+      session.intentionalClose ||
+      session.stopCommandSent ||
+      session.stoppingPromise
+    ) {
+      return;
+    }
+    if (!this.writeStopCommand(session)) {
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+      return;
+    }
+    this.scheduleFinalizationTimeout(session);
+  }
+
+  private requestStop(session: AppleDictationSession): Promise<DictationStopResult> {
+    if (session.stoppingPromise) {
+      return session.stoppingPromise;
+    }
+    if (session.terminal) {
+      if (session.terminal.kind === "error") {
+        const error = new DictationEngineError(session.terminal.code);
+        this.clearSession(session);
+        return Promise.reject(error);
+      }
+      const result = session.terminal.result;
+      this.clearSession(session);
+      return Promise.resolve(result);
+    }
+    const promise = new Promise<DictationStopResult>((resolve, reject) => {
+      session.stopResolve = resolve;
+      session.stopReject = reject;
+    });
+    session.stoppingPromise = promise;
+    if (!session.stopCommandSent) {
+      if (!this.writeStopCommand(session)) {
+        this.abortSession(session, new DictationEngineError("helper-crash"), {
+          statusReason: "helper-crashed",
+        });
+        return promise;
+      }
+      this.scheduleFinalizationTimeout(session);
+    }
+    return promise;
+  }
+
+  async start(request: DictationEngineStartRequest): Promise<void> {
+    if (this.disposed || this.session) {
+      throw new DictationEngineError("bad-request");
+    }
+    let parsedRequest: DictationEngineStartRequest;
+    try {
+      parsedRequest = DictationEngineStartRequestSchema.parse(request);
+    } catch {
+      throw new DictationEngineError("bad-request");
+    }
+
+    let child: ChildProcess;
+    try {
+      child = this.spawnFn(this.helperPath, ["dictation"], {
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: this.env ?? process.env,
+      });
+    } catch {
+      this.markUnavailable("helper-unavailable");
+      throw new DictationEngineError("helper-unavailable");
+    }
+
+    let readyResolve!: () => void;
+    let readyReject!: (error: Error) => void;
+    const readyPromise = new Promise<void>((resolve, reject) => {
+      readyResolve = resolve;
+      readyReject = reject;
+    });
+    const session: AppleDictationSession = {
+      sessionId: parsedRequest.sessionId,
+      child,
+      readyPromise,
+      readyResolve,
+      readyReject,
+      readySettled: false,
+      stopCommandSent: false,
+      stoppingPromise: null,
+      terminal: null,
+      intentionalClose: false,
+      exited: false,
+      killed: false,
+      timers: { ready: null, finalization: null, autoFinalize: null, forceKill: null },
+    };
+    this.session = session;
+    this.attachSessionListeners(session);
+
+    const wrote = writeHelperJsonLine(child, {
+      type: "start",
+      protocolVersion: DICTATION_PROTOCOL_VERSION,
+      sessionId: parsedRequest.sessionId,
+      locale: parsedRequest.language,
+    });
+    if (!wrote) {
+      void readyPromise.catch(() => {});
+      this.abortSession(session, new DictationEngineError("helper-unavailable"), {
+        statusReason: "helper-unavailable",
+      });
+      throw new DictationEngineError("helper-unavailable");
+    }
+    session.timers.ready = setTimeout(() => {
+      session.timers.ready = null;
+      if (session.readySettled || session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("timeout"));
+    }, this.readyTimeoutMs);
+
+    await readyPromise;
+  }
+
+  async stop(): Promise<DictationStopResult> {
+    const session = this.session;
+    if (!session) {
+      return { text: "", emptyReason: "canceled" };
+    }
+    if (session.terminal) {
+      return this.requestStop(session);
+    }
+    if (!session.readySettled) {
+      await session.readyPromise;
+    }
+    if (this.session !== session) {
+      throw new DictationEngineError("canceled");
+    }
+    return this.requestStop(session);
+  }
+
+  cancel(): void {
+    const session = this.session;
+    if (!session) {
+      return;
+    }
+    if (!session.exited && !session.intentionalClose) {
+      writeHelperJsonLine(session.child, {
+        type: "cancel",
+        protocolVersion: DICTATION_PROTOCOL_VERSION,
+        sessionId: session.sessionId,
+      });
+    }
+    this.abortSession(session, new DictationEngineError("canceled"), {
+      preserveTerminal: false,
+    });
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    if (this.session) {
+      this.cancel();
+    }
+    this.statusListeners.clear();
+  }
+
+  subscribeToStatus(listener: (status: DictationEngineStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+}
+
+export interface DarwinTextInjectorAdapterOptions {
+  helperPath: string;
+  spawnFn?: typeof spawn;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+export class DarwinTextInjectorAdapter {
+  private readonly helperPath: string;
+  private readonly spawnFn: typeof spawn;
+  private readonly timeoutMs: number;
+  private readonly env?: NodeJS.ProcessEnv;
+
+  constructor(options: DarwinTextInjectorAdapterOptions) {
+    this.helperPath = options.helperPath;
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.timeoutMs = options.timeoutMs ?? DARWIN_TEXT_INJECTION_TIMEOUT_MS;
+    this.env = options.env;
+  }
+
+  injectText(text: string): Promise<TextInjectionResult> {
+    return new Promise((resolve) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.helperPath, ["inject"], {
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+          env: this.env ?? process.env,
+        });
+      } catch {
+        resolve({ status: "failed", reason: "helper-unavailable" });
+        return;
+      }
+
+      let settled = false;
+      let exited = false;
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (result: TextInjectionResult): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        endHelperStdin(child);
+        killHelperBounded(child, () => exited);
+        resolve(result);
+      };
+
+      timer = setTimeout(() => {
+        finish({ status: "failed", reason: "timeout" });
+      }, this.timeoutMs);
+
+      const reader = new HelperLineReader((line) => {
+        if (settled) {
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          return;
+        }
+        const result = DictationHelperInjectResultSchema.safeParse(parsed);
+        if (!result.success) {
+          return;
+        }
+        if (result.data.status === "injected") {
+          finish({ status: "injected" });
+          return;
+        }
+        finish({ status: "failed", reason: result.data.reason });
+      });
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (!settled) {
+          reader.push(chunk);
+        }
+      });
+      child.stderr?.on("data", () => {
+        // Diagnostics are never surfaced or stored.
+      });
+      child.once("error", () => {
+        exited = true;
+        finish({ status: "failed", reason: "helper-unavailable" });
+      });
+      child.once("close", () => {
+        exited = true;
+        finish({ status: "failed", reason: "helper-crash" });
+      });
+      child.once("exit", () => {
+        exited = true;
+        if (isChildStdoutStillOpen(child)) {
+          return;
+        }
+        finish({ status: "failed", reason: "helper-crash" });
+      });
+      attachHelperStdinErrorHandler(child, () => {
+        finish({ status: "failed", reason: "helper-crash" });
+      });
+
+      try {
+        const stdin = child.stdin;
+        if (!stdin || stdin.destroyed) {
+          finish({ status: "failed", reason: "helper-crash" });
+          return;
+        }
+        stdin.write(
+          `${JSON.stringify({
+            type: "inject",
+            protocolVersion: DICTATION_PROTOCOL_VERSION,
+            text,
+          })}\n`,
+        );
+      } catch {
+        finish({ status: "failed", reason: "helper-crash" });
+        return;
+      }
+      endHelperStdin(child);
     });
   }
 }

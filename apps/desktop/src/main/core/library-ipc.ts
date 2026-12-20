@@ -123,7 +123,7 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.deleteBookmark(req.bookmarkId),
     changeEvent: () => ({ kind: "annotations" }),
   },
-  listPronunciationEntries: { execute: (repo) => repo.listPronunciationEntries() },
+  listPronunciationEntries: { execute: (repo, req) => repo.listPronunciationEntries(req.bookId) },
   createPronunciationEntry: {
     execute: (repo, req) => repo.createPronunciationEntry(req.input),
     changeEvent: () => ({ kind: "pronunciation" }),
@@ -135,6 +135,30 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
   deletePronunciationEntry: {
     execute: (repo, req) => repo.deletePronunciationEntry(req.entryId),
     changeEvent: () => ({ kind: "pronunciation" }),
+  },
+  getNarrationSettings: {
+    execute: (repo, req) => repo.getNarrationSettings(req.bookId),
+  },
+  updateNarrationSettings: {
+    execute: (repo, req) => repo.updateNarrationSettings(req.bookId, req.patch),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
+  clearNarrationSetting: {
+    execute: (repo, req) => repo.clearNarrationSetting(req.bookId, req.field),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
+  resetNarrationSettings: {
+    execute: (repo, req) => repo.resetNarrationSettings(req.bookId),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
+  getSpokenPlace: { execute: (repo, req) => repo.getSpokenPlace(req.bookId) },
+  saveSpokenPlace: {
+    execute: (repo, req) => repo.saveSpokenPlace(req.bookId, req.input),
+    changeEvent: (req) => ({ kind: "spokenPlace", bookId: req.bookId }),
+  },
+  clearSpokenPlace: {
+    execute: (repo, req) => repo.clearSpokenPlace(req.bookId),
+    changeEvent: (req) => ({ kind: "spokenPlace", bookId: req.bookId }),
   },
   importEpub: {
     execute: (repo, req) => repo.importEpub(req.filePath),

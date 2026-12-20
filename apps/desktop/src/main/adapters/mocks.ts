@@ -26,17 +26,32 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
   private results: HotkeyRegistrationResult[] = [];
   private readonly downListeners = new Set<(action: HotkeyAction) => void>();
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
+  private readonly registrationListeners = new Set<(results: HotkeyRegistrationResult[]) => void>();
+
+  private notifyRegistrationResults(): void {
+    const snapshot = this.getRegistrationResults();
+    for (const listener of this.registrationListeners) {
+      listener(snapshot);
+    }
+  }
 
   async register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]> {
     this.registeredBindings = [...bindings];
     if (this.nextRegistrationResults) {
       this.results = this.nextRegistrationResults.map((result) => ({ ...result }));
       this.nextRegistrationResults = null;
+      this.notifyRegistrationResults();
       return this.results.map((result) => ({ ...result }));
     }
     this.results = bindings.map((binding) => {
-      const reason =
+      const configuredReason =
         this.unavailableReasons[binding.id] ?? this.unavailableReasons[binding.accelerator];
+      const reason =
+        binding.action === "dictate" &&
+        binding.requiresRelease === false &&
+        (configuredReason === "input-monitoring" || configuredReason === "helper-unavailable")
+          ? undefined
+          : configuredReason;
       return reason
         ? {
             id: binding.id,
@@ -52,6 +67,7 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
             status: "registered" as const,
           };
     });
+    this.notifyRegistrationResults();
     return this.results.map((result) => ({ ...result }));
   }
 
@@ -61,6 +77,16 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
 
   setRegistrationResults(results: HotkeyRegistrationResult[]): void {
     this.results = results.map((result) => ({ ...result }));
+    this.notifyRegistrationResults();
+  }
+
+  subscribeToRegistrationResults(
+    listener: (results: HotkeyRegistrationResult[]) => void,
+  ): () => void {
+    this.registrationListeners.add(listener);
+    return () => {
+      this.registrationListeners.delete(listener);
+    };
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -90,6 +116,7 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
     this.results = [];
     this.downListeners.clear();
     this.upListeners.clear();
+    this.registrationListeners.clear();
   }
 }
 
@@ -150,6 +177,7 @@ export class MockPermissionAdapter implements PermissionAdapter {
   public nextRequestedMicrophone?: PermissionStatus;
   public nextRequestedAccessibility?: PermissionStatus;
   public nextRequestedInputMonitoring?: PermissionStatus;
+  public nextRequestedSpeechRecognition?: PermissionStatus;
 
   async checkPermissions(): Promise<PermissionCheckResult> {
     return {
@@ -183,6 +211,14 @@ export class MockPermissionAdapter implements PermissionAdapter {
       this.nextRequestedInputMonitoring = undefined;
     }
     return this.inputMonitoring;
+  }
+
+  async requestSpeechRecognitionPermission(): Promise<PermissionStatus> {
+    if (this.nextRequestedSpeechRecognition !== undefined) {
+      this.speechRecognition = this.nextRequestedSpeechRecognition;
+      this.nextRequestedSpeechRecognition = undefined;
+    }
+    return this.speechRecognition;
   }
 }
 

@@ -6,6 +6,8 @@ import {
   LibraryBackupManifestSchema,
   LibraryBackupPreviewSchema,
   LibraryBackupRecordsSchema,
+  LibraryBackupRestoreConfirmResultSchema,
+  LibraryBackupRestorePrepareResultSchema,
 } from "../src/index.js";
 
 const SHA_A = "a".repeat(64);
@@ -206,6 +208,50 @@ describe("Library backup shared contracts", () => {
     ).toBe(false);
     expect(
       LibraryBackupExportResultSchema.safeParse({ status: "exported", extra: 1 }).success,
+    ).toBe(false);
+  });
+
+  it("validates discriminated restore prepare and confirm results", () => {
+    const summary = {
+      createdAt: "2026-12-20T10:00:00.000Z",
+      books: 1,
+      collections: 2,
+      annotations: 3,
+    };
+    for (const result of [
+      { status: "cancelled" },
+      { status: "error", reason: "newer-format", message: "Update Tranquility." },
+      { status: "error", reason: "invalid", message: "The backup is damaged." },
+      { status: "error", reason: "unavailable", message: "The backup could not be opened." },
+      { status: "ready", restoreToken: "restore-token", summary },
+    ]) {
+      expect(LibraryBackupRestorePrepareResultSchema.parse(result)).toEqual(result);
+    }
+    expect(
+      LibraryBackupRestorePrepareResultSchema.safeParse({
+        status: "error",
+        reason: "failed",
+        message: "nope",
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupRestorePrepareResultSchema.safeParse({ status: "ready", restoreToken: "" })
+        .success,
+    ).toBe(false);
+
+    for (const result of [
+      { status: "restored" },
+      { status: "error", reason: "invalid-token", message: "The restore is unavailable." },
+      { status: "error", reason: "failed", message: "Could not restore the backup." },
+    ]) {
+      expect(LibraryBackupRestoreConfirmResultSchema.parse(result)).toEqual(result);
+    }
+    expect(
+      LibraryBackupRestoreConfirmResultSchema.safeParse({
+        status: "error",
+        reason: "invalid",
+        message: "nope",
+      }).success,
     ).toBe(false);
   });
 });

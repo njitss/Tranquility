@@ -19,16 +19,21 @@ import type {
   LibraryRpcRequest,
   ListBooksQuery,
   MoveCollectionInput,
+  NarrationSettings,
+  NarrationSettingsField,
   Note,
   PartialReaderFormatting,
   PronunciationEntry,
   ReaderFormatting,
+  SaveSpokenPlaceInput,
+  SpokenPlace,
   TranquilityBridge,
   UpdateBookInput,
   UpdateBookmarkInput,
   UpdateCollectionInput,
   UpdateHighlightInput,
   UpdateHighlightPaletteEntryInput,
+  UpdateNarrationSettingsInput,
   UpdateNoteInput,
   UpdatePronunciationEntryInput,
   UpdateReadingProgressInput,
@@ -99,14 +104,30 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
       call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
     deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
-    listPronunciationEntries: () =>
-      call<PronunciationEntry[]>({ method: "listPronunciationEntries" }),
+    listPronunciationEntries: (bookId?: string | null) =>
+      call<PronunciationEntry[]>({
+        method: "listPronunciationEntries",
+        ...(bookId !== undefined ? { bookId } : {}),
+      }),
     createPronunciationEntry: (input: CreatePronunciationEntryInput) =>
       call<PronunciationEntry>({ method: "createPronunciationEntry", input }),
     updatePronunciationEntry: (entryId: string, patch: UpdatePronunciationEntryInput) =>
       call<PronunciationEntry>({ method: "updatePronunciationEntry", entryId, patch }),
     deletePronunciationEntry: (entryId: string) =>
       call<void>({ method: "deletePronunciationEntry", entryId }),
+    getNarrationSettings: (bookId: string) =>
+      call<NarrationSettings | null>({ method: "getNarrationSettings", bookId }),
+    updateNarrationSettings: (bookId: string, patch: UpdateNarrationSettingsInput) =>
+      call<NarrationSettings | null>({ method: "updateNarrationSettings", bookId, patch }),
+    clearNarrationSetting: (bookId: string, field: NarrationSettingsField) =>
+      call<NarrationSettings | null>({ method: "clearNarrationSetting", bookId, field }),
+    resetNarrationSettings: (bookId: string) =>
+      call<void>({ method: "resetNarrationSettings", bookId }),
+    getSpokenPlace: (bookId: string) =>
+      call<SpokenPlace | null>({ method: "getSpokenPlace", bookId }),
+    saveSpokenPlace: (bookId: string, input: SaveSpokenPlaceInput) =>
+      call<SpokenPlace>({ method: "saveSpokenPlace", bookId, input }),
+    clearSpokenPlace: (bookId: string) => call<void>({ method: "clearSpokenPlace", bookId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),

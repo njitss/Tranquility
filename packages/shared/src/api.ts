@@ -132,6 +132,7 @@ export const TTSSpeakRequestSchema = z
     text: z.string().trim().min(1, "Text to speak cannot be empty"),
     display_text: z.string().trim().min(1).optional(),
     pronunciation_overlay: PronunciationDraftSchema.optional(),
+    preview_book_id: z.string().trim().min(1).max(256).optional(),
     voice_id: z.string().min(1).optional(),
     speed: z.number().min(0.25).max(4.0).optional(),
     pitch: z.number().min(0.5).max(2.0).optional(),
@@ -224,6 +225,14 @@ export const TTSPlaybackProgressSchema = z.object({
   total_sentences: z.number().int().nonnegative(),
 });
 export type TTSPlaybackProgress = z.infer<typeof TTSPlaybackProgressSchema>;
+
+export const TTSPlaybackConfigSchema = z.object({
+  speed: z.number().min(0.25).max(4.0),
+  volume: z.number().min(0).max(1.5),
+  nativeSpeed: z.boolean(),
+  ownerBookId: z.string().min(1).nullable(),
+});
+export type TTSPlaybackConfig = z.infer<typeof TTSPlaybackConfigSchema>;
 
 export const TTSStreamEventSchema = z.discriminatedUnion("type", [
   z.object({

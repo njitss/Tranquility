@@ -24,6 +24,15 @@ import {
   SEED_NOTES,
 } from "./library-seed.js";
 import {
+  type NarrationSettings,
+  type NarrationSettingsField,
+  NarrationSettingsFieldSchema,
+  NarrationSettingsSchema,
+  type UpdateNarrationSettingsInput,
+  UpdateNarrationSettingsInputSchema,
+  hasNarrationOverrides,
+} from "./narration-settings.js";
+import {
   CreatePronunciationEntryInputSchema,
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
@@ -59,6 +68,13 @@ import type {
   CreatePronunciationEntryInput,
   PronunciationValidationErrors,
 } from "./pronunciation.js";
+import {
+  type SaveSpokenPlaceInput,
+  SaveSpokenPlaceInputSchema,
+  type SpokenPlace,
+  SpokenPlaceSchema,
+} from "./spoken-place.js";
+export type { SaveSpokenPlaceInput, SpokenPlace } from "./spoken-place.js";
 
 export const EpubCfiSchema = z
   .string()
@@ -240,6 +256,9 @@ export type Chapter = z.infer<typeof ChapterSchema>;
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
 export type BookCoverTone = z.infer<typeof BookCoverToneSchema>;
 
+export const BookPendingBlobSchema = z.enum(["epub", "cover"]);
+export type BookPendingBlob = z.infer<typeof BookPendingBlobSchema>;
+
 /**
  * Cycles through BookCoverTone values deterministically without repeating the previous book's tone.
  */
@@ -266,6 +285,7 @@ export const BookSchema = z.object({
   currentChapterId: z.string().min(1).nullable().default(null),
   currentCfi: EpubCfiSchema.nullable().default(null),
   resumeQuote: z.string().min(1).optional(),
+  pendingBlobs: z.array(BookPendingBlobSchema).default([]),
   annotationCount: z.number().int().nonnegative().default(0),
   chapters: z.array(ChapterSchema).min(1),
   addedAt: z.string().min(1),
@@ -601,7 +621,20 @@ export interface LibraryRepository {
   createBookmark(input: CreateBookmarkInput): Promise<Bookmark>;
   updateBookmark(bookmarkId: string, patch: UpdateBookmarkInput): Promise<Bookmark>;
   deleteBookmark(bookmarkId: string): Promise<void>;
-  listPronunciationEntries(): Promise<PronunciationEntry[]>;
+  getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
+  updateNarrationSettings(
+    bookId: string,
+    patch: UpdateNarrationSettingsInput,
+  ): Promise<NarrationSettings | null>;
+  clearNarrationSetting(
+    bookId: string,
+    field: NarrationSettingsField,
+  ): Promise<NarrationSettings | null>;
+  resetNarrationSettings(bookId: string): Promise<void>;
+  getSpokenPlace(bookId: string): Promise<SpokenPlace | null>;
+  saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace>;
+  clearSpokenPlace(bookId: string): Promise<void>;
+  listPronunciationEntries(bookId?: string | null): Promise<PronunciationEntry[]>;
   createPronunciationEntry(input: CreatePronunciationEntryInput): Promise<PronunciationEntry>;
   updatePronunciationEntry(
     entryId: string,
@@ -691,7 +724,29 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     patch: UpdateBookmarkInputSchema,
   }),
   z.object({ method: z.literal("deleteBookmark"), bookmarkId: NonEmptyIdSchema }),
-  z.object({ method: z.literal("listPronunciationEntries") }),
+  z.object({ method: z.literal("getNarrationSettings"), bookId: NonEmptyIdSchema }),
+  z.object({
+    method: z.literal("updateNarrationSettings"),
+    bookId: NonEmptyIdSchema,
+    patch: UpdateNarrationSettingsInputSchema,
+  }),
+  z.object({
+    method: z.literal("clearNarrationSetting"),
+    bookId: NonEmptyIdSchema,
+    field: NarrationSettingsFieldSchema,
+  }),
+  z.object({ method: z.literal("resetNarrationSettings"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("getSpokenPlace"), bookId: NonEmptyIdSchema }),
+  z.object({
+    method: z.literal("saveSpokenPlace"),
+    bookId: NonEmptyIdSchema,
+    input: SaveSpokenPlaceInputSchema,
+  }),
+  z.object({ method: z.literal("clearSpokenPlace"), bookId: NonEmptyIdSchema }),
+  z.object({
+    method: z.literal("listPronunciationEntries"),
+    bookId: NonEmptyIdSchema.nullable().optional(),
+  }),
   z.object({
     method: z.literal("createPronunciationEntry"),
     input: CreatePronunciationEntryInputSchema,
@@ -708,7 +763,15 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
 
 export const LibraryChangeEventSchema = z.object({
-  kind: z.enum(["library", "formatting", "annotations", "palette", "pronunciation"]),
+  kind: z.enum([
+    "library",
+    "formatting",
+    "annotations",
+    "palette",
+    "pronunciation",
+    "narration",
+    "spokenPlace",
+  ]),
   bookId: NonEmptyIdSchema.optional(),
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
@@ -785,6 +848,8 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     PronunciationEntry & { deletedAt: string | null; deviceId: string }
   > = [];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
+  private narrationSettings = new Map<string, NarrationSettings>();
+  private spokenPlaces = new Map<string, SpokenPlace>();
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -822,6 +887,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   private toBookSnapshot(book: Book): Book {
     const snapshot = structuredClone(book);
+    snapshot.pendingBlobs = snapshot.pendingBlobs ?? [];
     snapshot.annotationCount =
       this.highlights.filter((item) => item.bookId === book.id).length +
       this.notes.filter((item) => item.bookId === book.id).length +
@@ -1321,16 +1387,19 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     };
   }
 
-  private activeGlobalPronunciationEntries(): Array<
-    PronunciationEntry & { deletedAt: string | null; deviceId: string }
-  > {
+  private activePronunciationEntries(
+    bookId: string | null,
+  ): Array<PronunciationEntry & { deletedAt: string | null; deviceId: string }> {
+    if (bookId !== null && !this.books.some((book) => book.id === bookId)) {
+      return [];
+    }
     return this.pronunciationEntries.filter(
-      (entry) => entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.bookId === bookId && entry.deletedAt === null,
     );
   }
 
-  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
-    return this.activeGlobalPronunciationEntries()
+  async listPronunciationEntries(bookId?: string | null): Promise<PronunciationEntry[]> {
+    return this.activePronunciationEntries(bookId ?? null)
       .slice()
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map((entry) => this.toPronunciationEntrySnapshot(entry));
@@ -1340,15 +1409,19 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     input: CreatePronunciationEntryInput,
   ): Promise<PronunciationEntry> {
     const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const bookId = parsed.bookId ?? null;
+    if (bookId !== null) {
+      requireById(this.books, bookId, "Book");
+    }
     const phrase = normalizePronunciationPhrase(parsed.phrase);
     const key = normalizePronunciationKey(phrase);
-    const active = this.activeGlobalPronunciationEntries();
+    const active = this.activePronunciationEntries(bookId);
     if (active.some((entry) => normalizePronunciationKey(entry.phrase) === key)) {
       throw new Error(duplicatePronunciationMessage(phrase));
     }
-    const id = pronunciationEntryId(null, phrase);
+    const id = pronunciationEntryId(bookId, phrase);
     const existingTombstone = this.pronunciationEntries.find(
-      (entry) => entry.id === id && entry.bookId === null,
+      (entry) => entry.id === id && entry.bookId === bookId,
     );
     if (existingTombstone && existingTombstone.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(phrase));
@@ -1359,7 +1432,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const now = this.nowIso();
     const entry: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
       id,
-      bookId: null,
+      bookId,
       phrase,
       respelling: normalizePronunciationRespelling(parsed.respelling),
       createdAt: now,
@@ -1381,16 +1454,20 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   ): Promise<PronunciationEntry> {
     const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
     const existing = this.pronunciationEntries.find(
-      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.id === entryId && entry.deletedAt === null,
     );
-    if (!existing) {
+    if (
+      !existing ||
+      (existing.bookId !== null && !this.books.some((book) => book.id === existing.bookId))
+    ) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
+    const scopeBookId = existing.bookId;
     const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? existing.phrase);
     const nextRespelling = normalizePronunciationRespelling(
       parsed.respelling ?? existing.respelling,
     );
-    const nextId = pronunciationEntryId(null, nextPhrase);
+    const nextId = pronunciationEntryId(scopeBookId, nextPhrase);
     const now = this.nowIso();
 
     if (nextId === existing.id) {
@@ -1400,7 +1477,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       return this.toPronunciationEntrySnapshot(existing);
     }
 
-    const active = this.activeGlobalPronunciationEntries();
+    const active = this.activePronunciationEntries(scopeBookId);
     if (
       active.some(
         (entry) =>
@@ -1414,14 +1491,14 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     existing.deletedAt = now;
     existing.updatedAt = now;
     const existingTarget = this.pronunciationEntries.find(
-      (entry) => entry.id === nextId && entry.bookId === null,
+      (entry) => entry.id === nextId && entry.bookId === scopeBookId,
     );
     if (existingTarget?.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(nextPhrase));
     }
     const replacement: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
       id: nextId,
-      bookId: null,
+      bookId: scopeBookId,
       phrase: nextPhrase,
       respelling: nextRespelling,
       createdAt: now,
@@ -1439,9 +1516,12 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async deletePronunciationEntry(entryId: string): Promise<void> {
     const existing = this.pronunciationEntries.find(
-      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.id === entryId && entry.deletedAt === null,
     );
-    if (!existing) {
+    if (
+      !existing ||
+      (existing.bookId !== null && !this.books.some((book) => book.id === existing.bookId))
+    ) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
     const now = this.nowIso();
@@ -1457,6 +1537,95 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     this.pronunciationEntries = this.pronunciationEntries.filter(
       (entry) => entry.bookId !== bookId,
     );
+    this.narrationSettings.delete(bookId);
+    this.spokenPlaces.delete(bookId);
+  }
+
+  async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {
+    if (!this.books.some((book) => book.id === bookId)) {
+      return null;
+    }
+    const record = this.spokenPlaces.get(bookId);
+    return record ? structuredClone(record) : null;
+  }
+
+  async saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace> {
+    const parsed = SaveSpokenPlaceInputSchema.parse(input);
+    requireById(this.books, bookId, "Book");
+    const record = SpokenPlaceSchema.parse({
+      id: bookId,
+      bookId,
+      cfi: parsed.cfi,
+      quote: parsed.quote,
+      sectionIndex: parsed.sectionIndex,
+    });
+    this.spokenPlaces.set(bookId, record);
+    return structuredClone(record);
+  }
+
+  async clearSpokenPlace(bookId: string): Promise<void> {
+    requireById(this.books, bookId, "Book");
+    this.spokenPlaces.delete(bookId);
+  }
+
+  async getNarrationSettings(bookId: string): Promise<NarrationSettings | null> {
+    if (!this.books.some((book) => book.id === bookId)) {
+      return null;
+    }
+    const record = this.narrationSettings.get(bookId);
+    return record ? structuredClone(record) : null;
+  }
+
+  async updateNarrationSettings(
+    bookId: string,
+    patch: UpdateNarrationSettingsInput,
+  ): Promise<NarrationSettings | null> {
+    const parsedPatch = UpdateNarrationSettingsInputSchema.parse(patch);
+    requireById(this.books, bookId, "Book");
+    const current = this.narrationSettings.get(bookId);
+    const next = NarrationSettingsSchema.parse({
+      id: bookId,
+      bookId,
+      providerId:
+        parsedPatch.providerId !== undefined
+          ? parsedPatch.providerId
+          : (current?.providerId ?? null),
+      modelId: parsedPatch.modelId !== undefined ? parsedPatch.modelId : (current?.modelId ?? null),
+      voiceId: parsedPatch.voiceId !== undefined ? parsedPatch.voiceId : (current?.voiceId ?? null),
+      speed: parsedPatch.speed !== undefined ? parsedPatch.speed : (current?.speed ?? null),
+      expressiveness:
+        parsedPatch.expressiveness !== undefined
+          ? parsedPatch.expressiveness
+          : (current?.expressiveness ?? null),
+    });
+    if (!hasNarrationOverrides(next)) {
+      this.narrationSettings.delete(bookId);
+      return null;
+    }
+    this.narrationSettings.set(bookId, next);
+    return structuredClone(next);
+  }
+
+  async clearNarrationSetting(
+    bookId: string,
+    field: NarrationSettingsField,
+  ): Promise<NarrationSettings | null> {
+    const parsedField = NarrationSettingsFieldSchema.parse(field);
+    switch (parsedField) {
+      case "engine":
+        return this.updateNarrationSettings(bookId, { providerId: null, modelId: null });
+      case "voice":
+        return this.updateNarrationSettings(bookId, { voiceId: null });
+      case "speed":
+        return this.updateNarrationSettings(bookId, { speed: null });
+      case "expressiveness":
+        return this.updateNarrationSettings(bookId, { expressiveness: null });
+    }
+  }
+
+  async resetNarrationSettings(bookId: string): Promise<void> {
+    requireById(this.books, bookId, "Book");
+    this.narrationSettings.delete(bookId);
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

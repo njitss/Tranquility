@@ -15,6 +15,10 @@ describe("ReadAloudFab", () => {
     vi.useRealTimers();
   });
 
+  it("exposes the six Stitch speed presets and cycles through them", () => {
+    expect(READ_ALOUD_SPEEDS).toEqual([0.75, 1.0, 1.25, 1.5, 2.0, 2.5]);
+  });
+
   it("renders Idle, Loading, Playing, and Paused states and invokes Prev, Play/Pause, Next, Stop, and Speed controls", () => {
     const onPlay = vi.fn();
     const onPause = vi.fn();
@@ -43,6 +47,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -64,6 +70,7 @@ describe("ReadAloudFab", () => {
       "Next paragraph",
       "Stop Read-Aloud",
       "Read-Aloud playback speed",
+      "Narration settings",
     ]);
     expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
       "title",
@@ -126,6 +133,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: /Loading Read-Aloud/i })).toBeDisabled();
@@ -151,6 +160,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
@@ -165,8 +176,35 @@ describe("ReadAloudFab", () => {
     fireEvent.click(nextParagraph);
     expect(onNextParagraph).toHaveBeenCalledTimes(1);
 
-    // Speed wraps from 2.0× back to 0.75×
-    fireEvent.click(screen.getByRole("button", { name: /Read-Aloud playback speed/i }));
+    // Speed cycles from 2.0× to 2.5×, then wraps back to 0.75×.
+    const playingSpeedBtn = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    fireEvent.click(playingSpeedBtn);
+    expect(onSpeedChange).toHaveBeenLastCalledWith(2.5);
+    rerender(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={2.5}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onPrev={onPrev}
+        onNext={onNext}
+        onPrevParagraph={onPrevParagraph}
+        onNextParagraph={onNextParagraph}
+        onSpeedChange={onSpeedChange}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
+      />,
+    );
+    const wrappedSpeedBtn = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    expect(wrappedSpeedBtn).toHaveTextContent("2.5×");
+    fireEvent.click(wrappedSpeedBtn);
     expect(onSpeedChange).toHaveBeenLastCalledWith(READ_ALOUD_SPEEDS[0]);
   });
 
@@ -191,6 +229,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -238,6 +278,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
         onDismissError={onDismissError}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -263,6 +305,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
         onDismissError={onDismissError}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -302,6 +346,112 @@ describe("ReadAloudFab", () => {
     expect(copyButton).toHaveTextContent("");
     fireEvent.click(readAloudButton);
     expect(onReadAloudFromHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the 3-dot Narration settings trigger after the speed button with dialog ARIA and stays expanded while open", () => {
+    const onOpenNarrationSettings = vi.fn();
+    const { rerender } = render(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={onOpenNarrationSettings}
+      />,
+    );
+
+    const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    const trigger = screen.getByRole("button", { name: "Narration settings" });
+    expect(trigger).toHaveAttribute("title", "Narration settings");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(
+      speedButton.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(trigger);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={true}
+        onOpenNarrationSettings={onOpenNarrationSettings}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Narration settings" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("region", { name: /Read-Aloud playback controls/i })).toHaveAttribute(
+      "data-expanded",
+      "true",
+    );
+  });
+
+  it("changes Play to Resume Read-Aloud with resume tooltip when a saved spoken place exists and reverts when cleared", () => {
+    const onPlay = vi.fn();
+    const baseProps = {
+      autoFollow: true,
+      speed: 1.0,
+      errorMessage: null,
+      isUnsupportedLanguage: false,
+      onPlay,
+      onPause: vi.fn(),
+      onStop: vi.fn(),
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onPrevParagraph: vi.fn(),
+      onNextParagraph: vi.fn(),
+      onSpeedChange: vi.fn(),
+      onReturnToAudio: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onDismissError: vi.fn(),
+      narrationSettingsOpen: false,
+      onOpenNarrationSettings: vi.fn(),
+    };
+    const { rerender } = render(
+      <ReadAloudFab status="idle" {...baseProps} hasSpokenPlace={true} />,
+    );
+    const resumeButton = screen.getByRole("button", { name: "Resume Read-Aloud" });
+    expect(resumeButton).toHaveAttribute("title", "Resume from last spoken sentence");
+    fireEvent.click(resumeButton);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+
+    rerender(<ReadAloudFab status="idle" {...baseProps} hasSpokenPlace={false} />);
+    const playButton = screen.getByRole("button", { name: "Play Read-Aloud" });
+    expect(playButton).toHaveAttribute("title", "Play Read-Aloud");
+    expect(screen.queryByRole("button", { name: "Resume Read-Aloud" })).not.toBeInTheDocument();
+
+    rerender(<ReadAloudFab status="playing" {...baseProps} hasSpokenPlace={true} />);
+    expect(screen.getByRole("button", { name: "Pause Read-Aloud" })).toBeInTheDocument();
   });
 
   it("opens the color palette from focused Annotate and supports arrow-key navigation", () => {

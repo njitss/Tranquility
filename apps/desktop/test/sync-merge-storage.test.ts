@@ -33,6 +33,7 @@ const REAL_BOOK: Book = {
   progressPercent: 20,
   currentChapterId: "chapter-1",
   currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  pendingBlobs: [],
   resumeQuote: "A quiet desk.",
   annotationCount: 0,
   addedAt: "2026-11-16T08:00:00.000Z",

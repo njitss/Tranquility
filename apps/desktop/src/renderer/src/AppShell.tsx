@@ -14,6 +14,8 @@ import {
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
+  type SettingsSection,
+  type TTSPlaybackConfig,
   type UpdateStateSnapshot,
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
@@ -54,11 +56,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
-  const [ttsProviderState, setTtsProviderState] = useState<{
-    activeProviderId: string | null;
-    providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
-  }>({ activeProviderId: null, providers: [] });
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
+  const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
+    section: SettingsSection;
+    token: number;
+  } | null>(null);
+  const settingsFocusSeqRef = useRef(0);
   const updateSeqRef = useRef(0);
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
@@ -96,12 +99,20 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
     const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
       setLibraryFeedback(null);
+      setSettingsFocusRequest(null);
       setRoute(nextRoute);
+    });
+    const unsubSettingsFocus = bridge.onSettingsFocus?.((section) => {
+      setLibraryFeedback(null);
+      setRoute("settings");
+      settingsFocusSeqRef.current += 1;
+      setSettingsFocusRequest({ section, token: settingsFocusSeqRef.current });
     });
     return () => {
       active = false;
       unsubSettings();
       unsubNavigate?.();
+      unsubSettingsFocus?.();
     };
   }, []);
 
@@ -164,68 +175,47 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
     audioHostRef.current = host;
 
+    let active = true;
+    let playbackConfigRevision = 0;
+    const applyPlaybackConfig = (config: TTSPlaybackConfig) => {
+      audioHostRef.current?.setPlaybackConfig({
+        speed: config.speed,
+        volume: config.volume,
+        nativeSpeed: config.nativeSpeed,
+        ownerBookId: config.ownerBookId,
+      });
+    };
     const unsubAudio = bridge.onTtsAudioFrame((frame) => {
       host.handleFrame(frame);
     });
-
-    let active = true;
-    const syncTtsProviders = (state: {
-      workerHealth: { active_tts: { provider_id: string | null } } | null;
-      providers: { tts: Array<{ id: string; capabilities: { native_speed: boolean } }> };
-    }) => {
-      setTtsProviderState({
-        activeProviderId: state.workerHealth?.active_tts.provider_id ?? null,
-        providers: state.providers.tts,
-      });
-    };
-
-    if (typeof bridge.getState === "function") {
+    const unsubPlaybackConfig = bridge.onTtsPlaybackConfigChanged?.((config) => {
+      if (active && config) {
+        playbackConfigRevision += 1;
+        applyPlaybackConfig(config);
+      }
+    });
+    if (typeof bridge.getTtsPlaybackConfig === "function") {
+      const retrievalRevision = playbackConfigRevision;
       void bridge
-        .getState()
-        .then((nextState) => {
-          if (active && nextState) {
-            syncTtsProviders(nextState);
+        .getTtsPlaybackConfig()
+        .then((config) => {
+          if (active && config && playbackConfigRevision === retrievalRevision) {
+            applyPlaybackConfig(config);
           }
         })
         .catch(() => {});
     }
-    const unsubState =
-      typeof bridge.onStateChanged === "function"
-        ? bridge.onStateChanged((nextState) => {
-            if (active && nextState) {
-              syncTtsProviders(nextState);
-            }
-          })
-        : undefined;
 
     return () => {
       active = false;
       unsubAudio();
-      unsubState?.();
+      unsubPlaybackConfig?.();
       host.dispose();
       if (audioHostRef.current === host) {
         audioHostRef.current = null;
       }
     };
   }, []);
-
-  const ttsSpeed = settings?.tts.speed;
-  const ttsVolume = settings?.tts.volume;
-  const resolvedTtsProviderId = ttsProviderState.activeProviderId ?? settings?.tts.providerId;
-  const activeTtsNativeSpeed =
-    ttsProviderState.providers.find((p) => p.id === resolvedTtsProviderId)?.capabilities
-      .native_speed ?? true;
-
-  useEffect(() => {
-    if (ttsSpeed === undefined || ttsVolume === undefined || !audioHostRef.current) {
-      return;
-    }
-    audioHostRef.current.setPlaybackConfig({
-      speed: ttsSpeed,
-      volume: ttsVolume,
-      nativeSpeed: activeTtsNativeSpeed,
-    });
-  }, [ttsSpeed, ttsVolume, activeTtsNativeSpeed]);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -435,6 +425,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => {
           setLibraryFeedback(null);
+          setSettingsFocusRequest(null);
           setRoute("settings");
         }}
       />
@@ -456,6 +447,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
               repository={activeRepository}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              focusRequest={settingsFocusRequest}
               updateState={updateState ?? undefined}
               onCheckForUpdates={handleCheckForUpdates}
               onOpenUpdateRelease={handleOpenUpdateRelease}

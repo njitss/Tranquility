@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
@@ -79,10 +80,8 @@ describe("ReaderFormattingPopover", () => {
     expect(brightnessSlider).toHaveAttribute("max", "100");
     expect(brightnessSlider).toHaveAttribute("step", "5");
     expect(brightnessSlider).toHaveValue("100");
-    expect(within(dialog).getByText("100%")).toBeInTheDocument();
 
     fireEvent.change(brightnessSlider, { target: { value: "75" } });
-    expect(within(dialog).getByText("75%")).toBeInTheDocument();
     expect(screen.getByTestId("reader-canvas").style.filter).toBe("brightness(0.75)");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ brightness: 75 });
 
@@ -105,7 +104,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontSizePx: 18 });
   });
 
-  it("switches surface theme swatches (Paper, Warm, Obsidian) independently unless Match macOS is enabled", async () => {
+  it("switches the Reader themes radiogroup (Paper, Warm, Obsidian, Match macOS) with built-in clears", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
@@ -117,52 +116,178 @@ describe("ReaderFormattingPopover", () => {
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
 
-    const paperSwatch = within(dialog).getByRole("button", { name: /Paper/i });
-    const warmSwatch = within(dialog).getByRole("button", { name: /Warm/i });
-    const obsidianSwatch = within(dialog).getByRole("button", { name: /Obsidian/i });
+    const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
+    const paperRadio = within(themeGroup).getByRole("radio", { name: /Paper/i });
+    const warmRadio = within(themeGroup).getByRole("radio", { name: /Warm/i });
+    const obsidianRadio = within(themeGroup).getByRole("radio", { name: /Obsidian/i });
+    const matchRadio = within(themeGroup).getByRole("radio", { name: /Match macOS/i });
 
-    expect(paperSwatch).toHaveAttribute("aria-pressed", "true");
+    expect(paperRadio).toBeChecked();
+    expect(paperRadio).toHaveAttribute("aria-checked", "true");
+    expect(warmRadio).not.toBeChecked();
+    expect(obsidianRadio).not.toBeChecked();
+    expect(matchRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "paper");
     expect(region).toHaveAttribute("data-theme", "light");
-    expect(paperSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
-    expect(paperSwatch.style.getPropertyValue("--tq-swatch-bg")).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(warmSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
-    expect(warmSwatch.style.getPropertyValue("--tq-swatch-bg")).toBe("#EFEAD6");
-    expect(obsidianSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
-    expect(obsidianSwatch.style.getPropertyValue("--tq-swatch-bg")).toBe("#181918");
+    expect(paperRadio).toHaveStyle({ backgroundColor: "var(--tq-swatch-bg)" });
+    expect(paperRadio.style.getPropertyValue("--tq-swatch-bg")).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(warmRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#EFEAD6");
+    expect(obsidianRadio.style.getPropertyValue("--tq-swatch-bg")).toBe("#181918");
 
-    fireEvent.click(warmSwatch);
-    expect(warmSwatch).toHaveAttribute("aria-pressed", "true");
-    expect(paperSwatch).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(warmRadio);
+    expect(warmRadio).toBeChecked();
+    expect(paperRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "warm");
     expect(region).not.toHaveAttribute("data-theme");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ surfaceTheme: "warm" });
+    expect(updateFormattingSpy).toHaveBeenCalledWith({
+      surfaceTheme: "warm",
+      matchSystemTheme: false,
+    });
 
-    fireEvent.click(obsidianSwatch);
-    expect(obsidianSwatch).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(obsidianRadio);
+    expect(obsidianRadio).toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "obsidian");
     expect(region).toHaveAttribute("data-theme", "dark");
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ surfaceTheme: "obsidian" });
+    expect(updateFormattingSpy).toHaveBeenCalledWith({
+      surfaceTheme: "obsidian",
+      matchSystemTheme: false,
+    });
 
-    const matchMacSwitch = within(dialog).getByRole("switch", { name: /Match macOS/i });
-    expect(matchMacSwitch).toHaveAttribute("aria-checked", "false");
-
-    fireEvent.click(matchMacSwitch);
-    expect(matchMacSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(matchRadio);
+    expect(matchRadio).toBeChecked();
+    expect(obsidianRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "system");
     expect(region).toHaveAttribute("data-theme", "light");
     expect(updateFormattingSpy).toHaveBeenCalledWith({ matchSystemTheme: true });
 
-    // Changing surface swatch while Match macOS is enabled updates repo preference without overriding system canvas
-    fireEvent.click(paperSwatch);
-    expect(updateFormattingSpy).toHaveBeenCalledWith({ surfaceTheme: "paper" });
-    expect(region).toHaveAttribute("data-reader-surface", "system");
-
-    // Disabling Match macOS applies the chosen surface theme
-    fireEvent.click(matchMacSwitch);
-    expect(matchMacSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(paperRadio);
+    expect(paperRadio).toBeChecked();
+    expect(matchRadio).not.toBeChecked();
     expect(region).toHaveAttribute("data-reader-surface", "paper");
     expect(region).toHaveAttribute("data-theme", "light");
+    expect(updateFormattingSpy).toHaveBeenLastCalledWith({
+      surfaceTheme: "paper",
+      matchSystemTheme: false,
+    });
+  });
+
+  it("shows the active Custom Reader Theme banner, leaves presets unpressed, and clears custom on Clear, preset selection, Match macOS, and Reset", async () => {
+    const repository = createTestLibraryRepository();
+    const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
+    const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
+    const updateSettings = vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS));
+    const originalTranquility = window.tranquility;
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
+        onSettingsChanged: vi.fn(() => () => {}),
+        updateSettings,
+      },
+    });
+
+    const appearance = structuredClone(DEFAULT_APP_SETTINGS.appearance);
+    const customTheme = {
+      id: "theme-reader-1",
+      name: "Cozy Evening",
+      baseMode: "standard" as const,
+      colors: { pageBackground: "#f6efe0", pageText: "#2a2620" },
+    };
+    appearance.readerTheme = { activeCustomThemeId: customTheme.id, customThemes: [customTheme] };
+
+    try {
+      const { unmount } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+      expect(region).toHaveAttribute("data-reader-surface", "custom");
+
+      fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+      let dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+      expect(await within(dialog).findByTestId("custom-reader-theme-banner")).toHaveTextContent(
+        "Custom Reader Theme: Cozy Evening",
+      );
+      const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
+      expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Match macOS/i })).not.toBeChecked();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+      expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+      expect(region).toHaveAttribute("data-reader-surface", "paper");
+      expect(updateFormattingSpy).toHaveBeenLastCalledWith({
+        surfaceTheme: "paper",
+        matchSystemTheme: false,
+      });
+      expect(updateSettings).toHaveBeenLastCalledWith({
+        appearance: {
+          readerTheme: { activeCustomThemeId: null, customThemes: [customTheme] },
+        },
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      unmount();
+
+      // Preset selection clears custom and applies the preset.
+      const { unmount: unmountPreset } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+      const presetRegion = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(presetRegion).findByText(/A quiet desk by a north window/i);
+      fireEvent.click(within(presetRegion).getByRole("button", { name: /Aa/i }));
+      dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+      fireEvent.click(within(dialog).getByRole("radio", { name: /Warm/i }));
+      expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+      expect(presetRegion).toHaveAttribute("data-reader-surface", "warm");
+      expect(updateFormattingSpy).toHaveBeenLastCalledWith({
+        surfaceTheme: "warm",
+        matchSystemTheme: false,
+      });
+      updateSettings.mockClear();
+      unmountPreset();
+
+      // Match macOS clears custom.
+      const { unmount: unmountMatch } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+      const matchRegion = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(matchRegion).findByText(/A quiet desk by a north window/i);
+      fireEvent.click(within(matchRegion).getByRole("button", { name: /Aa/i }));
+      dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+      fireEvent.click(within(dialog).getByRole("radio", { name: /Match macOS/i }));
+      expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+      expect(matchRegion).toHaveAttribute("data-reader-surface", "system");
+      expect(updateSettings).toHaveBeenCalledWith({
+        appearance: {
+          readerTheme: { activeCustomThemeId: null, customThemes: [customTheme] },
+        },
+      });
+      unmountMatch();
+
+      // Reset to Defaults resets formatting and custom to Paper.
+      const { unmount: unmountReset } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+      const resetRegion = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(resetRegion).findByText(/A quiet desk by a north window/i);
+      fireEvent.click(within(resetRegion).getByRole("button", { name: /Aa/i }));
+      dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+      fireEvent.click(within(dialog).getByRole("button", { name: /Reset to Defaults/i }));
+      expect(resetFormattingSpy).toHaveBeenCalled();
+      expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+      expect(resetRegion).toHaveAttribute("data-reader-surface", "paper");
+      unmountReset();
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: originalTranquility,
+      });
+    }
   });
 
   it("cycles Font through Gelasio, Commissioner, and Red Hat Mono and updates Reading Room typography", async () => {
@@ -319,7 +444,7 @@ describe("ReaderFormattingPopover", () => {
     // Change surface & brightness too, then Reset to Defaults
     fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-    fireEvent.click(within(reopenedDialog).getByRole("button", { name: /Obsidian/i }));
+    fireEvent.click(within(reopenedDialog).getByRole("radio", { name: /Obsidian/i }));
     fireEvent.change(within(reopenedDialog).getByRole("slider", { name: /Page Brightness/i }), {
       target: { value: "60" },
     });

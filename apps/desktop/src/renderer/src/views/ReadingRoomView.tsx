@@ -1,12 +1,14 @@
 import {
   Bookmark as BookmarkIcon,
   Button,
+  Card,
   ChevronLeft,
   ChevronRight,
   Eye,
   Highlighter,
   Icon,
   List,
+  LoaderCircle,
   Search as SearchIcon,
   Text,
   type ThemePreference,
@@ -17,12 +19,14 @@ import {
   useThemeOverrides,
 } from "@tranquility/design-system";
 import {
+  type ActiveSlotStatus,
   type Annotation,
   type AppearanceSettings,
   type Book,
   type Bookmark,
   type Chapter,
   type ChapterPage,
+  DEFAULT_APP_SETTINGS,
   DEFAULT_HIGHLIGHT_PALETTE_IDS,
   DEFAULT_READER_FORMATTING,
   type EpubCfi,
@@ -30,11 +34,17 @@ import {
   type HighlightColor,
   type HighlightPaletteEntry,
   type LibraryRepository,
+  type ModelDownloadProgressEvent,
+  type NarrationSettings,
   type Note,
   type PartialReaderFormatting,
+  type ProviderDescriptor,
   type ReaderFormatting,
   type ReaderMargins,
+  type TTSSettings,
+  type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
+  resolveEffectiveNarrationSettings,
   resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
 } from "@tranquility/shared";
@@ -60,6 +70,7 @@ import {
   type FoliateReaderHandle,
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
+import { NarrationPopover, type NarrationReadinessState } from "./reading-room/NarrationPopover.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
 import {
@@ -194,12 +205,56 @@ function useSystemPrefersDark(): boolean {
   return prefersDark;
 }
 
+function resolveNarrationReadiness(
+  providers: readonly ProviderDescriptor[],
+  effective: { providerId: string; modelId: string },
+  activeSlot: ActiveSlotStatus | null,
+  modelDownloads: Readonly<Record<string, ModelDownloadProgressEvent>>,
+): NarrationReadinessState {
+  if (providers.length === 0) {
+    return null;
+  }
+  const provider = providers.find((candidate) => candidate.id === effective.providerId);
+  const model = provider?.models.find((candidate) => candidate.id === effective.modelId);
+  if (!provider || !model) {
+    return null;
+  }
+  const download = modelDownloads[`${provider.id}:${model.id}`];
+  const matchesActiveSlot =
+    activeSlot?.provider_id === provider.id && activeSlot?.model_id === model.id;
+  if (download && (download.state === "downloading" || download.state === "loading")) {
+    return "downloading";
+  }
+  if (matchesActiveSlot && activeSlot?.state === "downloading") {
+    return "downloading";
+  }
+  if (model.state === "downloading") {
+    return "downloading";
+  }
+  if (
+    download?.state === "error" ||
+    model.state === "error" ||
+    provider.state === "error" ||
+    (matchesActiveSlot && activeSlot?.state === "error")
+  ) {
+    return "load-failed";
+  }
+  if (matchesActiveSlot && (activeSlot?.state === "ready" || activeSlot?.state === "loading")) {
+    return null;
+  }
+  if (!matchesActiveSlot || activeSlot?.state === "unloaded" || model.state === "unloaded") {
+    return "will-load-on-play";
+  }
+  return null;
+}
+
 export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
   themePreference?: ThemePreference;
   appearance?: AppearanceSettings;
   pageMeasurer?: FoliatePageMeasurer;
+  onRetryPendingBook?: () => Promise<void> | void;
 }
 
 interface ViewportSize {
@@ -458,12 +513,15 @@ export function ReadingRoomView({
   themePreference,
   appearance,
   pageMeasurer,
+  onRetryPendingBook,
 }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
+  const [retryingBook, setRetryingBook] = useState(false);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
+  const [clearedReaderThemeId, setClearedReaderThemeId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -492,7 +550,6 @@ export function ReadingRoomView({
   const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
     ...DEFAULT_HIGHLIGHT_PALETTE_IDS,
   ]);
-  const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
     autoFollow: true,
@@ -500,7 +557,20 @@ export function ReadingRoomView({
     isUnsupportedLanguage: false,
     activeCfi: null,
     resumeCfi: null,
+    hasSpokenPlace: false,
+    spokenPlaceNotice: null,
   });
+  const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
+    structuredClone(DEFAULT_APP_SETTINGS.tts),
+  );
+  const [narrationOverrides, setNarrationOverrides] = useState<NarrationSettings | null>(null);
+  const [narrationProviders, setNarrationProviders] = useState<ProviderDescriptor[]>([]);
+  const [narrationCustomVoiceIds, setNarrationCustomVoiceIds] = useState<string[]>([]);
+  const [narrationActiveSlot, setNarrationActiveSlot] = useState<ActiveSlotStatus | null>(null);
+  const [narrationModelDownloads, setNarrationModelDownloads] = useState<
+    Record<string, ModelDownloadProgressEvent>
+  >({});
+  const [narrationPopoverOpen, setNarrationPopoverOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchState, setSearchState] = useState<BookSearchState>(() =>
     createIdleBookSearchState(),
@@ -521,6 +591,8 @@ export function ReadingRoomView({
   const formattingAnchorRef = useRef<HTMLSpanElement | null>(null);
   const searchAnchorRef = useRef<HTMLSpanElement | null>(null);
   const annotationsAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const narrationTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const narrationStateSeqRef = useRef(0);
   const ignoreTrailingClickRef = useRef(false);
   const hasMeasuredCanvasRef = useRef(false);
   const highlightColorMutationSeqRef = useRef(0);
@@ -639,7 +711,41 @@ export function ReadingRoomView({
 
   useEffect(() => {
     let active = true;
+    const seq = ++narrationStateSeqRef.current;
+    setNarrationOverrides(null);
+    setNarrationPopoverOpen(false);
+    void repository
+      .getNarrationSettings(bookId)
+      .then((record) => {
+        if (active && narrationStateSeqRef.current === seq) {
+          setNarrationOverrides(record);
+        }
+      })
+      .catch(() => {
+        if (active && narrationStateSeqRef.current === seq) {
+          setNarrationOverrides(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [repository, bookId]);
+
+  useEffect(() => {
+    let active = true;
     const unsubLibrary = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "library") {
+        void repository
+          .getBook(bookId)
+          .then((loaded) => {
+            if (active) {
+              setBook(loaded);
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
       if (event.kind === "formatting") {
         const seq = ++formattingSeqRef.current;
         void repository
@@ -668,6 +774,19 @@ export function ReadingRoomView({
           })
           .catch(() => {});
       };
+
+      if (event.kind === "narration" && event.bookId === bookId) {
+        const seq = ++narrationStateSeqRef.current;
+        void repository
+          .getNarrationSettings(bookId)
+          .then((record) => {
+            if (active && narrationStateSeqRef.current === seq) {
+              setNarrationOverrides(record);
+            }
+          })
+          .catch(() => {});
+        return;
+      }
 
       if (event.kind === "palette") {
         void repository
@@ -728,9 +847,13 @@ export function ReadingRoomView({
     return () => observer.disconnect();
   }, [canvasNode]);
 
+  const epubPending = book?.pendingBlobs?.includes("epub") ?? false;
   const spreads = useMemo(
-    () => (book && !book.epubSha256 ? buildSpreads(book.chapters, formatting, canvasSize) : []),
-    [book, formatting, canvasSize],
+    () =>
+      book && !book.epubSha256 && !epubPending
+        ? buildSpreads(book.chapters, formatting, canvasSize)
+        : [],
+    [book, epubPending, formatting, canvasSize],
   );
   useEffect(() => {
     if (!book || spreads.length === 0) {
@@ -749,7 +872,7 @@ export function ReadingRoomView({
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
 
-  const isFoliateBook = Boolean(book?.epubSha256);
+  const isFoliateBook = Boolean(book?.epubSha256) && !epubPending;
   // Live CFI page targets already measured for annotations/TOC; search matches reuse this map and
   // omit badges when unresolved rather than reading stored page snapshots or measuring more.
   const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
@@ -803,8 +926,8 @@ export function ReadingRoomView({
         if (!active) {
           return;
         }
-        if (typeof settings?.tts?.speed === "number") {
-          setReadAloudSpeed(settings.tts.speed);
+        if (settings?.tts) {
+          setTtsDefaults(structuredClone(settings.tts));
         }
         if (
           highlightColorMutationSeqRef.current === initialColorMutationSeq &&
@@ -815,8 +938,8 @@ export function ReadingRoomView({
       })
       .catch(() => {});
     const unsub = bridge.onSettingsChanged((settings) => {
-      if (typeof settings?.tts?.speed === "number") {
-        setReadAloudSpeed(settings.tts.speed);
+      if (settings?.tts) {
+        setTtsDefaults(structuredClone(settings.tts));
       }
       settingsEventReceivedRef.current = true;
       syncLatestHighlightColor(settings);
@@ -824,6 +947,39 @@ export function ReadingRoomView({
     return () => {
       active = false;
       unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+    let active = true;
+    if (typeof bridge.getState === "function") {
+      void bridge
+        .getState()
+        .then((state) => {
+          if (active && state) {
+            setNarrationProviders(state.providers?.tts ?? []);
+            setNarrationActiveSlot(state.workerHealth?.active_tts ?? null);
+            setNarrationModelDownloads(state.modelDownloads ?? {});
+          }
+        })
+        .catch(() => {});
+    }
+    if (typeof bridge.listCustomVoices === "function") {
+      void bridge
+        .listCustomVoices()
+        .then((voices) => {
+          if (active && Array.isArray(voices)) {
+            setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -892,15 +1048,28 @@ export function ReadingRoomView({
           return window.tranquility.controlSpeech(request);
         },
       },
+      spokenPlace: repository,
       onChange: (snapshot) => {
         setReadAloudState(snapshot);
       },
     });
 
     readAloudControllerRef.current = controller;
+    const flushSpokenPlace = () => {
+      if (typeof controller.flushSpokenPlace === "function") {
+        void controller.flushSpokenPlace();
+      }
+    };
+    window.addEventListener("beforeunload", flushSpokenPlace);
+    window.addEventListener("pagehide", flushSpokenPlace);
     const unsubState = window.tranquility?.onStateChanged?.((nextState) => {
       if (nextState?.overlay) {
         controller.handleOverlayState(nextState.overlay);
+      }
+      if (nextState) {
+        setNarrationProviders(nextState.providers?.tts ?? []);
+        setNarrationActiveSlot(nextState.workerHealth?.active_tts ?? null);
+        setNarrationModelDownloads(nextState.modelDownloads ?? {});
       }
     });
     const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
@@ -908,6 +1077,8 @@ export function ReadingRoomView({
     });
 
     return () => {
+      window.removeEventListener("beforeunload", flushSpokenPlace);
+      window.removeEventListener("pagehide", flushSpokenPlace);
       unsubState?.();
       unsubCommand?.();
       controller.dispose();
@@ -1201,8 +1372,28 @@ export function ReadingRoomView({
     [isFoliateBook, navigateToSpread, spreadIndex],
   );
 
+  const handleTryAgainPending = async () => {
+    if (retryingBook) {
+      return;
+    }
+    setRetryingBook(true);
+    try {
+      await onRetryPendingBook?.();
+    } catch {
+      // Stay calmer than the failure: re-check local availability and keep waiting if still missing.
+    }
+    try {
+      const refreshed = await repository.getBook(bookId);
+      setBook(refreshed);
+    } catch {
+      // Keep the quiet waiting state if the re-check fails.
+    } finally {
+      setRetryingBook(false);
+    }
+  };
+
   useEffect(() => {
-    if (!book || (!isFoliateBook && spreads.length === 0)) {
+    if (!book || epubPending || (!isFoliateBook && spreads.length === 0)) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1237,7 +1428,7 @@ export function ReadingRoomView({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
+  }, [book, epubPending, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
   const spreadPageLabel =
     !isFoliateBook && leftPage
@@ -1423,6 +1614,23 @@ export function ReadingRoomView({
     setFocusedEdge(null);
   }, [formatting.zenMode]);
 
+  const handleClearCustomReaderTheme = useCallback(() => {
+    const readerTheme = appearance?.readerTheme;
+    const activeCustomThemeId = readerTheme?.activeCustomThemeId ?? null;
+    if (!readerTheme || !activeCustomThemeId) {
+      return;
+    }
+    setClearedReaderThemeId(activeCustomThemeId);
+    const result = window.tranquility?.updateSettings?.({
+      appearance: {
+        readerTheme: { ...readerTheme, activeCustomThemeId: null },
+      },
+    });
+    if (result && typeof result.catch === "function") {
+      void result.catch(() => {});
+    }
+  }, [appearance]);
+
   const handleResetFormatting = () => {
     setFormatting(DEFAULT_READER_FORMATTING);
     const seq = ++formattingSeqRef.current;
@@ -1434,6 +1642,7 @@ export function ReadingRoomView({
         }
       })
       .catch(() => {});
+    handleClearCustomReaderTheme();
   };
 
   const handleFoliateRelocate = useCallback(
@@ -1498,6 +1707,28 @@ export function ReadingRoomView({
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
+  useEffect(() => {
+    if ((appearance?.readerTheme.activeCustomThemeId ?? null) === null) {
+      setClearedReaderThemeId(null);
+    }
+  }, [appearance?.readerTheme.activeCustomThemeId]);
+
+  const effectiveAppearance = useMemo(() => {
+    if (!appearance) {
+      return appearance;
+    }
+    if (
+      clearedReaderThemeId === null ||
+      appearance.readerTheme.activeCustomThemeId !== clearedReaderThemeId
+    ) {
+      return appearance;
+    }
+    return {
+      ...appearance,
+      readerTheme: { ...appearance.readerTheme, activeCustomThemeId: null },
+    };
+  }, [appearance, clearedReaderThemeId]);
+
   const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
     () =>
@@ -1511,11 +1742,11 @@ export function ReadingRoomView({
   const resolvedReaderTheme = useMemo(
     () =>
       resolveReaderTheme({
-        appearance,
+        appearance: effectiveAppearance,
         formatting,
         systemPrefersDark,
       }),
-    [appearance, formatting, systemPrefersDark],
+    [effectiveAppearance, formatting, systemPrefersDark],
   );
   const resolvedFoliateTheme = resolvedReaderTheme.scheme;
   const readerSurface = resolvedReaderTheme.surface;
@@ -1874,6 +2105,57 @@ export function ReadingRoomView({
     );
   };
 
+  const readAloudFabVisible =
+    !loading && isFoliateBook && (!formatting.zenMode || readAloudState.status !== "idle");
+  const narrationEffective = resolveEffectiveNarrationSettings({
+    override: narrationOverrides,
+    global: ttsDefaults,
+    providers: narrationProviders,
+  });
+  const narrationReadiness = resolveNarrationReadiness(
+    narrationProviders,
+    narrationEffective,
+    narrationActiveSlot,
+    narrationModelDownloads,
+  );
+
+  const handleUpdateNarrationOverrides = useCallback(
+    (patch: UpdateNarrationSettingsInput) => {
+      const seq = ++narrationStateSeqRef.current;
+      void repository
+        .updateNarrationSettings(bookId, patch)
+        .then((record) => {
+          if (narrationStateSeqRef.current === seq) {
+            setNarrationOverrides(record);
+          }
+        })
+        .catch(() => {});
+    },
+    [repository, bookId],
+  );
+
+  const handleResetNarrationOverrides = useCallback(() => {
+    const seq = ++narrationStateSeqRef.current;
+    void repository
+      .resetNarrationSettings(bookId)
+      .then(() => {
+        if (narrationStateSeqRef.current === seq) {
+          setNarrationOverrides(null);
+        }
+      })
+      .catch(() => {});
+  }, [repository, bookId]);
+
+  const handleOpenReadAloudSettings = useCallback(() => {
+    void window.tranquility?.openSettings?.({ section: "read-aloud" }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!readAloudFabVisible && narrationPopoverOpen) {
+      setNarrationPopoverOpen(false);
+    }
+  }, [readAloudFabVisible, narrationPopoverOpen]);
+
   const handleReadAloudStop = () => {
     const controller = readAloudControllerRef.current;
     if (!controller) {
@@ -2024,6 +2306,8 @@ export function ReadingRoomView({
                   formatting={formatting}
                   onUpdateFormatting={handleUpdateFormatting}
                   onResetFormatting={handleResetFormatting}
+                  customReaderThemeName={resolvedReaderTheme.activeCustomTheme?.name ?? null}
+                  onClearCustomReaderTheme={handleClearCustomReaderTheme}
                 />
               </div>
               {isFoliateBook ? (
@@ -2140,6 +2424,44 @@ export function ReadingRoomView({
             Book not found.
           </Text>
         </div>
+      ) : epubPending ? (
+        /* biome-ignore lint/a11y/useSemanticElements: Stitch pending waiting state is a status region containing a block Card */
+        <section
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          aria-label="Book downloading"
+          className="flex-1 min-w-0 px-12 py-gutter-xl flex items-center justify-center"
+        >
+          <Card className="max-w-md w-full p-gutter-lg flex flex-col items-center text-center gap-3">
+            <div className="w-11 h-11 rounded-full bg-surface-container border border-outline-variant/70 flex items-center justify-center text-primary">
+              <Icon icon={LoaderCircle} size={22} className="animate-spin" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col gap-1 items-center">
+              <span className="font-label text-label-sm uppercase tracking-wider font-semibold text-primary">
+                Downloading…
+              </span>
+              <h2 className="m-0 font-headline text-title-md font-semibold text-on-surface">
+                {book.title}
+              </h2>
+              <p className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant">
+                This book hasn’t finished downloading to this Mac yet. Tranquility will open it when
+                it’s ready.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={retryingBook}
+                aria-busy={retryingBook || undefined}
+                onClick={() => void handleTryAgainPending()}
+              >
+                {retryingBook ? "Trying…" : "Try Again"}
+              </Button>
+            </div>
+          </Card>
+        </section>
       ) : (
         <div
           ref={setCanvasNode}
@@ -2202,7 +2524,7 @@ export function ReadingRoomView({
         </div>
       )}
 
-      {!loading && book
+      {!loading && book && !epubPending
         ? floatingNavButtons.map(({ edge, zoneTestId, label, icon, enabled, delta, zoneClass }) => {
             const isVisible = enabled && (hoveredEdge === edge || focusedEdge === edge);
             return (
@@ -2272,11 +2594,11 @@ export function ReadingRoomView({
         />
       ) : null}
 
-      {!loading && isFoliateBook && (!formatting.zenMode || readAloudState.status !== "idle") ? (
+      {readAloudFabVisible ? (
         <ReadAloudFab
           status={readAloudState.status}
           autoFollow={readAloudState.autoFollow}
-          speed={readAloudSpeed}
+          speed={narrationEffective.speed}
           errorMessage={readAloudState.errorMessage}
           isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
           onPlay={() => void readAloudControllerRef.current?.play()}
@@ -2286,17 +2608,35 @@ export function ReadingRoomView({
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
           onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
           onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
-          onSpeedChange={(nextSpeed) => {
-            setReadAloudSpeed(nextSpeed);
-            void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
-          }}
+          onSpeedChange={(nextSpeed) => handleUpdateNarrationOverrides({ speed: nextSpeed })}
           onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
           onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
           onDismissError={() => readAloudControllerRef.current?.dismissError()}
-        />
+          hasSpokenPlace={readAloudState.hasSpokenPlace}
+          narrationSettingsOpen={narrationPopoverOpen}
+          onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
+          narrationTriggerRef={narrationTriggerRef}
+        >
+          <NarrationPopover
+            open={narrationPopoverOpen}
+            onOpenChange={setNarrationPopoverOpen}
+            anchorRef={narrationTriggerRef}
+            overrides={narrationOverrides}
+            effective={narrationEffective}
+            globalTts={ttsDefaults}
+            providers={narrationProviders}
+            customVoiceIds={narrationCustomVoiceIds}
+            readiness={narrationReadiness}
+            hasSpokenPlace={readAloudState.hasSpokenPlace}
+            spokenPlaceNotice={readAloudState.spokenPlaceNotice}
+            onUpdateOverrides={handleUpdateNarrationOverrides}
+            onResetOverrides={handleResetNarrationOverrides}
+            onOpenReadAloudSettings={handleOpenReadAloudSettings}
+          />
+        </ReadAloudFab>
       ) : null}
 
-      {!formatting.zenMode ? (
+      {!formatting.zenMode && !epubPending ? (
         <div
           data-testid="reader-footer-zone"
           onMouseEnter={() => setFooterHovered(true)}

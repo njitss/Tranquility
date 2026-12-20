@@ -9,15 +9,18 @@ import type {
   LibraryRpcRequest,
   LoadModelRequest,
   McpServerStatus,
+  OpenSettingsRequest,
   PartialAppSettings,
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
+  SettingsSection,
   SyncConnectResult,
   SyncFolderCandidate,
   SyncFolderPickResult,
   SyncStateSnapshot,
   TTSAudioStreamFrame,
   TTSControlRequest,
+  TTSPlaybackConfig,
   TTSPlaybackProgress,
   TTSSpeakRequest,
   TTSStreamAck,
@@ -63,7 +66,10 @@ const bridge: TranquilityBridge = {
   onNavigate: (listener: (route: AppRoute) => void) =>
     subscribeChannel(IPC_CHANNELS.NAVIGATE, listener),
   openBookWindow: (bookId: string) => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_BOOK, bookId),
-  openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS),
+  openSettings: (request?: OpenSettingsRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, request),
+  onSettingsFocus: (listener: (section: SettingsSection) => void) =>
+    subscribeChannel(IPC_CHANNELS.SETTINGS_FOCUS, listener),
   libraryCall: (request: LibraryRpcRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_CALL, request),
   onLibraryChanged: (listener: (event: LibraryChangeEvent) => void) =>
@@ -81,6 +87,9 @@ const bridge: TranquilityBridge = {
     };
   },
   ackTtsSentence: (ack: TTSStreamAck) => ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_ACK, ack),
+  getTtsPlaybackConfig: () => ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET),
+  onTtsPlaybackConfigChanged: (listener: (config: TTSPlaybackConfig) => void) =>
+    subscribeChannel(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED, listener),
   reportTtsPlaybackProgress: (progress: TTSPlaybackProgress) =>
     ipcRenderer.invoke(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, progress),
   listCustomVoices: () => ipcRenderer.invoke(IPC_CHANNELS.VOICES_LIST),
@@ -98,6 +107,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_ACCESSIBILITY),
   requestInputMonitoringPermission: () =>
     ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING),
+  requestSpeechRecognitionPermission: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION),
   refreshPermissions: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REFRESH),
   getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
   retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),

@@ -64,6 +64,8 @@ Packaged macOS builds resolve `Contents/Resources/inference` and launch `python/
 
 `apps/desktop/electron-builder.yml` configures ad-hoc signing with `identity: "-"`, `hardenedRuntime: false`, and `notarize: false`. No Apple signing credentials or secrets are required or used. Electron-builder 26 signs through `@electron/osx-sign`, whose recursive `walkAsync` traversal discovers and signs Mach-O binaries under `Contents` (including the bundled Python executable, `libpython`, and the `.so`/`.dylib` libraries in `site-packages`) with an ad-hoc signature. `mac.binaries` additionally lists the top-level executables explicitly: `Contents/Resources/native/macos/tranquility-macos-helper`, `Contents/Resources/inference/python/bin/python3`, and `Contents/Resources/inference/bin/tranquility-avspeech`.
 
+The packaged Info.plist preserves `LSUIElement` and `NSMicrophoneUsageDescription` and adds `NSSpeechRecognitionUsageDescription` with the exact copy `Tranquility uses speech recognition to transcribe your dictation on this Mac.`. `mac.entitlements` points at `resources/entitlements.mac.plist` for the app and `mac.entitlementsInherit` points at `resources/entitlements.mac.inherit.plist` for nested binaries and the native helper; both include `com.apple.security.device.audio-input` plus the Electron-required `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory`, and `com.apple.security.cs.disable-library-validation` entitlements.
+
 Expected `dist:mac` outputs on an arm64 macOS host are `dist/mac-arm64/Tranquility.app`, `dist/Tranquility-<version>-arm64.dmg`, and `dist/Tranquility-<version>-arm64-mac.zip` under `apps/desktop/`. Blockmaps may also be produced but are not published.
 
 After packaging, verify the ad-hoc signed bundle, architecture, and containers from `apps/desktop`:
@@ -80,6 +82,11 @@ for binary in \
   "$APP/Contents/Resources/inference/python/bin/python3"; do
   codesign -dv --verbose=4 "$binary"
 done
+
+# Info.plist dictation usage strings and audio-input entitlements
+plutil -p "$APP/Contents/Info.plist" | grep -E 'LSUIElement|NSMicrophoneUsageDescription|NSSpeechRecognitionUsageDescription'
+codesign -d --entitlements :- "$APP" 2>/dev/null | plutil -p -
+codesign -d --entitlements :- "$APP/Contents/Resources/native/macos/tranquility-macos-helper" 2>/dev/null | plutil -p -
 lipo -archs "$APP/Contents/MacOS/Tranquility"
 lipo -archs "$APP/Contents/Resources/native/macos/tranquility-macos-helper"
 lipo -archs "$APP/Contents/Resources/inference/bin/tranquility-avspeech"
@@ -182,13 +189,27 @@ If Input Monitoring is not granted, Globe/Fn is remapped under Keyboard Shortcut
 
 Packaged builds compile and ad-hoc sign the nested helper as part of electron-builder's app signing pass; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
 
+## macOS Dictation Permissions
+
+On-device Dictation checks permissions silently at startup, when a window regains focus, and on explicit refresh; it never prompts just by opening Tranquility or starting Dictation. Microphone status/requests use Electron media access (`systemPreferences`), while Speech Recognition status/requests use the macOS helper’s silent `dictation-check` and explicit `dictation-request-speech` modes. Microphone access is required for recording; Speech Recognition authorization is required for the on-device `SFSpeechRecognizer` fallback and is shown in state on all macOS versions.
+
+Explicit permission actions open the macOS privacy deep links for Microphone (`Privacy_Microphone`) or Speech Recognition (`Privacy_SpeechRecognition`) when access is denied. If a deep link fails to open or does not land on the right pane, open **System Settings → Privacy & Security → Microphone** or **Speech Recognition** manually and enable Tranquility, then restart Tranquility after changing permissions. Deep-link failures are swallowed so the explicit permission action still reports its status and manual guidance stays available.
+
+## macOS On-Device Dictation Helper
+
+Native Dictation extends the same single Swift helper binary (`apps/desktop/native/macos/tranquility-macos-helper.swift`) with `dictation-check`, `dictation`, `dictation-request-speech`, and `inject` modes. It is compiled with `pnpm --filter @tranquility/desktop build:macos-helper` for an explicit arm64 macOS 11 deployment target linking `Speech`, `AVFAudio`, and `AVFoundation`; the macOS 26+ `SpeechAnalyzer`/`SpeechTranscriber` path lives in an embedded module loaded only on macOS 26+ so the main helper keeps `minos 11.0` without Swift concurrency linkage. Older supported macOS uses `SFSpeechRecognizer` only after verifying locale match, availability, and `supportsOnDeviceRecognition` with `requiresOnDeviceRecognition` enforced; no path falls back to Apple server recognition.
+
+No Developer ID or Apple credentials are required to compile, ad-hoc sign, or verify the dictation helper locally; packaging keeps the #176 ad-hoc configuration (`identity: "-"`, `hardenedRuntime: false`, `notarize: false`). The helper stays in the existing `beforePack`/`mac.extraResources`/`mac.binaries` single-binary pipeline with no separate helper bundle ID or daemon. CI runs the `build:macos-helper` compile smoke on `macos-latest` with no TCC prompts, signing secrets, network, or real speech; it verifies Swift compilation, framework linkage, arm64 architecture, and `minos 11.0`.
+
+The main-process Dictation status/permission runtime already performs silent startup/focus permission checks and exposes explicit Microphone and Speech Recognition permission actions without prompting automatically (see macOS Dictation Permissions above). The Settings → Dictation card controls for those permission actions, Hold/Toggle activation, on-device language readiness, and an explicit **Download Language** action for missing macOS 26+ assets (no automatic downloads) land with #240/#241; until those issues merge, the Settings section remains the “On-device Dictation in development.” / “Coming soon” placeholder and those UI-driven manual checks are unavailable. The packaged Info.plist carries both usage descriptions and the audio-input entitlement is wired to the app and helper. Physical-macOS-only manual verification for Info.plist/`codesign`/`plutil` checks, dev-vs-packaged TCC attribution and re-prompt behavior, macOS 26+ vs older fallback paths, permission prompts/deep links, Hold/Toggle key-up, Cmd+V into normal and secure fields, clipboard snapshot/restore races, helper crash/timeout recovery, asset download, and the open release-blocking oldest-supported macOS verification gate is documented in `apps/desktop/native/macos/README.md`.
+
 ## Pronunciation Lexicon
 
-Settings → Read-Aloud → **Pronunciation Lexicon** manages global word/phrase → phonetic respelling entries. Respellings are sent as ordinary text and apply only to Read-Aloud synthesis; the EPUB text, sentence extraction, highlights, CFI, and resume quotes stay raw and unchanged.
+Settings → Read-Aloud → **Pronunciation Lexicon** manages global word/phrase → phonetic respelling entries and per-book overrides. Respellings are sent as ordinary text and apply only to Read-Aloud synthesis; the EPUB text, sentence extraction, highlights, CFI, and resume quotes stay raw and unchanged.
 
-The rewrite happens once in the desktop main process at the speech seam, so it covers Reading Room continuous playback and lookahead, selection speech, Settings Test Playback, and the **built-in desktop MCP server**. The worker splits, sanitizes, and synthesizes the rewritten spoken text while streamed sentences, the Overlay Pill subtitle, and active-word display carry the original display text. Mid-playback edits affect only subsequent unsent sentences; already queued lookahead and audio keep their prior pronunciation.
+The rewrite happens once in the desktop main process at the speech seam, so it covers Reading Room continuous playback and owner-book lookahead appends, selection speech, Settings Test Playback, and the **built-in desktop MCP server**. Reading Room owner playback resolves the selected book's effective lexicon by overlaying per-book entries on global entries for the same normalized phrase while unrelated global entries continue to apply; selection speech, Settings Test Playback, and the built-in desktop MCP server use only the global lexicon. Deleting a per-book override falls back to the global respelling, deleting a global entry leaves per-book overrides live, and mid-playback edits affect only subsequent unsent sentences with no restart; already queued lookahead and audio keep their prior pronunciation. The worker splits, sanitizes, and synthesizes the rewritten spoken text while streamed sentences, the Overlay Pill subtitle, and active-word display carry the original display text.
 
-Preview uses the existing Test Playback/Read-Aloud coordinator path with the current effective settings, reusing model loading/downloading and Stop behavior; unsaved drafts use a temporary in-memory overlay and are not persisted. Mock TTS previews show a quiet note that a tone plays instead of spoken pronunciation.
+Preview uses the existing Test Playback/Read-Aloud coordinator path with the current effective settings for the active scope (including the selected book's Narration Settings for per-book preview), reusing model loading/downloading and Stop behavior; unsaved drafts and per-book saved-row previews use a temporary in-memory overlay and are not persisted. Mock TTS previews show a quiet note that a tone plays instead of spoken pronunciation.
 
 **Out of scope for the Pronunciation Lexicon:** Voice Design audition preview (its WAV preview endpoint) and the standalone stdio `tranquility-mcp` bridge do not apply the Pronunciation Lexicon. The standalone stdio bridge talks directly to the local inference worker and bypasses the desktop main-process speech seam; the built-in desktop MCP server does apply the global lexicon.
 

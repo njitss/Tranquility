@@ -3,6 +3,7 @@ import {
   FabPill,
   Headphones,
   Icon,
+  MoreHorizontal,
   Pause,
   PilcrowLeft,
   PilcrowRight,
@@ -14,15 +15,11 @@ import {
   X,
   cn,
 } from "@tranquility/design-system";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { NARRATION_SPEED_PRESETS, formatNarrationSpeed } from "./narration-speed.js";
 import type { ReadAloudStatus } from "./read-aloud-controller.js";
 
-export const READ_ALOUD_SPEEDS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
-
-function formatSpeed(speed: number): string {
-  const formatted = Number.isInteger(speed) ? speed.toFixed(1) : String(speed);
-  return `${formatted}×`;
-}
+export const READ_ALOUD_SPEEDS = NARRATION_SPEED_PRESETS;
 
 function nextSpeed(current: number): number {
   let closestIdx = 0;
@@ -56,6 +53,11 @@ export interface ReadAloudFabProps {
   onReturnToAudio: () => void;
   onOpenSettings: () => void;
   onDismissError: () => void;
+  hasSpokenPlace?: boolean;
+  narrationSettingsOpen: boolean;
+  onOpenNarrationSettings: () => void;
+  narrationTriggerRef?: RefObject<HTMLButtonElement>;
+  children?: ReactNode;
 }
 
 /**
@@ -80,6 +82,11 @@ export function ReadAloudFab({
   onReturnToAudio,
   onOpenSettings,
   onDismissError,
+  hasSpokenPlace = false,
+  narrationSettingsOpen,
+  onOpenNarrationSettings,
+  narrationTriggerRef,
+  children,
 }: ReadAloudFabProps) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -111,7 +118,21 @@ export function ReadAloudFab({
   const isPlaying = status === "playing";
   const isLoading = status === "loading";
   const isActive = status === "playing" || status === "paused";
-  const expanded = hovered || focused;
+  const expanded = hovered || focused || narrationSettingsOpen;
+  const playButtonLabel = isLoading
+    ? "Loading Read-Aloud speech model"
+    : isPlaying
+      ? "Pause Read-Aloud"
+      : hasSpokenPlace
+        ? "Resume Read-Aloud"
+        : "Play Read-Aloud";
+  const playButtonTitle = isLoading
+    ? "Loading Read-Aloud speech model"
+    : isPlaying
+      ? "Pause Read-Aloud"
+      : hasSpokenPlace
+        ? "Resume from last spoken sentence"
+        : "Play Read-Aloud";
 
   const renderSpinner = (className?: string) => (
     <svg
@@ -257,13 +278,8 @@ export function ReadAloudFab({
         <button
           type="button"
           disabled={isLoading}
-          aria-label={
-            isLoading
-              ? "Loading Read-Aloud speech model"
-              : isPlaying
-                ? "Pause Read-Aloud"
-                : "Play Read-Aloud"
-          }
+          aria-label={playButtonLabel}
+          title={playButtonTitle}
           onClick={isPlaying ? onPause : onPlay}
           className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shadow-sm hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
@@ -320,9 +336,25 @@ export function ReadAloudFab({
           onClick={() => onSpeedChange(nextSpeed(speed))}
           className="px-1.5 py-0.5 rounded-full font-mono text-mono-sm font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          {formatSpeed(speed)}
+          {formatNarrationSpeed(speed)}
+        </button>
+
+        <span aria-hidden="true" className="w-px h-4 bg-outline-variant/80 shrink-0" />
+
+        <button
+          ref={narrationTriggerRef}
+          type="button"
+          aria-label="Narration settings"
+          title="Narration settings"
+          aria-haspopup="dialog"
+          aria-expanded={narrationSettingsOpen}
+          onClick={onOpenNarrationSettings}
+          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary shrink-0"
+        >
+          <Icon icon={MoreHorizontal} size="sm" />
         </button>
       </FabPill>
+      {children}
     </div>
   );
 }

@@ -747,8 +747,12 @@ describe("Highlight Colors Settings subsection", () => {
     const appearance = screen.getByTestId("appearance-section");
     expect(screen.getAllByTestId("appearance-section")).toHaveLength(1);
     const appRow = within(appearance).getByTestId("app-appearance-row");
+    const readerSubsection = within(appearance).getByTestId("reader-appearance-subsection");
     const subsection = within(appearance).getByTestId("highlight-colors-subsection");
-    expect(appRow.compareDocumentPosition(subsection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(appRow.compareDocumentPosition(readerSubsection)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(readerSubsection.compareDocumentPosition(subsection)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     const toggle = within(subsection).getByRole("button", { name: /^Highlight Colors/i });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
 

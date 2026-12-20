@@ -6,6 +6,7 @@ export interface HotkeyBinding {
   id: string;
   accelerator: string;
   action: HotkeyAction;
+  requiresRelease?: boolean;
 }
 
 export type HotkeyRegistrationStatus = "registered" | "unavailable";
@@ -28,6 +29,9 @@ export interface HotkeyRegistrationResult {
 export interface HotkeyAdapter {
   register(bindings: HotkeyBinding[]): Promise<HotkeyRegistrationResult[]>;
   getRegistrationResults?(): HotkeyRegistrationResult[];
+  subscribeToRegistrationResults?(
+    listener: (results: HotkeyRegistrationResult[]) => void,
+  ): () => void;
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void;
   onHotkeyUp(listener: (action: HotkeyAction) => void): () => void;
   dispose(): Promise<void>;
@@ -66,6 +70,7 @@ export interface PermissionAdapter {
   requestMicrophonePermission(): Promise<PermissionStatus>;
   requestAccessibilityPermission(): Promise<PermissionStatus>;
   requestInputMonitoringPermission(): Promise<PermissionStatus>;
+  requestSpeechRecognitionPermission(): Promise<PermissionStatus>;
 }
 
 export interface AutostartAdapter {
