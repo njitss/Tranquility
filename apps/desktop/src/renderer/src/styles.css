@@ -1,2 +1,63 @@
 @import "@tranquility/design-system/styles.css";
 @source "./";
+
+@keyframes tq-reader-search-popdown-opacity {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tq-reader-search-popdown-transform {
+  from {
+    transform: translateY(-8px) scale(0.92);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tq-reader-search-inner-opacity {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tq-reader-search-inner-transform {
+  from {
+    transform: translateY(-4px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.reader-search-popdown {
+  transform-origin: top right;
+  animation:
+    tq-reader-search-popdown-opacity 180ms ease both,
+    tq-reader-search-popdown-transform 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.reader-search-inner {
+  animation:
+    tq-reader-search-inner-opacity 160ms ease 30ms both,
+    tq-reader-search-inner-transform 220ms cubic-bezier(0.16, 1, 0.3, 1) 30ms both;
+}
+
+#reader-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-search-popdown,
+  .reader-search-inner {
+    animation: none;
+  }
+}
