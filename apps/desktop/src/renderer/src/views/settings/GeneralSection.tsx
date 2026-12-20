@@ -7,7 +7,6 @@ import {
   Card,
   CircleCheck,
   Clock,
-  CollapsibleSection,
   Download,
   ExternalLink,
   Globe,
@@ -15,8 +14,6 @@ import {
   LoaderCircle,
   type LucideIcon,
   Mic,
-  Modal,
-  Network,
   RefreshCw,
   Select,
   ShieldCheck,
@@ -26,20 +23,16 @@ import {
   Text,
   cn,
 } from "@tranquility/design-system";
-import {
-  type AppSettings,
-  type DesktopAppState,
-  type DockMode,
-  type McpServerStatus,
-  type PartialAppSettings,
-  type PermissionStatus,
-  STOPPED_MCP_SERVER_STATUS,
-  type UpdateStateSnapshot,
+import type {
+  AppSettings,
+  DesktopAppState,
+  DockMode,
+  PartialAppSettings,
+  PermissionStatus,
+  UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
-import { copyTextToClipboard } from "../../components/TextSelectionPopover.js";
-import { MCP_TRANSPORT_GUIDANCE, McpConnectHelp } from "./McpConnectHelp.js";
 import { shouldShowRow } from "./search.js";
 
 export const GLOBE_FN_GUIDANCE =
@@ -48,16 +41,13 @@ export const POST_EVENT_CAPTURE_GUIDANCE =
   "Option+S works without Input Monitoring, while selection capture requires Accessibility. The pasteboard copy fallback also requires PostEvent, which macOS grants under Accessibility.";
 export const PRELOAD_READ_ALOUD_MODEL_DESCRIPTION =
   "Start loading the selected Speech Engine and Model when Tranquility opens so Read-Aloud starts faster. Uses extra memory; Models not yet downloaded begin downloading.";
-export const MCP_SERVER_DESCRIPTION =
-  "Let local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI send text to Read-Aloud. Listens only on 127.0.0.1 and requires a bearer token. Tranquility must stay running.";
-export const READ_ALOUD_SHORTCUT_FALLBACK_WARNING =
-  "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.";
-export const MCP_SERVER_SECURITY_WARNING =
-  "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.";
 export const DICTATION_PERMISSIONS_CAVEAT =
   "In development builds, macOS may attribute permission prompts to your terminal or Electron instead of Tranquility. Packaged prompts for Tranquility itself. Restart Tranquility after changing permissions.";
 export const ACCESSIBILITY_PASTE_HELPER_COPY =
   "Accessibility lets Tranquility paste dictated text into other apps.";
+
+export const READ_ALOUD_SHORTCUT_FALLBACK_WARNING =
+  "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.";
 
 type PermissionKey = "microphone" | "speechRecognition" | "accessibility" | "inputMonitoring";
 type PermissionAction = () => unknown;
@@ -66,8 +56,6 @@ export interface GeneralSectionProps {
   settings: AppSettings;
   permissions: DesktopAppState["permissions"];
   readAloudShortcut: DesktopAppState["readAloudShortcut"];
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
@@ -75,11 +63,6 @@ export interface GeneralSectionProps {
   onRequestSpeechRecognitionPermission?: PermissionAction;
   onRequestAccessibilityPermission?: PermissionAction;
   onRequestInputMonitoringPermission?: PermissionAction;
-  mcpServerStatus?: McpServerStatus;
-  mcpServerRetrying?: boolean;
-  onRetryMcpServer?: () => void;
-  mcpServerRegenerating?: boolean;
-  onRegenerateMcpServerToken?: () => Promise<void> | void;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
@@ -176,19 +159,6 @@ function updateStatusPresentation(state: UpdateStateSnapshot): UpdateStatusPrese
   }
 }
 
-function formatMcpServerStatus(status: McpServerStatus): string {
-  switch (status.status) {
-    case "starting":
-      return "Starting…";
-    case "running":
-      return `Running at ${status.url ?? ""}`;
-    case "error":
-      return `Error: ${status.error ?? "Unknown error"}`;
-    default:
-      return "Stopped";
-  }
-}
-
 function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
   if (status === "granted") {
     return (
@@ -206,14 +176,12 @@ function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
 }
 
 /**
- * Collapsible General section with Window & Startup, Read-Aloud Shortcut, and System Permissions.
+ * Flat General Settings section with Updates, Window & Startup, Read-Aloud Shortcut, and System Permissions.
  */
 export function GeneralSection({
   settings,
   permissions,
   readAloudShortcut,
-  open,
-  onOpenChange,
   searchQuery,
   sectionMatches,
   onUpdateSettings,
@@ -221,21 +189,10 @@ export function GeneralSection({
   onRequestSpeechRecognitionPermission,
   onRequestAccessibilityPermission,
   onRequestInputMonitoringPermission,
-  mcpServerStatus = STOPPED_MCP_SERVER_STATUS,
-  mcpServerRetrying = false,
-  onRetryMcpServer,
-  mcpServerRegenerating = false,
-  onRegenerateMcpServerToken,
   updateState,
   onCheckForUpdates,
   onOpenUpdateRelease,
 }: GeneralSectionProps) {
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
-  const [tokenCopyFeedback, setTokenCopyFeedback] = useState<{
-    token: string;
-    message: string;
-  } | null>(null);
-  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState<Partial<Record<PermissionKey, boolean>>>({});
   const [permissionError, setPermissionError] = useState<{
     key: PermissionKey;
@@ -316,30 +273,6 @@ export function GeneralSection({
       <PermissionStatusIcon status={status} />
     </span>
   );
-  const mcpToken = mcpServerStatus.token ?? null;
-  const mcpRunning = mcpServerStatus.status === "running";
-  const tokenRevealed = Boolean(mcpToken && revealedToken === mcpToken);
-  const copyFeedback =
-    tokenCopyFeedback && tokenCopyFeedback.token === mcpToken ? tokenCopyFeedback.message : null;
-
-  const handleCopyToken = async (): Promise<void> => {
-    if (!mcpToken) {
-      return;
-    }
-    const copied = await copyTextToClipboard(mcpToken);
-    setTokenCopyFeedback({
-      token: mcpToken,
-      message: copied ? "Token copied." : "Clipboard unavailable.",
-    });
-  };
-
-  const handleConfirmRegenerate = async (): Promise<void> => {
-    if (!onRegenerateMcpServerToken || mcpServerRegenerating) {
-      return;
-    }
-    await onRegenerateMcpServerToken();
-    setConfirmingRegenerate(false);
-  };
 
   const showDock = shouldShowRow(
     searchQuery,
@@ -382,24 +315,6 @@ export function GeneralSection({
   );
   const showWindowStartup =
     showDock || showLaunch || showStartMinimized || showOverlay || showPreloadReadAloud;
-  const showMcpServer = shouldShowRow(
-    searchQuery,
-    sectionMatches,
-    "Built-in MCP server",
-    "MCP",
-    "server",
-    "Claude Code",
-    "Cursor",
-    "VS Code",
-    "Copilot",
-    "Codex",
-    "Gemini",
-    "Connect an AI client",
-    "Streamable HTTP",
-    "stdio",
-    "tranquility-mcp",
-    "token",
-  );
 
   const resolvedUpdateState =
     updateState && updateState.currentVersion.trim().length > 0 ? updateState : null;
@@ -457,17 +372,19 @@ export function GeneralSection({
 
   return (
     <Card variant="shell" data-testid="general-section">
-      <CollapsibleSection
-        title="General"
-        icon={SlidersHorizontal}
-        open={open}
-        onOpenChange={onOpenChange}
-      >
-        <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
+      <div className="flex flex-col gap-gutter-sm">
+        <div className="flex items-center gap-2 px-1.5 py-1">
+          <Icon icon={SlidersHorizontal} size="sm" className="shrink-0 text-on-surface-variant" />
+          <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+            General
+          </h2>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
           {resolvedUpdateState && updateStatus && showUpdates ? (
             <div
               data-testid="updates-row"
-              className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
             >
               <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                 <Icon
@@ -553,14 +470,14 @@ export function GeneralSection({
           ) : null}
 
           {showWindowStartup ? (
-            <Card as="div" variant="nested" className="flex flex-col gap-2.5">
-              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+            <div className="flex flex-col gap-1 px-3 py-2">
+              <div className="inline-flex items-center gap-1.5 px-0.5 py-1 font-label text-label-md text-on-surface">
                 <Icon icon={AppWindow} size="xs" className="text-on-surface-variant" />
                 <span>Window &amp; Startup</span>
               </div>
 
               {showDock ? (
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3 py-1">
                   <label
                     htmlFor="general-dock-mode"
                     className="font-ui text-ui-md text-on-surface shrink-0"
@@ -585,79 +502,75 @@ export function GeneralSection({
                 </div>
               ) : null}
 
-              {showLaunch || showStartMinimized || showOverlay || showPreloadReadAloud ? (
-                <div className="flex flex-col divide-y divide-outline-variant/60 border-t border-outline-variant/60">
-                  {showLaunch ? (
-                    <Switch
-                      id="general-launch-login"
-                      data-testid="general-launch-login"
-                      className="py-2"
-                      checked={settings.general.launchAtLogin}
-                      onCheckedChange={(checked) =>
-                        void onUpdateSettings({ general: { launchAtLogin: checked } })
-                      }
-                      label="Launch at login"
-                    />
-                  ) : null}
+              <div className="flex flex-col divide-y divide-outline-variant/60">
+                {showLaunch ? (
+                  <Switch
+                    id="general-launch-login"
+                    data-testid="general-launch-login"
+                    className="py-2"
+                    checked={settings.general.launchAtLogin}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({ general: { launchAtLogin: checked } })
+                    }
+                    label="Launch at login"
+                  />
+                ) : null}
 
-                  {showStartMinimized ? (
-                    <Switch
-                      id="general-start-minimized"
-                      data-testid="general-start-minimized"
-                      className="py-2"
-                      checked={settings.general.startMinimizedToTray}
-                      onCheckedChange={(checked) =>
-                        void onUpdateSettings({
-                          general: { startMinimizedToTray: checked },
-                        })
-                      }
-                      label="Start minimized to menu bar"
-                    />
-                  ) : null}
+                {showStartMinimized ? (
+                  <Switch
+                    id="general-start-minimized"
+                    data-testid="general-start-minimized"
+                    className="py-2"
+                    checked={settings.general.startMinimizedToTray}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({
+                        general: { startMinimizedToTray: checked },
+                      })
+                    }
+                    label="Start minimized to menu bar"
+                  />
+                ) : null}
 
-                  {showOverlay ? (
-                    <Switch
-                      id="general-show-overlay"
-                      data-testid="general-show-overlay"
-                      className="pt-2"
-                      checked={settings.general.showOverlay}
-                      onCheckedChange={(checked) =>
-                        void onUpdateSettings({ general: { showOverlay: checked } })
-                      }
-                      label="Floating status overlay"
-                    />
-                  ) : null}
+                {showOverlay ? (
+                  <Switch
+                    id="general-show-overlay"
+                    data-testid="general-show-overlay"
+                    className="py-2"
+                    checked={settings.general.showOverlay}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({ general: { showOverlay: checked } })
+                    }
+                    label="Floating status overlay"
+                  />
+                ) : null}
 
-                  {showPreloadReadAloud ? (
-                    <Switch
-                      id="general-preload-read-aloud-model"
-                      data-testid="general-preload-read-aloud-model"
-                      className="py-2"
-                      checked={settings.general.preloadReadAloudModel}
-                      onCheckedChange={(checked) =>
-                        void onUpdateSettings({
-                          general: { preloadReadAloudModel: checked },
-                        })
-                      }
-                      label="Preload Read-Aloud Model"
-                      labelAccessory={
-                        <InfoTooltip label="About Preload Read-Aloud Model">
-                          <span>{PRELOAD_READ_ALOUD_MODEL_DESCRIPTION}</span>
-                        </InfoTooltip>
-                      }
-                    />
-                  ) : null}
-                </div>
-              ) : null}
-            </Card>
+                {showPreloadReadAloud ? (
+                  <Switch
+                    id="general-preload-read-aloud-model"
+                    data-testid="general-preload-read-aloud-model"
+                    className="py-2"
+                    checked={settings.general.preloadReadAloudModel}
+                    onCheckedChange={(checked) =>
+                      void onUpdateSettings({
+                        general: { preloadReadAloudModel: checked },
+                      })
+                    }
+                    label="Preload Read-Aloud Model"
+                    labelAccessory={
+                      <InfoTooltip label="About Preload Read-Aloud Model">
+                        <span>{PRELOAD_READ_ALOUD_MODEL_DESCRIPTION}</span>
+                      </InfoTooltip>
+                    }
+                  />
+                ) : null}
+              </div>
+            </div>
           ) : null}
 
           {showShortcutCard ? (
-            <Card
-              as="div"
-              variant="nested"
+            <div
               data-testid="read-aloud-shortcut-card"
-              className="flex flex-col gap-2.5"
+              className="flex flex-col gap-2.5 border-t border-outline-variant/60 px-3 py-2"
             >
               <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
                 <Icon icon={Globe} size="xs" className="text-on-surface-variant" />
@@ -780,162 +693,13 @@ export function GeneralSection({
                   </p>
                 ) : null}
               </div>
-            </Card>
-          ) : null}
-
-          {showMcpServer ? (
-            <Card
-              as="div"
-              variant="nested"
-              data-testid="mcp-server-card"
-              className="flex flex-col gap-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
-                  <Icon icon={Network} size="xs" className="text-on-surface-variant" />
-                  <span>Built-in MCP server</span>
-                  <InfoTooltip label="About Built-in MCP server">
-                    <span>{MCP_SERVER_DESCRIPTION}</span>
-                    <span data-testid="mcp-server-guidance">{MCP_TRANSPORT_GUIDANCE}</span>
-                  </InfoTooltip>
-                </div>
-                <Switch
-                  id="general-mcp-server"
-                  data-testid="general-mcp-server"
-                  aria-label="Built-in MCP server"
-                  checked={settings.general.mcpServerEnabled}
-                  onCheckedChange={(checked) =>
-                    void onUpdateSettings({ general: { mcpServerEnabled: checked } })
-                  }
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 font-ui text-label-md text-on-surface-variant">
-                <output data-testid="mcp-server-status" className="font-ui text-label-md">
-                  {formatMcpServerStatus(mcpServerStatus)}
-                </output>
-                {mcpServerStatus.status === "error" ? (
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={mcpServerRetrying}
-                    onClick={onRetryMcpServer}
-                  >
-                    {mcpServerRetrying ? "Retrying…" : "Retry"}
-                  </Button>
-                ) : null}
-              </div>
-
-              {mcpRunning ? (
-                <div
-                  data-testid="mcp-server-security-warning"
-                  role="note"
-                  className="flex items-start gap-1.5 rounded-control border border-status-warn/40 bg-status-warn/10 px-2.5 py-2 font-ui text-label-md text-on-surface"
-                >
-                  <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0 text-status-warn" />
-                  <span>{MCP_SERVER_SECURITY_WARNING}</span>
-                </div>
-              ) : null}
-
-              {mcpRunning && mcpToken ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="font-label text-label-md text-on-surface">Access token</span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code
-                      data-testid="mcp-server-token"
-                      className="min-w-0 flex-1 truncate rounded-control border border-outline-variant bg-surface-container-low px-2.5 py-1.5 font-mono text-mono-sm text-on-surface"
-                    >
-                      {tokenRevealed ? mcpToken : "•".repeat(24)}
-                    </code>
-                    <Button
-                      variant="utility"
-                      size="sm"
-                      data-testid="mcp-token-reveal"
-                      aria-pressed={tokenRevealed}
-                      onClick={() => setRevealedToken(tokenRevealed ? null : mcpToken)}
-                    >
-                      {tokenRevealed ? "Hide" : "Reveal"}
-                    </Button>
-                    <Button
-                      variant="utility"
-                      size="sm"
-                      data-testid="mcp-token-copy"
-                      onClick={() => void handleCopyToken()}
-                    >
-                      Copy
-                    </Button>
-                  </div>
-                  {copyFeedback ? (
-                    <output className="font-ui text-label-md text-on-surface-variant">
-                      {copyFeedback}
-                    </output>
-                  ) : null}
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="utility"
-                      size="sm"
-                      data-testid="mcp-token-regenerate"
-                      disabled={mcpServerRegenerating}
-                      onClick={() => setConfirmingRegenerate(true)}
-                    >
-                      Regenerate token
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-
-              <McpConnectHelp
-                url={mcpServerStatus.url}
-                token={mcpToken}
-                status={mcpServerStatus.status}
-              />
-
-              <Modal
-                open={confirmingRegenerate}
-                onOpenChange={(nextOpen) => {
-                  if (!nextOpen && !mcpServerRegenerating) {
-                    setConfirmingRegenerate(false);
-                  }
-                }}
-                role="alertdialog"
-                aria-labelledby="mcp-regenerate-title"
-                className="max-w-md"
-              >
-                <div className="flex flex-col gap-gutter-xs">
-                  <Text as="h2" id="mcp-regenerate-title" variant="title-md">
-                    Regenerate token?
-                  </Text>
-                  <Text variant="ui-md" tone="muted">
-                    This restarts the Built-in MCP server and immediately invalidates existing
-                    client tokens. Update your AI clients with the new token.
-                  </Text>
-                </div>
-                <div className="flex items-center justify-end gap-gutter-sm">
-                  <Button
-                    variant="tertiary"
-                    disabled={mcpServerRegenerating}
-                    onClick={() => setConfirmingRegenerate(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="primary"
-                    data-testid="mcp-token-regenerate-confirm"
-                    disabled={mcpServerRegenerating}
-                    onClick={() => void handleConfirmRegenerate()}
-                  >
-                    {mcpServerRegenerating ? "Regenerating…" : "Confirm regenerate"}
-                  </Button>
-                </div>
-              </Modal>
-            </Card>
+            </div>
           ) : null}
 
           {showPermissions ? (
-            <Card
-              as="div"
-              variant="nested"
+            <div
               data-testid="system-permissions-row"
-              className="flex flex-col gap-2"
+              className="flex flex-col gap-2 border-t border-outline-variant/60 px-3 py-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
@@ -993,10 +757,10 @@ export function GeneralSection({
                   {permissionError.message}
                 </p>
               ) : null}
-            </Card>
+            </div>
           ) : null}
         </div>
-      </CollapsibleSection>
+      </div>
     </Card>
   );
 }

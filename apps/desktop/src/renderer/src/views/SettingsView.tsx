@@ -1,4 +1,21 @@
-import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
+import {
+  AlertCircle,
+  AudioLines,
+  Button,
+  Card,
+  CloudSync,
+  Icon,
+  Input,
+  Mic,
+  Modal,
+  Network,
+  Palette,
+  Search,
+  SlidersHorizontal,
+  Text,
+  X,
+  cn,
+} from "@tranquility/design-system";
 import {
   type AppSettings,
   DEFAULT_DICTATION_STATUS,
@@ -32,11 +49,12 @@ import {
   type UpdateStateSnapshot,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
+import { McpServerSection } from "./settings/McpServerSection.js";
 import {
   PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
   PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
@@ -53,21 +71,14 @@ export interface SettingsViewProps {
   repository?: LibraryRepository;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onClose?: () => void;
   focusRequest?: { section: SettingsSection; token: number } | null;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
 }
-
-type SettingsSectionKey = "general" | "appearance" | "storage" | "tts" | "stt";
-
-const NOT_CONNECTED_SYNC_STATE: SyncStateSnapshot = {
-  phase: "not-connected",
-  connectedFolderPath: null,
-  lastSyncedAt: null,
-  pendingCount: 0,
-  errorReason: null,
-};
 
 const STORAGE_SEARCH_TERMS = [
   "Storage",
@@ -99,6 +110,227 @@ const STORAGE_SEARCH_TERMS = [
   "Downloading",
   "Pending",
 ] as const;
+
+interface SettingsNavSection {
+  section: SettingsSection;
+  label: string;
+  titleTerms: readonly string[];
+  contentTerms: readonly string[];
+  icon: typeof SlidersHorizontal;
+}
+
+const SETTINGS_NAV_SECTIONS = [
+  {
+    section: "general",
+    label: "General",
+    titleTerms: ["General"],
+    contentTerms: [
+      "Window & Startup",
+      "Dock & Menu Bar",
+      "dock mode",
+      "menu bar",
+      "Launch at login",
+      "Start minimized to menu bar",
+      "tray",
+      "Floating status overlay",
+      "Overlay Pill",
+      "Preload Read-Aloud Model",
+      "preload",
+      "Model",
+      "memory",
+      "Read-Aloud",
+      "Speech Engine",
+      "System Permissions",
+      "Permission",
+      "Permissions",
+      "Microphone",
+      "Speech Recognition",
+      "Accessibility",
+      "Allow Microphone",
+      "Open Microphone Settings",
+      "Allow Speech Recognition",
+      "Open Speech Recognition Settings",
+      "Allow Accessibility",
+      "Open Accessibility Settings",
+      "About Dictation permissions",
+      "Read-Aloud Shortcut",
+      "Read Aloud Shortcut",
+      "Option+Fn",
+      "Option+S",
+      "Option S",
+      "Globe/Fn",
+      "Globe",
+      "Fn",
+      "Input Monitoring",
+      "PostEvent",
+      "Shortcut",
+      "Capture",
+      "Updates",
+      "Update",
+      "Version",
+      "Release notes",
+      "GitHub",
+      "Check for updates",
+    ],
+    icon: SlidersHorizontal,
+  },
+  {
+    section: "appearance",
+    label: "Appearance",
+    titleTerms: ["Appearance"],
+    contentTerms: [
+      "App Appearance",
+      "App Theme",
+      "app theme",
+      "E-Reader Appearance",
+      "E-Reader Themes",
+      "Reader Theme",
+      "Reader Themes",
+      "Reader Formatting",
+      "theme",
+      "color",
+      "contrast",
+      "preview",
+      "custom theme",
+      "palette",
+      "swatch",
+      "swatches",
+      "Highlight Colors",
+      "Highlight Palette",
+      "highlight",
+      "Add color",
+      "Edit color",
+      "Recolor",
+      "Delete color",
+      "Reassign",
+      "Reassignment",
+      "EPUB Reader",
+      "preset",
+      "role",
+      "page background",
+      "page text",
+      "muted text",
+      "text selection",
+      "EPUB",
+      "Paper",
+      "Warm",
+      "Obsidian",
+      "Match macOS",
+      "Light",
+      "Dark",
+      "System",
+      "Custom",
+    ],
+    icon: Palette,
+  },
+  {
+    section: "storage",
+    label: "Storage",
+    titleTerms: ["Storage"],
+    contentTerms: [...STORAGE_SEARCH_TERMS, "Back Up Now", "Restore", "Choose Folder"],
+    icon: CloudSync,
+  },
+  {
+    section: "read-aloud",
+    label: "Read-Aloud (TTS)",
+    titleTerms: ["Read-Aloud", "Read-Aloud (TTS)", "Text-to-Speech", "TTS"],
+    contentTerms: [
+      "Provider & Voice",
+      "Speech Engine & Voice",
+      "Load",
+      "Unload",
+      "Speech Engine",
+      "Voice",
+      "Delete Cache",
+      "Cancel",
+      "Style Instruction",
+      "Tune your model",
+      "Tune",
+      "Prosody & Pacing",
+      "Speed",
+      "Pitch",
+      "Volume",
+      "Expressiveness",
+      "Sentence Pause",
+      "background playback",
+      "Test Playback",
+      "Sample Playback",
+      "Play",
+      "Stop",
+      "Pronunciation Lexicon",
+      "Pronunciation",
+      "Lexicon",
+      "Pronounce",
+      "Respelling",
+      "Phonetic",
+      "Word or phrase",
+      "Per-book",
+      "Book override",
+      "Preview",
+    ],
+    icon: AudioLines,
+  },
+  {
+    section: "dictation",
+    label: "Dictation (STT)",
+    titleTerms: ["Dictation", "Dictation (STT)", "Speech-to-Text", "STT"],
+    contentTerms: [
+      "Apple Speech",
+      "On-device",
+      "Hold",
+      "Toggle",
+      "Language",
+      "Auto-detect",
+      "Alt+Space",
+      "⌥ Space",
+      "Shortcut",
+      "Download Language",
+      "Mock Dictation",
+      "Test mode",
+      "Unavailable",
+      "Ready",
+      "On-Device Speech Engine",
+      "Configure the local speech recognition language and dictation shortcut.",
+    ],
+    icon: Mic,
+  },
+  {
+    section: "mcp-server",
+    label: "MCP Server",
+    titleTerms: ["MCP Server", "MCP", "Built-in MCP server"],
+    contentTerms: [
+      "Built-in MCP server",
+      "MCP",
+      "server",
+      "Claude Code",
+      "Cursor",
+      "VS Code",
+      "Copilot",
+      "Codex",
+      "Gemini",
+      "Connect an AI client",
+      "Streamable HTTP",
+      "stdio",
+      "tranquility-mcp",
+      "token",
+      "Access token",
+      "Regenerate token",
+      "Reveal",
+      "Copy",
+      "Retry",
+      "client snippets",
+    ],
+    icon: Network,
+  },
+] as const satisfies readonly SettingsNavSection[];
+
+const NOT_CONNECTED_SYNC_STATE: SyncStateSnapshot = {
+  phase: "not-connected",
+  connectedFolderPath: null,
+  lastSyncedAt: null,
+  pendingCount: 0,
+  errorReason: null,
+};
 
 type PreviewTarget = { kind: "draft" } | { kind: "entry"; entryId: string };
 
@@ -160,13 +392,16 @@ async function fetchPronunciationEntriesFromBridge(
 }
 
 /**
- * Single-column Zen Settings workspace for General, Read-Aloud, and Dictation preferences.
+ * Settings modal with a left navigation rail, cross-section search, and a flat card for the selected section.
  */
 export function SettingsView({
   bridge,
   repository,
   settings,
   onUpdateSettings,
+  open = true,
+  onOpenChange,
+  onClose,
   focusRequest = null,
   updateState,
   onCheckForUpdates,
@@ -230,28 +465,43 @@ export function SettingsView({
   }, [repository, bridge]);
   const [readerFormatting, setReaderFormatting] =
     useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
-  const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
-  const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
-    general: true,
-    appearance: true,
-    storage: true,
-    tts: true,
-    stt: true,
-  });
+  const [activeSection, setActiveSection] = useState<SettingsSection>("general");
+  const [pendingNavFocus, setPendingNavFocus] = useState<number | null>(null);
   const [syncState, setSyncState] = useState<SyncStateSnapshot>(NOT_CONNECTED_SYNC_STATE);
   const [syncCandidates, setSyncCandidates] = useState<SyncFolderCandidate[]>([]);
   const [syncConnecting, setSyncConnecting] = useState(false);
   const [syncConnectError, setSyncConnectError] = useState<SyncConnectErrorReason | null>(null);
-  const readAloudSectionRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const navButtonRefs = useRef(new Map<SettingsSection, HTMLButtonElement | null>());
+  const titleId = useId();
 
   useEffect(() => {
-    if (focusRequest?.section !== "read-aloud") {
+    if (!open) {
+      wasOpenRef.current = false;
       return;
     }
-    setSearchQuery("");
-    setOpenSections((prev) => (prev.tts ? prev : { ...prev, tts: true }));
-    setPendingReadAloudFocusToken(focusRequest.token);
-  }, [focusRequest]);
+    const opening = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (focusRequest) {
+      setSearchQuery("");
+      setActiveSection(focusRequest.section);
+      setPendingNavFocus(focusRequest.token);
+      return;
+    }
+    if (opening) {
+      setSearchQuery("");
+      setActiveSection("general");
+      setPendingNavFocus(null);
+    }
+  }, [open, focusRequest]);
+
+  useEffect(() => {
+    if (pendingNavFocus === null || !open) {
+      return;
+    }
+    navButtonRefs.current.get(activeSection)?.focus();
+    setPendingNavFocus(null);
+  }, [pendingNavFocus, open, activeSection]);
 
   useEffect(() => {
     if (!bridge) {
@@ -644,203 +894,75 @@ export function SettingsView({
   const normalizedQuery = searchQuery.trim();
   const isSearching = normalizedQuery.length > 0;
 
-  const generalTitleMatch = matchesSearch(searchQuery, "General");
-  const appearanceTitleMatch = matchesSearch(searchQuery, "Appearance");
-  const storageTitleMatch = matchesSearch(searchQuery, "Storage");
-  const ttsTitleMatch = matchesSearch(searchQuery, "Read-Aloud", "Text-to-Speech", "TTS");
-  const sttTitleMatch = matchesSearch(searchQuery, "Dictation", "Speech-to-Text", "STT");
-
-  const generalMatches =
-    generalTitleMatch ||
-    matchesSearch(
-      searchQuery,
-      "Window & Startup",
-      "Dock & Menu Bar",
-      "dock mode",
-      "menu bar",
-      "Launch at login",
-      "Start minimized to menu bar",
-      "tray",
-      "Floating status overlay",
-      "Overlay Pill",
-      "Preload Read-Aloud Model",
-      "preload",
-      "Model",
-      "memory",
-      "Read-Aloud",
-      "Speech Engine",
-      "System Permissions",
-      "Permission",
-      "Permissions",
-      "Microphone",
-      "Speech Recognition",
-      "Accessibility",
-      "Allow Microphone",
-      "Open Microphone Settings",
-      "Allow Speech Recognition",
-      "Open Speech Recognition Settings",
-      "Allow Accessibility",
-      "Open Accessibility Settings",
-      "About Dictation permissions",
-      "Read-Aloud Shortcut",
-      "Read Aloud Shortcut",
-      "Option+Fn",
-      "Option+S",
-      "Option S",
-      "Globe/Fn",
-      "Globe",
-      "Fn",
-      "Input Monitoring",
-      "PostEvent",
-      "Shortcut",
-      "Capture",
-      "Built-in MCP server",
-      "MCP",
-      "server",
-      "Claude Code",
-      "Cursor",
-      "VS Code",
-      "Copilot",
-      "Codex",
-      "Gemini",
-      "Connect an AI client",
-      "Streamable HTTP",
-      "stdio",
-      "tranquility-mcp",
-      "token",
-      "Updates",
-      "Update",
-      "Version",
-      "Release notes",
-      "GitHub",
-      "Check for updates",
-    );
-
-  const appearanceMatches =
-    appearanceTitleMatch ||
-    matchesSearch(
-      searchQuery,
-      "App Appearance",
-      "App Theme",
-      "app theme",
-      "E-Reader Appearance",
-      "E-Reader Themes",
-      "Reader Theme",
-      "Reader Themes",
-      "Reader Formatting",
-      "theme",
-      "color",
-      "contrast",
-      "preview",
-      "custom theme",
-      "palette",
-      "swatch",
-      "swatches",
-      "Highlight Colors",
-      "Highlight Palette",
-      "highlight",
-      "Add color",
-      "Edit color",
-      "Recolor",
-      "Delete color",
-      "Reassign",
-      "Reassignment",
-      "EPUB Reader",
-      "preset",
-      "role",
-      "page background",
-      "page text",
-      "muted text",
-      "text selection",
-      "EPUB",
-      "Paper",
-      "Warm",
-      "Obsidian",
-      "Match macOS",
-      "Light",
-      "Dark",
-      "System",
-      "Custom",
-    );
-
-  const storageMatches = storageTitleMatch || matchesSearch(searchQuery, ...STORAGE_SEARCH_TERMS);
-
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
   const ttsModel = ttsProvider?.models.find((m) => m.id === settings.tts.modelId);
   const ttsSchemaTerms = collectSchemaSearchTerms(ttsProvider, ttsModel);
-  const ttsMatches =
-    ttsTitleMatch ||
-    matchesSearch(
-      searchQuery,
-      "Speech Engine & Voice",
-      "Load",
-      "Unload",
-      "Speech Engine",
-      "Voice",
-      "Delete Cache",
-      "Cancel",
-      "Style Instruction",
-      "Prosody & Pacing",
-      "Speed",
-      "Pitch",
-      "Volume",
-      "Expressiveness",
-      "Sentence Pause",
-      "Test Playback",
-      "Play",
-      "Stop",
-      "Pronunciation Lexicon",
-      "Pronunciation",
-      "Lexicon",
-      "Pronounce",
-      "Respelling",
-      "Phonetic",
-      "Word or phrase",
-      "Per-book",
-      "Book override",
-      "Preview",
-      ...ttsSchemaTerms,
-    );
 
-  const sttMatches =
-    sttTitleMatch ||
-    matchesSearch(
-      searchQuery,
-      "Dictation",
-      "Speech-to-Text",
-      "STT",
-      "Apple Speech",
-      "On-device",
-      "Hold",
-      "Toggle",
-      "Language",
-      "Alt+Space",
-      "Download Language",
-      "Mock Dictation",
-      "Test mode",
-      "Unavailable",
-      "Ready",
-    );
+  const titleMatchesBySection = Object.fromEntries(
+    SETTINGS_NAV_SECTIONS.map((entry) => [
+      entry.section,
+      matchesSearch(searchQuery, entry.label, ...entry.titleTerms),
+    ]),
+  ) as Record<SettingsSection, boolean>;
+  const sectionMatchesBySection = Object.fromEntries(
+    SETTINGS_NAV_SECTIONS.map((entry) => [
+      entry.section,
+      titleMatchesBySection[entry.section] ||
+        matchesSearch(
+          searchQuery,
+          ...entry.contentTerms,
+          ...(entry.section === "read-aloud" ? ttsSchemaTerms : []),
+        ),
+    ]),
+  ) as Record<SettingsSection, boolean>;
 
-  const anySectionVisible =
-    generalMatches || appearanceMatches || storageMatches || ttsMatches || sttMatches;
+  const visibleSections = isSearching
+    ? SETTINGS_NAV_SECTIONS.filter((entry) => sectionMatchesBySection[entry.section])
+    : SETTINGS_NAV_SECTIONS;
+  const effectiveSection = activeSection;
+  const activeNavEntry =
+    SETTINGS_NAV_SECTIONS.find((entry) => entry.section === effectiveSection) ??
+    SETTINGS_NAV_SECTIONS[0];
+  const anySectionVisible = visibleSections.length > 0;
 
-  useEffect(() => {
-    if (pendingReadAloudFocusToken === null || searchQuery.trim() !== "" || !ttsMatches) {
+  const handleClose = () => {
+    onOpenChange?.(false);
+    onClose?.();
+  };
+
+  const handleSearchChange = (nextQuery: string) => {
+    setSearchQuery(nextQuery);
+    if (nextQuery.trim().length === 0) {
       return;
     }
-    const node = readAloudSectionRef.current;
-    const trigger = node?.querySelector<HTMLElement>("button[aria-controls]");
-    if (!node || !trigger) {
+    const titleMatch = SETTINGS_NAV_SECTIONS.find((entry) =>
+      matchesSearch(nextQuery, entry.label, ...entry.titleTerms),
+    );
+    if (titleMatch) {
+      setActiveSection(titleMatch.section);
       return;
     }
-    trigger.focus();
-    node.scrollIntoView?.({ block: "nearest" });
-    setPendingReadAloudFocusToken(null);
-  }, [pendingReadAloudFocusToken, searchQuery, ttsMatches]);
-
-  const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
-    setOpenSections((prev) => ({ ...prev, [section]: open }));
+    const currentEntry = SETTINGS_NAV_SECTIONS.find((entry) => entry.section === activeSection);
+    if (
+      currentEntry &&
+      matchesSearch(
+        nextQuery,
+        ...currentEntry.contentTerms,
+        ...(currentEntry.section === "read-aloud" ? ttsSchemaTerms : []),
+      )
+    ) {
+      return;
+    }
+    const firstMatch = SETTINGS_NAV_SECTIONS.find((entry) =>
+      matchesSearch(
+        nextQuery,
+        ...entry.contentTerms,
+        ...(entry.section === "read-aloud" ? ttsSchemaTerms : []),
+      ),
+    );
+    if (firstMatch) {
+      setActiveSection(firstMatch.section);
+    }
   };
 
   const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
@@ -1588,226 +1710,274 @@ export function SettingsView({
   };
 
   return (
-    <section
-      aria-label="Settings"
-      className="w-full max-w-[660px] mx-auto flex flex-col gap-gutter-md"
+    <Modal
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          handleClose();
+        }
+      }}
+      aria-labelledby={titleId}
+      className="h-[min(760px,calc(100vh-2rem))] w-full max-w-[980px] gap-0 overflow-hidden p-0"
     >
-      <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-        <Text as="h1" variant="headline-md">
-          Settings
-        </Text>
-        <div className="relative w-52">
-          <Icon
-            icon={Search}
-            size="xs"
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
-          />
-          <Input
-            aria-label="Search settings"
-            placeholder="Search settings…"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            className="pl-8 py-1.5"
-          />
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <aside className="flex w-full shrink-0 flex-col gap-gutter-sm border-b border-outline-variant bg-surface-container-low/60 p-gutter-md sm:w-56 sm:border-b-0 sm:border-r">
+          <Text as="h2" id={titleId} variant="headline-md" className="px-0.5">
+            Settings
+          </Text>
+          <div className="relative">
+            <Icon
+              icon={Search}
+              size="xs"
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
+            />
+            <Input
+              aria-label="Search settings"
+              placeholder="Search settings"
+              value={searchQuery}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              className="w-full py-1.5 pl-8"
+            />
+          </div>
+          <nav
+            aria-label="Settings sections"
+            className="flex min-h-0 flex-col gap-0.5 overflow-y-auto"
+          >
+            {visibleSections.map((entry) => {
+              const active = entry.section === effectiveSection;
+              const NavIcon = entry.icon;
+              return (
+                <button
+                  key={entry.section}
+                  id={`settings-nav-${entry.section}`}
+                  ref={(node) => {
+                    navButtonRefs.current.set(entry.section, node);
+                  }}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setActiveSection(entry.section)}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-default px-2.5 py-2 text-left font-label text-[13px] leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
+                    active
+                      ? "bg-surface-container font-medium text-on-surface"
+                      : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
+                  )}
+                >
+                  <Icon
+                    icon={NavIcon}
+                    size="sm"
+                    className={cn("shrink-0", active ? "text-primary" : "text-on-surface-variant")}
+                  />
+                  <span className="truncate">{entry.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center justify-between gap-gutter-sm px-gutter-md pb-gutter-sm pt-gutter-md">
+            <Text variant="label-md" tone="muted">
+              Settings / {activeNavEntry.label}
+            </Text>
+            <button
+              type="button"
+              aria-label="Close Settings"
+              title="Close Settings"
+              onClick={handleClose}
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-default text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon icon={X} size="sm" />
+            </button>
+          </div>
+
+          <div
+            data-testid="settings-content"
+            className="min-h-0 flex-1 overflow-y-auto px-gutter-md pb-gutter-md"
+          >
+            {!isWorkerConnected ? (
+              <output
+                data-testid="worker-offline-banner"
+                className="mb-gutter-sm flex items-center justify-between gap-gutter-sm rounded-control border border-outline-variant bg-surface-container-low px-3 py-2"
+              >
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <Icon icon={AlertCircle} size="xs" className="text-status-warn" />
+                  <Text variant="ui-md" tone="muted" className="truncate">
+                    Inference worker is unreachable.
+                  </Text>
+                </div>
+                {bridge?.refreshWorker ? (
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    disabled={refreshingWorker}
+                    onClick={() => void handleRefreshWorker()}
+                  >
+                    {refreshingWorker ? "Refreshing…" : "Retry"}
+                  </Button>
+                ) : null}
+              </output>
+            ) : null}
+
+            {!anySectionVisible ? (
+              <Card variant="shell">
+                <Text variant="ui-md" tone="muted">
+                  No settings match &ldquo;{normalizedQuery}&rdquo;.
+                </Text>
+              </Card>
+            ) : effectiveSection === "general" ? (
+              <GeneralSection
+                settings={settings}
+                permissions={desktopState.permissions}
+                readAloudShortcut={desktopState.readAloudShortcut}
+                searchQuery={searchQuery}
+                sectionMatches={titleMatchesBySection.general}
+                onUpdateSettings={updateSettingsFireAndForget}
+                onRequestMicrophonePermission={
+                  typeof bridge?.requestMicrophonePermission === "function"
+                    ? handleRequestMicrophonePermission
+                    : undefined
+                }
+                onRequestSpeechRecognitionPermission={
+                  typeof bridge?.requestSpeechRecognitionPermission === "function"
+                    ? handleRequestSpeechRecognitionPermission
+                    : undefined
+                }
+                onRequestAccessibilityPermission={
+                  typeof bridge?.requestAccessibilityPermission === "function"
+                    ? handleRequestAccessibilityPermission
+                    : undefined
+                }
+                onRequestInputMonitoringPermission={
+                  typeof bridge?.requestInputMonitoringPermission === "function"
+                    ? handleRequestInputMonitoringPermission
+                    : undefined
+                }
+                updateState={updateState}
+                onCheckForUpdates={onCheckForUpdates}
+                onOpenUpdateRelease={onOpenUpdateRelease}
+              />
+            ) : effectiveSection === "appearance" ? (
+              <AppearanceSection
+                settings={settings}
+                searchQuery={searchQuery}
+                sectionMatches={titleMatchesBySection.appearance}
+                onUpdateSettings={onUpdateSettings}
+                repository={highlightRepository}
+                readerFormatting={readerFormatting}
+                onUpdateReaderFormatting={handleUpdateReaderFormatting}
+              />
+            ) : effectiveSection === "storage" ? (
+              <StorageSection
+                syncState={syncState}
+                candidates={syncCandidates}
+                connecting={syncConnecting}
+                connectError={syncConnectError}
+                onClearConnectError={() => setSyncConnectError(null)}
+                onPickFolder={handlePickSyncFolder}
+                onConnectFolder={handleConnectSyncFolder}
+                onSyncNow={handleSyncNow}
+                onPause={handlePauseSync}
+                onResume={handleResumeSync}
+                onDisconnect={handleDisconnectSync}
+                onExportBackup={handleExportLibraryBackup}
+                onPrepareRestore={handlePrepareLibraryRestore}
+                onConfirmRestore={handleConfirmLibraryRestore}
+                onCancelRestore={handleCancelLibraryRestore}
+                searchQuery={searchQuery}
+              />
+            ) : effectiveSection === "read-aloud" ? (
+              <ReadAloudSection
+                settings={settings}
+                providers={desktopState.providers.tts}
+                activeSlot={desktopState.workerHealth?.active_tts ?? null}
+                downloadProgress={ttsDownloadProgress}
+                playbackPhase={activePlaybackPhase}
+                hasBridge={Boolean(bridge)}
+                searchQuery={searchQuery}
+                sectionMatches={titleMatchesBySection["read-aloud"]}
+                deepLinkToken={focusRequest?.section === "read-aloud" ? pendingNavFocus : null}
+                modelBusy={ttsModelBusy}
+                cacheBusy={cacheBusy}
+                playbackBusy={playbackBusy}
+                onUpdateSettings={updateSettingsFireAndForget}
+                onLoadModel={() => void handleLoadTtsModel()}
+                onUnloadModel={() => void handleUnloadTtsModel()}
+                onCancelDownload={() => void handleCancelDownload()}
+                onDeleteCache={() => void handleDeleteCache()}
+                onSpeak={(text) => void handleSpeak(text)}
+                onStop={() => void handleStopSpeech()}
+                pronunciationLexicon={{
+                  entries: pronunciationEntries,
+                  bookEntries: pronunciationBookEntries,
+                  books: pronunciationBooks,
+                  scope: pronunciationScope,
+                  selectedBookId: pronunciationSelectedBookId,
+                  onScopeChange: handlePronunciationScopeChange,
+                  onBookChange: handlePronunciationBookChange,
+                  loading:
+                    pronunciationScope === "book" ? pronunciationBookLoading : pronunciationLoading,
+                  loadError:
+                    pronunciationScope === "book"
+                      ? pronunciationBookLoadError
+                      : pronunciationLoadError,
+                  saving: pronunciationSaving,
+                  saveError: pronunciationSaveError,
+                  deleteError: pronunciationDeleteError,
+                  previewBusy: playbackBusy,
+                  previewError,
+                  previewingDraft: previewTarget?.kind === "draft",
+                  previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
+                  isMockTts: isPronunciationMockTts,
+                  disabled: !bridge || typeof bridge.libraryCall !== "function",
+                  onRetryLoad: () => {
+                    if (pronunciationScope === "book" && pronunciationSelectedBookId) {
+                      void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
+                    } else {
+                      void refreshPronunciationEntries(true);
+                    }
+                  },
+                  onSaveEntry: handleSavePronunciationEntry,
+                  onDeleteEntry: handleDeletePronunciationEntry,
+                  onPreviewDraft: (draft) => void handlePreviewDraft(draft),
+                  onPreviewEntry: (entry) => void handlePreviewEntry(entry),
+                  onStopPreview: () => void handleStopPreview(),
+                  onClearDeleteError: () => setPronunciationDeleteError(null),
+                  onClearSaveError: () => setPronunciationSaveError(null),
+                  onClearPreviewError: () => setPreviewError(null),
+                }}
+              />
+            ) : effectiveSection === "dictation" ? (
+              <DictationSection
+                settings={settings}
+                dictation={desktopState.dictation}
+                searchQuery={searchQuery}
+                sectionMatches={titleMatchesBySection.dictation}
+                onUpdateSettings={updateSettingsFireAndForget}
+                onDownloadLanguage={
+                  typeof bridge?.downloadDictationLanguage === "function"
+                    ? handleDownloadDictationLanguage
+                    : undefined
+                }
+                downloadProgress={desktopState.dictation.downloadProgress}
+                downloadError={desktopState.dictation.downloadError}
+              />
+            ) : (
+              <McpServerSection
+                settings={settings}
+                mcpServerStatus={mcpServerStatus}
+                mcpServerRetrying={mcpServerRetrying}
+                mcpServerRegenerating={mcpServerRegenerating}
+                onRetryMcpServer={() => void handleRetryMcpServer()}
+                onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
+                onUpdateSettings={updateSettingsFireAndForget}
+                searchQuery={searchQuery}
+                sectionMatches={titleMatchesBySection["mcp-server"]}
+              />
+            )}
+          </div>
         </div>
       </div>
-
-      {!isWorkerConnected ? (
-        <output
-          data-testid="worker-offline-banner"
-          className="flex items-center justify-between gap-gutter-sm rounded-control border border-outline-variant bg-surface-container-low px-3 py-2"
-        >
-          <div className="flex items-center gap-gutter-sm min-w-0">
-            <Icon icon={AlertCircle} size="xs" className="text-status-warn" />
-            <Text variant="ui-md" tone="muted" className="truncate">
-              Inference worker is unreachable.
-            </Text>
-          </div>
-          {bridge?.refreshWorker ? (
-            <Button
-              variant="utility"
-              size="sm"
-              disabled={refreshingWorker}
-              onClick={() => void handleRefreshWorker()}
-            >
-              {refreshingWorker ? "Refreshing…" : "Retry"}
-            </Button>
-          ) : null}
-        </output>
-      ) : null}
-
-      {!anySectionVisible ? (
-        <Card variant="shell">
-          <Text variant="ui-md" tone="muted">
-            No settings match &ldquo;{normalizedQuery}&rdquo;.
-          </Text>
-        </Card>
-      ) : null}
-
-      {generalMatches ? (
-        <GeneralSection
-          settings={settings}
-          permissions={desktopState.permissions}
-          readAloudShortcut={desktopState.readAloudShortcut}
-          open={isSearching ? true : openSections.general}
-          onOpenChange={(open) => setSectionOpen("general", open)}
-          searchQuery={searchQuery}
-          sectionMatches={generalTitleMatch}
-          onUpdateSettings={updateSettingsFireAndForget}
-          onRequestMicrophonePermission={
-            typeof bridge?.requestMicrophonePermission === "function"
-              ? handleRequestMicrophonePermission
-              : undefined
-          }
-          onRequestSpeechRecognitionPermission={
-            typeof bridge?.requestSpeechRecognitionPermission === "function"
-              ? handleRequestSpeechRecognitionPermission
-              : undefined
-          }
-          onRequestAccessibilityPermission={
-            typeof bridge?.requestAccessibilityPermission === "function"
-              ? handleRequestAccessibilityPermission
-              : undefined
-          }
-          onRequestInputMonitoringPermission={
-            typeof bridge?.requestInputMonitoringPermission === "function"
-              ? handleRequestInputMonitoringPermission
-              : undefined
-          }
-          mcpServerStatus={mcpServerStatus}
-          mcpServerRetrying={mcpServerRetrying}
-          mcpServerRegenerating={mcpServerRegenerating}
-          onRetryMcpServer={() => void handleRetryMcpServer()}
-          onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
-          updateState={updateState}
-          onCheckForUpdates={onCheckForUpdates}
-          onOpenUpdateRelease={onOpenUpdateRelease}
-        />
-      ) : null}
-
-      {appearanceMatches ? (
-        <AppearanceSection
-          settings={settings}
-          open={isSearching ? true : openSections.appearance}
-          onOpenChange={(open) => setSectionOpen("appearance", open)}
-          searchQuery={searchQuery}
-          sectionMatches={appearanceTitleMatch}
-          onUpdateSettings={onUpdateSettings}
-          repository={highlightRepository}
-          readerFormatting={readerFormatting}
-          onUpdateReaderFormatting={handleUpdateReaderFormatting}
-        />
-      ) : null}
-
-      {storageMatches ? (
-        <StorageSection
-          open={isSearching ? true : openSections.storage}
-          onOpenChange={(open) => setSectionOpen("storage", open)}
-          syncState={syncState}
-          candidates={syncCandidates}
-          connecting={syncConnecting}
-          connectError={syncConnectError}
-          onClearConnectError={() => setSyncConnectError(null)}
-          onPickFolder={handlePickSyncFolder}
-          onConnectFolder={handleConnectSyncFolder}
-          onSyncNow={handleSyncNow}
-          onPause={handlePauseSync}
-          onResume={handleResumeSync}
-          onDisconnect={handleDisconnectSync}
-          onExportBackup={handleExportLibraryBackup}
-          onPrepareRestore={handlePrepareLibraryRestore}
-          onConfirmRestore={handleConfirmLibraryRestore}
-          onCancelRestore={handleCancelLibraryRestore}
-          searchQuery={searchQuery}
-        />
-      ) : null}
-
-      {ttsMatches ? (
-        <div
-          ref={readAloudSectionRef}
-          className="rounded-shell"
-          data-testid="read-aloud-settings-anchor"
-        >
-          <ReadAloudSection
-            settings={settings}
-            providers={desktopState.providers.tts}
-            activeSlot={desktopState.workerHealth?.active_tts ?? null}
-            downloadProgress={ttsDownloadProgress}
-            playbackPhase={activePlaybackPhase}
-            hasBridge={Boolean(bridge)}
-            open={isSearching ? true : openSections.tts}
-            onOpenChange={(open) => setSectionOpen("tts", open)}
-            searchQuery={searchQuery}
-            sectionMatches={ttsTitleMatch}
-            modelBusy={ttsModelBusy}
-            cacheBusy={cacheBusy}
-            playbackBusy={playbackBusy}
-            onUpdateSettings={updateSettingsFireAndForget}
-            onLoadModel={() => void handleLoadTtsModel()}
-            onUnloadModel={() => void handleUnloadTtsModel()}
-            onCancelDownload={() => void handleCancelDownload()}
-            onDeleteCache={() => void handleDeleteCache()}
-            onSpeak={(text) => void handleSpeak(text)}
-            onStop={() => void handleStopSpeech()}
-            pronunciationLexicon={{
-              entries: pronunciationEntries,
-              bookEntries: pronunciationBookEntries,
-              books: pronunciationBooks,
-              scope: pronunciationScope,
-              selectedBookId: pronunciationSelectedBookId,
-              onScopeChange: handlePronunciationScopeChange,
-              onBookChange: handlePronunciationBookChange,
-              loading:
-                pronunciationScope === "book" ? pronunciationBookLoading : pronunciationLoading,
-              loadError:
-                pronunciationScope === "book" ? pronunciationBookLoadError : pronunciationLoadError,
-              saving: pronunciationSaving,
-              saveError: pronunciationSaveError,
-              deleteError: pronunciationDeleteError,
-              previewBusy: playbackBusy,
-              previewError,
-              previewingDraft: previewTarget?.kind === "draft",
-              previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
-              isMockTts: isPronunciationMockTts,
-              disabled: !bridge || typeof bridge.libraryCall !== "function",
-              onRetryLoad: () => {
-                if (pronunciationScope === "book" && pronunciationSelectedBookId) {
-                  void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
-                } else {
-                  void refreshPronunciationEntries(true);
-                }
-              },
-              onSaveEntry: handleSavePronunciationEntry,
-              onDeleteEntry: handleDeletePronunciationEntry,
-              onPreviewDraft: (draft) => void handlePreviewDraft(draft),
-              onPreviewEntry: (entry) => void handlePreviewEntry(entry),
-              onStopPreview: () => void handleStopPreview(),
-              onClearDeleteError: () => setPronunciationDeleteError(null),
-              onClearSaveError: () => setPronunciationSaveError(null),
-              onClearPreviewError: () => setPreviewError(null),
-            }}
-          />
-        </div>
-      ) : null}
-
-      {sttMatches ? (
-        <DictationSection
-          open={isSearching ? true : openSections.stt}
-          onOpenChange={(open) => setSectionOpen("stt", open)}
-          settings={settings}
-          dictation={desktopState.dictation}
-          searchQuery={searchQuery}
-          sectionMatches={sttTitleMatch}
-          onUpdateSettings={updateSettingsFireAndForget}
-          onDownloadLanguage={
-            typeof bridge?.downloadDictationLanguage === "function"
-              ? handleDownloadDictationLanguage
-              : undefined
-          }
-          downloadProgress={desktopState.dictation.downloadProgress}
-          downloadError={desktopState.dictation.downloadError}
-        />
-      ) : null}
-    </section>
+    </Modal>
   );
 }

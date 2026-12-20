@@ -518,7 +518,7 @@ describe("Window Controllers", () => {
     expect(win?.hide).toHaveBeenCalledTimes(1);
   });
 
-  it("SettingsWindowController.openRoute shows and navigates an existing loaded window", async () => {
+  it("SettingsWindowController.openSettings shows and opens Settings on the requested section without navigating routes", async () => {
     const settingsController = new SettingsWindowController({
       preloadPath: "/tmp/preload.cjs",
       rendererHtmlPath: "/tmp/index.html",
@@ -529,15 +529,35 @@ describe("Window Controllers", () => {
     const win = electronMocks.instances[0];
     expect(win?.show).not.toHaveBeenCalled();
 
-    await settingsController.openRoute("settings", "read-aloud");
+    await settingsController.openSettings("read-aloud");
 
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
-    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.NAVIGATE, "settings");
+    expect(win?.webContents.send).toHaveBeenCalledTimes(1);
     expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, "read-aloud");
   });
 
-  it("SettingsWindowController.openRoute defers navigation until initial load finishes", async () => {
+  it("SettingsWindowController.openSettings defaults to General and openRoute only navigates app routes", async () => {
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      isQuitting: () => false,
+    });
+
+    await settingsController.createOrShow(false);
+    const win = electronMocks.instances[0];
+
+    await settingsController.openSettings();
+    expect(win?.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, "general");
+
+    await settingsController.openRoute("library");
+    expect(win?.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.NAVIGATE, "library");
+
+    await settingsController.openRoute("voice-design");
+    expect(win?.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.NAVIGATE, "voice-design");
+  });
+
+  it("SettingsWindowController.openSettings defers focus until initial load finishes", async () => {
     const resolveLoadFile = createDeferredLoadFile();
     const settingsController = new SettingsWindowController({
       preloadPath: "/tmp/preload.cjs",
@@ -548,7 +568,7 @@ describe("Window Controllers", () => {
     const initialLoad = settingsController.createOrShow(false);
     const win = electronMocks.instances[0];
 
-    const openSettings = settingsController.openRoute("settings");
+    const openSettings = settingsController.openSettings("read-aloud");
     expect(win?.webContents.send).not.toHaveBeenCalled();
 
     resolveLoadFile();
@@ -556,10 +576,10 @@ describe("Window Controllers", () => {
 
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
-    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.NAVIGATE, "settings");
+    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, "read-aloud");
   });
 
-  it("SettingsWindowController.openRoute skips show and navigate if destroyed while loading", async () => {
+  it("SettingsWindowController.openSettings skips show and focus if destroyed while loading", async () => {
     const resolveLoadFile = createDeferredLoadFile();
     const settingsController = new SettingsWindowController({
       preloadPath: "/tmp/preload.cjs",
@@ -567,7 +587,7 @@ describe("Window Controllers", () => {
       isQuitting: () => false,
     });
 
-    const openSettings = settingsController.openRoute("settings");
+    const openSettings = settingsController.openSettings("read-aloud");
     const win = electronMocks.instances[0];
 
     settingsController.destroy();

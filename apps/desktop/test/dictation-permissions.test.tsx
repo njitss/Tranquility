@@ -129,6 +129,14 @@ function renderSettings(bridge: TranquilityBridge, settings: AppSettings = creat
   return render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
 }
 
+function selectDictationSettings() {
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+      name: "Dictation (STT)",
+    }),
+  );
+}
+
 function createSettings(overrides?: (settings: AppSettings) => void): AppSettings {
   const settings = structuredClone(DEFAULT_APP_SETTINGS);
   overrides?.(settings);
@@ -325,7 +333,7 @@ describe("General System Permissions compact onboarding", () => {
     renderSettings(bridgeMock.bridge);
     await screen.findByTestId("system-permissions-row");
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
+    const searchInput = screen.getByLabelText("Search settings");
     for (const term of [
       "Microphone",
       "Speech Recognition",
@@ -390,6 +398,7 @@ describe("Settings Dictation language download wiring", () => {
       downloadDictationLanguage: vi.fn(() => pendingDownload),
     });
     renderSettings(bridgeMock.bridge);
+    selectDictationSettings();
 
     const section = await screen.findByTestId("dictation-section");
     await waitFor(() =>
@@ -469,6 +478,7 @@ describe("Settings Dictation language download wiring", () => {
         onUpdateSettings={onUpdateSettings}
       />,
     );
+    selectDictationSettings();
     const section = await screen.findByTestId("dictation-section");
     await waitFor(() =>
       expect(within(section).getByRole("button", { name: "Download Language" })).toBeEnabled(),

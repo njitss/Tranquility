@@ -39,10 +39,29 @@ function renderSettings(initial: AppSettings, options?: { rejectUpdates?: boolea
     );
   }
   render(<Harness />);
+  selectAppearance();
+  expandAppAppearance();
   return { onUpdateSettings };
 }
 
+function selectAppearance() {
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+      name: "Appearance",
+    }),
+  );
+}
+
+function expandAppAppearance() {
+  const disclosure = screen.getByRole("button", { name: "App Appearance" });
+  if (disclosure.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(disclosure);
+  }
+}
+
 function openThemeModal(name = "Edit App Theme") {
+  selectAppearance();
+  expandAppAppearance();
   const brush = screen.getByRole("button", { name });
   fireEvent.click(brush);
   return screen.getByRole("dialog", { name: "Edit Theme" });
@@ -69,25 +88,67 @@ describe("Settings Appearance App Theme row and modal", () => {
     cleanup();
   });
 
-  it("renders one compact App Appearance row inside the top-level Appearance section after General and before Read-Aloud", () => {
+  it("renders the flat Appearance modal section with collapsed subsections, status badge, and App Appearance controls", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
-    renderSettings(settings);
+    render(<SettingsView settings={settings} onUpdateSettings={vi.fn()} />);
 
-    const generalSection = screen.getByTestId("general-section");
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "Settings" })).toBeVisible();
+    const navLabels = within(dialog)
+      .getByRole("navigation", { name: "Settings sections" })
+      .querySelectorAll("button");
+    expect(Array.from(navLabels).map((button) => button.textContent?.trim())).toEqual([
+      "General",
+      "Appearance",
+      "Storage",
+      "Read-Aloud (TTS)",
+      "Dictation (STT)",
+      "MCP Server",
+    ]);
+    expect(screen.getByTestId("general-section")).toBeVisible();
+    expect(screen.queryByTestId("appearance-section")).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Appearance" }));
+    expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
     const appearanceSection = screen.getByTestId("appearance-section");
-    const readAloudSection = screen.getByTestId("read-aloud-section");
-
-    expect(generalSection.compareDocumentPosition(appearanceSection)).toBe(
+    expect(appearanceSection).toBeVisible();
+    expect(appearanceSection).not.toHaveClass("tq-nested-card");
+    expect(within(appearanceSection).getByTestId("appearance-status-badge")).toHaveTextContent(
+      "System",
+    );
+    const appSubsection = within(appearanceSection).getByTestId("app-appearance-subsection");
+    const readerSubsection = within(appearanceSection).getByTestId("reader-appearance-subsection");
+    const highlightSubsection = within(appearanceSection).getByTestId(
+      "highlight-colors-subsection",
+    );
+    expect(appSubsection.compareDocumentPosition(readerSubsection)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(appearanceSection.compareDocumentPosition(readAloudSection)).toBe(
+    expect(readerSubsection.compareDocumentPosition(highlightSubsection)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+    const appDisclosure = within(appSubsection).getByRole("button", { name: "App Appearance" });
+    const readerDisclosure = within(readerSubsection).getByRole("button", {
+      name: "E-Reader Appearance",
+    });
+    const highlightDisclosure = within(highlightSubsection).getByRole("button", {
+      name: /^Highlight Colors/i,
+    });
+    expect(appDisclosure).toHaveAttribute("aria-expanded", "false");
+    expect(readerDisclosure).toHaveAttribute("aria-expanded", "false");
+    expect(highlightDisclosure).toHaveAttribute("aria-expanded", "false");
+    expect(within(appSubsection).getByLabelText("App Appearance")).not.toBeVisible();
 
-    expect(within(appearanceSection).getAllByText("App Appearance")).toHaveLength(1);
-    expect(within(appearanceSection).queryByText(/Set the window theme/i)).not.toBeInTheDocument();
+    expect(within(appSubsection).getByRole("heading", { name: "App Appearance" })).toBeVisible();
+    expect(
+      within(appSubsection).getByText(
+        "Set the window theme, custom presets, and interface colors.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(appDisclosure);
+    expect(appDisclosure).toHaveAttribute("aria-expanded", "true");
 
-    const select = within(appearanceSection).getByLabelText("App Appearance");
+    const select = within(appSubsection).getByLabelText("App Appearance");
     expect(select.tagName).toBe("SELECT");
     expect(select).toHaveClass("w-36");
     expect(
@@ -95,12 +156,12 @@ describe("Settings Appearance App Theme row and modal", () => {
     ).toEqual(["Light", "Dark", "System", "Custom"]);
     expect(select).toHaveValue("system");
 
-    const brushButton = within(appearanceSection).getByRole("button", { name: "Edit App Theme" });
+    const brushButton = within(appSubsection).getByRole("button", { name: "Edit App Theme" });
     expect(brushButton).toHaveAttribute("title", "Edit App Theme");
     expect(brushButton).toHaveAttribute("type", "button");
 
     expect(
-      within(appearanceSection).getByRole("button", { name: "About App Appearance" }),
+      within(appSubsection).getByRole("button", { name: "About App Appearance" }),
     ).toBeInTheDocument();
   });
 
@@ -672,7 +733,9 @@ describe("Settings Appearance App Theme row and modal", () => {
     const { onUpdateSettings } = renderSettings(settings);
     const dialog = openThemeModal();
 
-    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Edit Theme" })).toBeInTheDocument();
     expect(screen.getAllByTestId("appearance-section")).toHaveLength(1);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -683,7 +746,8 @@ describe("Settings Appearance App Theme row and modal", () => {
     expect(confirmDialog).toHaveAccessibleDescription(
       "This removes “Cozy Evening” from your saved App Themes and switches the app back to the Dark app theme.",
     );
-    expect(screen.queryAllByRole("dialog")).toHaveLength(0);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
 
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
@@ -754,7 +818,7 @@ describe("Settings Appearance App Theme row and modal", () => {
 
     const brush = screen.getByRole("button", { name: "Edit App Theme" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
   });
 
@@ -820,20 +884,20 @@ describe("Settings Appearance App Theme row and modal", () => {
     let dialog = screen.getByRole("dialog", { name: "Edit Theme" });
     expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close Edit Theme" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
 
     fireEvent.click(brush);
     dialog = screen.getByRole("dialog", { name: "Edit Theme" });
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit Theme" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
   });
 
   it("matches essential App Theme, theme, color, contrast, and preview search terms", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     renderSettings(settings);
-    const search = screen.getByPlaceholderText("Search settings…");
+    const search = screen.getByLabelText("Search settings");
 
     for (const query of [
       "App Theme",

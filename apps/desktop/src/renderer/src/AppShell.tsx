@@ -1,10 +1,4 @@
-import {
-  Card,
-  Text,
-  resolveAppTheme,
-  useSyncTheme,
-  useThemeOverrides,
-} from "@tranquility/design-system";
+import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
 import {
   type AppRoute,
   type AppSettings,
@@ -57,6 +51,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
     section: SettingsSection;
     token: number;
@@ -99,13 +94,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
     const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
       setLibraryFeedback(null);
+      setSettingsOpen(false);
       setSettingsFocusRequest(null);
       setRoute(nextRoute);
     });
     const unsubSettingsFocus = bridge.onSettingsFocus?.((section) => {
       setLibraryFeedback(null);
-      setRoute("settings");
       settingsFocusSeqRef.current += 1;
+      setSettingsOpen(true);
       setSettingsFocusRequest({ section, token: settingsFocusSeqRef.current });
     });
     return () => {
@@ -407,6 +403,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         books={books}
         collections={collections}
         activeRoute={route}
+        settingsOpen={settingsOpen}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
         customThemeActive={Boolean(activeCustomAppTheme)}
@@ -426,7 +423,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onOpenSettings={() => {
           setLibraryFeedback(null);
           setSettingsFocusRequest(null);
-          setRoute("settings");
+          setSettingsOpen(true);
         }}
       />
       <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
@@ -440,26 +437,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             />
           </div>
         ) : null}
-        {route === "settings" ? (
-          settings ? (
-            <SettingsView
-              bridge={window.tranquility}
-              repository={activeRepository}
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              focusRequest={settingsFocusRequest}
-              updateState={updateState ?? undefined}
-              onCheckForUpdates={handleCheckForUpdates}
-              onOpenUpdateRelease={handleOpenUpdateRelease}
-            />
-          ) : (
-            <Card>
-              <Text variant="ui-md" tone="muted">
-                Connecting to Tranquility core...
-              </Text>
-            </Card>
-          )
-        ) : route === "voice-design" ? (
+        {route === "voice-design" ? (
           <VoiceDesignView
             bridge={window.tranquility}
             settings={settings}
@@ -476,6 +454,23 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
           />
         )}
       </main>
+      {settings && settingsOpen ? (
+        <SettingsView
+          bridge={window.tranquility}
+          repository={activeRepository}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          open={settingsOpen}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsFocusRequest(null);
+          }}
+          focusRequest={settingsFocusRequest}
+          updateState={updateState ?? undefined}
+          onCheckForUpdates={handleCheckForUpdates}
+          onOpenUpdateRelease={handleOpenUpdateRelease}
+        />
+      ) : null}
     </div>
   );
 }

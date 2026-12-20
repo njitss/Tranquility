@@ -1164,7 +1164,7 @@ describe("AppShell", () => {
     }
   });
 
-  it("opens Settings and focuses the Read-Aloud section on bridge.onSettingsFocus", async () => {
+  it("opens the Settings modal on Read-Aloud with deep-link focus and expands Provider & Voice on bridge.onSettingsFocus", async () => {
     const repository = createTestLibraryRepository();
     let focusListener: ((section: SettingsSection) => void) | null = null;
     const { restore } = installBridgeMock({
@@ -1177,16 +1177,24 @@ describe("AppShell", () => {
     try {
       render(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
-      expect(screen.queryByTestId("read-aloud-settings-anchor")).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
 
       act(() => {
         focusListener?.("read-aloud");
       });
-      const anchor = await screen.findByTestId("read-aloud-settings-anchor");
-      expect(within(anchor).getByRole("button", { name: /^Read-Aloud$/i })).toHaveFocus();
-      expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toHaveLength(1);
-      expect(screen.getByTestId("read-aloud-section")).toBeVisible();
-      expect(screen.queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
+      const dialog = await screen.findByRole("dialog", { name: "Settings" });
+      const readAloudNav = within(dialog).getByRole("button", { name: "Read-Aloud (TTS)" });
+      expect(readAloudNav).toHaveFocus();
+      expect(readAloudNav).toHaveAttribute("aria-current", "page");
+      const section = screen.getByTestId("read-aloud-section");
+      expect(section).toBeVisible();
+      expect(within(section).getByRole("button", { name: "Provider & Voice" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      expect(within(section).getByLabelText("Speech Engine")).toBeVisible();
+      // The active route stays mounted behind the modal overlay.
+      expect(screen.getByText("Lanterns at Dusk")).toBeInTheDocument();
     } finally {
       restore();
     }
@@ -1350,6 +1358,12 @@ describe("AppShell", () => {
       await screen.findByText("Lanterns at Dusk");
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
       await screen.findByTestId("general-section");
+      const settingsDialog = screen.getByRole("dialog", { name: "Settings" });
+      fireEvent.click(within(settingsDialog).getByRole("button", { name: "Appearance" }));
+      const appDisclosure = screen.getByRole("button", { name: "App Appearance" });
+      if (appDisclosure.getAttribute("aria-expanded") !== "true") {
+        fireEvent.click(appDisclosure);
+      }
 
       const brush = screen.getByRole("button", { name: "Edit App Theme" });
       fireEvent.click(brush);
@@ -1394,7 +1408,7 @@ describe("AppShell", () => {
     }
   });
 
-  it("switches to Settings via sidebar and bridge.onNavigate while keeping sidebar navigation", async () => {
+  it("opens Settings as a modal over the current route, keeps sidebar navigation working, closes with focus return, and routes bridge.onNavigate", async () => {
     const repository = createTestLibraryRepository();
     let navigateListener: ((route: AppRoute) => void) | null = null;
     const updated = structuredClone(DEFAULT_APP_SETTINGS);
@@ -1413,11 +1427,16 @@ describe("AppShell", () => {
       render(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
 
-      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      const settingsButton = screen.getByRole("button", { name: /^Settings$/ });
+      settingsButton.focus();
+      fireEvent.click(settingsButton);
 
+      const dialog = await screen.findByRole("dialog", { name: "Settings" });
+      expect(dialog).toBeVisible();
       expect(await screen.findByTestId("general-section")).toBeInTheDocument();
-      expect(screen.queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
+      expect(screen.getByText("Lanterns at Dusk")).toBeInTheDocument();
       expect(screen.getByRole("navigation", { name: /library/i })).toBeInTheDocument();
+      expect(settingsButton).toHaveAttribute("aria-current", "page");
 
       await act(async () => {
         fireEvent.change(screen.getByTestId("general-dock-mode"), {
@@ -1426,13 +1445,10 @@ describe("AppShell", () => {
       });
       expect(updateSettingsMock).toHaveBeenCalledWith({ general: { dockMode: "always" } });
 
-      fireEvent.click(screen.getByRole("button", { name: /All Books/i }));
-      expect(await screen.findByText("Lanterns at Dusk")).toBeInTheDocument();
-
-      act(() => {
-        navigateListener?.("settings");
-      });
-      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close Settings" }));
+      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+      expect(settingsButton).toHaveFocus();
+      expect(screen.getByText("Lanterns at Dusk")).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: /Voice Design/i }));
       expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
@@ -1451,6 +1467,14 @@ describe("AppShell", () => {
         navigateListener?.("library");
       });
       expect(await screen.findByText("Lanterns at Dusk")).toBeInTheDocument();
+
+      // bridge.onNavigate closes an open Settings modal when the main window navigates.
+      fireEvent.click(settingsButton);
+      await screen.findByRole("dialog", { name: "Settings" });
+      act(() => {
+        navigateListener?.("library");
+      });
+      expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     } finally {
       restore();
     }
@@ -2256,6 +2280,12 @@ describe("AppShell", () => {
       await screen.findByText("Lanterns at Dusk");
 
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      const settingsDialog = screen.getByRole("dialog", { name: "Settings" });
+      fireEvent.click(within(settingsDialog).getByRole("button", { name: "Read-Aloud (TTS)" }));
+      const tuneDisclosure = await screen.findByRole("button", { name: "Tune your model" });
+      if (tuneDisclosure.getAttribute("aria-expanded") !== "true") {
+        fireEvent.click(tuneDisclosure);
+      }
       const speakButton = await screen.findByRole("button", { name: /^Play$/i });
       await act(async () => {
         fireEvent.click(speakButton);

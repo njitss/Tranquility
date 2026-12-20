@@ -388,7 +388,7 @@ async function bootstrapApplication(): Promise<void> {
         void settingsWindow?.openRoute("library");
       },
       onOpenSettings: () => {
-        void settingsWindow?.openRoute("settings");
+        void settingsWindow?.openSettings();
       },
       onQuit: () => {
         app.quit();
@@ -505,7 +505,7 @@ async function bootstrapApplication(): Promise<void> {
     },
     {
       onOpenSettings: async (request) => {
-        await settingsWindow?.openRoute("settings", request?.section);
+        await settingsWindow?.openSettings(request?.section);
       },
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),

@@ -10,7 +10,7 @@ describe("SettingsView Read-Aloud focus request", () => {
     cleanup();
   });
 
-  it("opens a collapsed Read-Aloud section, clears search, and focuses the Read-Aloud anchor", () => {
+  it("opens the modal on Read-Aloud, clears search, expands Provider & Voice, and focuses the Read-Aloud nav item", () => {
     const { rerender } = render(
       <SettingsView
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -19,14 +19,12 @@ describe("SettingsView Read-Aloud focus request", () => {
       />,
     );
 
-    const anchor = screen.getByTestId("read-aloud-settings-anchor");
-    expect(anchor.tagName).toBe("DIV");
-    expect(anchor).not.toHaveAttribute("aria-label");
-    expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toHaveLength(1);
-    const readAloudTrigger = within(anchor).getByRole("button", { name: /^Read-Aloud$/i });
-    expect(readAloudTrigger).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(readAloudTrigger);
-    expect(readAloudTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    expect(screen.getByTestId("general-section")).toBeVisible();
+
+    const searchInput = screen.getByLabelText("Search settings");
+    fireEvent.change(searchInput, { target: { value: "Dock" } });
+    expect(screen.getByTestId("general-section")).toBeVisible();
 
     rerender(
       <SettingsView
@@ -36,24 +34,21 @@ describe("SettingsView Read-Aloud focus request", () => {
       />,
     );
 
-    expect(readAloudTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(readAloudTrigger).toHaveFocus();
-    expect(within(anchor).getByTestId("read-aloud-section")).toBeVisible();
-
-    const searchInput = screen.getByPlaceholderText("Search settings…");
-    fireEvent.change(searchInput, { target: { value: "Read-Aloud" } });
-    rerender(
-      <SettingsView
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
-        onUpdateSettings={vi.fn()}
-        focusRequest={{ section: "read-aloud", token: 2 }}
-      />,
-    );
     expect(searchInput).toHaveValue("");
-    expect(readAloudTrigger).toHaveFocus();
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const readAloudNav = within(dialog).getByRole("button", { name: "Read-Aloud (TTS)" });
+    expect(readAloudNav).toHaveAttribute("aria-current", "page");
+    expect(readAloudNav).toHaveFocus();
+    const readAloudSection = screen.getByTestId("read-aloud-section");
+    expect(readAloudSection).toBeVisible();
+    expect(
+      within(readAloudSection).getByRole("button", { name: "Provider & Voice" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(readAloudSection).getByLabelText("Speech Engine")).toBeVisible();
+    expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
   });
 
-  it("focuses Read-Aloud after clearing a search that currently hides the section", () => {
+  it("clears a search that hides the deep-linked section and switches back to Read-Aloud", () => {
     const { rerender } = render(
       <SettingsView
         settings={structuredClone(DEFAULT_APP_SETTINGS)}
@@ -62,9 +57,10 @@ describe("SettingsView Read-Aloud focus request", () => {
       />,
     );
 
-    const searchInput = screen.getByPlaceholderText("Search settings…");
-    fireEvent.change(searchInput, { target: { value: "General" } });
-    expect(screen.queryByTestId("read-aloud-settings-anchor")).not.toBeInTheDocument();
+    const searchInput = screen.getByLabelText("Search settings");
+    fireEvent.change(searchInput, { target: { value: "Dictation" } });
+    expect(screen.getByTestId("dictation-section")).toBeVisible();
+    expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
 
     rerender(
       <SettingsView
@@ -75,9 +71,11 @@ describe("SettingsView Read-Aloud focus request", () => {
     );
 
     expect(searchInput).toHaveValue("");
-    const anchor = screen.getByTestId("read-aloud-settings-anchor");
-    expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toHaveLength(1);
-    expect(within(anchor).getByRole("button", { name: /^Read-Aloud$/i })).toHaveFocus();
-    expect(within(anchor).getByTestId("read-aloud-section")).toBeVisible();
+    expect(screen.getByTestId("read-aloud-section")).toBeVisible();
+    expect(
+      within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+        name: "Read-Aloud (TTS)",
+      }),
+    ).toHaveFocus();
   });
 });

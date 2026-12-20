@@ -221,13 +221,13 @@ Tranquility exposes the same four Read-Aloud tools (`speak`, `speak_streaming`, 
 
 For local MCP clients that support Streamable HTTP (Claude Code, Cursor, VS Code/Copilot, Codex, Gemini CLI, and generic SDK clients), the built-in server is the primary option:
 
-1. Open **Settings → General** and turn on **Built-in MCP server**.
+1. Open **Settings → MCP Server** and turn on **Built-in MCP server**.
 2. Tranquility listens only on `127.0.0.1` at `http://127.0.0.1:<port>/mcp` (preferring port `38471`, falling back to an ephemeral port if it is in use) and requires `Authorization: Bearer <token>` on every request. Tranquility must stay running; closing windows to the tray is fine.
 3. Copy the current URL and token from the Built-in MCP server card. Keep the token private: “Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.” Use **Reveal**/**Copy** to view or copy the token, and **Regenerate token** (with confirmation) to restart the listener, update the discovery file, and invalidate old client configs immediately.
 4. The discovery file `mcp-server.json` is written beside `inference-worker.json` in the app user-data directory (`~/Library/Application Support/Tranquility` on macOS, `%APPDATA%\Tranquility` on Windows, `$XDG_CONFIG_HOME/Tranquility` or `~/.config/Tranquility` on Linux; override with `TRANQUILITY_MCP_DISCOVERY_FILE`). It is written atomically with the running URL, token, pid, and start time, and is removed when the server stops.
 5. File permission caveats: on POSIX systems (macOS/Linux) the discovery and token files are created with mode `0600`. On Windows, `chmod` is not meaningful and protection relies on the per-user ACLs of your `%APPDATA%` profile; verify your ACLs if other accounts share the machine. On all platforms, processes running as the same user can read the token, so the token protects against other users, browser/DNS-rebinding, and accidental access—not malware already running as you.
 
-Client configuration examples are shown below (replace `<port>` and `<token>`; Settings → **Connect an AI client** also provides copyable snippets generated from your current URL and token). Do not paste literal tokens into shared or committed configs: prefer environment variables or your client's secret prompt, and regenerate the token if it is exposed.
+Client configuration examples are shown below (replace `<port>` and `<token>`; Settings → **MCP Server → Connect an AI client** also provides copyable snippets generated from your current URL and token). Do not paste literal tokens into shared or committed configs: prefer environment variables or your client's secret prompt, and regenerate the token if it is exposed.
 
 - Claude Code CLI:
 

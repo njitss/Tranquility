@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CloudCheck,
   CloudSync,
-  CollapsibleSection,
   Download,
   FolderOpen,
   History,
@@ -108,8 +107,6 @@ function formatBackupCounts(summary: LibraryBackupPreview): string {
 }
 
 export interface StorageSectionProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   syncState: SyncStateSnapshot;
   candidates: readonly SyncFolderCandidate[];
   connecting?: boolean;
@@ -169,8 +166,6 @@ function resolveStatus(syncState: SyncStateSnapshot, connecting: boolean): Statu
  * Presentational Storage Settings section with the compact Sync & Backup card.
  */
 export function StorageSection({
-  open,
-  onOpenChange,
   syncState,
   candidates,
   connecting = false,
@@ -195,8 +190,8 @@ export function StorageSection({
   const [localConnectError, setLocalConnectError] = useState<SyncConnectErrorReason | null>(null);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [syncBackupOpen, setSyncBackupOpen] = useState(true);
-  const [libraryBackupOpen, setLibraryBackupOpen] = useState(true);
+  const [syncBackupOpen, setSyncBackupOpen] = useState(false);
+  const [libraryBackupOpen, setLibraryBackupOpen] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [preparingRestore, setPreparingRestore] = useState(false);
   const [confirmingRestore, setConfirmingRestore] = useState(false);
@@ -279,7 +274,7 @@ export function StorageSection({
   }, [confirmingDisconnect]);
 
   useEffect(() => {
-    if (!confirmingDisconnect || disconnecting) {
+    if (!confirmingDisconnect) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -287,6 +282,9 @@ export function StorageSection({
         return;
       }
       event.stopPropagation();
+      if (disconnecting) {
+        return;
+      }
       setConfirmingDisconnect(false);
       disconnectTriggerRef.current?.focus();
     };
@@ -489,35 +487,32 @@ export function StorageSection({
 
   return (
     <Card variant="shell" data-testid="storage-section">
-      <CollapsibleSection
-        title="Storage"
-        icon={CloudSync}
-        open={open}
-        onOpenChange={onOpenChange}
-        trailing={
-          <Badge
-            data-testid="storage-status-badge"
-            aria-hidden="true"
-            variant="status"
-            tone="neutral"
-            className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
-          >
-            <Icon
-              icon={statusBadgeIcon}
-              size={12}
-              className={cn("text-primary", status.busy && "animate-spin")}
-            />
-            <span>{status.label}</span>
-          </Badge>
-        }
-      >
-        <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
-          <Card
-            as="div"
-            variant="nested"
-            data-testid="sync-backup-card"
-            className="flex flex-col gap-2.5"
-          >
+      <div className="flex flex-col gap-gutter-sm">
+        <div className="flex items-center justify-between gap-2 px-1.5 py-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon icon={CloudSync} size="sm" className="shrink-0 text-on-surface-variant" />
+            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+              Storage
+            </h2>
+            <Badge
+              data-testid="storage-status-badge"
+              aria-hidden="true"
+              variant="status"
+              tone="neutral"
+              className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
+            >
+              <Icon
+                icon={statusBadgeIcon}
+                size={12}
+                className={cn("text-primary", status.busy && "animate-spin")}
+              />
+              <span>{status.label}</span>
+            </Badge>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-gutter-sm">
+          <div data-testid="sync-backup-card" className="flex flex-col gap-2.5 px-2 py-1.5">
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 min-w-0">
@@ -743,18 +738,16 @@ export function StorageSection({
             >
               {STORAGE_PRIVACY_NOTE}
             </p>
-          </Card>
+          </div>
 
-          <Card
-            as="div"
-            variant="nested"
+          <div
             data-testid="library-backup-card"
             aria-busy={backupBusy ? true : undefined}
-            className="flex flex-col gap-2.5"
+            className="flex flex-col gap-2.5 border-t border-outline-variant/60 px-2 py-1.5"
           >
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 min-w-0">
+                <div className="inline-flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
                     aria-expanded={libraryBackupExpanded}
@@ -772,6 +765,9 @@ export function StorageSection({
                       className="text-on-surface-variant"
                     />
                   </button>
+                  <InfoTooltip label="About Library Backup">
+                    <span>{LIBRARY_BACKUP_DESCRIPTION}</span>
+                  </InfoTooltip>
                 </div>
               </div>
               <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
@@ -817,7 +813,7 @@ export function StorageSection({
                 </button>
               </div>
             </div>
-          </Card>
+          </div>
         </div>
 
         <Modal
@@ -1019,7 +1015,7 @@ export function StorageSection({
             </>
           ) : null}
         </Modal>
-      </CollapsibleSection>
+      </div>
     </Card>
   );
 }

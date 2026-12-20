@@ -765,6 +765,15 @@ describe("Highlight Colors Settings subsection", () => {
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+        name: "Appearance",
+      }),
+    );
+    const appDisclosure = screen.getByRole("button", { name: "App Appearance" });
+    if (appDisclosure.getAttribute("aria-expanded") !== "true") {
+      fireEvent.click(appDisclosure);
+    }
 
     const appearance = screen.getByTestId("appearance-section");
     expect(screen.getAllByTestId("appearance-section")).toHaveLength(1);
@@ -817,7 +826,7 @@ describe("Highlight Colors Settings subsection", () => {
     const repository = createTestLibraryRepository({ highlights: [] });
     const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
     render(<SettingsView repository={repository} settings={settings} onUpdateSettings={vi.fn()} />);
-    const search = screen.getByPlaceholderText("Search settings…");
+    const search = screen.getByLabelText("Search settings");
 
     for (const query of [
       "Highlight Colors",

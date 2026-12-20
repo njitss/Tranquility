@@ -83,6 +83,15 @@ function renderSettings(
     );
   }
   render(<Harness />);
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", {
+      name: "Appearance",
+    }),
+  );
+  const appDisclosure = screen.getByRole("button", { name: "App Appearance" });
+  if (appDisclosure.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(appDisclosure);
+  }
   return { onUpdateSettings };
 }
 
@@ -330,7 +339,7 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
 
   it("matches essential E-Reader Appearance, Reader Theme, preset, role, contrast, and preview search terms", () => {
     renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
-    const search = screen.getByPlaceholderText("Search settings…");
+    const search = screen.getByLabelText("Search settings");
 
     for (const query of [
       "E-Reader Appearance",
@@ -965,7 +974,7 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
 
     const brush = screen.getByRole("button", { name: "Manage E-Reader Themes" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "E-Reader Themes" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
   });
 
@@ -1031,13 +1040,13 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
     let dialog = screen.getByRole("dialog", { name: "E-Reader Themes" });
     expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close E-Reader Themes" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "E-Reader Themes" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
 
     fireEvent.click(brush);
     dialog = screen.getByRole("dialog", { name: "E-Reader Themes" });
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "E-Reader Themes" })).not.toBeInTheDocument();
     expect(brush).toHaveFocus();
   });
 });

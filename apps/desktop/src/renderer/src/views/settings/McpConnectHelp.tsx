@@ -112,6 +112,7 @@ export interface McpConnectHelpProps {
   url: string | null;
   token: string | null;
   status: McpServerStatus["status"];
+  searchActive?: boolean;
 }
 
 function connectHelpMessage(status: McpServerStatus["status"]): string {
@@ -127,7 +128,7 @@ function connectHelpMessage(status: McpServerStatus["status"]): string {
   }
 }
 
-export function McpConnectHelp({ url, token, status }: McpConnectHelpProps) {
+export function McpConnectHelp({ url, token, status, searchActive = false }: McpConnectHelpProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<{
     key: string;
@@ -136,6 +137,7 @@ export function McpConnectHelp({ url, token, status }: McpConnectHelpProps) {
   } | null>(null);
   const copiedKey = copied && copied.url === url && copied.token === token ? copied.key : null;
 
+  const expanded = open || searchActive;
   const canShowSnippets = status === "running" && Boolean(url) && Boolean(token);
   const snippets = canShowSnippets && url && token ? buildMcpClientSnippets(url, token) : [];
 
@@ -153,10 +155,10 @@ export function McpConnectHelp({ url, token, status }: McpConnectHelpProps) {
       <CollapsibleSection
         title="Connect an AI client"
         icon={Globe}
-        open={open}
+        open={expanded}
         onOpenChange={setOpen}
       >
-        {open ? (
+        {expanded ? (
           <div className="flex flex-col gap-2.5">
             {canShowSnippets ? (
               <>

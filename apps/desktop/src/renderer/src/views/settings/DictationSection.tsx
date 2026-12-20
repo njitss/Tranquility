@@ -6,7 +6,6 @@ import {
   Card,
   ChevronRight,
   CircleCheck,
-  CollapsibleSection,
   Download,
   Icon,
   Info,
@@ -38,8 +37,6 @@ export const DICTATION_USAGE_HINT =
   "Dictation uses Apple’s on-device speech and pastes the transcript into the active app.";
 
 export interface DictationSectionProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   settings: AppSettings;
   dictation: DictationStatus;
   searchQuery?: string;
@@ -323,8 +320,6 @@ function shortcutWarning(dictation: DictationStatus): { copy: string; error: boo
  * Compact Stitch-style Dictation (STT) section with engine status, language, shortcut, and download state.
  */
 export function DictationSection({
-  open,
-  onOpenChange,
   settings,
   dictation,
   searchQuery = "",
@@ -413,17 +408,17 @@ export function DictationSection({
     modernSpeechPath &&
     downloadLanguageMatches;
 
-  const title = (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-      <span className="truncate">Dictation (STT)</span>
-      {statusBadge(dictation)}
-    </span>
-  );
-
   return (
     <Card variant="shell" data-testid="dictation-section">
-      <CollapsibleSection title={title} icon={Mic} open={open} onOpenChange={onOpenChange}>
-        <div className="flex flex-col gap-2.5 pt-gutter-xs">
+      <div className="flex flex-col gap-gutter-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 px-1.5 py-1">
+          <Icon icon={Mic} size="sm" className="shrink-0 text-on-surface-variant" />
+          <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+            Dictation (STT)
+          </h2>
+          {statusBadge(dictation)}
+        </div>
+        <div className="flex flex-col gap-2.5">
           <div className="flex flex-col gap-2 px-2 py-1.5">
             {showStatus
               ? statusDetails(dictation, {
@@ -573,7 +568,7 @@ export function DictationSection({
             ) : null}
           </div>
         </div>
-      </CollapsibleSection>
+      </div>
     </Card>
   );
 }

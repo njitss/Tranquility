@@ -56,10 +56,17 @@ import type {
 
 export { IPC_CHANNELS } from "./ipc-channels.js";
 
-export const AppRouteSchema = z.enum(["library", "voice-design", "settings"]);
+export const AppRouteSchema = z.enum(["library", "voice-design"]);
 export type AppRoute = z.infer<typeof AppRouteSchema>;
 
-export const SettingsSectionSchema = z.enum(["read-aloud"]);
+export const SettingsSectionSchema = z.enum([
+  "general",
+  "appearance",
+  "storage",
+  "read-aloud",
+  "dictation",
+  "mcp-server",
+]);
 export type SettingsSection = z.infer<typeof SettingsSectionSchema>;
 
 export const OpenSettingsRequestSchema = z

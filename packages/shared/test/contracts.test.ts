@@ -23,6 +23,7 @@ import {
   ReadAloudStopRequestSchema,
   STTTranscribeRequestSchema,
   STTTranscribeResponseSchema,
+  SettingsSectionSchema,
   TTSControlRequestSchema,
   TTSControlResponseSchema,
   TTSPlaybackConfigSchema,
@@ -354,8 +355,10 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(DirectIpcChannels.LIBRARY_CHANGED).toBe("tranquility:library:changed");
     expect(AppRouteSchema.parse("library")).toBe("library");
     expect(AppRouteSchema.parse("voice-design")).toBe("voice-design");
-    expect(AppRouteSchema.parse("settings")).toBe("settings");
+    expect(() => AppRouteSchema.parse("settings")).toThrow();
     expect(() => AppRouteSchema.parse("unknown")).toThrow();
+    expect(SettingsSectionSchema.parse("read-aloud")).toBe("read-aloud");
+    expect(SettingsSectionSchema.parse("mcp-server")).toBe("mcp-server");
 
     const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")) as {
       exports?: Record<string, unknown>;
