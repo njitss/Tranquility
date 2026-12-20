@@ -24,9 +24,9 @@ import {
   type Chapter,
   type ChapterPage,
   DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_PALETTE_IDS,
   DEFAULT_READER_FORMATTING,
   type EpubCfi,
-  HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
   type LibraryRepository,
@@ -34,6 +34,8 @@ import {
   type PartialReaderFormatting,
   type ReaderFormatting,
   type ReaderMargins,
+  createDefaultHighlightPaletteEntries,
+  resolveLastHighlightColor,
 } from "@tranquility/shared";
 import {
   type CSSProperties,
@@ -48,7 +50,7 @@ import {
 import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { ReaderSearchPopover } from "../components/ReaderSearchPopover.js";
-import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
+import { TextSelectionPopover, getHighlightColorMeta } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import {
   type FoliateLocationUpdate,
@@ -445,7 +447,7 @@ export function ReadingRoomView({
     null,
   );
   const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
-    ...HIGHLIGHT_COLORS,
+    ...DEFAULT_HIGHLIGHT_PALETTE_IDS,
   ]);
   const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
@@ -655,10 +657,16 @@ export function ReadingRoomView({
     if (!bridge) {
       return;
     }
+    const defaultPaletteEntries = createDefaultHighlightPaletteEntries();
     const syncLatestHighlightColor = (settings: { general?: { lastHighlightColor?: unknown } }) => {
       const lastColor = settings.general?.lastHighlightColor;
-      if (typeof lastColor === "string" && HIGHLIGHT_COLORS.includes(lastColor as HighlightColor)) {
-        setHighlightColorOrder((prev) => promoteHighlightColor(prev, lastColor as HighlightColor));
+      if (typeof lastColor === "string") {
+        const resolved = resolveLastHighlightColor(lastColor, defaultPaletteEntries);
+        if (resolved.colorId && DEFAULT_HIGHLIGHT_PALETTE_IDS.includes(resolved.colorId)) {
+          setHighlightColorOrder((prev) =>
+            promoteHighlightColor(prev, resolved.colorId as HighlightColor),
+          );
+        }
       }
     };
     const initialColorMutationSeq = highlightColorMutationSeqRef.current;
@@ -1624,7 +1632,7 @@ export function ReadingRoomView({
       if (match.start > cursor) {
         parts.push(paragraph.slice(cursor, match.start));
       }
-      const meta = HIGHLIGHT_COLOR_META[match.highlight.color];
+      const meta = getHighlightColorMeta(match.highlight.color);
       parts.push(
         <mark
           key={match.highlight.id}
@@ -1681,7 +1689,7 @@ export function ReadingRoomView({
                 ? matches[0]
                 : null;
             if (fullMatch && chapter) {
-              const meta = HIGHLIGHT_COLOR_META[fullMatch.highlight.color];
+              const meta = getHighlightColorMeta(fullMatch.highlight.color);
               return (
                 <p
                   key={`${page.pageNumber}-${pIndex}`}

@@ -392,6 +392,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     void window.tranquility?.openBookWindow?.(bookId);
   };
 
+  const handleSelectCollection = (collectionId: string | null) => {
+    setActiveCollectionId(collectionId);
+    setLibraryFeedback(null);
+    setRoute("library");
+  };
+
   return (
     <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
       <WindowTitlebar />
@@ -404,11 +410,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
-        onSelectCollection={(collectionId) => {
-          setActiveCollectionId(collectionId);
-          setLibraryFeedback(null);
-          setRoute("library");
-        }}
+        onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
         onMoveCollection={handleMoveCollection}
@@ -462,6 +464,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             repository={activeRepository}
             activeCollectionId={activeCollectionId}
             onOpenBook={handleOpenBook}
+            onSelectCollection={handleSelectCollection}
             collections={collections}
             onLibraryMutated={refreshLibrary}
           />
