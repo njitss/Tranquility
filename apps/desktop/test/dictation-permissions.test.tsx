@@ -167,10 +167,18 @@ describe("General System Permissions compact onboarding", () => {
     ).toBeEnabled();
     expect(within(row).getByRole("button", { name: "Open Accessibility Settings" })).toBeEnabled();
 
+    const accessibilityHelperCopy =
+      "Accessibility lets Tranquility paste dictated text into other apps.";
+    expect(within(row).queryByText(accessibilityHelperCopy)).not.toBeInTheDocument();
     expect(within(row).queryByText(DICTATION_PERMISSIONS_CAVEAT)).not.toBeInTheDocument();
     const infoButton = within(row).getByRole("button", { name: "About Dictation permissions" });
     fireEvent.click(infoButton);
     expect(screen.getByRole("tooltip")).toHaveTextContent(DICTATION_PERMISSIONS_CAVEAT);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    fireEvent.click(within(row).getByRole("button", { name: "About Accessibility permission" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(accessibilityHelperCopy);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 

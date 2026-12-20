@@ -56,6 +56,8 @@ export const MCP_SERVER_SECURITY_WARNING =
   "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.";
 export const DICTATION_PERMISSIONS_CAVEAT =
   "In development builds, macOS may attribute permission prompts to your terminal or Electron instead of Tranquility. Packaged prompts for Tranquility itself. Restart Tranquility after changing permissions.";
+export const ACCESSIBILITY_PASTE_HELPER_COPY =
+  "Accessibility lets Tranquility paste dictated text into other apps.";
 
 type PermissionKey = "microphone" | "speechRecognition" | "accessibility" | "inputMonitoring";
 type PermissionAction = () => unknown;
@@ -970,6 +972,9 @@ export function GeneralSection({
                         Accessibility,
                         permissions.accessibility,
                       )}
+                      <InfoTooltip label="About Accessibility permission">
+                        <span>{ACCESSIBILITY_PASTE_HELPER_COPY}</span>
+                      </InfoTooltip>
                       {renderPermissionAction(
                         "accessibility",
                         "Accessibility",
