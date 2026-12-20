@@ -16,6 +16,7 @@ import {
   type OverlayViewState,
   type PartialAppSettings,
   type PermissionStatus,
+  type PronunciationEntry,
   type ProvidersResponse,
   type ReadAloudCommand,
   type ReadAloudShortcutState,
@@ -59,6 +60,9 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: AppTheme) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+  getPronunciationEntries?: () =>
+    | Promise<readonly PronunciationEntry[]>
+    | readonly PronunciationEntry[];
 }
 
 function deriveReadAloudShortcutState(
@@ -156,6 +160,7 @@ export class AppController {
       hotkeys: this.adapters.hotkeys,
       selectionCapture: this.adapters.selectionCapture,
       onOverlayUpdate: updateOverlay,
+      getPronunciationEntries: deps.getPronunciationEntries,
     });
     ttsCoordinator = this.tts;
   }

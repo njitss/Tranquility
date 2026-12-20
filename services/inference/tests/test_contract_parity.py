@@ -112,3 +112,22 @@ def test_tts_stream_events_fixture_parity() -> None:
         "cancelled",
         "error",
     ]
+
+
+def test_pronunciation_rewrite_fixture_parity() -> None:
+    raw = _load_fixture("tts-pronunciation-rewrite.json")
+    assert isinstance(raw, dict)
+    request = TTSSpeakRequest.model_validate(raw["speak_request"])
+    assert request.text == "Shiv-awn reads. Second sentence."
+    assert request.display_text == "Siobhan reads. Second sentence."
+    preview = TTSSpeakRequest.model_validate(raw["speak_request_preview"])
+    assert preview.pronunciation_overlay is not None
+    assert preview.pronunciation_overlay.phrase == "Siobhan"
+    assert preview.pronunciation_overlay.respelling == "Shiv-awn"
+    response = TTSSpeakResponse.model_validate(raw["speak_response"])
+    assert response.model_dump(mode="json") == raw["speak_response"]
+    event = TypeAdapter(TTSStreamEvent).validate_python(raw["sentence_event"])
+    assert event.type == "sentence"
+    assert event.text == "Siobhan reads."
+    assert event.spoken_text == "Shiv-awn reads."
+    assert event.model_dump(mode="json") == raw["sentence_event"]

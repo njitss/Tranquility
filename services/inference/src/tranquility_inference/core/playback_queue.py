@@ -90,10 +90,20 @@ class _SentenceStream:
     task: asyncio.Task[None] | None = None
 
 
+def _split_display_sentences(spoken: list[str], display_text: str | None) -> list[str]:
+    if not display_text:
+        return list(spoken)
+    display = split_sentences(display_text)
+    if len(display) == len(spoken):
+        return display
+    return list(spoken)
+
+
 @dataclass
 class _PlaybackSession:
     session_id: str
     sentences: list[str]
+    display_sentences: list[str]
     provider: TTSProvider
     voice_id: str | None
     params: dict[str, Any]
@@ -238,15 +248,20 @@ class StreamingPlaybackQueue:
         raw_sentences = split_sentences(request.text)
         if not raw_sentences:
             raise ValueError("Text to speak produced no sentences.")
+        raw_display_sentences = _split_display_sentences(raw_sentences, request.display_text)
 
         if request.policy == "append":
             session = self._sessions.get(request.session_id or "")
             if session is None or session.cancelled or session.completion_future.done():
                 raise UnknownSessionError(f"Unknown session '{request.session_id}'.")
             language = session.params.get("language")
-            added_sentences = [
-                sentence for sentence in raw_sentences if sanitize_for_speech(sentence, language)
-            ]
+            added_sentences: list[str] = []
+            added_display_sentences: list[str] = []
+            for index, sentence in enumerate(raw_sentences):
+                if not sanitize_for_speech(sentence, language):
+                    continue
+                added_sentences.append(sentence)
+                added_display_sentences.append(raw_display_sentences[index])
             if not added_sentences:
                 status = "started" if session is self._active_session else "queued"
                 return TTSSpeakResponse(
@@ -255,6 +270,7 @@ class StreamingPlaybackQueue:
                     status=status,
                 )
             session.sentences.extend(added_sentences)
+            session.display_sentences.extend(added_display_sentences)
             if session is self._active_session:
                 self._schedule_prefetch(session, session.cursor)
                 session.ack_event.set()
@@ -267,11 +283,13 @@ class StreamingPlaybackQueue:
 
         await self.cancel_all()
 
-        sentences = [
-            sentence
-            for sentence in raw_sentences
-            if sanitize_for_speech(sentence, request.language)
-        ]
+        sentences: list[str] = []
+        display_sentences: list[str] = []
+        for index, sentence in enumerate(raw_sentences):
+            if not sanitize_for_speech(sentence, request.language):
+                continue
+            sentences.append(sentence)
+            display_sentences.append(raw_display_sentences[index])
         session_id = uuid.uuid4().hex[:12]
         params: dict[str, Any] = dict(request.options or {})
         if request.speed is not None:
@@ -289,6 +307,7 @@ class StreamingPlaybackQueue:
         session = _PlaybackSession(
             session_id=session_id,
             sentences=sentences,
+            display_sentences=display_sentences,
             provider=provider,
             voice_id=request.voice_id,
             params=params,
@@ -688,12 +707,16 @@ class StreamingPlaybackQueue:
                         audio_chunk, is_final = item
                         if session.cancelled or session.seek_target is not None:
                             break
+                        spoken_text = sanitize_for_speech(
+                            session.sentences[idx], session.params.get("language")
+                        )
                         await self._publish(
                             TTSSentenceEvent(
                                 session_id=session.session_id,
                                 sentence_index=idx,
                                 total_sentences=total,
-                                text=session.sentences[idx],
+                                text=session.display_sentences[idx],
+                                spoken_text=spoken_text,
                                 sample_rate=audio_chunk.sample_rate,
                                 byte_length=len(audio_chunk.pcm_bytes),
                                 timestamp_ms=_now_ms(),

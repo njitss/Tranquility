@@ -121,6 +121,42 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(TTSStreamAckSchema.parse(fixture.ack).sentence_index).toBe(0);
   });
 
+  it("validates pronunciation rewrite display_text, preview overlay, and spoken sentence fields", () => {
+    const fixture = loadFixture<{
+      speak_request: unknown;
+      speak_request_preview: unknown;
+      speak_response: unknown;
+      sentence_event: unknown;
+    }>("tts-pronunciation-rewrite.json");
+    const request = TTSSpeakRequestSchema.parse(fixture.speak_request);
+    expect(request.text).toBe("Shiv-awn reads. Second sentence.");
+    expect(request.display_text).toBe("Siobhan reads. Second sentence.");
+    const preview = TTSSpeakRequestSchema.parse(fixture.speak_request_preview);
+    expect(preview.pronunciation_overlay).toEqual({
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+    expect(TTSSpeakResponseSchema.parse(fixture.speak_response).sentence_count).toBe(2);
+    const event = TTSStreamEventSchema.parse(fixture.sentence_event);
+    expect(event).toMatchObject({
+      type: "sentence",
+      text: "Siobhan reads.",
+      spoken_text: "Shiv-awn reads.",
+    });
+    expect(() =>
+      TTSSpeakRequestSchema.parse({
+        text: "Siobhan reads.",
+        pronunciation_overlay: { phrase: "Siobhan", respelling: "Shiv-4wn" },
+      }),
+    ).toThrow();
+    expect(() =>
+      TTSSpeakRequestSchema.parse({
+        text: "Siobhan reads.",
+        pronunciation_overlay: { phrase: "Siobhan.", respelling: "Shiv-awn" },
+      }),
+    ).toThrow();
+  });
+
   it("requires a session_id when appending and a sentence_index when seeking", () => {
     expect(() => TTSSpeakRequestSchema.parse({ text: "Hi.", policy: "append" })).toThrow();
     expect(() =>

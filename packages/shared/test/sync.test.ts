@@ -7,6 +7,7 @@ import {
   SyncCollectionRecordSchema,
   SyncHighlightRecordSchema,
   SyncNoteRecordSchema,
+  SyncPronunciationEntryRecordSchema,
   SyncRecordsSchema,
 } from "../src/index.js";
 
@@ -122,6 +123,7 @@ describe("Sync record contracts", () => {
       "highlights",
       "notes",
       "bookmarks",
+      "pronunciationEntries",
     ]);
   });
 
@@ -154,6 +156,20 @@ describe("Sync record contracts", () => {
       }),
     ).toMatchObject({ label: null, deletedAt: "2026-12-11T09:30:00.000Z" });
 
+    const basePronunciationEntry = {
+      id: "pronunciation::global::siobhan",
+      bookId: null,
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+      createdAt: "2026-12-10T09:30:00.000Z",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deletedAt: null,
+      deviceId: "device-local",
+    };
+    expect(SyncPronunciationEntryRecordSchema.parse(basePronunciationEntry)).toEqual(
+      basePronunciationEntry,
+    );
+
     const records = SyncRecordsSchema.parse({
       books: [baseBook],
       collections: [baseCollection],
@@ -161,9 +177,11 @@ describe("Sync record contracts", () => {
       highlights: [baseHighlight],
       notes: [baseNote],
       bookmarks: [baseBookmark],
+      pronunciationEntries: [basePronunciationEntry],
     });
     expect(records.books).toHaveLength(1);
     expect(records.bookmarks).toHaveLength(1);
+    expect(records.pronunciationEntries).toHaveLength(1);
   });
 
   it("rejects seed/local-only books, malformed hashes, inconsistent covers, and raw fields", () => {

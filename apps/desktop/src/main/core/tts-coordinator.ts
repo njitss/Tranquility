@@ -1,14 +1,19 @@
-import type {
-  ActiveSlotStatus,
-  ModelEvent,
-  OverlayViewState,
-  ReadAloudCommand,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSPlaybackProgress,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
-  TTSStreamEvent,
+import {
+  type ActiveSlotStatus,
+  type ModelEvent,
+  type OverlayViewState,
+  type PronunciationDraft,
+  PronunciationDraftSchema,
+  type PronunciationEntry,
+  type ReadAloudCommand,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSPlaybackProgress,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+  type TTSStreamEvent,
+  compilePronunciationLexicon,
+  normalizePronunciationKey,
 } from "@tranquility/shared";
 import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
 import type { SettingsStore } from "./settings-store.js";
@@ -92,6 +97,9 @@ export interface TTSQueueCoordinatorDeps {
   hotkeys: HotkeyAdapter;
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  getPronunciationEntries?: () =>
+    | Promise<readonly PronunciationEntry[]>
+    | readonly PronunciationEntry[];
 }
 
 export class TTSQueueCoordinator {
@@ -751,6 +759,33 @@ export class TTSQueueCoordinator {
     return this.speakTextRequest(request, ownerBookId ?? null, selectionToken ?? null);
   }
 
+  private async resolvePronunciationLexicon(
+    overlayInput?: PronunciationDraft,
+  ): Promise<ReturnType<typeof compilePronunciationLexicon>> {
+    const entries = (await this.deps.getPronunciationEntries?.()) ?? [];
+    let effectiveEntries: readonly PronunciationEntry[] = entries.filter(
+      (entry) => entry.bookId === null,
+    );
+    if (overlayInput !== undefined) {
+      const overlay = PronunciationDraftSchema.parse(overlayInput);
+      const overlayKey = normalizePronunciationKey(overlay.phrase);
+      effectiveEntries = [
+        ...effectiveEntries.filter(
+          (entry) => normalizePronunciationKey(entry.phrase) !== overlayKey,
+        ),
+        {
+          id: `pronunciation::overlay::${overlayKey}`,
+          bookId: null,
+          phrase: overlay.phrase,
+          respelling: overlay.respelling,
+          createdAt: "",
+          updatedAt: "",
+        },
+      ];
+    }
+    return compilePronunciationLexicon(effectiveEntries);
+  }
+
   private async speakTextRequest(
     request: TTSSpeakRequest,
     ownerBookId: string | null,
@@ -818,10 +853,16 @@ export class TTSQueueCoordinator {
         ? rawInstruct.trim()
         : undefined;
     const instruct = request.instruct ?? configuredInstruct;
+    const rawDisplayText = request.display_text ?? request.text;
+    const lexicon = await this.resolvePronunciationLexicon(request.pronunciation_overlay);
+    const spokenText = lexicon.rewrite(rawDisplayText);
+    const { pronunciation_overlay: _pronunciationOverlay, ...workerRequestBase } = request;
     let response: TTSSpeakResponse;
     try {
       response = await this.deps.workerClient.speak({
-        ...request,
+        ...workerRequestBase,
+        text: spokenText,
+        display_text: rawDisplayText,
         voice_id: request.voice_id ?? settings.tts.voiceId,
         speed: request.speed ?? settings.tts.speed,
         pitch: request.pitch ?? settings.tts.pitch,

@@ -193,8 +193,15 @@ class STTTranscribeResponse(StrictModel):
     model_id: str
 
 
+class PronunciationOverlay(StrictModel):
+    phrase: str = Field(min_length=1)
+    respelling: str = Field(min_length=1)
+
+
 class TTSSpeakRequest(StrictModel):
     text: str = Field(min_length=1)
+    display_text: str | None = Field(default=None, min_length=1)
+    pronunciation_overlay: PronunciationOverlay | None = None
     voice_id: str | None = Field(default=None, min_length=1)
     speed: float | None = Field(default=None, ge=0.25, le=4.0)
     pitch: float | None = Field(default=None, ge=0.5, le=2.0)
@@ -270,6 +277,7 @@ class TTSSentenceEvent(StrictModel):
     sentence_index: int = Field(ge=0)
     total_sentences: int = Field(gt=0)
     text: str
+    spoken_text: str | None = None
     sample_rate: int = Field(gt=0)
     channels: Literal[1] = 1
     sample_format: Literal["f32le"] = "f32le"

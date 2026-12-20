@@ -411,6 +411,56 @@ describe("registerIpcHandlers", () => {
       kind: "annotations",
     });
 
+    expect(() =>
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "createPronunciationEntry",
+        input: { phrase: "Bad.", respelling: "Okay" },
+      }),
+    ).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "createPronunciationEntry",
+        input: { phrase: "Good", respelling: "Bad1" },
+      }),
+    ).toThrow();
+    const createdPronunciation = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createPronunciationEntry",
+      input: { phrase: "Siobhan", respelling: "Shiv-awn" },
+    })) as {
+      id: string;
+      phrase: string;
+      respelling: string;
+    };
+    expect(createdPronunciation).toMatchObject({
+      id: "pronunciation::global::siobhan",
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+    expect("deviceId" in createdPronunciation).toBe(false);
+    expect("deletedAt" in createdPronunciation).toBe(false);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "pronunciation",
+    });
+    expect(await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "listPronunciationEntries" })).toEqual(
+      [createdPronunciation],
+    );
+    const updatedPronunciation = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updatePronunciationEntry",
+      entryId: createdPronunciation.id,
+      patch: { respelling: "Shiv-awn-n" },
+    })) as { respelling: string };
+    expect(updatedPronunciation.respelling).toBe("Shiv-awn-n");
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "pronunciation",
+    });
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deletePronunciationEntry",
+      entryId: createdPronunciation.id,
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "pronunciation",
+    });
+
     const renamedCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "renameCollection",
       collectionId: "col-alpha",

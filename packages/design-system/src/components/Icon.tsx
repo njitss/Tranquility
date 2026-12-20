@@ -77,6 +77,7 @@ export {
   Headphones,
   Highlighter,
   Info,
+  Languages,
   Library,
   List,
   Maximize2,

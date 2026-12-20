@@ -34,6 +34,10 @@ import type {
   TTSControlAction,
 } from "@tranquility/shared";
 import { useState } from "react";
+import {
+  PronunciationLexiconCard,
+  type PronunciationLexiconCardProps,
+} from "./PronunciationLexiconCard.js";
 import { SchemaConfigFields } from "./SchemaConfigFields.js";
 import { shouldShowRow } from "./search.js";
 
@@ -58,6 +62,7 @@ export interface ReadAloudSectionProps {
   onDeleteCache: () => void;
   onSpeak: (text: string) => void;
   onControlSpeech: (action: TTSControlAction) => void;
+  pronunciationLexicon: PronunciationLexiconCardProps;
 }
 
 const ENGINE_KEY_SEP = "::";
@@ -130,6 +135,7 @@ export function ReadAloudSection({
   onDeleteCache,
   onSpeak,
   onControlSpeech,
+  pronunciationLexicon,
 }: ReadAloudSectionProps) {
   const [testText, setTestText] = useState("Tranquility reads aloud with calm local precision.");
 
@@ -269,6 +275,18 @@ export function ReadAloudSection({
     "Test Playback",
     "Play",
     "Stop",
+  );
+  const showPronunciationLexicon = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Pronunciation Lexicon",
+    "Pronunciation",
+    "Lexicon",
+    "Pronounce",
+    "Respelling",
+    "Phonetic",
+    "Word or phrase",
+    "Preview",
   );
 
   return (
@@ -602,6 +620,8 @@ export function ReadAloudSection({
               </div>
             </Card>
           ) : null}
+
+          {showPronunciationLexicon ? <PronunciationLexiconCard {...pronunciationLexicon} /> : null}
         </div>
       </CollapsibleSection>
     </Card>

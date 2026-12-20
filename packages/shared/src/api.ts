@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PronunciationDraftSchema } from "./pronunciation.js";
 import { ModelLifecycleStateSchema, ProviderKindSchema } from "./providers.js";
 
 export const ActiveSlotStatusSchema = z.object({
@@ -129,6 +130,8 @@ export type TTSPolicy = z.infer<typeof TTSPolicySchema>;
 export const TTSSpeakRequestSchema = z
   .object({
     text: z.string().trim().min(1, "Text to speak cannot be empty"),
+    display_text: z.string().trim().min(1).optional(),
+    pronunciation_overlay: PronunciationDraftSchema.optional(),
     voice_id: z.string().min(1).optional(),
     speed: z.number().min(0.25).max(4.0).optional(),
     pitch: z.number().min(0.5).max(2.0).optional(),
@@ -228,6 +231,7 @@ export const TTSStreamEventSchema = z.discriminatedUnion("type", [
     sentence_index: z.number().int().nonnegative(),
     total_sentences: z.number().int().positive(),
     text: z.string(),
+    spoken_text: z.string().optional(),
     sample_rate: z.number().int().positive(),
     channels: z.literal(1),
     sample_format: z.literal("f32le"),

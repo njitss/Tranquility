@@ -114,6 +114,37 @@ describe("preload bridge", () => {
     await bridge?.refreshPermissions?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
 
+    await bridge?.libraryCall?.({ method: "listPronunciationEntries" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "listPronunciationEntries",
+    });
+    await bridge?.libraryCall?.({
+      method: "createPronunciationEntry",
+      input: { phrase: "Siobhan", respelling: "Shiv-awn" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createPronunciationEntry",
+      input: { phrase: "Siobhan", respelling: "Shiv-awn" },
+    });
+    await bridge?.libraryCall?.({
+      method: "updatePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+      patch: { respelling: "Shiv-awn-n" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updatePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+      patch: { respelling: "Shiv-awn-n" },
+    });
+    await bridge?.libraryCall?.({
+      method: "deletePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deletePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+    });
+
     await bridge?.getMcpServerStatus?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.MCP_SERVER_STATUS_GET,
