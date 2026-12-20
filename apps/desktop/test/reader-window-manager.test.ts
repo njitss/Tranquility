@@ -419,4 +419,30 @@ describe("ReaderWindowManager", () => {
     expect(manager.getFocusedBookId()).toBeNull();
     expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
   });
+
+  it("closes all open Reading Room windows for restore while allowing later books to open", async () => {
+    const libraryRepository = createTestLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+    });
+
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1", "book-sample-2"]);
+
+    manager.closeAllReaderWindows();
+
+    expect(electronMocks.instances[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(electronMocks.instances[1]?.destroy).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
+
+    await manager.openBook("book-sample-2");
+    expect(electronMocks.instances).toHaveLength(3);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-2"]);
+  });
 });

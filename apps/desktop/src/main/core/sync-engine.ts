@@ -17,6 +17,7 @@ import type {
   SnapshotScanResult,
   SnapshotWriteResult,
 } from "./connected-folder-transport.js";
+import type { LibraryRestoreSyncHold } from "./library-restore-sync-port.js";
 import { getProviderErrorCode } from "./provider-file-system.js";
 import type { SettingsStore } from "./settings-store.js";
 import {
@@ -108,6 +109,13 @@ interface SyncCycle {
 
 interface ConnectOperation {
   readonly controller: AbortController;
+}
+
+interface RestoreHoldState {
+  depth: number;
+  readonly priorState: SyncStateSnapshot;
+  completed: boolean;
+  ready: Promise<void>;
 }
 
 function compareCodePoints(a: string, b: string): number {
@@ -247,6 +255,7 @@ export class SyncEngine {
   private dirty = false;
   private disposed = false;
   private connectionEpoch = 0;
+  private restoreHold: RestoreHoldState | null = null;
 
   constructor(options: SyncEngineOptions) {
     this.options = options;
@@ -309,7 +318,7 @@ export class SyncEngine {
   }
 
   notifyAppFocused(): void {
-    if (this.disposed || this.connectOperation) {
+    if (this.disposed || this.connectOperation || this.restoreHold) {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
@@ -322,6 +331,9 @@ export class SyncEngine {
 
   notifyLibraryChanged(): void {
     if (this.disposed) {
+      return;
+    }
+    if (this.restoreHold) {
       return;
     }
     if (this.connectOperation) {
@@ -340,7 +352,7 @@ export class SyncEngine {
   }
 
   syncNow(): Promise<SyncStateSnapshot> {
-    if (this.disposed || this.connectOperation) {
+    if (this.disposed || this.connectOperation || this.restoreHold) {
       return Promise.resolve(this.getSyncState());
     }
     const storage = this.options.settingsStore.get().storage;
@@ -349,6 +361,103 @@ export class SyncEngine {
     }
     this.clearDebounceTimer();
     return this.startCycle();
+  }
+
+  async beginRestoreHold(): Promise<LibraryRestoreSyncHold> {
+    if (this.disposed) {
+      return { complete: async () => {}, cancel: async () => {} };
+    }
+    if (!this.restoreHold) {
+      const state: RestoreHoldState = {
+        depth: 0,
+        priorState: this.restorableState(),
+        completed: false,
+        ready: Promise.resolve(),
+      };
+      this.restoreHold = state;
+      state.ready = this.suspendForRestore(state);
+    }
+    const state = this.restoreHold;
+    state.depth += 1;
+    await state.ready;
+    let released = false;
+    return {
+      complete: async () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        await this.releaseRestoreHold(state, true);
+      },
+      cancel: async () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        await this.releaseRestoreHold(state, false);
+      },
+    };
+  }
+
+  private async suspendForRestore(state: RestoreHoldState): Promise<void> {
+    this.clearDebounceTimer();
+    this.dirty = false;
+    const cycle = this.cycle;
+    if (cycle) {
+      cycle.controller.abort();
+      try {
+        await cycle.promise;
+      } catch {
+        // An aborted in-flight cycle settling with failure is still awaited.
+      }
+    }
+    if (this.restoreHold !== state || this.disposed) {
+      return;
+    }
+    this.updateState(state.priorState);
+  }
+
+  private async releaseRestoreHold(state: RestoreHoldState, completed: boolean): Promise<void> {
+    if (this.restoreHold !== state) {
+      return;
+    }
+    state.depth -= 1;
+    if (completed) {
+      state.completed = true;
+    }
+    if (state.depth > 0) {
+      return;
+    }
+    this.restoreHold = null;
+    if (this.disposed) {
+      return;
+    }
+    if (!state.completed) {
+      this.updateState(state.priorState);
+      return;
+    }
+    const storage = this.options.settingsStore.get().storage;
+    if (storage.syncFolderPath === null) {
+      this.updateState({
+        phase: "not-connected",
+        connectedFolderPath: null,
+        lastSyncedAt: storage.lastSyncedAt,
+        pendingCount: 0,
+        errorReason: null,
+      });
+      return;
+    }
+    if (storage.syncPaused) {
+      this.updateState({
+        phase: "paused",
+        connectedFolderPath: storage.syncFolderPath,
+        lastSyncedAt: this.state.lastSyncedAt ?? storage.lastSyncedAt,
+        pendingCount: this.state.pendingCount,
+        errorReason: null,
+      });
+      return;
+    }
+    void this.startCycle();
   }
 
   async setSyncPaused(paused: boolean): Promise<SyncStateSnapshot> {
@@ -589,6 +698,7 @@ export class SyncEngine {
     this.clearDebounceTimer();
     this.dirty = false;
     this.connectionEpoch += 1;
+    this.restoreHold = null;
     const cycle = this.cycle;
     this.cycle = null;
     cycle?.controller.abort();
@@ -618,7 +728,7 @@ export class SyncEngine {
   }
 
   private startCycle(): Promise<SyncStateSnapshot> {
-    if (this.disposed || this.connectOperation) {
+    if (this.disposed || this.connectOperation || this.restoreHold) {
       return Promise.resolve(this.getSyncState());
     }
     if (this.cycle) {
@@ -972,7 +1082,7 @@ export class SyncEngine {
     this.clearDebounceTimer();
     this.debounceTimer = this.timers.setTimeout(() => {
       this.debounceTimer = null;
-      if (this.disposed) {
+      if (this.disposed || this.restoreHold) {
         return;
       }
       const storage = this.options.settingsStore.get().storage;

@@ -1649,3 +1649,139 @@ describe("SyncEngine lifecycle", () => {
     ]);
   });
 });
+
+describe("SyncEngine restore hold", () => {
+  it("cancels and awaits in-flight sync, blocks new runs without changing persisted pause, and resumes with a run after success", async () => {
+    const gate = deferred<void>();
+    let validateCalls = 0;
+    const harness = createHarness();
+    harness.world.hooks.onValidate = async () => {
+      validateCalls += 1;
+      if (validateCalls === 1) {
+        await gate.promise;
+      }
+    };
+
+    harness.engine.start();
+    expect(validateCalls).toBe(1);
+    expect(harness.engine.getSyncState().phase).toBe("syncing");
+
+    let holdSettled = false;
+    const holdPromise = harness.engine.beginRestoreHold().then((hold) => {
+      holdSettled = true;
+      return hold;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(holdSettled).toBe(false);
+    expect(harness.world.lastBinding().signal.aborted).toBe(true);
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+    expect(
+      harness.settings.updates.filter((update) => update.storage?.syncPaused !== undefined),
+    ).toEqual([]);
+
+    const bindingsDuringHold = harness.world.bindings.length;
+    await harness.engine.syncNow();
+    harness.engine.notifyLibraryChanged();
+    harness.engine.notifyAppFocused();
+    harness.timers.fireAll();
+    expect(harness.world.bindings).toHaveLength(bindingsDuringHold);
+    expect(harness.world.ops("validate")).toHaveLength(1);
+
+    gate.resolve();
+    const hold = await holdPromise;
+    expect(holdSettled).toBe(true);
+    expect(harness.engine.getSyncState()).toMatchObject({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+    });
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+
+    const resumed = waitForState(
+      harness.engine,
+      (state) => state.phase === "synced" && state.lastSyncedAt === FIXED_NOW,
+    );
+    await hold.complete();
+    await expect(resumed).resolves.toMatchObject({ phase: "synced", errorReason: null });
+    expect(harness.world.ops("validate")).toHaveLength(2);
+    expect(harness.world.ops("write").length).toBeGreaterThanOrEqual(1);
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+  });
+
+  it("keeps manual Pause paused and remains disconnected after a successful restore", async () => {
+    const paused = createHarness({ paused: true, lastSyncedAt: FIXED_NOW });
+    paused.engine.start();
+    const pausedHold = await paused.engine.beginRestoreHold();
+    expect(paused.engine.getSyncState()).toMatchObject({
+      phase: "paused",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+    });
+    await paused.engine.syncNow();
+    paused.engine.notifyLibraryChanged();
+    paused.timers.fireAll();
+    expect(paused.world.bindings).toHaveLength(0);
+    await pausedHold.complete();
+    expect(paused.engine.getSyncState()).toMatchObject({
+      phase: "paused",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      errorReason: null,
+    });
+    expect(paused.settings.get().storage.syncPaused).toBe(true);
+    expect(paused.world.bindings).toHaveLength(0);
+
+    const disconnected = createHarness({ folderPath: null });
+    disconnected.engine.start();
+    const disconnectedHold = await disconnected.engine.beginRestoreHold();
+    await disconnectedHold.complete();
+    expect(disconnected.engine.getSyncState()).toEqual({
+      phase: "not-connected",
+      connectedFolderPath: null,
+      lastSyncedAt: null,
+      pendingCount: 0,
+      errorReason: null,
+    });
+    expect(disconnected.settings.get().storage.syncPaused).toBe(false);
+    expect(disconnected.world.bindings).toHaveLength(0);
+  });
+
+  it("restores the prior suspension state on cancel or failure and surfaces post-restore sync errors without rolling back", async () => {
+    const harness = createHarness({ lastSyncedAt: "2026-12-19T00:00:00.000Z" });
+    const startup = waitForState(
+      harness.engine,
+      (state) => state.phase === "synced" && state.lastSyncedAt === FIXED_NOW,
+    );
+    harness.engine.start();
+    await startup;
+
+    const cancelledHold = await harness.engine.beginRestoreHold();
+    await expect(harness.engine.syncNow()).resolves.toMatchObject({ phase: "synced" });
+    expect(harness.world.ops("validate")).toHaveLength(1);
+    await cancelledHold.cancel();
+    expect(harness.engine.getSyncState()).toMatchObject({
+      phase: "synced",
+      errorReason: null,
+    });
+    await harness.engine.syncNow();
+    expect(harness.world.ops("validate")).toHaveLength(2);
+
+    harness.world.validationFailures.set(FOLDER, { ok: false, reason: "unavailable" });
+    const failingHold = await harness.engine.beginRestoreHold();
+    await failingHold.complete();
+    const failed = await waitForState(harness.engine, (state) => state.phase === "error");
+    expect(failed).toMatchObject({
+      phase: "error",
+      connectedFolderPath: FOLDER,
+      errorReason: "folder-unavailable",
+    });
+
+    const erroredHold = await harness.engine.beginRestoreHold();
+    await erroredHold.cancel();
+    expect(harness.engine.getSyncState()).toMatchObject({
+      phase: "error",
+      errorReason: "folder-unavailable",
+    });
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+  });
+});

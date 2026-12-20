@@ -202,8 +202,7 @@ export class ReaderWindowManager {
     return win;
   }
 
-  destroyAll(): void {
-    this.destroyed = true;
+  closeAllReaderWindows(): void {
     this.setFocusedBookId(null);
     const activeWindows = [...this.windows.values()];
     this.windows.clear();
@@ -213,6 +212,11 @@ export class ReaderWindowManager {
       }
     }
     this.notifyWindowCountChange();
+  }
+
+  destroyAll(): void {
+    this.destroyed = true;
+    this.closeAllReaderWindows();
   }
 
   private setFocusedBookId(bookId: string | null): void {

@@ -1,0 +1,736 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  Book,
+  LibraryBackupRecords,
+  LibrarySeedData,
+  SyncBookRecord,
+  SyncCollectionRecord,
+} from "@tranquility/shared";
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it } from "vitest";
+import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+
+const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+const EPUB_BYTES = Buffer.from("local-restore-epub-bytes");
+const COVER_BYTES = Buffer.from("local-restore-cover-bytes");
+const ARCHIVE_EPUB_BYTES = Buffer.from("archive-restore-epub-bytes");
+const ARCHIVE_COVER_BYTES = Buffer.from("archive-restore-cover-bytes");
+const LOCAL_EPUB_SHA = sha256(EPUB_BYTES);
+const LOCAL_COVER_SHA = sha256(COVER_BYTES);
+const ARCHIVE_EPUB_SHA = sha256(ARCHIVE_EPUB_BYTES);
+const ARCHIVE_COVER_SHA = sha256(ARCHIVE_COVER_BYTES);
+const REMOTE_DEVICE = "archive-device";
+
+const makeBook = (id: string, overrides: Partial<Book> = {}): Book => ({
+  id,
+  title: `Book ${id}`,
+  author: "Clara Vance",
+  category: "Essays",
+  coverTone: "sage",
+  epubSha256: LOCAL_EPUB_SHA,
+  coverSha256: LOCAL_COVER_SHA,
+  coverExt: "png",
+  collectionIds: [],
+  totalPages: 60,
+  currentPage: 12,
+  progressPercent: 20,
+  currentChapterId: "chapter-1",
+  currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  pendingBlobs: [],
+  annotationCount: 0,
+  addedAt: "2026-11-16T08:00:00.000Z",
+  lastOpenedAt: "2026-12-10T09:30:00.000Z",
+  chapters: [
+    {
+      id: "chapter-1",
+      title: "I. Morning Light",
+      order: 0,
+      startPage: 1,
+      endPage: 60,
+      parentChapterId: null,
+      pages: [
+        {
+          pageNumber: 1,
+          cfi: "epubcfi(/6/2!/4/2/1:0)",
+          paragraphs: ["Early light enters the room."],
+        },
+      ],
+    },
+  ],
+  ...overrides,
+});
+
+const makeArchiveBook = (id: string, overrides: Partial<SyncBookRecord> = {}): SyncBookRecord => {
+  const book = makeBook(id, {
+    title: `Archive ${id}`,
+    epubSha256: ARCHIVE_EPUB_SHA,
+    coverSha256: ARCHIVE_COVER_SHA,
+    coverExt: "png",
+  });
+  return {
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    category: book.category,
+    coverTone: book.coverTone,
+    epubSha256: book.epubSha256 as string,
+    coverSha256: book.coverSha256,
+    coverExt: book.coverExt,
+    totalPages: book.totalPages,
+    currentPage: book.currentPage,
+    progressPercent: book.progressPercent,
+    currentChapterId: book.currentChapterId,
+    currentCfi: book.currentCfi,
+    ...(book.resumeQuote ? { resumeQuote: book.resumeQuote } : {}),
+    chapters: book.chapters,
+    addedAt: "2026-11-01T08:00:00.000Z",
+    lastOpenedAt: "2026-11-02T09:30:00.000Z",
+    updatedAt: "2026-11-03T09:30:00.000Z",
+    deletedAt: null,
+    deviceId: REMOTE_DEVICE,
+    ...overrides,
+  };
+};
+
+const makeArchiveCollection = (
+  id: string,
+  overrides: Partial<SyncCollectionRecord> = {},
+): SyncCollectionRecord => ({
+  id,
+  name: `Archive Collection ${id}`,
+  parentId: null,
+  createdAt: "2026-11-04T10:00:00.000Z",
+  updatedAt: "2026-11-05T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: REMOTE_DEVICE,
+  ...overrides,
+});
+
+const emptyRecords = (overrides: Partial<LibraryBackupRecords> = {}): LibraryBackupRecords => ({
+  books: [],
+  collections: [],
+  bookCollections: [],
+  highlights: [],
+  notes: [],
+  bookmarks: [],
+  ...overrides,
+});
+
+describe("SQLite Library restore transaction", () => {
+  const tempDirs: string[] = [];
+  const repos: SqliteLibraryRepository[] = [];
+
+  const createTempDir = (prefix = "tranquility-restore-repo-"): string => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    while (repos.length > 0) {
+      repos.pop()?.close();
+    }
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const seedLibraryData = (): LibrarySeedData => ({
+    books: [
+      makeBook("book-seed", {
+        title: "Starter Seed",
+        epubSha256: null,
+        coverSha256: null,
+        coverExt: null,
+      }),
+      makeBook("book-local-absent", { title: "Local Absent" }),
+      makeBook("book-local-replaced", { title: "Old Local Title" }),
+      makeBook("book-local-tombstone", { title: "Local Tombstone" }),
+    ],
+    collections: [
+      {
+        id: "col-local-absent",
+        name: "Local Absent Collection",
+        parentId: null,
+        createdAt: "2026-11-10T10:00:00.000Z",
+      },
+      {
+        id: "col-local-tombstone",
+        name: "Local Tombstone Collection",
+        parentId: null,
+        createdAt: "2026-11-11T10:00:00.000Z",
+      },
+    ],
+    highlights: [
+      {
+        id: "hl-local-absent",
+        type: "highlight",
+        bookId: "book-local-absent",
+        color: "botanical-sage",
+        anchor: {
+          cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
+          chapterId: "chapter-1",
+          pageNumber: 1,
+          quote: "Early light",
+        },
+        createdAt: "2026-12-09T19:10:00.000Z",
+        updatedAt: "2026-12-09T19:10:00.000Z",
+      },
+      {
+        id: "hl-local-only-seed",
+        type: "highlight",
+        bookId: "book-seed",
+        color: "botanical-sage",
+        anchor: {
+          cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
+          chapterId: "chapter-1",
+          pageNumber: 1,
+          quote: "Seed passage",
+        },
+        createdAt: "2026-12-09T19:10:00.000Z",
+        updatedAt: "2026-12-09T19:10:00.000Z",
+      },
+    ],
+    notes: [],
+    bookmarks: [],
+  });
+
+  const openSeededRepo = async (
+    seed = seedLibraryData(),
+  ): Promise<{
+    userDataDir: string;
+    blobStore: BookBlobStore;
+    repo: SqliteLibraryRepository;
+  }> => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore, seed });
+    repos.push(repo);
+    if (seed.books.some((book) => book.id === "book-local-tombstone")) {
+      await repo.removeBook("book-local-tombstone");
+    }
+    if (seed.collections.some((collection) => collection.id === "col-local-tombstone")) {
+      await repo.deleteCollection("col-local-tombstone");
+    }
+    return { userDataDir, blobStore, repo };
+  };
+
+  const withRawDb = <T>(userDataDir: string, fn: (db: Database.Database) => T): T => {
+    const db = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  };
+
+  const readRawRows = (userDataDir: string) => ({
+    book: (id: string) =>
+      withRawDb(userDataDir, (db) => db.prepare("SELECT * FROM books WHERE id = ?").get(id)) as
+        | Record<string, unknown>
+        | undefined,
+    collection: (id: string) =>
+      withRawDb(userDataDir, (db) =>
+        db.prepare("SELECT * FROM collections WHERE id = ?").get(id),
+      ) as Record<string, unknown> | undefined,
+    highlight: (id: string) =>
+      withRawDb(userDataDir, (db) => db.prepare("SELECT * FROM highlights WHERE id = ?").get(id)) as
+        | Record<string, unknown>
+        | undefined,
+    meta: (key: string) =>
+      withRawDb(userDataDir, (db) => db.prepare("SELECT value FROM meta WHERE key = ?").get(key)) as
+        | { value: string }
+        | undefined,
+    formatting: () =>
+      withRawDb(userDataDir, (db) =>
+        db.prepare("SELECT * FROM reader_formatting WHERE id = 'default'").get(),
+      ) as Record<string, unknown> | undefined,
+  });
+
+  it("applies archive active/tombstone state, tombstones absent local syncable rows, and preserves local-only rows", async () => {
+    const { userDataDir, repo } = await openSeededRepo();
+    await repo.createHighlightPaletteEntry({ name: "Restore Palette", color: "#123456" });
+    await repo.createPronunciationEntry({ phrase: "Kokoro", respelling: "ko-KO-ro" });
+    const paletteBefore = repo.exportSyncRecords().highlightPalette;
+    const pronunciationBefore = repo.exportSyncRecords().pronunciationEntries;
+    const beforeRaw = readRawRows(userDataDir);
+    const metaDeviceId = beforeRaw.meta("device_id")?.value;
+    const seedBookBefore = beforeRaw.book("book-seed");
+    const seedHighlightBefore = beforeRaw.highlight("hl-local-only-seed");
+    const formattingBefore = beforeRaw.formatting();
+    expect(metaDeviceId).toEqual(expect.any(String));
+    expect(seedBookBefore).toBeDefined();
+    expect(seedHighlightBefore).toBeDefined();
+    expect(formattingBefore).toBeDefined();
+
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        books: [
+          makeArchiveBook("book-archive", { title: "Restored Archive Active" }),
+          makeArchiveBook("book-archive-tombstone", {
+            deletedAt: "2026-11-06T00:00:00.000Z",
+          }),
+          makeArchiveBook("book-local-replaced", {
+            title: "Restored Replacement",
+            addedAt: "2026-10-01T00:00:00.000Z",
+            currentPage: 33,
+          }),
+        ],
+        collections: [
+          makeArchiveCollection("col-archive"),
+          makeArchiveCollection("col-archive-tombstone", {
+            deletedAt: "2026-11-06T00:00:00.000Z",
+          }),
+        ],
+        highlights: [
+          {
+            id: "hl-archive",
+            bookId: "book-archive",
+            color: "botanical-sage",
+            anchor: {
+              cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
+              chapterId: "chapter-1",
+              pageNumber: 1,
+              quote: "Restored highlight",
+            },
+            createdAt: "2026-11-07T19:10:00.000Z",
+            updatedAt: "2026-11-07T19:10:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+      }),
+    );
+
+    const records = repo.exportSyncRecords();
+    const byId = <T extends { id: string }>(items: T[], id: string): T => {
+      const found = items.find((item) => item.id === id);
+      if (!found) {
+        throw new Error(`Missing record ${id}`);
+      }
+      return found;
+    };
+
+    const activeBook = byId(records.books, "book-archive");
+    expect(activeBook).toMatchObject({
+      id: "book-archive",
+      title: "Restored Archive Active",
+      addedAt: "2026-11-01T08:00:00.000Z",
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    expect(activeBook.updatedAt > "2026-12-01T00:00:00.000Z").toBe(true);
+
+    const archiveTombstone = byId(records.books, "book-archive-tombstone");
+    expect(archiveTombstone.deletedAt).not.toBeNull();
+    expect(archiveTombstone.deletedAt).toBe(archiveTombstone.updatedAt);
+    expect(archiveTombstone.deviceId).toBe(repo.deviceId);
+
+    const replaced = byId(records.books, "book-local-replaced");
+    expect(replaced).toMatchObject({
+      title: "Restored Replacement",
+      addedAt: "2026-10-01T00:00:00.000Z",
+      currentPage: 33,
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+
+    const absentBook = byId(records.books, "book-local-absent");
+    expect(absentBook.deletedAt).not.toBeNull();
+    expect(absentBook.deletedAt).toBe(absentBook.updatedAt);
+    expect(absentBook.title).toBe("Local Absent");
+    expect(absentBook.deviceId).toBe(repo.deviceId);
+
+    const localTombstoneBook = byId(records.books, "book-local-tombstone");
+    expect(localTombstoneBook.deletedAt).toBe(localTombstoneBook.updatedAt);
+    expect(localTombstoneBook.deviceId).toBe(repo.deviceId);
+
+    const archiveCollection = byId(records.collections, "col-archive");
+    expect(archiveCollection).toMatchObject({
+      name: "Archive Collection col-archive",
+      createdAt: "2026-11-04T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: repo.deviceId,
+    });
+    const absentCollection = byId(records.collections, "col-local-absent");
+    expect(absentCollection.deletedAt).toBe(absentCollection.updatedAt);
+    expect(absentCollection.name).toBe("Local Absent Collection");
+
+    const restoredHighlight = byId(records.highlights, "hl-archive");
+    expect(restoredHighlight.deletedAt).toBeNull();
+    expect(restoredHighlight.deviceId).toBe(repo.deviceId);
+    const absentHighlight = byId(records.highlights, "hl-local-absent");
+    expect(absentHighlight.deletedAt).toBe(absentHighlight.updatedAt);
+
+    const afterRaw = readRawRows(userDataDir);
+    expect(afterRaw.meta("device_id")?.value).toBe(metaDeviceId);
+    expect(afterRaw.book("book-seed")).toEqual(seedBookBefore);
+    expect(afterRaw.highlight("hl-local-only-seed")).toEqual(seedHighlightBefore);
+    expect(afterRaw.formatting()).toEqual(formattingBefore);
+    expect(repo.exportSyncRecords().highlightPalette).toEqual(paletteBefore);
+    expect(repo.exportSyncRecords().pronunciationEntries).toEqual(pronunciationBefore);
+  });
+
+  it("stamps every restored syncable row with fresh monotonic timestamps and the current local device without adopting archive device IDs", async () => {
+    const { userDataDir, repo } = await openSeededRepo({
+      books: [makeBook("book-local-absent", { title: "Local Absent" })],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    const metaBefore = readRawRows(userDataDir).meta("device_id")?.value;
+    await repo.writeSyncMerge({
+      books: [
+        makeArchiveBook("book-local-watermark", {
+          updatedAt: "2099-06-01T00:00:00.000Z",
+          addedAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [],
+      pronunciationEntries: [],
+    });
+    const restoredBookLocalId = "book-local-absent";
+    const localBefore = repo
+      .exportSyncRecords()
+      .books.find((book) => book.id === restoredBookLocalId);
+    expect(localBefore).toBeDefined();
+
+    const archiveRecords: LibraryBackupRecords = {
+      books: [
+        makeArchiveBook("book-archive", { updatedAt: "2099-12-31T23:59:59.999Z" }),
+        makeArchiveBook("book-archive-tombstone", {
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: "2099-12-31T23:59:59.999Z",
+        }),
+      ],
+      collections: [
+        makeArchiveCollection("col-archive", {
+          updatedAt: "2099-12-31T23:59:59.999Z",
+        }),
+        makeArchiveCollection("col-archive-tombstone", {
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: "2099-12-31T23:59:59.999Z",
+        }),
+      ],
+      bookCollections: [
+        {
+          id: "book-archive::col-archive",
+          bookId: "book-archive",
+          collectionId: "col-archive",
+          createdAt: "2026-11-01T00:00:00.000Z",
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+      ],
+      highlights: [
+        {
+          id: "hl-archive",
+          bookId: "book-archive",
+          color: "botanical-sage",
+          anchor: {
+            cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
+            chapterId: "chapter-1",
+            pageNumber: 1,
+            quote: "Restored highlight",
+          },
+          createdAt: "2026-11-07T19:10:00.000Z",
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+      ],
+      notes: [
+        {
+          id: "note-archive",
+          bookId: "book-archive",
+          highlightId: "hl-archive",
+          body: "Restored note",
+          createdAt: "2026-11-07T19:12:00.000Z",
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+      ],
+      bookmarks: [
+        {
+          id: "bm-archive",
+          bookId: "book-archive",
+          anchor: {
+            cfi: "epubcfi(/6/4!/4/2/1:0)",
+            chapterId: "chapter-1",
+            pageNumber: 12,
+          },
+          label: "Restored mark",
+          createdAt: "2026-11-07T19:13:00.000Z",
+          updatedAt: "2099-12-31T23:59:59.999Z",
+          deletedAt: null,
+          deviceId: REMOTE_DEVICE,
+        },
+      ],
+    };
+
+    repo.restoreLibraryBackup(archiveRecords);
+
+    const watermark = "2099-12-31T23:59:59.999Z";
+    const records = repo.exportSyncRecords();
+    const restoredRows = [
+      ...records.books,
+      ...records.collections,
+      ...records.bookCollections,
+      ...records.highlights,
+      ...records.notes,
+      ...records.bookmarks,
+    ];
+    expect(restoredRows.length).toBeGreaterThan(0);
+    for (const row of restoredRows) {
+      expect(row.deviceId).toBe(repo.deviceId);
+      expect(row.deviceId).not.toBe(REMOTE_DEVICE);
+      expect(Date.parse(row.updatedAt)).toBeGreaterThan(Date.parse(watermark));
+      if (row.deletedAt !== null) {
+        expect(row.deletedAt).toBe(row.updatedAt);
+      }
+    }
+    const archiveActiveBook = records.books.find((book) => book.id === "book-archive");
+    expect(archiveActiveBook).toMatchObject({
+      deletedAt: null,
+      addedAt: "2026-11-01T08:00:00.000Z",
+    });
+    const absentBook = records.books.find((book) => book.id === "book-local-absent");
+    expect(absentBook).toMatchObject({
+      title: "Local Absent",
+      addedAt: localBefore?.addedAt,
+    });
+    expect(absentBook?.deletedAt).toBe(absentBook?.updatedAt);
+    expect(new Set(restoredRows.map((row) => row.updatedAt)).size).toBe(restoredRows.length);
+
+    const maxRestoredUpdatedAt = Math.max(...restoredRows.map((row) => Date.parse(row.updatedAt)));
+    const created = await repo.createCollection({ name: "After Restore" });
+    expect(Date.parse(created.createdAt)).toBeGreaterThan(maxRestoredUpdatedAt);
+    expect(readRawRows(userDataDir).meta("device_id")?.value).toBe(metaBefore);
+  });
+
+  it("stages archive blobs locally and removes only old local blobs unreferenced after commit", async () => {
+    const sharedEpubBytes = Buffer.from("shared-epub-local-and-restored");
+    const sharedEpubSha = sha256(sharedEpubBytes);
+    const oldCoverBytes = Buffer.from("old-local-only-cover");
+    const oldCoverSha = sha256(oldCoverBytes);
+    const oldEpubBytes = Buffer.from("old-local-only-epub");
+    const oldEpubSha = sha256(oldEpubBytes);
+
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    blobStore.putEpubBytes(sharedEpubBytes);
+    blobStore.putEpubBytes(oldEpubBytes);
+    blobStore.putCover(oldCoverBytes, "jpg");
+    const seed: LibrarySeedData = {
+      books: [
+        makeBook("book-old-shared", {
+          epubSha256: sharedEpubSha,
+          coverSha256: null,
+          coverExt: null,
+        }),
+        makeBook("book-old-unique", {
+          epubSha256: oldEpubSha,
+          coverSha256: oldCoverSha,
+          coverExt: "jpg",
+        }),
+      ],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore, seed });
+    repos.push(repo);
+
+    const stagedDir = createTempDir();
+    const stagedEpubPath = join(stagedDir, `${ARCHIVE_EPUB_SHA}.epub`);
+    const stagedCoverPath = join(stagedDir, `${ARCHIVE_COVER_SHA}.png`);
+    writeFileSync(stagedEpubPath, ARCHIVE_EPUB_BYTES);
+    writeFileSync(stagedCoverPath, ARCHIVE_COVER_BYTES);
+    const sharedArchivePath = join(stagedDir, `${sharedEpubSha}.epub`);
+    writeFileSync(sharedArchivePath, sharedEpubBytes);
+
+    repo.stageLibraryRestoreBlob({
+      kind: "epub",
+      sha256: ARCHIVE_EPUB_SHA,
+      path: stagedEpubPath,
+    });
+    repo.stageLibraryRestoreBlob({
+      kind: "cover",
+      sha256: ARCHIVE_COVER_SHA,
+      ext: "png",
+      path: stagedCoverPath,
+    });
+    repo.stageLibraryRestoreBlob({
+      kind: "epub",
+      sha256: sharedEpubSha,
+      path: sharedArchivePath,
+    });
+    expect(blobStore.hasEpub(ARCHIVE_EPUB_SHA)).toBe(true);
+    expect(blobStore.hasCover(ARCHIVE_COVER_SHA, "png")).toBe(true);
+
+    repo.restoreLibraryBackup(
+      emptyRecords({
+        books: [
+          makeArchiveBook("book-archive", {
+            epubSha256: sharedEpubSha,
+            coverSha256: null,
+            coverExt: null,
+          }),
+        ],
+      }),
+    );
+
+    expect(blobStore.hasEpub(sharedEpubSha)).toBe(true);
+    expect(blobStore.hasCover(ARCHIVE_COVER_SHA, "png")).toBe(true);
+    expect(blobStore.hasEpub(oldEpubSha)).toBe(false);
+    expect(blobStore.hasCover(oldCoverSha, "jpg")).toBe(false);
+    expect(existsSync(join(userDataDir, "backups"))).toBe(false);
+    const records = repo.exportSyncRecords();
+    expect(records.books.every((book) => book.deviceId === repo.deviceId)).toBe(true);
+  });
+
+  it("rolls back the database transaction on failure and keeps existing Library and blobs intact", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    blobStore.putEpubBytes(EPUB_BYTES);
+    blobStore.putCover(COVER_BYTES, "png");
+    const seed: LibrarySeedData = {
+      books: [makeBook("book-local-active", { title: "Untouched Local" })],
+      collections: [
+        {
+          id: "col-local",
+          name: "Local Collection",
+          parentId: null,
+          createdAt: "2026-11-10T10:00:00.000Z",
+        },
+      ],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore, seed });
+    repos.push(repo);
+    const beforeRecords = repo.exportSyncRecords();
+    const beforeBook = await repo.getBook("book-local-active");
+    expect(beforeBook?.title).toBe("Untouched Local");
+
+    const failDb = new Database(join(userDataDir, "library.db"));
+    try {
+      failDb.exec(`
+        CREATE TRIGGER fail_restore_notes
+        BEFORE INSERT ON notes
+        BEGIN
+          SELECT RAISE(ABORT, 'restore failed');
+        END;
+      `);
+    } finally {
+      failDb.close();
+    }
+
+    expect(() =>
+      repo.restoreLibraryBackup(
+        emptyRecords({
+          books: [makeArchiveBook("book-archive")],
+          collections: [makeArchiveCollection("col-archive")],
+          notes: [
+            {
+              id: "note-archive",
+              bookId: "book-archive",
+              highlightId: "hl-archive",
+              body: "Will fail mid-transaction",
+              createdAt: "2026-11-07T19:12:00.000Z",
+              updatedAt: "2026-11-07T19:12:00.000Z",
+              deletedAt: null,
+              deviceId: REMOTE_DEVICE,
+            },
+          ],
+        }),
+      ),
+    ).toThrow();
+
+    expect(repo.exportSyncRecords()).toEqual(beforeRecords);
+    expect((await repo.getBook("book-local-active"))?.title).toBe("Untouched Local");
+    expect(await repo.getBook("book-archive")).toBeNull();
+    expect(blobStore.hasEpub(LOCAL_EPUB_SHA)).toBe(true);
+    expect(blobStore.hasCover(LOCAL_COVER_SHA, "png")).toBe(true);
+    expect(readFileSync(blobStore.getEpubPath(LOCAL_EPUB_SHA))).toEqual(EPUB_BYTES);
+
+    const cleanupDb = new Database(join(userDataDir, "library.db"));
+    try {
+      cleanupDb.exec("DROP TRIGGER fail_restore_notes");
+    } finally {
+      cleanupDb.close();
+    }
+  });
+
+  it("converges across simulated devices so restored content outranks prior cloud tombstones and absent tombstones propagate", async () => {
+    const deviceA = await openSeededRepo({
+      books: [makeBook("book-local-absent", { title: "Device A Local" })],
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    const deviceBUserData = createTempDir();
+    const deviceB = await SqliteLibraryRepository.open({
+      userDataDir: deviceBUserData,
+      blobStore: new BookBlobStore(deviceBUserData),
+      seed: { books: [], collections: [], highlights: [], notes: [], bookmarks: [] },
+    });
+    repos.push(deviceB);
+
+    deviceB.writeSyncMerge({
+      books: [
+        makeArchiveBook("book-archive", {
+          title: "Cloud Tombstone",
+          updatedAt: "2026-12-15T00:00:00.000Z",
+          deletedAt: "2026-12-15T00:00:00.000Z",
+        }),
+        makeArchiveBook("book-local-absent", {
+          title: "Device B Active",
+          updatedAt: "2026-12-15T00:00:00.000Z",
+        }),
+      ],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [],
+      pronunciationEntries: [],
+    });
+
+    deviceA.repo.restoreLibraryBackup(
+      emptyRecords({
+        books: [makeArchiveBook("book-archive", { title: "Restored Content" })],
+      }),
+    );
+
+    deviceB.writeSyncMerge(deviceA.repo.exportSyncRecords());
+
+    const restoredOnB = deviceB.exportSyncRecords();
+    const archiveBook = restoredOnB.books.find((book) => book.id === "book-archive");
+    expect(archiveBook).toMatchObject({
+      title: "Restored Content",
+      deletedAt: null,
+      deviceId: deviceA.repo.deviceId,
+    });
+    const absentBook = restoredOnB.books.find((book) => book.id === "book-local-absent");
+    expect(absentBook?.deletedAt).not.toBeNull();
+    expect(absentBook?.deletedAt).toBe(absentBook?.updatedAt);
+    expect(JSON.stringify(restoredOnB)).toBe(JSON.stringify(deviceA.repo.exportSyncRecords()));
+  });
+});
