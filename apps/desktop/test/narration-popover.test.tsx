@@ -6,6 +6,8 @@ import {
   type NarrationSettings,
   type ProviderDescriptor,
   type ResolvedNarrationSettings,
+  SPOKEN_PLACE_RESUME_CAPTION,
+  SPOKEN_PLACE_UNRESOLVED_NOTICE,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import { useRef, useState } from "react";
@@ -157,6 +159,8 @@ interface HarnessProps {
   providers?: readonly ProviderDescriptor[];
   customVoiceIds?: readonly string[];
   readiness?: NarrationReadinessState;
+  hasSpokenPlace?: boolean;
+  spokenPlaceNotice?: string | null;
   onUpdate?: (patch: Parameters<NarrationPopoverProps["onUpdateOverrides"]>[0]) => void;
   onReset?: () => void;
   onOpenReadAloudSettings?: () => void;
@@ -169,6 +173,8 @@ function NarrationHarness({
   providers = BASE_PROVIDERS,
   customVoiceIds = [],
   readiness = null,
+  hasSpokenPlace = false,
+  spokenPlaceNotice = null,
   onUpdate = vi.fn(),
   onReset = vi.fn(),
   onOpenReadAloudSettings = vi.fn(),
@@ -211,6 +217,8 @@ function NarrationHarness({
         providers={providers}
         customVoiceIds={customVoiceIds}
         readiness={readiness}
+        hasSpokenPlace={hasSpokenPlace}
+        spokenPlaceNotice={spokenPlaceNotice}
         onUpdateOverrides={handleUpdate}
         onResetOverrides={handleReset}
         onOpenReadAloudSettings={onOpenReadAloudSettings}
@@ -681,5 +689,28 @@ describe("NarrationPopover", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Read-Aloud Settings" }));
     expect(onOpenReadAloudSettings).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: "Narration" })).toBeInTheDocument();
+  });
+
+  it("shows the muted resume caption only when a spoken place exists and renders unresolved status inline", () => {
+    const { unmount } = render(<NarrationHarness />);
+    let { dialog } = openDialog();
+    expect(within(dialog).queryByText(SPOKEN_PLACE_RESUME_CAPTION)).not.toBeInTheDocument();
+    unmount();
+
+    render(<NarrationHarness hasSpokenPlace={true} />);
+    ({ dialog } = openDialog());
+    expect(within(dialog).getByText(SPOKEN_PLACE_RESUME_CAPTION)).toBeInTheDocument();
+    expect(within(dialog).queryByText(SPOKEN_PLACE_UNRESOLVED_NOTICE)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    cleanup();
+    render(
+      <NarrationHarness hasSpokenPlace={true} spokenPlaceNotice={SPOKEN_PLACE_UNRESOLVED_NOTICE} />,
+    );
+    ({ dialog } = openDialog());
+    expect(within(dialog).getByText(SPOKEN_PLACE_UNRESOLVED_NOTICE)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/banner/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 });

@@ -151,6 +151,15 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.resetNarrationSettings(req.bookId),
     changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
   },
+  getSpokenPlace: { execute: (repo, req) => repo.getSpokenPlace(req.bookId) },
+  saveSpokenPlace: {
+    execute: (repo, req) => repo.saveSpokenPlace(req.bookId, req.input),
+    changeEvent: (req) => ({ kind: "spokenPlace", bookId: req.bookId }),
+  },
+  clearSpokenPlace: {
+    execute: (repo, req) => repo.clearSpokenPlace(req.bookId),
+    changeEvent: (req) => ({ kind: "spokenPlace", bookId: req.bookId }),
+  },
   importEpub: {
     execute: (repo, req) => repo.importEpub(req.filePath),
     changeEvent: (_req, result) => {
