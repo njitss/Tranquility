@@ -6,6 +6,8 @@ import {
   LibraryBackupManifestSchema,
   LibraryBackupPreviewSchema,
   LibraryBackupRecordsSchema,
+  LibraryBackupRecordsV1Schema,
+  LibraryBackupRecordsV2Schema,
   LibraryBackupRestoreConfirmResultSchema,
   LibraryBackupRestorePrepareResultSchema,
 } from "../src/index.js";
@@ -47,12 +49,15 @@ describe("Library backup shared contracts", () => {
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), format: "other" }).success,
     ).toBe(false);
-    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(2);
+    expect(LIBRARY_BACKUP_FORMAT_VERSION).toBe(3);
     expect(
       LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 1 }).success,
     ).toBe(true);
     expect(
-      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 3 }).success,
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 2 }).success,
+    ).toBe(true);
+    expect(
+      LibraryBackupManifestSchema.safeParse({ ...makeManifest(), formatVersion: 4 }).success,
     ).toBe(false);
     expect(LibraryBackupManifestSchema.safeParse({ ...makeManifest(), extra: true }).success).toBe(
       false,
@@ -184,6 +189,38 @@ describe("Library backup shared contracts", () => {
         pronunciationEntries: [],
       }).success,
     ).toBe(true);
+  });
+
+  it("requires Collection parentId in v3 backup records while v1/v2 records default it to null", () => {
+    const collection = {
+      id: "col-1",
+      name: "Field Notes",
+      createdAt: "2026-11-15T10:00:00.000Z",
+      updatedAt: "2026-11-15T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "device-local",
+    };
+    const base = {
+      books: [],
+      collections: [collection],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    for (const schema of [LibraryBackupRecordsV1Schema, LibraryBackupRecordsV2Schema]) {
+      expect(schema.parse(base).collections[0]?.parentId).toBeNull();
+    }
+    expect(LibraryBackupRecordsSchema.safeParse(base).success).toBe(false);
+    expect(
+      LibraryBackupRecordsSchema.parse({
+        ...base,
+        collections: [{ ...collection, parentId: "col-parent" }],
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      }).collections[0]?.parentId,
+    ).toBe("col-parent");
   });
 
   it("validates preview summaries and discriminated export results", () => {

@@ -777,7 +777,13 @@ export class SqliteLibraryRepository
   }
 
   restoreLibraryBackup(input: LibraryBackupRecords): void {
-    const parsed = LibraryBackupRecordsSchema.parse(input);
+    const parsed = LibraryBackupRecordsSchema.parse({
+      ...input,
+      collections: input.collections.map((collection) => ({
+        ...collection,
+        parentId: collection.parentId ?? null,
+      })),
+    });
     const localRecords = this.exportSyncRecords();
     const previousTimestampMs = this.lastTimestampMs;
     const oldActiveBlobs = collectActiveBlobKeys(localRecords.books);

@@ -683,6 +683,126 @@ describe("SQLite sync merge integration", () => {
       exportedAfterLocalDelete.collections.find((collection) => collection.id === localParent.id)
         ?.deletedAt,
     ).not.toBeNull();
+
+    const localRoot = await repo.createCollection({ name: "Local Root" });
+    const localMiddle = await repo.createCollection({
+      name: "Local Middle",
+      parentId: localRoot.id,
+    });
+    const localLeaf = await repo.createCollection({
+      name: "Local Leaf",
+      parentId: localMiddle.id,
+    });
+    await repo.deleteCollection(localMiddle.id);
+    const exportedAfterMiddleDelete = storage.exportSyncRecords();
+    expect(
+      exportedAfterMiddleDelete.collections.find((collection) => collection.id === localMiddle.id),
+    ).toMatchObject({
+      parentId: localRoot.id,
+      deletedAt: exportedAfterMiddleDelete.collections.find(
+        (collection) => collection.id === localMiddle.id,
+      )?.deletedAt,
+    });
+    expect(
+      exportedAfterMiddleDelete.collections.find((collection) => collection.id === localMiddle.id)
+        ?.deletedAt,
+    ).not.toBeNull();
+    expect(
+      exportedAfterMiddleDelete.collections.find((collection) => collection.id === localLeaf.id)
+        ?.parentId,
+    ).toBe(localRoot.id);
+    expect(
+      (await repo.listCollections()).find((collection) => collection.id === localLeaf.id)?.parentId,
+    ).toBe(localRoot.id);
+  });
+
+  it("preserves stored orphan/cycle Collection parentId across simulated-device sync and converges on identical effective hierarchy", async () => {
+    const deviceA = await openRepo();
+    const deviceB = await openRepo();
+    const records = emptyRecords();
+    records.collections = [
+      makeCollection({
+        id: "col-cycle-a",
+        name: "Cycle A",
+        parentId: "col-cycle-b",
+        updatedAt: "2099-06-01T00:00:00.000Z",
+      }),
+      makeCollection({
+        id: "col-cycle-b",
+        name: "Cycle B",
+        parentId: "col-cycle-a",
+        updatedAt: "2099-06-01T00:00:00.000Z",
+      }),
+      makeCollection({
+        id: "col-orphan",
+        name: "Orphan",
+        parentId: "col-missing-parent",
+        updatedAt: "2099-06-01T00:00:00.000Z",
+      }),
+    ];
+    expect(deviceA.storage.writeSyncMerge(SyncRecordsSchema.parse(records))).toBe(true);
+
+    const snapshotFromA = serializeSyncSnapshot({
+      writerDeviceId: deviceA.storage.deviceId,
+      appVersion: "0.1.0",
+      exportedAt: "2026-06-02T00:00:00.000Z",
+      records: deviceA.storage.exportSyncRecords(),
+    });
+    const appliedToB = applyRemoteSyncSnapshots(deviceB.storage, [
+      {
+        fileName: deviceSnapshotFileName(deviceA.storage.deviceId),
+        content: snapshotFromA,
+      },
+    ]);
+    expect(appliedToB.status).toBe("merged");
+
+    const snapshotFromB = serializeSyncSnapshot({
+      writerDeviceId: deviceB.storage.deviceId,
+      appVersion: "0.1.0",
+      exportedAt: "2026-06-03T00:00:00.000Z",
+      records: deviceB.storage.exportSyncRecords(),
+    });
+    const appliedToA = applyRemoteSyncSnapshots(deviceA.storage, [
+      {
+        fileName: deviceSnapshotFileName(deviceB.storage.deviceId),
+        content: snapshotFromB,
+      },
+    ]);
+    expect(["merged", "unchanged"]).toContain(appliedToA.status);
+
+    for (const device of [deviceA, deviceB]) {
+      const exported = device.storage.exportSyncRecords().collections;
+      expect(exported.find((collection) => collection.id === "col-cycle-a")?.parentId).toBe(
+        "col-cycle-b",
+      );
+      expect(exported.find((collection) => collection.id === "col-cycle-b")?.parentId).toBe(
+        "col-cycle-a",
+      );
+      expect(exported.find((collection) => collection.id === "col-orphan")?.parentId).toBe(
+        "col-missing-parent",
+      );
+      const clean = await device.repo.listCollections();
+      expect(
+        clean
+          .map(({ id, parentId }) => ({ id, parentId }))
+          .filter(({ id }) => id.startsWith("col-")),
+      ).toEqual(
+        expect.arrayContaining([
+          { id: "col-cycle-a", parentId: null },
+          { id: "col-cycle-b", parentId: "col-cycle-a" },
+          { id: "col-orphan", parentId: null },
+        ]),
+      );
+    }
+    const effectiveA = (await deviceA.repo.listCollections()).map(({ id, parentId }) => ({
+      id,
+      parentId,
+    }));
+    const effectiveB = (await deviceB.repo.listCollections()).map(({ id, parentId }) => ({
+      id,
+      parentId,
+    }));
+    expect(effectiveB).toEqual(effectiveA);
   });
 
   it("serializes the full local projection deterministically with tombstones and excludes seed/local-only data", async () => {

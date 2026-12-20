@@ -114,7 +114,12 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
   }
   return {
     books: mergeEntityRecords(recordSets.map((records) => records.books)),
-    collections: mergeEntityRecords(recordSets.map((records) => records.collections)),
+    collections: mergeEntityRecords(recordSets.map((records) => records.collections)).map(
+      (collection) => ({
+        ...collection,
+        parentId: collection.parentId ?? null,
+      }),
+    ),
     bookCollections: mergeEntityRecords(recordSets.map((records) => records.bookCollections)),
     highlights: mergeEntityRecords(recordSets.map((records) => records.highlights)),
     notes: mergeEntityRecords(recordSets.map((records) => records.notes)),

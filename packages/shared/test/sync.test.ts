@@ -483,11 +483,82 @@ describe("Sync record contracts", () => {
       },
     });
     expect(SyncSnapshotSchema.parse(v2Snapshot)).toEqual(v2Snapshot);
-    expect(SyncSnapshotSchema.safeParse({ ...v2Snapshot, formatVersion: 3 }).success).toBe(false);
+    expect(SyncSnapshotSchema.parse({ ...v2Snapshot, formatVersion: 3 })).toMatchObject({
+      formatVersion: 3,
+      records: {
+        narrationSettings: [narration],
+        pronunciationEntries: [pronunciation],
+        spokenPlaces: [{ ...spokenPlace, deletedAt: base.updatedAt }],
+      },
+    });
+    expect(SyncSnapshotSchema.safeParse({ ...v2Snapshot, formatVersion: 4 }).success).toBe(false);
     expect(
       SyncSnapshotSchema.safeParse({
         ...v2Snapshot,
         records: { ...v2Snapshot.records, highlightPalette: [] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("defaults missing Collection parentId to null for v1/v2 snapshots while requiring it in v3", () => {
+    const legacyCollection = {
+      ...baseCollection,
+      parentId: undefined,
+    };
+    const legacyRecords = {
+      books: [],
+      collections: [legacyCollection],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    const v1 = SyncSnapshotSchema.parse({
+      formatVersion: 1,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: legacyRecords,
+    });
+    expect(v1.formatVersion).toBe(1);
+    expect(v1.records.collections[0]?.parentId).toBeNull();
+
+    const v2 = SyncSnapshotSchema.parse({
+      formatVersion: 2,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...legacyRecords,
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      },
+    });
+    expect(v2.formatVersion).toBe(2);
+    expect(v2.records.collections[0]?.parentId).toBeNull();
+
+    const v3 = {
+      formatVersion: 3,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...legacyRecords,
+        collections: [{ ...baseCollection, parentId: "col-parent" }],
+        narrationSettings: [],
+        pronunciationEntries: [],
+        spokenPlaces: [],
+      },
+    };
+    expect(SyncSnapshotSchema.parse(v3)).toMatchObject({
+      formatVersion: 3,
+      records: { collections: [{ parentId: "col-parent" }] },
+    });
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v3,
+        records: { ...v3.records, collections: [legacyCollection] },
       }).success,
     ).toBe(false);
   });
@@ -624,7 +695,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 3 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 4 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(

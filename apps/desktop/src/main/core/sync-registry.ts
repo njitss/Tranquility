@@ -25,7 +25,14 @@ export const SYNC_ENTITY_REGISTRY: readonly SyncEntityRegistration[] = Object.fr
     entity: "collections",
     tableName: "collections",
     createdAtColumn: "created_at",
-    requiredColumns: Object.freeze(["id", "created_at", "updated_at", "deleted_at", "device_id"]),
+    requiredColumns: Object.freeze([
+      "id",
+      "created_at",
+      "parent_id",
+      "updated_at",
+      "deleted_at",
+      "device_id",
+    ]),
   }),
   Object.freeze({
     entity: "bookCollections",
