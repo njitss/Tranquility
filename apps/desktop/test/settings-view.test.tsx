@@ -1085,6 +1085,8 @@ describe("SettingsView", () => {
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
     );
+    selectSettingsSection("Read-Aloud (TTS)");
+    expandSettingsDisclosure("Tune your model");
 
     const ttsSection = await screen.findByTestId("read-aloud-section");
     const expressiveness = within(ttsSection).getByLabelText("Expressiveness");
