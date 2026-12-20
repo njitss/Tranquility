@@ -194,7 +194,7 @@ describe("Main speech seam pronunciation rewrite", () => {
     const first = await controller.speak({ text: "Siobhan reads. Private note." }, "book-1");
     expect(first.session_id).toBe("sess-1");
     expect(workerClient.speakCalls.at(-1)).toMatchObject({
-      text: "Shiv-awn reads. Private note.",
+      text: "Shiv-awn reads. Pry-vate note.",
       display_text: "Siobhan reads. Private note.",
     });
     expect(workerClient.speakCalls.at(-1)?.pronunciation_overlay).toBeUndefined();
@@ -371,6 +371,122 @@ describe("Main speech seam pronunciation rewrite", () => {
     await controller.controlSpeech({ action: "cancel", session_id: preview.session_id });
     expect(workerClient.controlCalls.at(-1)).toMatchObject({ action: "cancel" });
     setEntries(savedSnapshot);
+    await controller.dispose();
+  });
+
+  it("overlays per-book entries on global entries by normalized key for owner speech and appends while selection, Test Playback, and MCP stay global-only", async () => {
+    const { controller, workerClient, adapters, setEntries } = await createHarness([
+      makeEntry("Siobhan", "Shiv-awn"),
+      makeEntry("Oneiric", "oh-nye-rik"),
+      makeEntry("SIOBHAN", "Sho-vawn", { bookId: "book-1" }),
+      makeEntry("Private", "Pry-vate", { bookId: "book-1" }),
+      makeEntry("Siobhan", "Shiv-ohn", { bookId: "book-2" }),
+    ]);
+
+    const started = await controller.speak(
+      { text: "Siobhan reads Oneiric. Private note." },
+      "book-1",
+    );
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Sho-vawn reads oh-nye-rik. Pry-vate note.",
+      display_text: "Siobhan reads Oneiric. Private note.",
+    });
+    expect(controller.getActivePlayback().ownerBookId).toBe("book-1");
+
+    // Append requests resolve the owner book from the active session, never an unrelated argument.
+    await controller.speak(
+      {
+        text: "Siobhan continues.",
+        policy: "append",
+        session_id: started.session_id,
+      },
+      "book-2",
+    );
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Sho-vawn continues.",
+      display_text: "Siobhan continues.",
+      policy: "append",
+      session_id: "sess-1",
+    });
+    expect(controller.getActivePlayback().ownerBookId).toBe("book-1");
+
+    // Another owner book gets its own override scope.
+    await controller.speak({ text: "Siobhan elsewhere." }, "book-2");
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shiv-ohn elsewhere.");
+
+    // Selection speech uses global entries only.
+    adapters.selectionCapture.nextSelection = "Siobhan Private selected.";
+    await controller.tts.speakSelection();
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Shiv-awn Private selected.",
+      display_text: "Siobhan Private selected.",
+    });
+
+    // Settings Test Playback (no book owner) and built-in MCP use global entries only.
+    await controller.speak({ text: "Siobhan test playback." });
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shiv-awn test playback.");
+    const mcpAdapter = new AppControllerSpeechAdapter(controller, { waitTimeoutMs: 50 });
+    await mcpAdapter.speak({ text: "Siobhan from MCP.", policy: "interrupt" }, { wait: false });
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shiv-awn from MCP.");
+
+    // Deleting a per-book entry falls back to the global respelling.
+    setEntries([
+      makeEntry("Siobhan", "Shiv-awn"),
+      makeEntry("Oneiric", "oh-nye-rik"),
+      makeEntry("Private", "Pry-vate", { bookId: "book-1" }),
+    ]);
+    await controller.speak({ text: "Siobhan falls back." }, "book-1");
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shiv-awn falls back.");
+
+    // Deleting global leaves per-book overrides live while global speech stops applying it.
+    setEntries([makeEntry("Private", "Pry-vate", { bookId: "book-1" })]);
+    await controller.speak({ text: "Siobhan Private." }, "book-1");
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Siobhan Pry-vate.");
+    await controller.speak({ text: "Siobhan global." });
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Siobhan global.");
+
+    await controller.dispose();
+  });
+
+  it("applies mid-playback per-book edits only to subsequent appends without restarting and previews drafts on the book overlay", async () => {
+    const { controller, workerClient, setEntries } = await createHarness([
+      makeEntry("Siobhan", "Shiv-awn"),
+      makeEntry("Siobhan", "Sho-vawn", { bookId: "book-1" }),
+    ]);
+    const started = await controller.speak({ text: "Siobhan opens." }, "book-1");
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Sho-vawn opens.");
+    const controlsAfterStart = workerClient.controlCalls.length;
+
+    setEntries([
+      makeEntry("Siobhan", "Shiv-awn"),
+      makeEntry("Siobhan", "Sho-VAWN", { bookId: "book-1" }),
+    ]);
+    await controller.speak({
+      text: "Siobhan later.",
+      policy: "append",
+      session_id: started.session_id,
+    });
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Sho-VAWN later.",
+      display_text: "Siobhan later.",
+    });
+    expect(workerClient.controlCalls.length).toBe(controlsAfterStart);
+
+    // Draft preview overlays the effective book scope without mutating saved entries.
+    await controller.speak(
+      {
+        text: "Siobhan preview",
+        pronunciation_overlay: { phrase: "Siobhan", respelling: "Shiv-ahn" },
+      },
+      "book-1",
+    );
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Shiv-ahn preview",
+      display_text: "Siobhan preview",
+    });
+    await controller.speak({ text: "Siobhan saved." }, "book-1");
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Sho-VAWN saved.");
+
     await controller.dispose();
   });
 });

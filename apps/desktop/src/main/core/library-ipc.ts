@@ -123,7 +123,7 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.deleteBookmark(req.bookmarkId),
     changeEvent: () => ({ kind: "annotations" }),
   },
-  listPronunciationEntries: { execute: (repo) => repo.listPronunciationEntries() },
+  listPronunciationEntries: { execute: (repo, req) => repo.listPronunciationEntries(req.bookId) },
   createPronunciationEntry: {
     execute: (repo, req) => repo.createPronunciationEntry(req.input),
     changeEvent: () => ({ kind: "pronunciation" }),

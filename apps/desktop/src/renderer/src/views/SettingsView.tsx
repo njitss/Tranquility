@@ -6,6 +6,7 @@ import {
   type DesktopAppState,
   type McpServerStatus,
   type ModelStateResponse,
+  type NarrationSettings,
   type OverlayPhase,
   type PartialAppSettings,
   type PronunciationEntry,
@@ -14,15 +15,18 @@ import {
   type TTSSpeakRequest,
   type TranquilityBridge,
   type UpdateStateSnapshot,
+  resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import {
   PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
   PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+  type PronunciationBookOption,
   type PronunciationLexiconDraft,
+  type PronunciationLexiconScope,
 } from "./settings/PronunciationLexiconCard.js";
 import { ReadAloudSection } from "./settings/ReadAloudSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
@@ -106,6 +110,25 @@ export function SettingsView({
   const [pronunciationSaving, setPronunciationSaving] = useState(false);
   const [pronunciationSaveError, setPronunciationSaveError] = useState<string | null>(null);
   const [pronunciationDeleteError, setPronunciationDeleteError] = useState<string | null>(null);
+  const [pronunciationScope, setPronunciationScope] = useState<PronunciationLexiconScope>("global");
+  const [pronunciationSelectedBookId, setPronunciationSelectedBookId] = useState<string | null>(
+    null,
+  );
+  const [pronunciationBooks, setPronunciationBooks] = useState<PronunciationBookOption[]>([]);
+  const [pronunciationBooksLoaded, setPronunciationBooksLoaded] = useState(false);
+  const [pronunciationBookEntries, setPronunciationBookEntries] = useState<PronunciationEntry[]>(
+    [],
+  );
+  const [pronunciationBookLoading, setPronunciationBookLoading] = useState(false);
+  const [pronunciationBookLoadError, setPronunciationBookLoadError] = useState(false);
+  const [selectedBookNarration, setSelectedBookNarration] = useState<NarrationSettings | null>(
+    null,
+  );
+  const bookEntriesRequestSeq = useRef(0);
+  const selectedBookIdRef = useRef<string | null>(null);
+  const pronunciationScopeRef = useRef<PronunciationLexiconScope>("global");
+  selectedBookIdRef.current = pronunciationSelectedBookId;
+  pronunciationScopeRef.current = pronunciationScope;
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -228,6 +251,77 @@ export function SettingsView({
     }
   };
 
+  const loadPronunciationBooks = useCallback(async (): Promise<PronunciationBookOption[]> => {
+    if (!bridge || typeof bridge.libraryCall !== "function") {
+      setPronunciationBooks([]);
+      setPronunciationBooksLoaded(true);
+      return [];
+    }
+    try {
+      const result = await bridge.libraryCall({ method: "listBooks" });
+      const next = Array.isArray(result)
+        ? (result as Array<{ id?: unknown; title?: unknown }>).flatMap((book) =>
+            typeof book?.id === "string" && typeof book?.title === "string"
+              ? [{ id: book.id, title: book.title }]
+              : [],
+          )
+        : [];
+      setPronunciationBooks(next);
+      setPronunciationBooksLoaded(true);
+      setPronunciationSelectedBookId((previous) =>
+        previous && !next.some((book) => book.id === previous) ? null : previous,
+      );
+      return next;
+    } catch {
+      setPronunciationBooks([]);
+      setPronunciationBooksLoaded(true);
+      return [];
+    }
+  }, [bridge]);
+
+  const refreshPronunciationBookEntries = useCallback(
+    async (bookId: string | null, showLoading = false): Promise<boolean> => {
+      const seq = ++bookEntriesRequestSeq.current;
+      if (!bookId) {
+        setPronunciationBookEntries([]);
+        setPronunciationBookLoading(false);
+        setPronunciationBookLoadError(false);
+        return true;
+      }
+      if (showLoading) {
+        setPronunciationBookLoading(true);
+      }
+      try {
+        if (!bridge || typeof bridge.libraryCall !== "function") {
+          setPronunciationBookEntries([]);
+          setPronunciationBookLoadError(false);
+          return true;
+        }
+        const result = await bridge.libraryCall({
+          method: "listPronunciationEntries",
+          bookId,
+        });
+        if (seq !== bookEntriesRequestSeq.current) {
+          return false;
+        }
+        setPronunciationBookEntries(Array.isArray(result) ? (result as PronunciationEntry[]) : []);
+        setPronunciationBookLoadError(false);
+        return true;
+      } catch {
+        if (seq !== bookEntriesRequestSeq.current) {
+          return false;
+        }
+        setPronunciationBookLoadError(true);
+        return false;
+      } finally {
+        if (seq === bookEntriesRequestSeq.current && showLoading) {
+          setPronunciationBookLoading(false);
+        }
+      }
+    },
+    [bridge],
+  );
+
   useEffect(() => {
     if (!bridge || typeof bridge.libraryCall !== "function") {
       setPronunciationEntries([]);
@@ -257,28 +351,78 @@ export function SettingsView({
     const unsubscribe =
       typeof bridge.onLibraryChanged === "function"
         ? bridge.onLibraryChanged((event) => {
-            if (!active || event?.kind !== "pronunciation") {
+            if (!active || !event) {
               return;
             }
-            void fetchPronunciationEntriesFromBridge(bridge)
-              .then((entries) => {
-                if (active) {
-                  setPronunciationEntries(entries);
-                  setPronunciationLoadError(false);
-                }
-              })
-              .catch(() => {
-                if (active) {
-                  setPronunciationLoadError(true);
-                }
-              });
+            if (event.kind === "pronunciation") {
+              void fetchPronunciationEntriesFromBridge(bridge)
+                .then((entries) => {
+                  if (active) {
+                    setPronunciationEntries(entries);
+                    setPronunciationLoadError(false);
+                  }
+                })
+                .catch(() => {
+                  if (active) {
+                    setPronunciationLoadError(true);
+                  }
+                });
+              const selectedBookId = selectedBookIdRef.current;
+              if (pronunciationScopeRef.current === "book" && selectedBookId) {
+                void refreshPronunciationBookEntries(selectedBookId);
+              }
+            } else if (event.kind === "library") {
+              void loadPronunciationBooks();
+            }
           })
         : undefined;
     return () => {
       active = false;
       unsubscribe?.();
     };
-  }, [bridge]);
+  }, [bridge, loadPronunciationBooks, refreshPronunciationBookEntries]);
+
+  useEffect(() => {
+    if (pronunciationScope !== "book" || !pronunciationSelectedBookId) {
+      bookEntriesRequestSeq.current += 1;
+      setPronunciationBookEntries([]);
+      setPronunciationBookLoading(false);
+      setPronunciationBookLoadError(false);
+      return;
+    }
+    void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
+  }, [refreshPronunciationBookEntries, pronunciationScope, pronunciationSelectedBookId]);
+
+  useEffect(() => {
+    if (
+      pronunciationScope !== "book" ||
+      !pronunciationSelectedBookId ||
+      !bridge ||
+      typeof bridge.libraryCall !== "function"
+    ) {
+      setSelectedBookNarration(null);
+      return;
+    }
+    let active = true;
+    void bridge
+      .libraryCall({
+        method: "getNarrationSettings",
+        bookId: pronunciationSelectedBookId,
+      })
+      .then((result) => {
+        if (active) {
+          setSelectedBookNarration((result as NarrationSettings | null) ?? null);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setSelectedBookNarration(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [bridge, pronunciationScope, pronunciationSelectedBookId]);
 
   const isWorkerConnected =
     desktopState.workerConnected && desktopState.workerHealth?.status === "ok";
@@ -398,6 +542,8 @@ export function SettingsView({
       "Respelling",
       "Phonetic",
       "Word or phrase",
+      "Per-book",
+      "Book override",
       "Preview",
       ...ttsSchemaTerms,
     );
@@ -599,6 +745,57 @@ export function SettingsView({
     };
   };
 
+  const buildScopedPreviewRequest = async (
+    text: string,
+    pronunciationOverlay: PronunciationLexiconDraft | undefined,
+    bookId: string | null,
+  ): Promise<TTSSpeakRequest> => {
+    if (!bookId) {
+      return buildSpeakRequest(text, pronunciationOverlay);
+    }
+    let override: NarrationSettings | null = null;
+    if (bridge && typeof bridge.libraryCall === "function") {
+      try {
+        const result = await bridge.libraryCall({
+          method: "getNarrationSettings",
+          bookId,
+        });
+        override = (result as NarrationSettings | null) ?? null;
+        setSelectedBookNarration(override);
+      } catch {
+        override = null;
+      }
+    }
+    const resolved = resolveEffectiveNarrationSettings({
+      override,
+      global: settings.tts,
+      providers: desktopState.providers.tts,
+    });
+    const providerConfig = settings.tts.providerConfig[resolved.providerId] ?? {};
+    return {
+      text,
+      ...(pronunciationOverlay
+        ? {
+            pronunciation_overlay: {
+              phrase: pronunciationOverlay.phrase,
+              respelling: pronunciationOverlay.respelling,
+            },
+          }
+        : {}),
+      voice_id: resolved.voiceId,
+      speed: resolved.speed,
+      pitch: settings.tts.pitch,
+      volume: settings.tts.volume,
+      sentence_pause_ms: settings.tts.sentencePauseMs,
+      options: {
+        ...providerConfig,
+        ...(resolved.supportsExpressiveness && resolved.expressiveness !== null
+          ? { expressiveness: resolved.expressiveness }
+          : {}),
+      },
+    };
+  };
+
   const handleSpeak = async (text: string) => {
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
@@ -630,6 +827,10 @@ export function SettingsView({
     if (!bridge || typeof bridge.libraryCall !== "function") {
       return false;
     }
+    const scopeBookId = pronunciationScope === "book" ? pronunciationSelectedBookId : null;
+    if (pronunciationScope === "book" && !scopeBookId) {
+      return false;
+    }
     setPronunciationSaving(true);
     setPronunciationSaveError(null);
     try {
@@ -642,10 +843,18 @@ export function SettingsView({
       } else {
         await bridge.libraryCall({
           method: "createPronunciationEntry",
-          input: { phrase: draft.phrase, respelling: draft.respelling },
+          input: {
+            phrase: draft.phrase,
+            respelling: draft.respelling,
+            ...(scopeBookId ? { bookId: scopeBookId } : {}),
+          },
         });
       }
-      await refreshPronunciationEntries();
+      if (scopeBookId) {
+        await refreshPronunciationBookEntries(scopeBookId);
+      } else {
+        await refreshPronunciationEntries();
+      }
       return true;
     } catch {
       setPronunciationSaveError(PRONUNCIATION_LEXICON_SAVE_ERROR_COPY);
@@ -659,10 +868,15 @@ export function SettingsView({
     if (!bridge || typeof bridge.libraryCall !== "function") {
       return false;
     }
+    const scopeBookId = pronunciationScope === "book" ? pronunciationSelectedBookId : null;
     setPronunciationDeleteError(null);
     try {
       await bridge.libraryCall({ method: "deletePronunciationEntry", entryId });
-      await refreshPronunciationEntries();
+      if (scopeBookId) {
+        await refreshPronunciationBookEntries(scopeBookId);
+      } else {
+        await refreshPronunciationEntries();
+      }
       return true;
     } catch {
       setPronunciationDeleteError(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
@@ -709,14 +923,30 @@ export function SettingsView({
     }
   };
 
-  const handlePreviewDraft = (draft: PronunciationLexiconDraft): Promise<void> =>
-    runPreviewRequest(buildSpeakRequest(draft.phrase, draft), { kind: "draft" });
+  const handlePreviewDraft = async (draft: PronunciationLexiconDraft): Promise<void> => {
+    const scopeBookId = pronunciationScope === "book" ? pronunciationSelectedBookId : null;
+    if (pronunciationScope === "book" && !scopeBookId) {
+      return;
+    }
+    const request = await buildScopedPreviewRequest(draft.phrase, draft, scopeBookId);
+    await runPreviewRequest(request, { kind: "draft" });
+  };
 
-  const handlePreviewEntry = (entry: PronunciationEntry): Promise<void> =>
-    runPreviewRequest(buildSpeakRequest(entry.phrase), {
+  const handlePreviewEntry = async (entry: PronunciationEntry): Promise<void> => {
+    const scopeBookId = pronunciationScope === "book" ? pronunciationSelectedBookId : null;
+    if (pronunciationScope === "book" && !scopeBookId) {
+      return;
+    }
+    const request = await buildScopedPreviewRequest(
+      entry.phrase,
+      scopeBookId ? { phrase: entry.phrase, respelling: entry.respelling } : undefined,
+      scopeBookId,
+    );
+    await runPreviewRequest(request, {
       kind: "entry",
       entryId: entry.id,
     });
+  };
 
   const handleStopPreview = async () => {
     previewRequestSeq.current += 1;
@@ -738,6 +968,49 @@ export function SettingsView({
       setLocalPlayback({ phase: "idle", sessionId: null });
     } catch {
       // Main process remains authoritative via onStateChanged.
+    }
+  };
+
+  const handlePronunciationScopeChange = (nextScope: PronunciationLexiconScope) => {
+    if (nextScope === pronunciationScope) {
+      return;
+    }
+    if (previewTarget !== null) {
+      void handleStopPreview();
+    }
+    setPronunciationSaveError(null);
+    setPronunciationDeleteError(null);
+    setPreviewError(null);
+    setPronunciationScope(nextScope);
+    if (nextScope === "book") {
+      if (pronunciationSelectedBookId) {
+        setPronunciationBookLoading(true);
+      }
+      if (!pronunciationBooksLoaded) {
+        void loadPronunciationBooks();
+      }
+    }
+  };
+
+  const handlePronunciationBookChange = (bookId: string | null) => {
+    if (bookId === pronunciationSelectedBookId) {
+      return;
+    }
+    if (previewTarget !== null) {
+      void handleStopPreview();
+    }
+    setPronunciationSaveError(null);
+    setPronunciationDeleteError(null);
+    setPreviewError(null);
+    setPronunciationSelectedBookId(bookId);
+    if (bookId) {
+      setPronunciationBookEntries([]);
+      setPronunciationBookLoadError(false);
+      setPronunciationBookLoading(true);
+    } else {
+      setPronunciationBookEntries([]);
+      setPronunciationBookLoadError(false);
+      setPronunciationBookLoading(false);
     }
   };
 
@@ -823,6 +1096,14 @@ export function SettingsView({
       setMcpServerRegenerating(false);
     }
   };
+
+  const scopedPreviewSettings = resolveEffectiveNarrationSettings({
+    override:
+      pronunciationScope === "book" && pronunciationSelectedBookId ? selectedBookNarration : null,
+    global: settings.tts,
+    providers: desktopState.providers.tts,
+  });
+  const isPronunciationMockTts = scopedPreviewSettings.providerId === "mock-tts";
 
   return (
     <section
@@ -952,8 +1233,16 @@ export function SettingsView({
             onStop={() => void handleStopSpeech()}
             pronunciationLexicon={{
               entries: pronunciationEntries,
-              loading: pronunciationLoading,
-              loadError: pronunciationLoadError,
+              bookEntries: pronunciationBookEntries,
+              books: pronunciationBooks,
+              scope: pronunciationScope,
+              selectedBookId: pronunciationSelectedBookId,
+              onScopeChange: handlePronunciationScopeChange,
+              onBookChange: handlePronunciationBookChange,
+              loading:
+                pronunciationScope === "book" ? pronunciationBookLoading : pronunciationLoading,
+              loadError:
+                pronunciationScope === "book" ? pronunciationBookLoadError : pronunciationLoadError,
               saving: pronunciationSaving,
               saveError: pronunciationSaveError,
               deleteError: pronunciationDeleteError,
@@ -961,9 +1250,15 @@ export function SettingsView({
               previewError,
               previewingDraft: previewTarget?.kind === "draft",
               previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
-              isMockTts: settings.tts.providerId === "mock-tts",
+              isMockTts: isPronunciationMockTts,
               disabled: !bridge || typeof bridge.libraryCall !== "function",
-              onRetryLoad: () => void refreshPronunciationEntries(true),
+              onRetryLoad: () => {
+                if (pronunciationScope === "book" && pronunciationSelectedBookId) {
+                  void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
+                } else {
+                  void refreshPronunciationEntries(true);
+                }
+              },
               onSaveEntry: handleSavePronunciationEntry,
               onDeleteEntry: handleDeletePronunciationEntry,
               onPreviewDraft: (draft) => void handlePreviewDraft(draft),

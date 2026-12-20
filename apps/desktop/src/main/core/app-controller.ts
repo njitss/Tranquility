@@ -76,9 +76,9 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
-  getPronunciationEntries?: () =>
-    | Promise<readonly PronunciationEntry[]>
-    | readonly PronunciationEntry[];
+  getPronunciationEntries?: (
+    bookId?: string | null,
+  ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
 }
 
 function deriveDictationShortcutState(

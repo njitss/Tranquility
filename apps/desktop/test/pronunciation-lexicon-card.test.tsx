@@ -30,6 +30,19 @@ function makeEntry(phrase: string, respelling: string): PronunciationEntry {
   };
 }
 
+function makeBookEntry(bookId: string, phrase: string, respelling: string): PronunciationEntry {
+  return {
+    ...makeEntry(phrase, respelling),
+    id: pronunciationEntryId(bookId, phrase),
+    bookId,
+  };
+}
+
+const BOOKS = [
+  { id: "book-1", title: "The Poetics of Space" },
+  { id: "book-2", title: "Ways of Seeing" },
+];
+
 const SAVED = [makeEntry("Siobhan", "Shiv-awn"), makeEntry("oneiric", "oh-nye-rik")];
 
 function makeProps(
@@ -494,5 +507,171 @@ describe("PronunciationLexiconCard", () => {
     const addButton = screen.getByText("Add entry").closest("button");
     expect(addButton).toBeDisabled();
     expect(screen.getByText("Term 1999")).toBeInTheDocument();
+  });
+
+  it("adds Global/Per-book scope tabs, Book selector, per-book rows with Overrides global, and exact empty states", () => {
+    const props = makeProps({
+      entries: [makeEntry("Siobhan", "Shiv-awn")],
+      books: BOOKS,
+      bookEntries: [
+        makeBookEntry("book-1", "Siobhan", "Sho-vawn"),
+        makeBookEntry("book-1", "Bachelard", "Bah-shuh-lar"),
+      ],
+    });
+    render(<PronunciationLexiconCard {...props} />);
+
+    const tablist = screen.getByRole("tablist", { name: "Pronunciation scope" });
+    const globalTab = within(tablist).getByRole("tab", { name: "Global" });
+    const bookTab = within(tablist).getByRole("tab", { name: "Per-book" });
+    expect(globalTab).toHaveAttribute("aria-selected", "true");
+    expect(bookTab).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.click(bookTab);
+    expect(bookTab).toHaveAttribute("aria-selected", "true");
+    const bookSelect = screen.getByRole("combobox", { name: "Book" });
+    expect(within(bookSelect).getByRole("option", { name: "Choose a book" })).toBeInTheDocument();
+    expect(bookSelect).toHaveValue("");
+    expect(screen.getByText("Choose a book to manage its overrides.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    const list = screen.getByRole("list", { name: "The Poetics of Space pronunciation overrides" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      within(list).getByTestId(`pronunciation-row-${pronunciationEntryId("book-1", "Siobhan")}`),
+    ).toHaveTextContent("Overrides global");
+    expect(
+      within(list).getByTestId(`pronunciation-row-${pronunciationEntryId("book-1", "Bachelard")}`),
+    ).not.toHaveTextContent("Overrides global");
+    expect(screen.getByRole("button", { name: "Preview “Siobhan”" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit “Siobhan”" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete “Siobhan”" })).toBeVisible();
+
+    // Global scope remains reachable by switching back.
+    fireEvent.click(globalTab);
+    expect(screen.getByRole("list", { name: "Global pronunciation entries" })).toHaveTextContent(
+      "Siobhan",
+    );
+  });
+
+  it("shows per-book no-overrides and no-books empty states", () => {
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ books: BOOKS, bookEntries: [] })} />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    expect(
+      screen.getByText("No overrides for The Poetics of Space. Global pronunciations still apply."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: /Add entry/ })).toBeEnabled();
+
+    rerender(<PronunciationLexiconCard {...makeProps({ books: [], bookEntries: [] })} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    expect(screen.getByText("No books in your Library yet.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the matching-global replace hint only in per-book forms, allows cross-scope duplicates, and validates same-scope duplicates", async () => {
+    const onSaveEntry = vi.fn().mockResolvedValue(true);
+    render(
+      <PronunciationLexiconCard
+        {...makeProps({
+          books: BOOKS,
+          bookEntries: [makeBookEntry("book-1", "Oneiric", "oh-nye-rik")],
+          onSaveEntry,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    let form = screen.getByRole("form", { name: "Add pronunciation entry" });
+    const phraseInput = within(form).getByLabelText("Word or phrase");
+    const respellingInput = within(form).getByLabelText("Phonetic respelling");
+    expect(within(form).queryByText("This will replace the global respelling for this book.")).toBe(
+      null,
+    );
+    fireEvent.change(phraseInput, { target: { value: "SIOBHAN" } });
+    expect(
+      within(form).getByText("This will replace the global respelling for this book."),
+    ).toBeVisible();
+    fireEvent.change(respellingInput, { target: { value: "Sho-vawn" } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    });
+    expect(onSaveEntry).toHaveBeenCalledWith(null, { phrase: "SIOBHAN", respelling: "Sho-vawn" });
+
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    form = screen.getByRole("form", { name: "Add pronunciation entry" });
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "ONEIRIC" },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Oh-nye-rik" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent(
+      "“ONEIRIC” already has a respelling here. Edit the existing entry instead.",
+    );
+    expect(onSaveEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses exact per-book delete confirmation copy with and without a global match", async () => {
+    const onDeleteEntry = vi.fn().mockResolvedValue(true);
+    render(
+      <PronunciationLexiconCard
+        {...makeProps({
+          books: BOOKS,
+          bookEntries: [
+            makeBookEntry("book-1", "Siobhan", "Sho-vawn"),
+            makeBookEntry("book-1", "Bachelard", "Bah-shuh-lar"),
+          ],
+          onDeleteEntry,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    expect(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).toHaveTextContent(
+      "Remove “Siobhan” from The Poetics of Space? The global respelling will apply again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Bachelard”" }));
+    expect(screen.getByRole("group", { name: "Confirm removal of “Bachelard”" })).toHaveTextContent(
+      "Remove “Bachelard” from The Poetics of Space?",
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(onDeleteEntry).toHaveBeenCalledWith(pronunciationEntryId("book-1", "Bachelard"));
+  });
+
+  it("renders loading and load-error states in the per-book panel with Try again", () => {
+    const onRetryLoad = vi.fn();
+    const { rerender } = render(
+      <PronunciationLexiconCard
+        {...makeProps({ books: BOOKS, loading: true, loadError: false, onRetryLoad })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Per-book" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Book" }), {
+      target: { value: "book-1" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(PRONUNCIATION_LEXICON_LOADING_COPY);
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({ books: BOOKS, loading: false, loadError: true, onRetryLoad })}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(PRONUNCIATION_LEXICON_LOAD_ERROR_COPY);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryLoad).toHaveBeenCalledTimes(1);
   });
 });

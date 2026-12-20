@@ -218,7 +218,7 @@ async function bootstrapApplication(): Promise<void> {
     onMcpServerEnabledChange: async (enabled) => {
       await mcpServer?.setEnabled(enabled);
     },
-    getPronunciationEntries: () => libraryRepository.listPronunciationEntries(),
+    getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
   });
   cleanupSteps.push(() => appController.dispose());
 

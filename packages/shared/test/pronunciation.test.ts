@@ -18,6 +18,7 @@ import {
   validatePronunciationPhrase,
   validatePronunciationRespelling,
 } from "../src/index.js";
+import { TEST_BOOKS } from "./fixtures.js";
 
 const entry = (phrase: string, respelling: string, extra: Record<string, unknown> = {}) => ({
   id: pronunciationEntryId(null, phrase),
@@ -179,6 +180,94 @@ describe("Pronunciation Lexicon shared contracts and validation", () => {
         entries[0]?.id,
       ),
     ).toEqual({});
+  });
+
+  it("scopes duplicate detection and validation by book while allowing cross-scope overrides", () => {
+    const globalEntry = entry("Siobhan", "Shiv-awn");
+    const bookEntry = entry("Siobhan", "Sho-vawn", {
+      id: pronunciationEntryId("book-1", "Siobhan"),
+      bookId: "book-1",
+    });
+    const scoped = [globalEntry, bookEntry];
+
+    expect(findDuplicatePronunciationEntry(scoped, "SIOBHAN")?.id).toBe(globalEntry.id);
+    expect(findDuplicatePronunciationEntry(scoped, "SIOBHAN", undefined, "book-1")?.id).toBe(
+      bookEntry.id,
+    );
+    expect(
+      findDuplicatePronunciationEntry(scoped, "SIOBHAN", bookEntry.id, "book-1"),
+    ).toBeUndefined();
+    expect(
+      findDuplicatePronunciationEntry([globalEntry], "Siobhan", undefined, "book-1"),
+    ).toBeUndefined();
+    expect(
+      validatePronunciationDraft(
+        { phrase: "siobhan", respelling: "Sho-vawn" },
+        scoped,
+        null,
+        "book-1",
+      ),
+    ).toEqual({
+      phrase: "“siobhan” already has a respelling here. Edit the existing entry instead.",
+    });
+    expect(
+      CreatePronunciationEntryInputSchema.parse({
+        phrase: "  Siobhan ",
+        respelling: " Shiv-awn ",
+        bookId: "book-1",
+      }),
+    ).toEqual({ phrase: "Siobhan", respelling: "Shiv-awn", bookId: "book-1" });
+  });
+
+  it("supports per-book scopes in the in-memory repository with scoped IDs and deletion behavior", async () => {
+    const repo = new InMemoryLibraryRepository({
+      books: TEST_BOOKS,
+      collections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    });
+    const global = await repo.createPronunciationEntry({
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+    const book = await repo.createPronunciationEntry({
+      phrase: "Siobhan",
+      respelling: "Sho-vawn",
+      bookId: "book-sample-1",
+    });
+    expect(book).toMatchObject({
+      id: pronunciationEntryId("book-sample-1", "Siobhan"),
+      bookId: "book-sample-1",
+      respelling: "Sho-vawn",
+    });
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([book]);
+    await expect(
+      repo.createPronunciationEntry({
+        phrase: "SIOBHAN",
+        respelling: "Sho-vawn",
+        bookId: "book-sample-1",
+      }),
+    ).rejects.toThrow(/already has a respelling here/);
+    await expect(
+      repo.createPronunciationEntry({
+        phrase: "Orphan",
+        respelling: "Or-fan",
+        bookId: "missing-book",
+      }),
+    ).rejects.toThrow(/not found/i);
+    const renamed = await repo.updatePronunciationEntry(book.id, {
+      phrase: "Siobhan Ní Bhriain",
+      respelling: "Sho-vawn nee vree-an",
+    });
+    expect(renamed.id).toBe(pronunciationEntryId("book-sample-1", "Siobhan Ní Bhriain"));
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([renamed]);
+    await repo.deletePronunciationEntry(renamed.id);
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([]);
+    expect(await repo.listPronunciationEntries()).toEqual([global]);
+    await repo.removeBook("book-sample-1");
+    expect(await repo.listPronunciationEntries("book-sample-1")).toEqual([]);
   });
 
   it("enforces the 2,000-entry cap when an in-memory create would revive a tombstone", async () => {
