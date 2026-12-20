@@ -323,6 +323,9 @@ export function registerIpcHandlers(
     controller.requestSpeechRecognitionPermission(),
   );
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
+  ipcMain.handle(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE, () =>
+    controller.downloadDictationLanguage(),
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.MCP_SERVER_STATUS_GET,

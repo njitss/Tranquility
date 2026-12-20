@@ -136,6 +136,42 @@ export const DictationHelperSessionEventSchema = z.discriminatedUnion("type", [
 ]);
 export type DictationHelperSessionEvent = z.infer<typeof DictationHelperSessionEventSchema>;
 
+export const DictationHelperPrepareProgressEventSchema = z.object({
+  type: z.literal("progress"),
+  protocolVersion,
+  locale: z.string().min(1),
+  progress: z.number().int().min(0).max(100),
+});
+export type DictationHelperPrepareProgressEvent = z.infer<
+  typeof DictationHelperPrepareProgressEventSchema
+>;
+
+export const DictationHelperPrepareInstalledEventSchema = z.object({
+  type: z.literal("installed"),
+  protocolVersion,
+  locale: z.string().min(1),
+});
+export type DictationHelperPrepareInstalledEvent = z.infer<
+  typeof DictationHelperPrepareInstalledEventSchema
+>;
+
+export const DictationHelperPrepareErrorEventSchema = z.object({
+  type: z.literal("error"),
+  protocolVersion,
+  locale: z.string().min(1),
+  code: DictationErrorCodeSchema,
+});
+export type DictationHelperPrepareErrorEvent = z.infer<
+  typeof DictationHelperPrepareErrorEventSchema
+>;
+
+export const DictationHelperPrepareEventSchema = z.discriminatedUnion("type", [
+  DictationHelperPrepareProgressEventSchema,
+  DictationHelperPrepareInstalledEventSchema,
+  DictationHelperPrepareErrorEventSchema,
+]);
+export type DictationHelperPrepareEvent = z.infer<typeof DictationHelperPrepareEventSchema>;
+
 export const DictationHelperSpeechAuthorizationResultSchema = z.object({
   type: z.literal("result"),
   protocolVersion,

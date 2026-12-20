@@ -118,6 +118,7 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING),
   requestSpeechRecognitionPermission: () =>
     ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION),
+  downloadDictationLanguage: () => ipcRenderer.invoke(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE),
   refreshPermissions: () => ipcRenderer.invoke(IPC_CHANNELS.PERMISSIONS_REFRESH),
   getMcpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_STATUS_GET),
   retryMcpServer: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_SERVER_RETRY),

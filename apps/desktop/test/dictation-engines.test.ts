@@ -228,6 +228,12 @@ describe("MockDictationEngine", () => {
     expect(engine.disposed).toBe(true);
   });
 
+  it("exposes no language asset preparation so mock/headless mode never spawns a helper or downloads", () => {
+    const engine = new MockDictationEngine();
+    expect(engine.prepareLanguage).toBeUndefined();
+    expect(engine.cancelPrepareLanguage).toBeUndefined();
+  });
+
   it("supports configurable transcript, empty reasons, and stable errors", async () => {
     const engine = new MockDictationEngine({
       transcript: "Custom mock text",

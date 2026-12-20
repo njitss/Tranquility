@@ -650,9 +650,27 @@ describe("macOS packaging configuration", () => {
     );
     const script = readFileSync(path.join(desktopDir, "native/macos/build-helper.sh"), "utf8");
 
-    for (const mode of ["dictation-check", "dictation", "dictation-request-speech", "inject"]) {
+    for (const mode of [
+      "dictation-check",
+      "dictation-prepare",
+      "dictation",
+      "dictation-request-speech",
+      "inject",
+    ]) {
       expect(helper).toMatch(new RegExp(`case "${mode}":`));
     }
+    expect(helper).toContain('"tranquility_modern_prepare_start"');
+    expect(helper).toContain('"tranquility_modern_prepare_cancel"');
+    expect(helper).toContain('"tranquility_modern_prepare_dispose"');
+    const modern = readFileSync(
+      path.join(desktopDir, "native/macos/tranquility-modern-dictation.swift"),
+      "utf8",
+    );
+    expect(modern).toContain("AssetInventory.reserve(locale:");
+    expect(modern).toContain("AssetInventory.release(reservedLocale:");
+    expect(modern).toContain("assetInstallationRequest(");
+    expect(modern).toContain("downloadAndInstall()");
+    expect(modern).toMatch(/@_cdecl\("tranquility_modern_prepare_start"\)/);
     expect(script.match(/-o "\$OUTPUT_BINARY"/g)).toHaveLength(1);
     const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
@@ -725,6 +743,7 @@ describe("macOS dictation helper documentation", () => {
       "capture",
       "check",
       "dictation-check",
+      "dictation-prepare",
       "dictation",
       "dictation-request-speech",
       "inject",

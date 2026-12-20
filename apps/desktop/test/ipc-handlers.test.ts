@@ -104,6 +104,10 @@ function createFakeController() {
     requestAccessibilityPermission: vi.fn(async () => "granted"),
     requestInputMonitoringPermission: vi.fn(async () => "prompt"),
     requestSpeechRecognitionPermission: vi.fn(async () => "denied"),
+    downloadDictationLanguage: vi.fn(async () => ({
+      state: "unavailable",
+      reason: "assets-downloading",
+    })),
     refreshPermissions: vi.fn(async () => ({ workerConnected: true, refreshed: true })),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
@@ -1159,6 +1163,13 @@ describe("registerIpcHandlers", () => {
       refreshed: true,
     });
     expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE)).resolves.toEqual({
+      state: "unavailable",
+      reason: "assets-downloading",
+    });
+    expect(controller.downloadDictationLanguage).toHaveBeenCalledTimes(1);
+    expect(controller.downloadDictationLanguage).toHaveBeenCalledWith();
   });
 
   it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {

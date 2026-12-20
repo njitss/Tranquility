@@ -177,6 +177,8 @@ function statusDetails(
     onDownloadLanguage?: () => void;
     downloadProgress?: number | null;
     downloadError?: boolean;
+    canDownload: boolean;
+    downloadInProgress: boolean;
   },
 ) {
   if (dictation.state === "checking") {
@@ -202,30 +204,7 @@ function statusDetails(
   }
 
   const reason = dictation.reason;
-  if (options.downloadError) {
-    return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] leading-snug text-status-err"
-      >
-        <span className="inline-flex items-start gap-1.5">
-          <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0" />
-          <span>Couldn’t download on-device speech. Try again.</span>
-        </span>
-        <Button
-          variant="utility"
-          size="sm"
-          disabled={!options.onDownloadLanguage}
-          onClick={options.onDownloadLanguage}
-          className="gap-1 px-2 py-1 text-status-err hover:text-status-err"
-        >
-          <Icon icon={RefreshCw} size="xs" />
-          <span>Retry</span>
-        </Button>
-      </div>
-    );
-  }
-  if (reason === "assets-downloading") {
+  if (reason === "assets-downloading" && options.downloadInProgress) {
     const languageName = requestedLanguageName(dictation);
     const progress = options.downloadProgress;
     return (
@@ -254,7 +233,30 @@ function statusDetails(
       </div>
     );
   }
-  if (reason === "assets-missing") {
+  if (reason === "assets-missing" && options.canDownload) {
+    if (options.downloadError) {
+      return (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] leading-snug text-status-err"
+        >
+          <span className="inline-flex items-start gap-1.5">
+            <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0" />
+            <span>Couldn’t download on-device speech. Try again.</span>
+          </span>
+          <Button
+            variant="utility"
+            size="sm"
+            disabled={!options.onDownloadLanguage}
+            onClick={options.onDownloadLanguage}
+            className="gap-1 px-2 py-1 text-status-err hover:text-status-err"
+          >
+            <Icon icon={RefreshCw} size="xs" />
+            <span>Retry</span>
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] leading-snug text-on-surface-variant">
         <span className="inline-flex items-start gap-1.5">
@@ -283,7 +285,9 @@ function statusDetails(
     );
   }
   const copy =
-    reason === "locale-unsupported"
+    reason === "locale-unsupported" ||
+    reason === "assets-missing" ||
+    reason === "assets-downloading"
       ? "On-device Dictation isn’t available for this language on this Mac."
       : reason === "not-darwin"
         ? "On-device Dictation isn’t available on this Mac."
@@ -395,8 +399,19 @@ export function DictationSection({
         ? `Resolves to ${languageOptionLabel(dictation.resolvedLocale, dictation.supportedLanguages)} from macOS.`
         : "Uses your Mac’s language by default.";
   const warning = shortcutWarning(dictation);
+  const downloadLanguageMatches = dictation.requestedLanguage === settings.stt.language;
+  const modernSpeechPath =
+    dictation.engine === "apple-speech" && dictation.api === "speech-analyzer";
   const downloadInProgress =
-    dictation.state === "unavailable" && dictation.reason === "assets-downloading";
+    dictation.state === "unavailable" &&
+    dictation.reason === "assets-downloading" &&
+    modernSpeechPath &&
+    downloadLanguageMatches;
+  const downloadAvailable =
+    dictation.state === "unavailable" &&
+    dictation.reason === "assets-missing" &&
+    modernSpeechPath &&
+    downloadLanguageMatches;
 
   const title = (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
@@ -411,7 +426,13 @@ export function DictationSection({
         <div className="flex flex-col gap-2.5 pt-gutter-xs">
           <div className="flex flex-col gap-2 px-2 py-1.5">
             {showStatus
-              ? statusDetails(dictation, { onDownloadLanguage, downloadProgress, downloadError })
+              ? statusDetails(dictation, {
+                  onDownloadLanguage,
+                  downloadProgress,
+                  downloadError,
+                  canDownload: downloadAvailable,
+                  downloadInProgress,
+                })
               : null}
 
             {showEngineSubsection ? (

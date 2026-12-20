@@ -143,6 +143,8 @@ function normalizeDesktopState(state: DesktopAppState): DesktopAppState {
         ...DEFAULT_DICTATION_STATUS.shortcut,
         ...(dictation.shortcut ?? {}),
       },
+      downloadProgress: dictation.downloadProgress ?? null,
+      downloadError: dictation.downloadError ?? false,
     },
   };
 }
@@ -1371,6 +1373,17 @@ export function SettingsView({
     return speechRecognition;
   };
 
+  const handleDownloadDictationLanguage = async () => {
+    if (!bridge || typeof bridge.downloadDictationLanguage !== "function") {
+      return;
+    }
+    try {
+      await bridge.downloadDictationLanguage();
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
+  };
+
   const handleRequestAccessibilityPermission = async () => {
     if (!bridge || typeof bridge.requestAccessibilityPermission !== "function") {
       return;
@@ -1786,6 +1799,13 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={sttTitleMatch}
           onUpdateSettings={updateSettingsFireAndForget}
+          onDownloadLanguage={
+            typeof bridge?.downloadDictationLanguage === "function"
+              ? handleDownloadDictationLanguage
+              : undefined
+          }
+          downloadProgress={desktopState.dictation.downloadProgress}
+          downloadError={desktopState.dictation.downloadError}
         />
       ) : null}
     </section>

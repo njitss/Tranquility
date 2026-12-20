@@ -139,6 +139,11 @@ describe("preload bridge", () => {
     await bridge?.refreshPermissions?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
 
+    await bridge?.downloadDictationLanguage?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE,
+    );
+
     await bridge?.libraryCall?.({ method: "listPronunciationEntries" });
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
       method: "listPronunciationEntries",

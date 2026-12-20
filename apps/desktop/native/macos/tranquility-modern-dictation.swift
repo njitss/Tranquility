@@ -513,6 +513,308 @@ final class ModernRecognitionRuntime: @unchecked Sendable {
     }
 }
 
+// MARK: - Language asset preparation (macOS 26+)
+
+@available(macOS 26.0, *)
+func modernMapPrepareError(_ error: Error) -> String {
+    if error is CancellationError {
+        return "canceled"
+    }
+    let nsError = error as NSError
+    switch (nsError.domain, nsError.code) {
+    case ("kLSRErrorDomain", 102):
+        return "assets-missing"
+    case ("kLSRErrorDomain", 301):
+        return "canceled"
+    case (NSURLErrorDomain, NSURLErrorTimedOut):
+        return "timeout"
+    case (NSURLErrorDomain, NSURLErrorCancelled):
+        return "canceled"
+    default:
+        return "assets-missing"
+    }
+}
+
+@available(macOS 26.0, *)
+final class ModernPrepareRuntime: @unchecked Sendable {
+    private let requestedRaw: String
+    private let callback: ModernEventCallback
+    private let userData: UnsafeMutableRawPointer?
+    private let emitLock = NSLock()
+    private let stateLock = NSLock()
+    private var task: Task<Void, Never>?
+    private var terminal = false
+    private var lastPercent = -1
+    private var eventLocale: String
+    private var reservationLocale: Locale?
+
+    init(
+        requestedRaw: String,
+        callback: @escaping ModernEventCallback,
+        userData: UnsafeMutableRawPointer?
+    ) {
+        self.requestedRaw = requestedRaw
+        self.callback = callback
+        self.userData = userData
+        self.eventLocale = requestedRaw
+    }
+
+    func start() {
+        let task = Task { [self] in
+            await self.run()
+        }
+        stateLock.lock()
+        self.task = task
+        stateLock.unlock()
+    }
+
+    func cancel() {
+        stateLock.lock()
+        let task = self.task
+        stateLock.unlock()
+        task?.cancel()
+    }
+
+    private func currentLocaleId() -> String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return eventLocale
+    }
+
+    private func setEventLocale(_ locale: String) {
+        stateLock.lock()
+        eventLocale = locale
+        stateLock.unlock()
+    }
+
+    private func setReservationLocale(_ locale: Locale) {
+        stateLock.lock()
+        reservationLocale = locale
+        stateLock.unlock()
+    }
+
+    private func takeReservationLocale() -> Locale? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let locale = reservationLocale
+        reservationLocale = nil
+        return locale
+    }
+
+    private func sendEvent(_ fields: [String: Any]) {
+        guard let pointer = jsonCString(fields) else {
+            return
+        }
+        callback(userData, UnsafePointer(pointer))
+        free(pointer)
+    }
+
+    private func emitProgress(_ percent: Int) {
+        let clamped = min(100, max(0, percent))
+        emitLock.lock()
+        defer { emitLock.unlock() }
+        if terminal || clamped <= lastPercent {
+            return
+        }
+        lastPercent = clamped
+        sendEvent([
+            "type": "progress",
+            "locale": currentLocaleId(),
+            "progress": clamped,
+        ])
+    }
+
+    private func emitTerminal(_ fields: [String: Any]) {
+        emitLock.lock()
+        defer { emitLock.unlock() }
+        if terminal {
+            return
+        }
+        terminal = true
+        var payload = fields
+        if payload["locale"] == nil {
+            payload["locale"] = currentLocaleId()
+        }
+        sendEvent(payload)
+    }
+
+    private static func clampedPercent(_ progress: Progress) -> Int {
+        if progress.totalUnitCount > 0 {
+            let fraction = Double(progress.completedUnitCount) / Double(progress.totalUnitCount)
+            if fraction.isFinite {
+                return min(100, max(0, Int((fraction * 100).rounded())))
+            }
+        }
+        let fraction = progress.fractionCompleted
+        if fraction.isFinite {
+            return min(100, max(0, Int((fraction * 100).rounded())))
+        }
+        return 0
+    }
+
+    private func reserveActiveLocale(_ locale: Locale) async throws -> String? {
+        let resolvedId = modernBcp47Identifier(for: locale)
+        let reserved = await AssetInventory.reservedLocales
+        let alreadyReserved = reserved.contains {
+            modernBcp47Identifier(for: $0).caseInsensitiveCompare(resolvedId) == .orderedSame
+        }
+        if alreadyReserved {
+            return nil
+        }
+        let maximum = AssetInventory.maximumReservedLocales
+        if maximum <= 0 || reserved.count >= maximum {
+            return "assets-missing"
+        }
+        let didReserve = try await AssetInventory.reserve(locale: locale)
+        if didReserve {
+            setReservationLocale(locale)
+        }
+        return nil
+    }
+
+    private func perform() async -> [String: Any] {
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
+        let requested = modernRequestedLocale(for: requestedRaw)
+        guard SpeechTranscriber.isAvailable,
+              let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
+            return ["type": "error", "code": "locale-unsupported"]
+        }
+        let resolvedId = modernBcp47Identifier(for: resolved)
+        setEventLocale(resolvedId)
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
+        emitProgress(0)
+        let transcriber = SpeechTranscriber(
+            locale: resolved,
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults],
+            attributeOptions: []
+        )
+        let status = await AssetInventory.status(forModules: [transcriber])
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
+        switch status {
+        case .installed:
+            emitProgress(100)
+            return ["type": "installed"]
+        case .unsupported:
+            return ["type": "error", "code": "locale-unsupported"]
+        case .downloading:
+            return ["type": "error", "code": "assets-downloading"]
+        case .supported:
+            break
+        @unknown default:
+            return ["type": "error", "code": "locale-unsupported"]
+        }
+
+        do {
+            if let reserveError = try await reserveActiveLocale(resolved) {
+                return ["type": "error", "code": reserveError]
+            }
+        } catch {
+            return ["type": "error", "code": modernMapPrepareError(error)]
+        }
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
+
+        let installationRequest: AssetInstallationRequest?
+        do {
+            installationRequest = try await AssetInventory.assetInstallationRequest(
+                supporting: [transcriber]
+            )
+        } catch {
+            return ["type": "error", "code": modernMapPrepareError(error)]
+        }
+        guard let request = installationRequest else {
+            let latest = await AssetInventory.status(forModules: [transcriber])
+            if latest == .installed {
+                emitProgress(100)
+                return ["type": "installed"]
+            }
+            if latest == .downloading {
+                return ["type": "error", "code": "assets-downloading"]
+            }
+            return ["type": "error", "code": "assets-missing"]
+        }
+
+        let progressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.emitProgress(Self.clampedPercent(request.progress))
+                do {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                } catch {
+                    break
+                }
+            }
+        }
+        do {
+            try await request.downloadAndInstall()
+        } catch {
+            progressTask.cancel()
+            await progressTask.value
+            return ["type": "error", "code": modernMapPrepareError(error)]
+        }
+        progressTask.cancel()
+        await progressTask.value
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
+        emitProgress(100)
+        return ["type": "installed"]
+    }
+
+    private func run() async {
+        let event = await perform()
+        if let locale = takeReservationLocale() {
+            _ = await AssetInventory.release(reservedLocale: locale)
+        }
+        emitTerminal(event)
+    }
+}
+
+@_cdecl("tranquility_modern_prepare_start")
+public func tranquilityModernPrepareStart(
+    _ localePtr: UnsafePointer<CChar>?,
+    _ callback: @escaping @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void,
+    _ userData: UnsafeMutableRawPointer?
+) -> UnsafeMutableRawPointer? {
+    let requestedRaw = localePtr.map { String(cString: $0) } ?? "auto"
+    if #available(macOS 26.0, *) {
+        let runtime = ModernPrepareRuntime(
+            requestedRaw: requestedRaw,
+            callback: callback,
+            userData: userData
+        )
+        runtime.start()
+        return Unmanaged.passRetained(runtime).toOpaque()
+    }
+    setModernLastError("unsupported-os")
+    return nil
+}
+
+@_cdecl("tranquility_modern_prepare_cancel")
+public func tranquilityModernPrepareCancel(_ handle: UnsafeMutableRawPointer?) {
+    if #available(macOS 26.0, *) {
+        guard let handle else { return }
+        let runtime = Unmanaged<ModernPrepareRuntime>.fromOpaque(handle).takeUnretainedValue()
+        runtime.cancel()
+    }
+}
+
+@_cdecl("tranquility_modern_prepare_dispose")
+public func tranquilityModernPrepareDispose(_ handle: UnsafeMutableRawPointer?) {
+    if #available(macOS 26.0, *) {
+        guard let handle else { return }
+        Unmanaged<ModernPrepareRuntime>.fromOpaque(handle).release()
+    }
+}
+
 final class CreateResultBox: @unchecked Sendable {
     private let lock = NSLock()
     private var runtime: Any?

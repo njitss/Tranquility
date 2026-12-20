@@ -895,6 +895,9 @@ final class ModernBridge {
     typealias CreateFn = @convention(c) (UnsafePointer<CChar>?, EventCallback, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     typealias HandleFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
     typealias AppendFn = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
+    typealias PrepareStartFn = @convention(c) (UnsafePointer<CChar>?, EventCallback, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    typealias PrepareCancelFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+    typealias PrepareDisposeFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
     typealias LastErrorFn = @convention(c) () -> UnsafeMutablePointer<CChar>?
 
     static let shared: ModernBridge? = ModernBridge.load()
@@ -906,6 +909,9 @@ final class ModernBridge {
     private let appendFn: AppendFn
     private let stopFn: HandleFn
     private let cancelFn: HandleFn
+    private let prepareStartFn: PrepareStartFn
+    private let prepareCancelFn: PrepareCancelFn
+    private let prepareDisposeFn: PrepareDisposeFn
     private let lastErrorFn: LastErrorFn
 
     private static func embeddedDylibData() -> Data? {
@@ -975,6 +981,9 @@ final class ModernBridge {
               let appendFn = loadSymbol(handle, "tranquility_modern_append_audio", as: AppendFn.self),
               let stopFn = loadSymbol(handle, "tranquility_modern_stop", as: HandleFn.self),
               let cancelFn = loadSymbol(handle, "tranquility_modern_cancel", as: HandleFn.self),
+              let prepareStartFn = loadSymbol(handle, "tranquility_modern_prepare_start", as: PrepareStartFn.self),
+              let prepareCancelFn = loadSymbol(handle, "tranquility_modern_prepare_cancel", as: PrepareCancelFn.self),
+              let prepareDisposeFn = loadSymbol(handle, "tranquility_modern_prepare_dispose", as: PrepareDisposeFn.self),
               let lastErrorFn = loadSymbol(handle, "tranquility_modern_last_error", as: LastErrorFn.self) else {
             dlclose(handle)
             return nil
@@ -987,6 +996,9 @@ final class ModernBridge {
             appendFn: appendFn,
             stopFn: stopFn,
             cancelFn: cancelFn,
+            prepareStartFn: prepareStartFn,
+            prepareCancelFn: prepareCancelFn,
+            prepareDisposeFn: prepareDisposeFn,
             lastErrorFn: lastErrorFn
         )
     }
@@ -999,6 +1011,9 @@ final class ModernBridge {
         appendFn: @escaping AppendFn,
         stopFn: @escaping HandleFn,
         cancelFn: @escaping HandleFn,
+        prepareStartFn: @escaping PrepareStartFn,
+        prepareCancelFn: @escaping PrepareCancelFn,
+        prepareDisposeFn: @escaping PrepareDisposeFn,
         lastErrorFn: @escaping LastErrorFn
     ) {
         self.handle = handle
@@ -1008,6 +1023,9 @@ final class ModernBridge {
         self.appendFn = appendFn
         self.stopFn = stopFn
         self.cancelFn = cancelFn
+        self.prepareStartFn = prepareStartFn
+        self.prepareCancelFn = prepareCancelFn
+        self.prepareDisposeFn = prepareDisposeFn
         self.lastErrorFn = lastErrorFn
     }
 
@@ -1043,6 +1061,22 @@ final class ModernBridge {
 
     func cancel(handle: UnsafeMutableRawPointer) {
         cancelFn(handle)
+    }
+
+    func startPrepare(
+        localeId: String,
+        callback: @escaping EventCallback,
+        userData: UnsafeMutableRawPointer?
+    ) -> UnsafeMutableRawPointer? {
+        return localeId.withCString { prepareStartFn($0, callback, userData) }
+    }
+
+    func cancelPrepare(handle: UnsafeMutableRawPointer) {
+        prepareCancelFn(handle)
+    }
+
+    func disposePrepare(handle: UnsafeMutableRawPointer) {
+        prepareDisposeFn(handle)
     }
 
     func lastError() -> String {
@@ -1934,6 +1968,197 @@ func runDictation() -> Never {
     dispatchMain()
 }
 
+// MARK: - Explicit language asset preparation mode
+
+func parsePrepareLocaleArgument(_ args: [String]) -> String? {
+    var value: String?
+    var index = 0
+    while index < args.count {
+        let arg = args[index]
+        if arg == "--locale" {
+            guard index + 1 < args.count, value == nil else {
+                return nil
+            }
+            value = args[index + 1]
+            index += 2
+            continue
+        }
+        if arg.hasPrefix("--locale=") {
+            guard value == nil else {
+                return nil
+            }
+            value = String(arg.dropFirst("--locale=".count))
+            index += 1
+            continue
+        }
+        return nil
+    }
+    guard let raw = value,
+          !raw.isEmpty,
+          raw.count <= 64,
+          raw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+          raw.rangeOfCharacter(from: .controlCharacters) == nil else {
+        return nil
+    }
+    return raw
+}
+
+private let prepareEventCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void = {
+    userData, eventPointer in
+    let jsonString = String(cString: eventPointer)
+    guard let userData else { return }
+    let controller = Unmanaged<DictationPrepareController>.fromOpaque(userData).takeUnretainedValue()
+    DispatchQueue.main.async {
+        controller.handleModernEvent(jsonString)
+    }
+}
+
+final class DictationPrepareController {
+    private let requestedLocale: String
+    private var bridge: ModernBridge?
+    private var handle: UnsafeMutableRawPointer?
+    private var terminal = false
+    private var cancelRequested = false
+
+    init(requestedLocale: String) {
+        self.requestedLocale = requestedLocale
+    }
+
+    private func stablePrepareCode(_ raw: String) -> String {
+        switch raw {
+        case "locale-unsupported", "assets-missing", "assets-downloading", "bad-request",
+             "unsupported-os", "timeout", "canceled":
+            return raw
+        default:
+            return "assets-missing"
+        }
+    }
+
+    private func emitEvent(type: String, fields: [String: Any] = [:]) {
+        var payload = fields
+        payload["type"] = type
+        payload["protocolVersion"] = helperProtocolVersion
+        if payload["locale"] == nil {
+            payload["locale"] = requestedLocale
+        }
+        emitJSON(payload)
+    }
+
+    private func cleanupHandle() {
+        if let handle, let bridge {
+            bridge.disposePrepare(handle: handle)
+        }
+        handle = nil
+        bridge = nil
+    }
+
+    private func finishError(_ code: String, locale: String? = nil) -> Never {
+        guard !terminal else { exit(0) }
+        terminal = true
+        var fields: [String: Any] = ["code": stablePrepareCode(code)]
+        if let locale, !locale.isEmpty {
+            fields["locale"] = locale
+        }
+        emitEvent(type: "error", fields: fields)
+        cleanupHandle()
+        exit(0)
+    }
+
+    @available(macOS 26.0, *)
+    private func startModern(bridge: ModernBridge) -> Bool {
+        guard let modernHandle = bridge.startPrepare(
+            localeId: requestedLocale,
+            callback: prepareEventCallback,
+            userData: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            let lastError = bridge.lastError()
+            finishError(lastError == "unsupported-os" ? "unsupported-os" : "assets-missing")
+        }
+        self.bridge = bridge
+        self.handle = modernHandle
+        return true
+    }
+
+    func start() -> Bool {
+        if #available(macOS 26.0, *) {
+            if let bridge = ModernBridge.shared {
+                return startModern(bridge: bridge)
+            }
+        }
+        finishError("unsupported-os")
+    }
+
+    func cancel() {
+        guard !terminal, !cancelRequested, let handle, let bridge else {
+            return
+        }
+        cancelRequested = true
+        bridge.cancelPrepare(handle: handle)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            guard let self, !self.terminal else { return }
+            self.finishError("canceled")
+        }
+    }
+
+    func handleModernEvent(_ jsonString: String) {
+        guard !terminal else { return }
+        guard let data = jsonString.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let type = object["type"] as? String else {
+            return
+        }
+        let locale = (object["locale"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        switch type {
+        case "progress":
+            let rawProgress = (object["progress"] as? NSNumber)?.intValue ?? 0
+            let bounded = min(100, max(0, rawProgress))
+            emitEvent(type: "progress", fields: [
+                "locale": locale ?? requestedLocale,
+                "progress": bounded,
+            ])
+        case "installed":
+            terminal = true
+            emitEvent(type: "installed", fields: ["locale": locale ?? requestedLocale])
+            cleanupHandle()
+            exit(0)
+        case "error":
+            let code = object["code"] as? String ?? "assets-missing"
+            finishError(code, locale: locale)
+        default:
+            return
+        }
+    }
+}
+
+func runDictationPrepare(_ args: [String]) -> Never {
+    guard let locale = parsePrepareLocaleArgument(args) else {
+        emitJSON([
+            "type": "error",
+            "protocolVersion": helperProtocolVersion,
+            "locale": "auto",
+            "code": "bad-request",
+        ])
+        exit(0)
+    }
+    let controller = DictationPrepareController(requestedLocale: locale)
+    var signalSources: [DispatchSourceSignal] = []
+    for sig in [SIGTERM, SIGINT] {
+        signal(sig, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler {
+            controller.cancel()
+        }
+        source.resume()
+        signalSources.append(source)
+    }
+    guard controller.start() else {
+        exit(0)
+    }
+    withExtendedLifetime((controller, signalSources)) {
+        dispatchMain()
+    }
+}
+
 // MARK: - Entry point
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1955,6 +2180,8 @@ case "dictation":
     runDictation()
 case "dictation-request-speech":
     runDictationRequestSpeech()
+case "dictation-prepare":
+    runDictationPrepare(Array(arguments.dropFirst()))
 case "inject":
     runInject()
 default:

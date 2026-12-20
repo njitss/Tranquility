@@ -9,6 +9,7 @@ import {
   type DictationEngineStartRequest,
   type DictationEngineStatus,
   type DictationErrorCode,
+  type DictationPrepareRequest,
   type DictationStopResult,
   type HealthResponse,
   type LoadModelRequest,
@@ -181,6 +182,9 @@ class FakeEngine implements DictationEngine {
   public stopGate?: Promise<DictationStopResult>;
   public cancelGate?: Promise<void>;
   public getStatusCalls = 0;
+  public prepareCalls: DictationPrepareRequest[] = [];
+  public cancelPrepareCalls = 0;
+  public prepareImpl: ((request: DictationPrepareRequest) => Promise<void>) | null = null;
   private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
 
   async getStatus(): Promise<DictationEngineStatus> {
@@ -222,6 +226,15 @@ class FakeEngine implements DictationEngine {
     if (this.cancelGate) {
       return this.cancelGate;
     }
+  }
+
+  prepareLanguage(request: DictationPrepareRequest): Promise<void> {
+    this.prepareCalls.push(request);
+    return this.prepareImpl ? this.prepareImpl(request) : Promise.resolve();
+  }
+
+  cancelPrepareLanguage(): void {
+    this.cancelPrepareCalls += 1;
   }
 
   dispose(): void {
@@ -279,6 +292,8 @@ describe("Dictation AppController arbitration and status", () => {
         accelerator: "Alt+Space",
         unavailableReason: null,
       },
+      downloadProgress: null,
+      downloadError: false,
     });
 
     await controller.updateSettings({ stt: { language: "nl-NL" } });
@@ -653,6 +668,219 @@ describe("Dictation AppController arbitration and status", () => {
     await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("idle"));
     expect(adapters.textInjector.injectedTexts).toEqual(["Dictated words"]);
     await controller.dispose();
+  });
+
+  it("downloads the current resolved language explicitly, guards concurrent downloads, bounds progress, and refreshes to ready", async () => {
+    let resolvePrepare!: () => void;
+    let capturedRequest: DictationPrepareRequest | null = null;
+    const { controller, engine } = await createHarness({
+      configureEngine: (e) => {
+        e.status = {
+          engine: "apple-speech",
+          api: "speech-analyzer",
+          state: "unavailable",
+          reason: "assets-missing",
+          requestedLanguage: "auto",
+          resolvedLocale: "en-US",
+          supportedLanguages: [
+            {
+              id: "en-US",
+              label: "English (United States)",
+              onDevice: true,
+              assetStatus: "downloadable",
+            },
+          ],
+        };
+        e.prepareImpl = (request) => {
+          capturedRequest = request;
+          return new Promise<void>((resolve) => {
+            resolvePrepare = resolve;
+          });
+        };
+      },
+    });
+    expect(controller.getState().dictation.reason).toBe("assets-missing");
+    const statusCallsBefore = engine.getStatusCalls;
+
+    const first = controller.downloadDictationLanguage();
+    expect(engine.prepareCalls).toHaveLength(1);
+    expect(engine.prepareCalls[0]?.language).toBe("en-US");
+    expect(controller.getState().dictation).toMatchObject({
+      state: "unavailable",
+      reason: "assets-downloading",
+      requestedLanguage: "auto",
+      resolvedLocale: "en-US",
+      downloadProgress: 0,
+      downloadError: false,
+    });
+
+    await expect(controller.downloadDictationLanguage()).resolves.toMatchObject({
+      reason: "assets-downloading",
+    });
+    expect(engine.prepareCalls).toHaveLength(1);
+
+    capturedRequest?.onProgress?.(48);
+    expect(controller.getState().dictation.downloadProgress).toBe(48);
+    capturedRequest?.onProgress?.(140);
+    expect(controller.getState().dictation.downloadProgress).toBe(100);
+    capturedRequest?.onProgress?.(-4);
+    expect(controller.getState().dictation.downloadProgress).toBe(100);
+
+    engine.status = { ...engine.status, state: "ready", reason: null };
+    resolvePrepare();
+    const result = await first;
+    expect(engine.getStatusCalls).toBe(statusCallsBefore + 1);
+    expect(result).toMatchObject({
+      state: "ready",
+      reason: null,
+      downloadProgress: null,
+      downloadError: false,
+    });
+    expect(controller.getState().dictation).toMatchObject({
+      state: "ready",
+      downloadProgress: null,
+      downloadError: false,
+    });
+    await controller.dispose();
+  });
+
+  it("refreshes after failure, exposes retryable error, and clears stale progress/error when language changes", async () => {
+    const { controller, engine } = await createHarness({
+      configureEngine: (e) => {
+        e.status = {
+          engine: "apple-speech",
+          api: "speech-analyzer",
+          state: "unavailable",
+          reason: "assets-missing",
+          requestedLanguage: "auto",
+          resolvedLocale: "en-US",
+          supportedLanguages: [],
+        };
+        e.prepareImpl = async () => {
+          throw new DictationEngineError("assets-missing");
+        };
+      },
+    });
+    const beforeFailure = engine.getStatusCalls;
+    const failed = await controller.downloadDictationLanguage();
+    expect(engine.getStatusCalls).toBe(beforeFailure + 1);
+    expect(failed).toMatchObject({
+      state: "unavailable",
+      reason: "assets-missing",
+      downloadError: true,
+      downloadProgress: null,
+    });
+
+    // Changing language re-evaluates status and clears the previous failure.
+    engine.status = {
+      ...engine.status,
+      requestedLanguage: "de-DE",
+      resolvedLocale: "de-DE",
+    };
+    const beforeLanguageChange = engine.getStatusCalls;
+    await controller.updateSettings({ stt: { language: "de-DE" } });
+    expect(engine.getStatusCalls).toBe(beforeLanguageChange + 1);
+    expect(controller.getState().dictation).toMatchObject({
+      requestedLanguage: "de-DE",
+      resolvedLocale: "de-DE",
+      reason: "assets-missing",
+      downloadError: false,
+      downloadProgress: null,
+    });
+
+    let reportProgress: ((progress: number) => void) | undefined;
+    let rejectRetry!: (error: Error) => void;
+    engine.prepareImpl = (request) => {
+      reportProgress = request.onProgress;
+      return new Promise<void>((_resolve, reject) => {
+        rejectRetry = reject;
+      });
+    };
+    const retry = controller.downloadDictationLanguage();
+    expect(engine.prepareCalls.at(-1)?.language).toBe("de-DE");
+    expect(controller.getState().dictation).toMatchObject({
+      reason: "assets-downloading",
+      downloadProgress: 0,
+      downloadError: false,
+    });
+    reportProgress?.(42);
+    expect(controller.getState().dictation.downloadProgress).toBe(42);
+
+    // Changing language during a download cancels it and ignores stale completion.
+    engine.status = {
+      ...engine.status,
+      state: "unavailable",
+      reason: "locale-unsupported",
+      requestedLanguage: "xx-XX",
+      resolvedLocale: null,
+    };
+    await controller.updateSettings({ stt: { language: "xx-XX" } });
+    expect(engine.cancelPrepareCalls).toBeGreaterThanOrEqual(1);
+    expect(controller.getState().dictation).toMatchObject({
+      requestedLanguage: "xx-XX",
+      reason: "locale-unsupported",
+      downloadProgress: null,
+      downloadError: false,
+    });
+    rejectRetry(new DictationEngineError("canceled"));
+    await expect(retry).resolves.toMatchObject({
+      requestedLanguage: "xx-XX",
+      reason: "locale-unsupported",
+      downloadError: false,
+    });
+    expect(controller.getState().dictation).toMatchObject({
+      requestedLanguage: "xx-XX",
+      reason: "locale-unsupported",
+      downloadProgress: null,
+      downloadError: false,
+    });
+    await controller.dispose();
+  });
+
+  it("never downloads automatically on startup, focus refresh, hotkeys, or for non-missing/mock status, and cancels on dispose", async () => {
+    const { controller, engine, adapters } = await createHarness({
+      configureEngine: (e) => {
+        e.status = {
+          engine: "apple-speech",
+          api: "speech-analyzer",
+          state: "unavailable",
+          reason: "assets-missing",
+          requestedLanguage: "auto",
+          resolvedLocale: "en-US",
+          supportedLanguages: [],
+        };
+        e.prepareImpl = () => new Promise<void>(() => {});
+      },
+    });
+    expect(engine.prepareCalls).toHaveLength(0);
+    await controller.refreshPermissions();
+    await controller.updateSettings({ stt: { activationMode: "toggle" } });
+    adapters.hotkeys.triggerDown("dictate");
+    adapters.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => expect(engine.startCalls.length).toBeGreaterThan(0));
+    expect(engine.prepareCalls).toHaveLength(0);
+
+    // A ready status never triggers a download even if the action is invoked.
+    engine.status = { ...engine.status, state: "ready", reason: null };
+    await controller.refreshPermissions();
+    await expect(controller.downloadDictationLanguage()).resolves.toMatchObject({
+      state: "ready",
+      reason: null,
+    });
+    expect(engine.prepareCalls).toHaveLength(0);
+
+    // Restore missing status and start an explicit download, then dispose.
+    engine.status = {
+      ...engine.status,
+      state: "unavailable",
+      reason: "assets-missing",
+    };
+    await controller.refreshPermissions();
+    const pending = controller.downloadDictationLanguage();
+    expect(engine.prepareCalls).toHaveLength(1);
+    await controller.dispose();
+    expect(engine.cancelPrepareCalls).toBeGreaterThanOrEqual(1);
+    void pending.catch(() => {});
   });
 
   it("cancels a pending Dictation error timer when another overlay owner changes the overlay", async () => {

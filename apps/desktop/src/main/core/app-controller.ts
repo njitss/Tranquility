@@ -14,6 +14,7 @@ import {
   type DictationEngine,
   type DictationEngineStatus,
   type DictationShortcutState,
+  type DictationStatus,
   DictationStatusSchema,
   type DockMode,
   type LoadModelRequest,
@@ -197,6 +198,8 @@ export class AppController {
   private unsubModelEvents: (() => void) | null = null;
   private unsubDictationStatus: (() => void) | null = null;
   private unsubHotkeyResults: (() => void) | null = null;
+  private dictationDownloadGeneration = 0;
+  private dictationDownloadInFlight = false;
   private hotkeyResults: HotkeyRegistrationResult[] = [];
   private providersSeq = 0;
 
@@ -293,7 +296,118 @@ export class AppController {
     });
   }
 
+  private invalidateDictationDownload(): void {
+    this.dictationDownloadGeneration += 1;
+    const wasInFlight = this.dictationDownloadInFlight;
+    this.dictationDownloadInFlight = false;
+    if (wasInFlight) {
+      try {
+        this.dictationEngine.cancelPrepareLanguage?.();
+      } catch {
+        // Cancellation is best-effort cleanup.
+      }
+    }
+  }
+
+  private clearDictationDownloadState(): void {
+    if (this.state.dictation.downloadProgress === null && !this.state.dictation.downloadError) {
+      return;
+    }
+    this.setState({
+      dictation: DictationStatusSchema.parse({
+        ...this.state.dictation,
+        downloadProgress: null,
+        downloadError: false,
+      }),
+    });
+  }
+
+  async downloadDictationLanguage(): Promise<DictationStatus> {
+    if (this.dictationDownloadInFlight) {
+      return this.getState().dictation;
+    }
+    const settingsLanguage = this.settingsStore.get().stt.language;
+    const current = this.state.dictation;
+    const prepare = this.dictationEngine.prepareLanguage;
+    if (
+      current.engine !== "apple-speech" ||
+      current.state !== "unavailable" ||
+      current.reason !== "assets-missing" ||
+      current.requestedLanguage !== settingsLanguage ||
+      typeof prepare !== "function"
+    ) {
+      return this.getState().dictation;
+    }
+    const locale = current.resolvedLocale ?? settingsLanguage;
+    const generation = ++this.dictationDownloadGeneration;
+    this.dictationDownloadInFlight = true;
+    this.setState({
+      dictation: DictationStatusSchema.parse({
+        ...current,
+        state: "unavailable",
+        reason: "assets-downloading",
+        requestedLanguage: settingsLanguage,
+        downloadProgress: 0,
+        downloadError: false,
+        shortcut: this.getDictationShortcutState(),
+      }),
+    });
+    try {
+      await prepare.call(this.dictationEngine, {
+        language: locale,
+        onProgress: (progress) => {
+          if (!this.dictationDownloadInFlight || generation !== this.dictationDownloadGeneration) {
+            return;
+          }
+          const bounded = Number.isFinite(progress) ? Math.min(100, Math.max(0, progress)) : 0;
+          const previous = this.state.dictation.downloadProgress ?? 0;
+          this.setState({
+            dictation: DictationStatusSchema.parse({
+              ...this.state.dictation,
+              state: "unavailable",
+              reason: "assets-downloading",
+              downloadProgress: Math.max(previous, bounded),
+              downloadError: false,
+            }),
+          });
+        },
+      });
+      if (!this.dictationDownloadInFlight || generation !== this.dictationDownloadGeneration) {
+        return this.getState().dictation;
+      }
+      this.dictationDownloadInFlight = false;
+      await this.refreshDictationStatus();
+      return this.getState().dictation;
+    } catch {
+      if (!this.dictationDownloadInFlight || generation !== this.dictationDownloadGeneration) {
+        return this.getState().dictation;
+      }
+      this.dictationDownloadInFlight = false;
+      await this.refreshDictationStatus();
+      const refreshed = this.state.dictation;
+      if (
+        refreshed.engine === "apple-speech" &&
+        refreshed.api === "speech-analyzer" &&
+        refreshed.state === "unavailable" &&
+        refreshed.reason === "assets-missing" &&
+        refreshed.requestedLanguage === this.settingsStore.get().stt.language
+      ) {
+        this.setState({
+          dictation: DictationStatusSchema.parse({
+            ...refreshed,
+            downloadProgress: null,
+            downloadError: true,
+          }),
+        });
+      }
+      return this.getState().dictation;
+    }
+  }
+
   private async refreshDictationStatus(): Promise<void> {
+    if (this.dictationDownloadInFlight) {
+      return;
+    }
     try {
       const status = await this.dictationEngine.getStatus();
       this.applyEngineDictationStatus(status);
@@ -461,6 +575,10 @@ export class AppController {
     }
     const languageChanged = previous.stt.language !== updated.stt.language;
     const activationModeChanged = previous.stt.activationMode !== updated.stt.activationMode;
+    if (languageChanged) {
+      this.invalidateDictationDownload();
+      this.clearDictationDownloadState();
+    }
     if (activationModeChanged) {
       await this.registerHotkeys();
     }
@@ -825,6 +943,7 @@ export class AppController {
   }
 
   async dispose(): Promise<void> {
+    this.invalidateDictationDownload();
     this.dictation.dispose();
     this.sleepTimer.dispose();
     this.tts.dispose();

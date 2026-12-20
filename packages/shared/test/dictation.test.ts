@@ -81,6 +81,8 @@ describe("Dictation shared contracts", () => {
       accelerator: "Alt+Space",
       unavailableReason: null,
     });
+    expect(state.dictation.downloadProgress).toBeNull();
+    expect(state.dictation.downloadError).toBe(false);
 
     expect(DictationEngineSchema.options).toEqual(["apple-speech", "mock"]);
     const ready = DictationStatusSchema.parse({
@@ -101,9 +103,20 @@ describe("Dictation shared contracts", () => {
     const unavailable = DictationStatusSchema.parse({
       state: "unavailable",
       reason: "assets-downloading",
+      downloadProgress: 48,
+      downloadError: false,
     });
     expect(unavailable.reason).toBe("assets-downloading");
     expect(unavailable.shortcut.accelerator).toBe("Alt+Space");
+    expect(unavailable.downloadProgress).toBe(48);
+    expect(unavailable.downloadError).toBe(false);
+    expect(
+      DictationStatusSchema.safeParse({
+        state: "unavailable",
+        reason: "assets-missing",
+        downloadProgress: 120,
+      }).success,
+    ).toBe(false);
   });
 
   it("keeps STT activation/language and legacy provider fields parse-compatible with no engine selector", () => {

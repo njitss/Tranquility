@@ -137,6 +137,9 @@ describe("@tranquility/shared custom voices contracts", () => {
       "tranquility:permissions:request-speech-recognition",
     );
     expect(DirectIpcChannels.PERMISSIONS_REFRESH).toBe("tranquility:permissions:refresh");
+    expect(DirectIpcChannels.DICTATION_DOWNLOAD_LANGUAGE).toBe(
+      "tranquility:dictation:download-language",
+    );
 
     const ipcChannelsSource = readFileSync(
       join(__dirname, "..", "src", "ipc-channels.ts"),
