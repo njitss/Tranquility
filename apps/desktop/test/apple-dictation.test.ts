@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS,
   APPLE_DICTATION_FINALIZATION_TIMEOUT_MS,
+  APPLE_DICTATION_PREPARE_FORCE_KILL_MS,
   APPLE_DICTATION_PREPARE_TIMEOUT_MS,
   APPLE_DICTATION_READY_TIMEOUT_MS,
   AppleDictationEngine,
@@ -1125,7 +1126,8 @@ describe("AppleDictationEngine language asset preparation", () => {
     });
   });
 
-  it("times out silent preparation and escalates hung helpers to SIGKILL", async () => {
+  it("times out silent preparation and escalates hung helpers to SIGKILL after helper cancellation grace", async () => {
+    expect(APPLE_DICTATION_PREPARE_FORCE_KILL_MS).toBeGreaterThan(5000);
     vi.useFakeTimers();
     const child = new FakeChildProcess();
     child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
@@ -1145,7 +1147,44 @@ describe("AppleDictationEngine language asset preparation", () => {
     await expect(rejection).resolves.toMatchObject({ code: "timeout" });
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
     expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_PREPARE_FORCE_KILL_MS - 1);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    vi.useRealTimers();
+  });
+
+  it("cancels preparation after progress, ignores late terminal events, and keeps force-kill grace above helper cleanup", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
+    const { engine } = createEngine(() => child as unknown as ChildProcess);
+    const progress = vi.fn();
+    const promise = engine.prepareLanguage({ language: "en-US", onProgress: progress });
+    const rejection = promise.catch((error: unknown) => error);
+    child.emitStdout(
+      `${JSON.stringify({ type: "progress", protocolVersion: 1, locale: "en-US", progress: 25 })}\n`,
+    );
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith(25);
+    engine.cancelPrepareLanguage();
+    await expect(rejection).resolves.toMatchObject({ code: "canceled" });
+    child.emitStdout(
+      `${JSON.stringify({ type: "installed", protocolVersion: 1, locale: "en-US" })}\n`,
+    );
+    child.emitStdout(
+      `${JSON.stringify({ type: "progress", protocolVersion: 1, locale: "en-US", progress: 80 })}\n`,
+    );
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
     await vi.advanceTimersByTimeAsync(500);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_PREPARE_FORCE_KILL_MS - 500);
     expect(child.kill).toHaveBeenCalledWith("SIGKILL");
     vi.useRealTimers();
   });

@@ -662,6 +662,18 @@ describe("macOS packaging configuration", () => {
     expect(helper).toContain('"tranquility_modern_prepare_start"');
     expect(helper).toContain('"tranquility_modern_prepare_cancel"');
     expect(helper).toContain('"tranquility_modern_prepare_dispose"');
+    expect(helper).toContain('"tranquility_modern_prepare_release_reservation"');
+    expect(helper).toContain("prepareCancellationGraceSeconds");
+    const prepareControllerIndex = helper.indexOf("final class DictationPrepareController");
+    const cancelMethodIndex = helper.indexOf("func cancel() {", prepareControllerIndex);
+    const cancelMethodEnd = helper.indexOf("func handleModernEvent", cancelMethodIndex);
+    expect(cancelMethodIndex).toBeGreaterThan(-1);
+    const cancelMethodSource = helper.slice(cancelMethodIndex, cancelMethodEnd);
+    expect(cancelMethodSource).toContain("prepareCancellationGraceSeconds");
+    expect(cancelMethodSource).toContain("releasePrepareReservation");
+    expect(cancelMethodSource.indexOf("releasePrepareReservation")).toBeLessThan(
+      cancelMethodSource.indexOf('finishError("canceled")'),
+    );
     const modern = readFileSync(
       path.join(desktopDir, "native/macos/tranquility-modern-dictation.swift"),
       "utf8",
@@ -670,7 +682,38 @@ describe("macOS packaging configuration", () => {
     expect(modern).toContain("AssetInventory.release(reservedLocale:");
     expect(modern).toContain("assetInstallationRequest(");
     expect(modern).toContain("downloadAndInstall()");
+    expect(modern).toContain("withTaskCancellationHandler");
+    expect(modern).toContain("releaseReservationBlocking");
+    expect(modern).toContain("releasingReservation");
     expect(modern).toMatch(/@_cdecl\("tranquility_modern_prepare_start"\)/);
+    expect(modern).toMatch(/@_cdecl\("tranquility_modern_prepare_release_reservation"\)/);
+    const reserveIndex = modern.indexOf("AssetInventory.reserve(locale:");
+    const setReservationIndex = modern.indexOf("setReservationLocale(locale)", reserveIndex);
+    expect(reserveIndex).toBeGreaterThan(-1);
+    expect(setReservationIndex).toBeGreaterThan(reserveIndex);
+    const reserveSource = modern.slice(reserveIndex, setReservationIndex);
+    expect(reserveSource).toContain("Task.isCancelled");
+    expect(reserveSource).toContain("AssetInventory.release(reservedLocale: locale)");
+    const installationRequestIndex = modern.indexOf("AssetInventory.assetInstallationRequest(");
+    const downloadAndInstallIndex = modern.indexOf(
+      "request.downloadAndInstall()",
+      installationRequestIndex,
+    );
+    expect(installationRequestIndex).toBeGreaterThan(-1);
+    expect(downloadAndInstallIndex).toBeGreaterThan(installationRequestIndex);
+    expect(modern.slice(installationRequestIndex, downloadAndInstallIndex)).toContain(
+      "Task.isCancelled",
+    );
+    const cancellationHandlerIndex = modern.indexOf("withTaskCancellationHandler");
+    expect(modern.slice(cancellationHandlerIndex, cancellationHandlerIndex + 400)).toContain(
+      "progressTask.cancel()",
+    );
+    const runIndex = modern.indexOf("private func run() async");
+    const runSource = modern.slice(runIndex, runIndex + 300);
+    expect(runSource.indexOf("releaseReservationIfNeeded")).toBeGreaterThan(-1);
+    expect(runSource.indexOf("releaseReservationIfNeeded")).toBeLessThan(
+      runSource.indexOf("emitTerminal(event)"),
+    );
     expect(script.match(/-o "\$OUTPUT_BINARY"/g)).toHaveLength(1);
     const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
       scripts: Record<string, string>;

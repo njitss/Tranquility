@@ -898,6 +898,7 @@ final class ModernBridge {
     typealias PrepareStartFn = @convention(c) (UnsafePointer<CChar>?, EventCallback, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
     typealias PrepareCancelFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
     typealias PrepareDisposeFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+    typealias PrepareReleaseFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
     typealias LastErrorFn = @convention(c) () -> UnsafeMutablePointer<CChar>?
 
     static let shared: ModernBridge? = ModernBridge.load()
@@ -912,6 +913,7 @@ final class ModernBridge {
     private let prepareStartFn: PrepareStartFn
     private let prepareCancelFn: PrepareCancelFn
     private let prepareDisposeFn: PrepareDisposeFn
+    private let prepareReleaseFn: PrepareReleaseFn
     private let lastErrorFn: LastErrorFn
 
     private static func embeddedDylibData() -> Data? {
@@ -984,6 +986,7 @@ final class ModernBridge {
               let prepareStartFn = loadSymbol(handle, "tranquility_modern_prepare_start", as: PrepareStartFn.self),
               let prepareCancelFn = loadSymbol(handle, "tranquility_modern_prepare_cancel", as: PrepareCancelFn.self),
               let prepareDisposeFn = loadSymbol(handle, "tranquility_modern_prepare_dispose", as: PrepareDisposeFn.self),
+              let prepareReleaseFn = loadSymbol(handle, "tranquility_modern_prepare_release_reservation", as: PrepareReleaseFn.self),
               let lastErrorFn = loadSymbol(handle, "tranquility_modern_last_error", as: LastErrorFn.self) else {
             dlclose(handle)
             return nil
@@ -999,6 +1002,7 @@ final class ModernBridge {
             prepareStartFn: prepareStartFn,
             prepareCancelFn: prepareCancelFn,
             prepareDisposeFn: prepareDisposeFn,
+            prepareReleaseFn: prepareReleaseFn,
             lastErrorFn: lastErrorFn
         )
     }
@@ -1014,6 +1018,7 @@ final class ModernBridge {
         prepareStartFn: @escaping PrepareStartFn,
         prepareCancelFn: @escaping PrepareCancelFn,
         prepareDisposeFn: @escaping PrepareDisposeFn,
+        prepareReleaseFn: @escaping PrepareReleaseFn,
         lastErrorFn: @escaping LastErrorFn
     ) {
         self.handle = handle
@@ -1026,6 +1031,7 @@ final class ModernBridge {
         self.prepareStartFn = prepareStartFn
         self.prepareCancelFn = prepareCancelFn
         self.prepareDisposeFn = prepareDisposeFn
+        self.prepareReleaseFn = prepareReleaseFn
         self.lastErrorFn = lastErrorFn
     }
 
@@ -1077,6 +1083,10 @@ final class ModernBridge {
 
     func disposePrepare(handle: UnsafeMutableRawPointer) {
         prepareDisposeFn(handle)
+    }
+
+    func releasePrepareReservation(handle: UnsafeMutableRawPointer) {
+        prepareReleaseFn(handle)
     }
 
     func lastError() -> String {
@@ -2013,6 +2023,10 @@ private let prepareEventCallback: @convention(c) (UnsafeMutableRawPointer?, Unsa
     }
 }
 
+// Align with AppleDictationEngine's prepare force-kill grace: the fallback
+// release below runs before the helper exits after this cancellation window.
+let prepareCancellationGraceSeconds: TimeInterval = 5.0
+
 final class DictationPrepareController {
     private let requestedLocale: String
     private var bridge: ModernBridge?
@@ -2094,8 +2108,11 @@ final class DictationPrepareController {
         }
         cancelRequested = true
         bridge.cancelPrepare(handle: handle)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + prepareCancellationGraceSeconds) { [weak self] in
             guard let self, !self.terminal else { return }
+            if let currentHandle = self.handle, let currentBridge = self.bridge {
+                currentBridge.releasePrepareReservation(handle: currentHandle)
+            }
             self.finishError("canceled")
         }
     }

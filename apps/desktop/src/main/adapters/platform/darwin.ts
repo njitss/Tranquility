@@ -1138,6 +1138,9 @@ export class DarwinSelectionCaptureAdapter {
 }
 
 export const APPLE_DICTATION_PREPARE_TIMEOUT_MS = 10 * 60_000;
+// The helper's prepare cancellation fallback waits 5 s before releasing the
+// reserved locale and exiting; keep the prepare force-kill grace above it.
+export const APPLE_DICTATION_PREPARE_FORCE_KILL_MS = 6_000;
 export const APPLE_DICTATION_READY_TIMEOUT_MS = 3000;
 export const APPLE_DICTATION_FINALIZATION_TIMEOUT_MS = 5000;
 export const APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS = 55_000;
@@ -1995,7 +1998,7 @@ export class AppleDictationEngine implements DictationEngine {
             // Ignore already-exited helpers.
           }
         }
-      }, HELPER_FORCE_KILL_MS);
+      }, APPLE_DICTATION_PREPARE_FORCE_KILL_MS);
       timer.unref?.();
       operation.forceKillTimer = timer;
     }

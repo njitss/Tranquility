@@ -542,11 +542,13 @@ final class ModernPrepareRuntime: @unchecked Sendable {
     private let userData: UnsafeMutableRawPointer?
     private let emitLock = NSLock()
     private let stateLock = NSLock()
+    private let reservationCondition = NSCondition()
     private var task: Task<Void, Never>?
     private var terminal = false
     private var lastPercent = -1
     private var eventLocale: String
     private var reservationLocale: Locale?
+    private var releasingReservation = false
 
     init(
         requestedRaw: String,
@@ -588,17 +590,48 @@ final class ModernPrepareRuntime: @unchecked Sendable {
     }
 
     private func setReservationLocale(_ locale: Locale) {
-        stateLock.lock()
+        reservationCondition.lock()
         reservationLocale = locale
-        stateLock.unlock()
+        reservationCondition.unlock()
     }
 
-    private func takeReservationLocale() -> Locale? {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        let locale = reservationLocale
+    private func takeReservationLocaleForRelease() -> Locale? {
+        reservationCondition.lock()
+        while releasingReservation {
+            reservationCondition.wait()
+        }
+        guard let locale = reservationLocale else {
+            reservationCondition.unlock()
+            return nil
+        }
         reservationLocale = nil
+        releasingReservation = true
+        reservationCondition.unlock()
         return locale
+    }
+
+    private func finishReservationRelease() {
+        reservationCondition.lock()
+        releasingReservation = false
+        reservationCondition.broadcast()
+        reservationCondition.unlock()
+    }
+
+    private func releaseReservationIfNeeded() async {
+        guard let locale = takeReservationLocaleForRelease() else {
+            return
+        }
+        _ = await AssetInventory.release(reservedLocale: locale)
+        finishReservationRelease()
+    }
+
+    func releaseReservationBlocking() {
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            await self.releaseReservationIfNeeded()
+            semaphore.signal()
+        }
+        semaphore.wait()
     }
 
     private func sendEvent(_ fields: [String: Any]) {
@@ -667,6 +700,10 @@ final class ModernPrepareRuntime: @unchecked Sendable {
         }
         let didReserve = try await AssetInventory.reserve(locale: locale)
         if didReserve {
+            if Task.isCancelled {
+                _ = await AssetInventory.release(reservedLocale: locale)
+                return "canceled"
+            }
             setReservationLocale(locale)
         }
         return nil
@@ -730,6 +767,9 @@ final class ModernPrepareRuntime: @unchecked Sendable {
         } catch {
             return ["type": "error", "code": modernMapPrepareError(error)]
         }
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
         guard let request = installationRequest else {
             let latest = await AssetInventory.status(forModules: [transcriber])
             if latest == .installed {
@@ -742,6 +782,9 @@ final class ModernPrepareRuntime: @unchecked Sendable {
             return ["type": "error", "code": "assets-missing"]
         }
 
+        if Task.isCancelled {
+            return ["type": "error", "code": "canceled"]
+        }
         let progressTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -754,7 +797,10 @@ final class ModernPrepareRuntime: @unchecked Sendable {
             }
         }
         do {
-            try await request.downloadAndInstall()
+            try await withTaskCancellationHandler(
+                operation: { try await request.downloadAndInstall() },
+                onCancel: { progressTask.cancel() }
+            )
         } catch {
             progressTask.cancel()
             await progressTask.value
@@ -771,9 +817,7 @@ final class ModernPrepareRuntime: @unchecked Sendable {
 
     private func run() async {
         let event = await perform()
-        if let locale = takeReservationLocale() {
-            _ = await AssetInventory.release(reservedLocale: locale)
-        }
+        await releaseReservationIfNeeded()
         emitTerminal(event)
     }
 }
@@ -812,6 +856,15 @@ public func tranquilityModernPrepareDispose(_ handle: UnsafeMutableRawPointer?) 
     if #available(macOS 26.0, *) {
         guard let handle else { return }
         Unmanaged<ModernPrepareRuntime>.fromOpaque(handle).release()
+    }
+}
+
+@_cdecl("tranquility_modern_prepare_release_reservation")
+public func tranquilityModernPrepareReleaseReservation(_ handle: UnsafeMutableRawPointer?) {
+    if #available(macOS 26.0, *) {
+        guard let handle else { return }
+        let runtime = Unmanaged<ModernPrepareRuntime>.fromOpaque(handle).takeUnretainedValue()
+        runtime.releaseReservationBlocking()
     }
 }
 

@@ -30,6 +30,8 @@ function createStatus(overrides: Partial<DictationStatus> = {}): DictationStatus
       accelerator: "Alt+Space",
       unavailableReason: null,
     },
+    downloadProgress: null,
+    downloadError: false,
     ...overrides,
   };
 }
