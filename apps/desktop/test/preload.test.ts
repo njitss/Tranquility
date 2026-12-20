@@ -131,6 +131,11 @@ describe("preload bridge", () => {
       IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING,
     );
 
+    await bridge?.requestSpeechRecognitionPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION,
+    );
+
     await bridge?.refreshPermissions?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
 

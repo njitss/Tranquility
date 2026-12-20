@@ -9,9 +9,11 @@ import {
   type DictationEngineStatus,
   DictationEngineStatusSchema,
   type DictationErrorCode,
+  type DictationHelperCapabilitiesEvent,
   DictationHelperCapabilitiesEventSchema,
   DictationHelperInjectResultSchema,
   DictationHelperSessionEventSchema,
+  DictationHelperSpeechAuthorizationResultSchema,
   type DictationLanguageAssetStatus,
   type DictationStopResult,
   type DictationUnavailableReason,
@@ -32,6 +34,10 @@ export const ACCESSIBILITY_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 export const INPUT_MONITORING_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+export const MICROPHONE_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+export const SPEECH_RECOGNITION_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition";
 
 export interface DarwinSystemPreferencesPort {
   getMediaAccessStatus(mediaType: "microphone"): string;
@@ -59,6 +65,18 @@ interface HelperPermissionCheck {
 }
 
 function mapMediaAccessStatus(status: string): PermissionStatus {
+  if (status === "granted") {
+    return "granted";
+  }
+  if (status === "denied" || status === "restricted") {
+    return "denied";
+  }
+  return "prompt";
+}
+
+function mapHelperSpeechStatus(
+  status: "granted" | "denied" | "prompt" | "restricted",
+): PermissionStatus {
   if (status === "granted") {
     return "granted";
   }
@@ -99,6 +117,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
   private readonly shell: DarwinShellPort;
   private readonly spawnFn: typeof spawn;
   private readonly timeoutMs: number;
+  private readonly speechRequestTimeoutMs: number;
   private readonly env?: NodeJS.ProcessEnv;
 
   constructor(options: DarwinPermissionAdapterOptions) {
@@ -107,6 +126,8 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     this.shell = options.shell;
     this.spawnFn = options.spawnFn ?? spawn;
     this.timeoutMs = options.timeoutMs ?? 1000;
+    // Explicit Speech Recognition authorization waits for the user to respond to the OS prompt.
+    this.speechRequestTimeoutMs = options.timeoutMs ?? 60_000;
     this.env = options.env;
   }
 
@@ -190,6 +211,105 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     });
   }
 
+  private runDictationHelper<T>(
+    args: string[],
+    parse: (payload: unknown) => T | null,
+    timeoutMs: number,
+  ): Promise<T | null> {
+    return new Promise((resolve) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.helperPath, args, {
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: this.env ?? process.env,
+        });
+      } catch {
+        resolve(null);
+        return;
+      }
+
+      let settled = false;
+      let buffer = "";
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (value: T | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(value);
+      };
+
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore already-exited helpers.
+        }
+        finish(null);
+      }, timeoutMs);
+
+      const consume = (line: string): boolean => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line.trim());
+        } catch {
+          return false;
+        }
+        const value = parse(parsed);
+        if (value === null) {
+          return false;
+        }
+        finish(value);
+        return true;
+      };
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (settled) {
+          return;
+        }
+        buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        let newlineIndex = buffer.indexOf("\n");
+        while (newlineIndex !== -1) {
+          const line = buffer.slice(0, newlineIndex).replace(/\r$/, "");
+          buffer = buffer.slice(newlineIndex + 1);
+          if (line.trim().length > 0 && consume(line)) {
+            return;
+          }
+          newlineIndex = buffer.indexOf("\n");
+        }
+      });
+
+      child.once("error", () => {
+        finish(null);
+      });
+      child.once("close", () => {
+        if (!settled) {
+          if (buffer.trim().length > 0) {
+            consume(buffer);
+          }
+          finish(null);
+        }
+      });
+    });
+  }
+
+  private async checkSpeechRecognition(): Promise<PermissionStatus> {
+    const capabilities = await this.runDictationHelper(
+      ["dictation-check"],
+      (payload) => {
+        const parsed = DictationHelperCapabilitiesEventSchema.safeParse(payload);
+        return parsed.success ? parsed.data : null;
+      },
+      this.timeoutMs,
+    );
+    return capabilities ? mapHelperSpeechStatus(capabilities.speechRecognitionStatus) : "prompt";
+  }
+
   private async openSettings(url: string): Promise<void> {
     try {
       await this.shell.openExternal(url);
@@ -199,7 +319,10 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
   }
 
   async checkPermissions(): Promise<PermissionCheckResult> {
-    const helper = await this.checkHelper();
+    const [helper, speechRecognition] = await Promise.all([
+      this.checkHelper(),
+      this.checkSpeechRecognition(),
+    ]);
     const microphone = mapMediaAccessStatus(
       this.systemPreferences.getMediaAccessStatus("microphone"),
     );
@@ -207,7 +330,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     return {
       microphone,
       accessibility,
-      speechRecognition: "prompt",
+      speechRecognition,
       inputMonitoring: helper?.inputMonitoring ? "granted" : "prompt",
       postEvent: helper?.postEvent ? "granted" : "prompt",
     };
@@ -215,7 +338,11 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
 
   async requestMicrophonePermission(): Promise<PermissionStatus> {
     const current = mapMediaAccessStatus(this.systemPreferences.getMediaAccessStatus("microphone"));
-    if (current === "granted" || current === "denied") {
+    if (current === "granted") {
+      return current;
+    }
+    if (current === "denied") {
+      await this.openSettings(MICROPHONE_SETTINGS_URL);
       return current;
     }
     const allowed = await this.systemPreferences.askForMediaAccess("microphone");
@@ -239,6 +366,26 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
       await this.openSettings(INPUT_MONITORING_SETTINGS_URL);
     }
     return current;
+  }
+
+  async requestSpeechRecognitionPermission(): Promise<PermissionStatus> {
+    const result = await this.runDictationHelper(
+      ["dictation-request-speech"],
+      (payload) => {
+        const parsed = DictationHelperSpeechAuthorizationResultSchema.safeParse(payload);
+        return parsed.success ? parsed.data : null;
+      },
+      this.speechRequestTimeoutMs,
+    );
+    if (!result) {
+      await this.openSettings(SPEECH_RECOGNITION_SETTINGS_URL);
+      return "prompt";
+    }
+    if (result.status === "denied") {
+      await this.openSettings(SPEECH_RECOGNITION_SETTINGS_URL);
+      return "denied";
+    }
+    return "granted";
   }
 }
 
@@ -308,12 +455,15 @@ function mapHelperErrorReason(raw: unknown): HotkeyRegistrationReason {
   return "helper-unavailable";
 }
 
-function isReleaseDependentAction(action: HotkeyAction): boolean {
-  return action === "dictate";
+function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
+  return binding.action === "dictate" && binding.requiresRelease !== false;
 }
 
-function isReleaseDependentBinding(binding: HotkeyBinding): boolean {
-  return isReleaseDependentAction(binding.action);
+function requiresReleaseObservation(binding: HotkeyBinding): boolean {
+  if (binding.action === "dictate") {
+    return binding.requiresRelease !== false;
+  }
+  return true;
 }
 
 export class DarwinHotkeyAdapter implements HotkeyAdapter {
@@ -325,6 +475,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
 
   private readonly downListeners = new Set<(action: HotkeyAction) => void>();
   private readonly upListeners = new Set<(action: HotkeyAction) => void>();
+  private readonly registrationListeners = new Set<(results: HotkeyRegistrationResult[]) => void>();
   private ownedAccelerators: string[] = [];
   private registeredFnBindings: HotkeyBinding[] = [];
   private registeredReleaseBindings: HotkeyBinding[] = [];
@@ -345,8 +496,19 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     this.env = options.env;
   }
 
+  private notifyRegistrationResults(): void {
+    const snapshot = this.getRegistrationResults();
+    for (const listener of this.registrationListeners) {
+      listener(snapshot);
+    }
+  }
+
   private emitDown(action: HotkeyAction): void {
-    if (isReleaseDependentAction(action)) {
+    if (
+      this.registeredReleaseBindings.some(
+        (binding) => binding.action === action && isReleaseDependentBinding(binding),
+      )
+    ) {
       this.heldReleaseActions.add(action);
     }
     for (const listener of this.downListeners) {
@@ -472,6 +634,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
         : result;
     });
     this.unregisterReleaseDependentBindings();
+    this.notifyRegistrationResults();
   }
 
   private async registerHelperBindings(
@@ -645,7 +808,7 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       }
       const result = this.registerOrdinary(binding);
       slots[index] = result;
-      if (result.status === "registered") {
+      if (result.status === "registered" && requiresReleaseObservation(binding)) {
         releaseBindings.push(binding);
       }
     });
@@ -688,11 +851,21 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
       return results.map((result) => ({ ...result }));
     }
     this.results = results;
+    this.notifyRegistrationResults();
     return this.getRegistrationResults();
   }
 
   getRegistrationResults(): HotkeyRegistrationResult[] {
     return this.results.map((result) => ({ ...result }));
+  }
+
+  subscribeToRegistrationResults(
+    listener: (results: HotkeyRegistrationResult[]) => void,
+  ): () => void {
+    this.registrationListeners.add(listener);
+    return () => {
+      this.registrationListeners.delete(listener);
+    };
   }
 
   onHotkeyDown(listener: (action: HotkeyAction) => void): () => void {
@@ -710,9 +883,14 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
   }
 
   async dispose(): Promise<void> {
+    const hadResults = this.results.length > 0;
     this.releaseRegistrations();
+    if (hadResults) {
+      this.notifyRegistrationResults();
+    }
     this.downListeners.clear();
     this.upListeners.clear();
+    this.registrationListeners.clear();
   }
 }
 
@@ -1094,6 +1272,56 @@ function mapHelperAssetStatus(
   return status;
 }
 
+function normalizeSupportedLanguages(
+  entries: ReadonlyArray<{
+    id: string;
+    label: string;
+    onDevice: boolean;
+    assetStatus: "installed" | "supported" | "downloading" | "unsupported" | "n/a";
+  }>,
+): DictationEngineStatus["supportedLanguages"] {
+  const seen = new Set<string>();
+  const normalized: DictationEngineStatus["supportedLanguages"] = [];
+  for (const entry of entries) {
+    if (!entry.onDevice || seen.has(entry.id)) {
+      continue;
+    }
+    const assetStatus = mapHelperAssetStatus(entry.assetStatus);
+    if (assetStatus === "unsupported") {
+      continue;
+    }
+    seen.add(entry.id);
+    normalized.push({
+      id: entry.id,
+      label: entry.label,
+      onDevice: true,
+      assetStatus,
+    });
+  }
+  return normalized;
+}
+
+function deriveCapabilityReason(
+  event: DictationHelperCapabilitiesEvent,
+): DictationUnavailableReason | null {
+  if (event.reason) {
+    return event.reason;
+  }
+  if (!event.engineAvailable || !event.localeSupported) {
+    return "locale-unsupported";
+  }
+  if (event.assetStatus === "unsupported") {
+    return "locale-unsupported";
+  }
+  if (event.assetStatus === "downloading") {
+    return "assets-downloading";
+  }
+  if (!event.localeInstalled || event.assetStatus === "supported") {
+    return "assets-missing";
+  }
+  return null;
+}
+
 type AppleSessionTerminal =
   | { kind: "final"; result: DictationStopResult }
   | { kind: "error"; code: DictationErrorCode };
@@ -1238,9 +1466,7 @@ export class AppleDictationEngine implements DictationEngine {
           return;
         }
         const event = capabilities.data;
-        const reason =
-          event.reason ??
-          (!event.localeSupported || !event.engineAvailable ? "locale-unsupported" : null);
+        const reason = deriveCapabilityReason(event);
         const status = DictationEngineStatusSchema.parse({
           engine: event.engine,
           api: event.api,
@@ -1251,10 +1477,7 @@ export class AppleDictationEngine implements DictationEngine {
           reason,
           requestedLanguage: event.requestedLocale,
           resolvedLocale: event.locale,
-          supportedLanguages: event.supportedLanguages.map((entry) => ({
-            ...entry,
-            assetStatus: mapHelperAssetStatus(entry.assetStatus),
-          })),
+          supportedLanguages: normalizeSupportedLanguages(event.supportedLanguages),
         });
         finish(status);
       });
