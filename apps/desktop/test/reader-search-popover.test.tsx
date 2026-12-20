@@ -131,7 +131,22 @@ describe("ReaderSearchPopover", () => {
       "max-w-[calc(100vw-2rem)]",
     );
     expect(dialog).not.toHaveClass("tq-glass", "p-panel-padding");
-    expect(dialog.querySelector(".tq-glass")).toBeInTheDocument();
+    const pill = dialog.querySelector(".tq-glass");
+    expect(pill).toBeInTheDocument();
+    const resultsCard = within(dialog).getByTestId("reader-search-results-card");
+    expect(resultsCard).toHaveClass(
+      "rounded-lg",
+      "border",
+      "border-outline-variant/80",
+      "bg-surface-card",
+      "shadow-card",
+      "text-on-surface",
+      "overflow-hidden",
+      "flex",
+      "flex-col",
+    );
+    expect(resultsCard).not.toHaveClass("tq-glass", "tq-popover", "bg-transparent");
+    expect(resultsCard.previousElementSibling).toBe(pill);
     expect(dialog).not.toHaveTextContent(/Companion/);
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
@@ -156,6 +171,100 @@ describe("ReaderSearchPopover", () => {
     rerenderWith({ open: false });
     expect(screen.queryByRole("dialog", { name: "Search in book" })).not.toBeInTheDocument();
     expect(anchorRef.current).toHaveFocus();
+  });
+
+  it("renders idle, searching, result, empty, partial, truncated, jump-error, and failure states inside one opaque results card below the search pill", () => {
+    const { rerenderWith } = renderHarness();
+    const cases: Array<{ name: string; props: HarnessProps; content: string }> = [
+      {
+        name: "idle",
+        props: {},
+        content: "Search the whole book for words or phrases.",
+      },
+      {
+        name: "searching",
+        props: {
+          query: "quiet",
+          searchState: makeState({ status: "searching", matches: [], searchedSections: 1 }),
+        },
+        content: "Searching 1 of 2 sections…",
+      },
+      {
+        name: "results",
+        props: {
+          query: "quiet",
+          searchState: makeState({ matches: [makeMatch()] }),
+        },
+        content: "Chapter One",
+      },
+      {
+        name: "no matches",
+        props: {
+          query: "quiet",
+          searchState: makeState({ matches: [] }),
+        },
+        content: "No matches found.",
+      },
+      {
+        name: "partial failure",
+        props: {
+          query: "quiet",
+          searchState: makeState({
+            matches: [makeMatch()],
+            failedSections: [{ sectionIndex: 1, reason: "failed" }],
+          }),
+        },
+        content: "Couldn’t search 1 sections. Results may be incomplete.",
+      },
+      {
+        name: "truncated",
+        props: {
+          query: "quiet",
+          searchState: makeState({ matches: [makeMatch()], truncated: true }),
+        },
+        content: "Showing the first 200 matches. Refine your search to see more.",
+      },
+      {
+        name: "jump error",
+        props: {
+          query: "quiet",
+          searchState: makeState({ matches: [makeMatch()] }),
+          jumpErrorMessage: "Couldn’t jump to this match.",
+        },
+        content: "Couldn’t jump to this match.",
+      },
+      {
+        name: "catastrophic failure",
+        props: {
+          query: "quiet",
+          searchState: makeState({
+            matches: [],
+            failedSections: [
+              { sectionIndex: 0, reason: "failed" },
+              { sectionIndex: 1, reason: "failed" },
+            ],
+          }),
+        },
+        content: "Couldn’t search this book. Try again.",
+      },
+    ];
+
+    for (const { name, props, content } of cases) {
+      rerenderWith(props);
+      const dialog = screen.getByRole("dialog", { name: "Search in book" });
+      const pill = dialog.querySelector(".tq-glass");
+      const resultsCard = within(dialog).getByTestId("reader-search-results-card");
+      expect(resultsCard, name).toHaveClass(
+        "rounded-lg",
+        "border",
+        "border-outline-variant/80",
+        "bg-surface-card",
+        "shadow-card",
+      );
+      expect(resultsCard, name).not.toHaveClass("tq-glass", "tq-popover", "bg-transparent");
+      expect(resultsCard.previousElementSibling, name).toBe(pill);
+      expect(within(resultsCard).getByText(content), name).toBeInTheDocument();
+    }
   });
 
   it("wires input, clear, enter/shift-enter, prev/next, escape, IME composition, and page badge props", () => {

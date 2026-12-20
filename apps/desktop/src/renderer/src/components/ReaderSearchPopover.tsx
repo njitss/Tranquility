@@ -299,7 +299,10 @@ export function ReaderSearchPopover({
           ) : null}
         </div>
 
-        <div className="tq-popover overflow-hidden flex flex-col divide-y divide-outline-variant/50">
+        <div
+          data-testid="reader-search-results-card"
+          className="rounded-lg border border-outline-variant/80 bg-surface-card text-on-surface shadow-card overflow-hidden flex flex-col divide-y divide-outline-variant/50"
+        >
           <div
             role={SEARCH_STATUS_ROLE}
             aria-live="polite"
