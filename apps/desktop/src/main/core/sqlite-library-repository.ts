@@ -19,6 +19,8 @@ import {
   CreateHighlightPaletteEntryInputSchema,
   type CreateNoteInput,
   CreateNoteInputSchema,
+  type CreatePronunciationEntryInput,
+  CreatePronunciationEntryInputSchema,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   type DefinitionLookupResult,
@@ -39,11 +41,15 @@ import {
   type ListBooksQuery,
   ListBooksQuerySchema,
   MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   type MoveCollectionInput,
   MoveCollectionInputSchema,
   type Note,
+  PRONUNCIATION_ERROR_COPY,
   type PartialReaderFormatting,
   PartialReaderFormattingSchema,
+  type PronunciationEntry,
+  PronunciationEntrySchema,
   type ReaderFormatting,
   ReaderFormattingSchema,
   SEED_BOOKMARKS,
@@ -65,12 +71,19 @@ import {
   UpdateHighlightPaletteEntryInputSchema,
   type UpdateNoteInput,
   UpdateNoteInputSchema,
+  type UpdatePronunciationEntryInput,
+  UpdatePronunciationEntryInputSchema,
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
   compareByRecent,
   decodeBookCoverBase64,
+  duplicatePronunciationMessage,
   nextCoverTone,
   normalizeDefinitionTerm,
+  normalizePronunciationKey,
+  normalizePronunciationPhrase,
+  normalizePronunciationRespelling,
+  pronunciationEntryId,
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
@@ -197,6 +210,17 @@ interface BookmarkRow {
   device_id: string;
 }
 
+interface PronunciationEntryRow {
+  id: string;
+  book_id: string | null;
+  phrase: string;
+  respelling: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
 function selectWinningRecords<T extends SyncRecordMergeMetadata>(
   incoming: readonly T[],
   local: readonly T[],
@@ -206,6 +230,22 @@ function selectWinningRecords<T extends SyncRecordMergeMetadata>(
     const existing = localById.get(record.id);
     return !existing || compareSyncRecordWinners(record, existing) > 0;
   });
+}
+
+function assertPronunciationEntryScopeCaps(
+  entries: readonly Pick<SyncRecords["pronunciationEntries"][number], "bookId" | "deletedAt">[],
+): void {
+  const activeByScope = new Map<string | null, number>();
+  for (const entry of entries) {
+    if (entry.deletedAt !== null) {
+      continue;
+    }
+    const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+    if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+    }
+    activeByScope.set(entry.bookId, count);
+  }
 }
 
 function hashFileSha256(filePath: string): Promise<string> {
@@ -350,6 +390,14 @@ export class SqliteLibraryRepository
     const highlightPaletteRows = this.db
       .prepare("SELECT * FROM highlight_palette ORDER BY id ASC")
       .all() as HighlightPaletteRow[];
+    const pronunciationEntryRows = this.db
+      .prepare(`
+        SELECT * FROM pronunciation_entries
+        WHERE book_id IS NULL
+           OR book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as PronunciationEntryRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -432,6 +480,16 @@ export class SqliteLibraryRepository
         deletedAt: row.deleted_at,
         deviceId: row.device_id,
       })),
+      pronunciationEntries: pronunciationEntryRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        phrase: row.phrase,
+        respelling: row.respelling,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
     });
   }
 
@@ -493,6 +551,9 @@ export class SqliteLibraryRepository
         (bookmark) => !localSeedBookIds.has(bookmark.bookId),
       ),
       highlightPalette: parsedRecords.highlightPalette,
+      pronunciationEntries: parsedRecords.pronunciationEntries.filter(
+        (entry) => entry.bookId === null || !localSeedBookIds.has(entry.bookId),
+      ),
     };
     const records = mergeSyncRecords([filteredRecords]);
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
@@ -599,6 +660,19 @@ export class SqliteLibraryRepository
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertPronunciationEntry = this.db.prepare(`
+      INSERT INTO pronunciation_entries (
+        id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        phrase = excluded.phrase,
+        respelling = excluded.respelling,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -618,6 +692,17 @@ export class SqliteLibraryRepository
         records.highlightPalette,
         localRecords.highlightPalette,
       );
+      const winningPronunciationEntries = selectWinningRecords(
+        records.pronunciationEntries,
+        localRecords.pronunciationEntries,
+      );
+      const effectivePronunciationEntries = new Map(
+        localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
+      );
+      for (const entry of winningPronunciationEntries) {
+        effectivePronunciationEntries.set(entry.id, entry);
+      }
+      assertPronunciationEntryScopeCaps([...effectivePronunciationEntries.values()]);
 
       for (const book of winningBooks) {
         upsertBook.run(
@@ -713,6 +798,18 @@ export class SqliteLibraryRepository
           paletteEntry.deviceId,
         );
       }
+      for (const entry of winningPronunciationEntries) {
+        upsertPronunciationEntry.run(
+          entry.id,
+          entry.bookId,
+          entry.phrase,
+          entry.respelling,
+          entry.createdAt,
+          entry.updatedAt,
+          entry.deletedAt,
+          entry.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
@@ -720,7 +817,8 @@ export class SqliteLibraryRepository
           winningHighlights.length +
           winningNotes.length +
           winningBookmarks.length +
-          winningHighlightPalette.length >
+          winningHighlightPalette.length +
+          winningPronunciationEntries.length >
         0
       );
     });
@@ -745,6 +843,7 @@ export class SqliteLibraryRepository
       records.notes,
       records.bookmarks,
       records.highlightPalette,
+      records.pronunciationEntries,
     ];
     for (const group of recordGroups) {
       for (const record of group) {
@@ -1340,7 +1439,13 @@ export class SqliteLibraryRepository
         )
         .run(now, now, this.deviceId, bookId);
 
-      for (const table of ["book_collections", "highlights", "notes", "bookmarks"]) {
+      for (const table of [
+        "book_collections",
+        "highlights",
+        "notes",
+        "bookmarks",
+        "pronunciation_entries",
+      ]) {
         this.db
           .prepare(
             `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE book_id = ? AND deleted_at IS NULL`,
@@ -1917,6 +2022,176 @@ export class SqliteLibraryRepository
 
   async deleteBookmark(bookmarkId: string): Promise<void> {
     this.softDeleteRow("bookmarks", bookmarkId, "Bookmark", this.nowIso());
+  }
+
+  private toPronunciationEntry(row: PronunciationEntryRow): PronunciationEntry {
+    return PronunciationEntrySchema.parse({
+      id: row.id,
+      bookId: row.book_id,
+      phrase: row.phrase,
+      respelling: row.respelling,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  }
+
+  private activeGlobalPronunciationRows(): PronunciationEntryRow[] {
+    return this.db
+      .prepare(`
+        SELECT * FROM pronunciation_entries
+        WHERE book_id IS NULL AND deleted_at IS NULL
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all() as PronunciationEntryRow[];
+  }
+
+  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
+    return this.activeGlobalPronunciationRows().map((row) => this.toPronunciationEntry(row));
+  }
+
+  async createPronunciationEntry(
+    input: CreatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const phrase = normalizePronunciationPhrase(parsed.phrase);
+    const respelling = normalizePronunciationRespelling(parsed.respelling);
+    const key = normalizePronunciationKey(phrase);
+    const id = pronunciationEntryId(null, phrase);
+    const now = this.nowIso();
+
+    return this.db.transaction(() => {
+      const activeRows = this.activeGlobalPronunciationRows();
+      if (activeRows.some((row) => normalizePronunciationKey(row.phrase) === key)) {
+        throw new Error(duplicatePronunciationMessage(phrase));
+      }
+      const existing = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
+        .get(id) as PronunciationEntryRow | undefined;
+      if (existing && existing.deleted_at === null) {
+        throw new Error(duplicatePronunciationMessage(phrase));
+      }
+      if (activeRows.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+        throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+      }
+      if (existing) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, created_at = ?, updated_at = ?, deleted_at = NULL,
+                device_id = ?
+            WHERE id = ?
+          `)
+          .run(phrase, respelling, now, now, this.deviceId, id);
+      } else {
+        this.db
+          .prepare(`
+            INSERT INTO pronunciation_entries (
+              id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(id, phrase, respelling, now, now, this.deviceId);
+      }
+      const saved = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+        .get(id) as PronunciationEntryRow;
+      return this.toPronunciationEntry(saved);
+    })();
+  }
+
+  async updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
+    const row = this.db
+      .prepare(
+        "SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL",
+      )
+      .get(entryId) as PronunciationEntryRow | undefined;
+    if (!row) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? row.phrase);
+    const nextRespelling = normalizePronunciationRespelling(parsed.respelling ?? row.respelling);
+    const nextId = pronunciationEntryId(null, nextPhrase);
+    const now = this.nowIso();
+
+    return this.db.transaction(() => {
+      if (nextId === row.id) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, updated_at = ?, device_id = ?
+            WHERE id = ? AND deleted_at IS NULL
+          `)
+          .run(nextPhrase, nextRespelling, now, this.deviceId, row.id);
+        return this.toPronunciationEntry(
+          this.db
+            .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+            .get(row.id) as PronunciationEntryRow,
+        );
+      }
+
+      const nextKey = normalizePronunciationKey(nextPhrase);
+      const activeRows = this.activeGlobalPronunciationRows();
+      if (
+        activeRows.some(
+          (entry) => entry.id !== row.id && normalizePronunciationKey(entry.phrase) === nextKey,
+        )
+      ) {
+        throw new Error(duplicatePronunciationMessage(nextPhrase));
+      }
+
+      this.db
+        .prepare(
+          "UPDATE pronunciation_entries SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, row.id);
+
+      const target = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
+        .get(nextId) as PronunciationEntryRow | undefined;
+      if (target && target.deleted_at === null) {
+        throw new Error(duplicatePronunciationMessage(nextPhrase));
+      }
+      if (target) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, created_at = ?, updated_at = ?, deleted_at = NULL,
+                device_id = ?
+            WHERE id = ?
+          `)
+          .run(nextPhrase, nextRespelling, now, now, this.deviceId, nextId);
+      } else {
+        this.db
+          .prepare(`
+            INSERT INTO pronunciation_entries (
+              id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(nextId, nextPhrase, nextRespelling, now, now, this.deviceId);
+      }
+      return this.toPronunciationEntry(
+        this.db
+          .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+          .get(nextId) as PronunciationEntryRow,
+      );
+    })();
+  }
+
+  async deletePronunciationEntry(entryId: string): Promise<void> {
+    const now = this.nowIso();
+    const result = this.db
+      .prepare(`
+        UPDATE pronunciation_entries
+        SET deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL
+      `)
+      .run(now, now, this.deviceId, entryId);
+    if (result.changes === 0) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

@@ -14,6 +14,13 @@ import {
   ChapterSchema,
   EpubCfiSchema,
 } from "./library.js";
+import {
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  PronunciationPhraseSchema,
+  PronunciationRespellingSchema,
+  pronunciationEntryId,
+} from "./pronunciation.js";
 
 export const SYNC_ENTITY_NAMES = [
   "books",
@@ -23,6 +30,7 @@ export const SYNC_ENTITY_NAMES = [
   "notes",
   "bookmarks",
   "highlightPalette",
+  "pronunciationEntries",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
@@ -167,6 +175,22 @@ export const SyncHighlightPaletteRecordSchema = z
   .strict();
 export type SyncHighlightPaletteRecord = z.infer<typeof SyncHighlightPaletteRecordSchema>;
 
+export const SyncPronunciationEntryRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1).nullable(),
+    phrase: PronunciationPhraseSchema,
+    respelling: PronunciationRespellingSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .refine((value) => value.id === pronunciationEntryId(value.bookId, value.phrase), {
+    message: "Pronunciation entry id must be derived from scope and normalized phrase",
+    path: ["id"],
+  });
+export type SyncPronunciationEntryRecord = z.infer<typeof SyncPronunciationEntryRecordSchema>;
+
 export const SyncRecordsSchema = z
   .object({
     books: z.array(SyncBookRecordSchema),
@@ -179,15 +203,35 @@ export const SyncRecordsSchema = z
       .array(SyncHighlightPaletteRecordSchema)
       .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
       .default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const activeByScope = new Map<string | null, number>();
+    for (const entry of value.pronunciationEntries) {
+      if (entry.deletedAt !== null) {
+        continue;
+      }
+      const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+      if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: PRONUNCIATION_ERROR_COPY.limit,
+          path: ["pronunciationEntries"],
+        });
+        return;
+      }
+      activeByScope.set(entry.bookId, count);
+    }
+  });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
 export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
 
 /**
  * Snapshot format v1 stays on the original six Library entities; Highlight
- * Palette joins the snapshot contract in a later formatVersion revision.
+ * Palette and Pronunciation Lexicon join the snapshot contract in a later
+ * formatVersion revision.
  */
 export const SyncSnapshotRecordsSchema = z
   .object({

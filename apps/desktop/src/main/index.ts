@@ -172,41 +172,6 @@ async function bootstrapApplication(): Promise<void> {
     settingsWindow?.destroy();
   });
 
-  let mcpServer: McpHttpServerController | null = null;
-  const appController = new AppController({
-    settingsStore,
-    customVoiceStore,
-    workerClient,
-    adapters,
-    dictationEngine,
-    onOverlayVisibilityChange: (visible) => {
-      overlayController.setEnabled(visible);
-    },
-    onDockModeChange: (mode) => {
-      dockPolicy.setMode(mode);
-    },
-    onThemeChange: (theme) => {
-      nativeTheme.themeSource = theme;
-    },
-    onMcpServerEnabledChange: async (enabled) => {
-      await mcpServer?.setEnabled(enabled);
-    },
-  });
-  cleanupSteps.push(() => appController.dispose());
-
-  const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
-  const mcpServerController = new McpHttpServerController({
-    userDataDir: runtime.userDataDir,
-    speechPort: mcpSpeechAdapter,
-  });
-  mcpServer = mcpServerController;
-  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
-
-  const unsubOverlayState = appController.onStateChanged((state) => {
-    overlayController.setOverlayState(state.overlay);
-  });
-  cleanupSteps.push(() => unsubOverlayState());
-
   const blobStore = new BookBlobStore(runtime.userDataDir);
   protocol.handle("tranquility-blob", (request) => {
     const resolved = resolveBlobProtocolRequest(request.url, blobStore);
@@ -240,7 +205,44 @@ async function bootstrapApplication(): Promise<void> {
   });
   cleanupSteps.push(() => libraryRepository.close());
 
+  let mcpServer: McpHttpServerController | null = null;
+  const appController = new AppController({
+    settingsStore,
+    customVoiceStore,
+    workerClient,
+    adapters,
+    dictationEngine,
+    onOverlayVisibilityChange: (visible) => {
+      overlayController.setEnabled(visible);
+    },
+    onDockModeChange: (mode) => {
+      dockPolicy.setMode(mode);
+    },
+    onThemeChange: (theme) => {
+      nativeTheme.themeSource = theme;
+    },
+    onMcpServerEnabledChange: async (enabled) => {
+      await mcpServer?.setEnabled(enabled);
+    },
+    getPronunciationEntries: () => libraryRepository.listPronunciationEntries(),
+  });
+  cleanupSteps.push(() => appController.dispose());
+
+  const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
+  const mcpServerController = new McpHttpServerController({
+    userDataDir: runtime.userDataDir,
+    speechPort: mcpSpeechAdapter,
+  });
+  mcpServer = mcpServerController;
+  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
+
+  const unsubOverlayState = appController.onStateChanged((state) => {
+    overlayController.setOverlayState(state.overlay);
+  });
+  cleanupSteps.push(() => unsubOverlayState());
+
   const broadcastLibraryChanged = (): void => {
+    appController.invalidatePronunciationLexiconCache();
     const changeEvent: LibraryChangeEvent = { kind: "library" };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {

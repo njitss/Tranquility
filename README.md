@@ -182,6 +182,16 @@ If Input Monitoring is not granted, Globe/Fn is remapped under Keyboard Shortcut
 
 Packaged builds compile and ad-hoc sign the nested helper as part of electron-builder's app signing pass; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
 
+## Pronunciation Lexicon
+
+Settings → Read-Aloud → **Pronunciation Lexicon** manages global word/phrase → phonetic respelling entries. Respellings are sent as ordinary text and apply only to Read-Aloud synthesis; the EPUB text, sentence extraction, highlights, CFI, and resume quotes stay raw and unchanged.
+
+The rewrite happens once in the desktop main process at the speech seam, so it covers Reading Room continuous playback and lookahead, selection speech, Settings Test Playback, and the **built-in desktop MCP server**. The worker splits, sanitizes, and synthesizes the rewritten spoken text while streamed sentences, the Overlay Pill subtitle, and active-word display carry the original display text. Mid-playback edits affect only subsequent unsent sentences; already queued lookahead and audio keep their prior pronunciation.
+
+Preview uses the existing Test Playback/Read-Aloud coordinator path with the current effective settings, reusing model loading/downloading and Stop behavior; unsaved drafts use a temporary in-memory overlay and are not persisted. Mock TTS previews show a quiet note that a tone plays instead of spoken pronunciation.
+
+**Out of scope for the Pronunciation Lexicon:** Voice Design audition preview (its WAV preview endpoint) and the standalone stdio `tranquility-mcp` bridge do not apply the Pronunciation Lexicon. The standalone stdio bridge talks directly to the local inference worker and bypasses the desktop main-process speech seam; the built-in desktop MCP server does apply the global lexicon.
+
 ## MCP Integration
 
 Tranquility exposes the same four Read-Aloud tools (`speak`, `speak_streaming`, `control`, `list_voices`) over two local transports. Use one or the other in a given MCP client—do not configure both—so the client does not show duplicate tools or create competing callers against the shared Read-Aloud queue.

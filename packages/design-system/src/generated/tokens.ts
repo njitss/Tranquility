@@ -101,12 +101,7 @@ export const tokens = {
     "reader-warm-surface-elevated": "#F4F0E6",
     "reader-warm-on-surface": "#242524",
     "reader-warm-on-surface-variant": "#494949",
-    "reader-warm-border": "#D8D0B8",
-    "highlight-sage": "#597D58",
-    "highlight-teal": "#4A9592",
-    "highlight-cerulean": "#4A86C4",
-    "highlight-iris": "#8A66A8",
-    "highlight-coral": "#D46A72"
+    "reader-warm-border": "#D8D0B8"
   },
   "dark": {
     "primary": "#A9D1A6",
@@ -165,12 +160,7 @@ export const tokens = {
     "reader-warm-surface-elevated": "#F4F0E6",
     "reader-warm-on-surface": "#242524",
     "reader-warm-on-surface-variant": "#494949",
-    "reader-warm-border": "#D8D0B8",
-    "highlight-sage": "#597D58",
-    "highlight-teal": "#4A9592",
-    "highlight-cerulean": "#4A86C4",
-    "highlight-iris": "#8A66A8",
-    "highlight-coral": "#D46A72"
+    "reader-warm-border": "#D8D0B8"
   },
   "fontFamily": {
     "serif": "\"Gelasio\", Georgia, \"Times New Roman\", serif",
