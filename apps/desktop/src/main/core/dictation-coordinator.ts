@@ -38,7 +38,8 @@ export interface DictationCoordinatorDeps {
 
 type DictationPhase = "idle" | "starting" | "recording" | "transcribing";
 
-const DICTATION_SHUTDOWN_TIMEOUT_MS = 1_000;
+// Must exceed the macOS dictation-prepare reservation-release and force-kill grace (6s).
+export const DICTATION_SHUTDOWN_TIMEOUT_MS = 7_000;
 
 const DEFAULT_TIMERS: DictationTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),

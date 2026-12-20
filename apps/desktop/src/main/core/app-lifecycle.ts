@@ -1,4 +1,4 @@
-export const DEFAULT_CLEANUP_STEP_TIMEOUT_MS = 5_000;
+export const DEFAULT_CLEANUP_STEP_TIMEOUT_MS = 12_000;
 export const DEV_RELAUNCH_EXIT_CODE = 75;
 
 export interface CleanupTimers {

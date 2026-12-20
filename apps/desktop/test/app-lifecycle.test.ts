@@ -51,6 +51,35 @@ describe("CleanupRunner", () => {
     expect(logError).toHaveBeenCalledTimes(2);
   });
 
+  it("default cleanup step timeout allows a six-second dictation prepare grace", async () => {
+    vi.useFakeTimers();
+    try {
+      const logError = vi.fn();
+      const runner = new CleanupRunner({ logError });
+      let completed = false;
+      runner.add(
+        "dictation-prepare",
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              completed = true;
+              resolve();
+            }, 6_000);
+          }),
+      );
+      const run = runner.run();
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(completed).toBe(false);
+      expect(logError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(run).resolves.toBeUndefined();
+      expect(completed).toBe(true);
+      expect(logError).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("bounds hung cleanup steps, logs a timeout, and runs remaining steps", async () => {
     const order: string[] = [];
     const logError = vi.fn();

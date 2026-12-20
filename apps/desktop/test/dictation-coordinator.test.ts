@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TextInjectorAdapter } from "../src/main/adapters/interfaces.js";
 import { FakeHotkeyAdapter } from "../src/main/adapters/mocks.js";
 import {
+  DICTATION_SHUTDOWN_TIMEOUT_MS,
   type DictationClock,
   DictationCoordinator,
   type DictationTimers,
@@ -343,6 +344,32 @@ describe("DictationCoordinator", () => {
     expect(h.engine.disposeCalls).toBe(1);
   });
 
+  it("waits past one second for a bounded six-second engine disposal during shutdown", async () => {
+    expect(DICTATION_SHUTDOWN_TIMEOUT_MS).toBeGreaterThan(6_000);
+    const h = createHarness();
+    vi.useFakeTimers();
+    try {
+      h.engine.disposeHandler = () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 6_000);
+        });
+      const disposePromise = h.coordinator.dispose();
+      let resolved = false;
+      void disposePromise.then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(disposePromise).resolves.toBeUndefined();
+      expect(resolved).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("bounds hung engine disposal during dispose", async () => {
     const h = createHarness();
     vi.useFakeTimers();
@@ -353,7 +380,7 @@ describe("DictationCoordinator", () => {
       void disposePromise.then(() => {
         resolved = true;
       });
-      await vi.advanceTimersByTimeAsync(999);
+      await vi.advanceTimersByTimeAsync(DICTATION_SHUTDOWN_TIMEOUT_MS - 1);
       expect(resolved).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await expect(disposePromise).resolves.toBeUndefined();
