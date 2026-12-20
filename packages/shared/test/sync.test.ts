@@ -5,9 +5,11 @@ import {
   SyncBookRecordSchema,
   SyncBookmarkRecordSchema,
   SyncCollectionRecordSchema,
+  SyncDeviceIdSchema,
   SyncHighlightRecordSchema,
   SyncNoteRecordSchema,
   SyncRecordsSchema,
+  SyncSnapshotSchema,
 } from "../src/index.js";
 
 const REAL_SHA = "a".repeat(64);
@@ -202,5 +204,69 @@ describe("Sync record contracts", () => {
         id: "not-deterministic",
       }),
     ).toThrow();
+  });
+
+  it("validates the strict versioned device snapshot contract", () => {
+    const snapshot = {
+      formatVersion: 1,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        books: [
+          {
+            ...baseBook,
+            updatedAt: "2026-12-11T09:30:00.000Z",
+            deletedAt: "2026-12-11T09:30:00.000Z",
+          },
+        ],
+        collections: [baseCollection],
+        bookCollections: [baseBookCollection],
+        highlights: [baseHighlight],
+        notes: [baseNote],
+        bookmarks: [baseBookmark],
+      },
+    };
+
+    expect(SyncSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(SyncDeviceIdSchema.parse("0a1b2c3d-4e5f-6789-abcd-ef0123456789")).toBe(
+      "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+    );
+
+    for (const invalidDeviceId of [
+      "",
+      "device local",
+      "device.json",
+      ".device",
+      "device (1)",
+      "../device",
+      "device/child",
+      "a".repeat(129),
+    ]) {
+      expect(SyncDeviceIdSchema.safeParse(invalidDeviceId).success).toBe(false);
+      expect(
+        SyncSnapshotSchema.safeParse({ ...snapshot, writerDeviceId: invalidDeviceId }).success,
+      ).toBe(false);
+    }
+
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 2 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(
+      false,
+    );
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, extra: true }).success).toBe(false);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: { ...snapshot.records, readerFormatting: [] },
+      }).success,
+    ).toBe(false);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: { ...snapshot.records, books: [{ ...baseBook, epubSha256: null }] },
+      }).success,
+    ).toBe(false);
   });
 });

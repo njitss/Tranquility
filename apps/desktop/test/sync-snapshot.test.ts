@@ -1,0 +1,650 @@
+import type {
+  SyncBookRecord,
+  SyncCollectionRecord,
+  SyncRecords,
+  SyncSnapshot,
+} from "@tranquility/shared";
+import { SyncSnapshotSchema } from "@tranquility/shared";
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_SYNC_SNAPSHOT_LIMITS,
+  applyRemoteSyncSnapshots,
+  deviceSnapshotFileName,
+  parseDeviceSnapshotFileName,
+  parseSyncSnapshotText,
+  scanSyncSnapshots,
+  serializeSyncSnapshot,
+} from "../src/main/core/sync-snapshot.js";
+import type { SyncStoragePort } from "../src/main/core/sync-storage-port.js";
+
+const REAL_SHA = "a".repeat(64);
+const DEVICE_A = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
+const DEVICE_B = "device-b";
+
+const emptyRecords = (): SyncRecords => ({
+  books: [],
+  collections: [],
+  bookCollections: [],
+  highlights: [],
+  notes: [],
+  bookmarks: [],
+});
+
+const makeBook = (
+  overrides: Partial<SyncBookRecord> & Pick<SyncBookRecord, "id">,
+): SyncBookRecord => ({
+  title: "Lanterns at Dusk",
+  author: "Clara Vance",
+  category: "Essays",
+  coverTone: "sage",
+  epubSha256: REAL_SHA,
+  coverSha256: null,
+  coverExt: null,
+  totalPages: 60,
+  currentPage: 12,
+  progressPercent: 20,
+  currentChapterId: "ch-1",
+  currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  chapters: [
+    {
+      id: "ch-1",
+      title: "I. Morning",
+      order: 0,
+      startPage: 1,
+      endPage: 60,
+      parentChapterId: null,
+      pages: [
+        {
+          pageNumber: 1,
+          cfi: "epubcfi(/6/2!/4/2/1:0)",
+          paragraphs: ["Early light enters the room."],
+        },
+      ],
+    },
+  ],
+  addedAt: "2026-11-16T08:00:00.000Z",
+  lastOpenedAt: "2026-12-10T09:30:00.000Z",
+  updatedAt: "2026-12-10T09:30:00.000Z",
+  deletedAt: null,
+  deviceId: DEVICE_A,
+  ...overrides,
+});
+
+const makeCollection = (
+  overrides: Partial<SyncCollectionRecord> & Pick<SyncCollectionRecord, "id">,
+): SyncCollectionRecord => ({
+  name: "Field Notes",
+  createdAt: "2026-11-15T10:00:00.000Z",
+  updatedAt: "2026-11-15T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: DEVICE_A,
+  ...overrides,
+});
+
+const makeSnapshot = (
+  overrides: Partial<SyncSnapshot> = {},
+  records: Partial<SyncRecords> = {},
+): SyncSnapshot => ({
+  formatVersion: 1,
+  writerDeviceId: DEVICE_A,
+  appVersion: "0.1.0",
+  exportedAt: "2026-12-20T05:00:00.000Z",
+  records: {
+    ...emptyRecords(),
+    books: [makeBook({ id: "book-1" })],
+    collections: [makeCollection({ id: "col-1" })],
+    ...records,
+  },
+  ...overrides,
+});
+
+const createFakeStorage = (overrides: Partial<SyncStoragePort> = {}) => {
+  const writes: Array<{ records: SyncRecords; onCommitted?: () => void }> = [];
+  const storage: SyncStoragePort = {
+    deviceId: DEVICE_A,
+    exportSyncRecords: () => emptyRecords(),
+    writeSyncMerge: (records, options) => {
+      writes.push({ records, onCommitted: options?.onCommitted });
+      options?.onCommitted?.();
+    },
+    ...overrides,
+  };
+  return { storage, writes };
+};
+
+describe("sync snapshot serialization and filenames", () => {
+  it("serializes deterministic validated snapshots including tombstones", () => {
+    const records = emptyRecords();
+    const tombstoneAt = "2026-12-11T09:30:00.000Z";
+    records.books = [
+      makeBook({ id: "book-2" }),
+      makeBook({
+        id: "book-1",
+        title: "Deleted Book",
+        updatedAt: tombstoneAt,
+        deletedAt: tombstoneAt,
+        deviceId: DEVICE_B,
+      }),
+    ];
+    records.collections = [
+      makeCollection({ id: "col-2" }),
+      makeCollection({ id: "col-1", deletedAt: tombstoneAt, updatedAt: tombstoneAt }),
+    ];
+
+    const first = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records,
+    });
+    const reordered = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...records,
+        books: [...records.books].reverse(),
+        collections: [...records.collections].reverse(),
+      },
+    });
+    expect(reordered).toBe(first);
+
+    const reversedBookKeys = Object.fromEntries(
+      Object.entries(makeBook({ id: "book-2" })).reverse(),
+    ) as SyncBookRecord;
+    const reorderedFields = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...emptyRecords(),
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Deleted Book",
+            updatedAt: tombstoneAt,
+            deletedAt: tombstoneAt,
+            deviceId: DEVICE_B,
+          }),
+          reversedBookKeys,
+        ],
+      },
+    });
+    const fieldsReorderedReference = serializeSyncSnapshot({
+      writerDeviceId: DEVICE_A,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        ...emptyRecords(),
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Deleted Book",
+            updatedAt: tombstoneAt,
+            deletedAt: tombstoneAt,
+            deviceId: DEVICE_B,
+          }),
+          makeBook({ id: "book-2" }),
+        ],
+      },
+    });
+    expect(reorderedFields).toBe(fieldsReorderedReference);
+
+    const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
+    expect(parsed.records.books.map((book) => book.id)).toEqual(["book-1", "book-2"]);
+    expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
+      "col-1",
+      "col-2",
+    ]);
+    expect(parsed.records.books[0]).toMatchObject({
+      title: "Deleted Book",
+      epubSha256: REAL_SHA,
+      deletedAt: tombstoneAt,
+      updatedAt: tombstoneAt,
+      deviceId: DEVICE_B,
+    });
+    expect(JSON.stringify(parsed)).not.toContain("collectionIds");
+    expect(JSON.stringify(parsed)).not.toContain("annotationCount");
+
+    expect(() =>
+      serializeSyncSnapshot({
+        writerDeviceId: "bad device",
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T05:00:00.000Z",
+        records,
+      }),
+    ).toThrow();
+    expect(() =>
+      serializeSyncSnapshot({
+        writerDeviceId: DEVICE_A,
+        appVersion: "0.1.0",
+        exportedAt: "not-a-date",
+        records,
+      }),
+    ).toThrow();
+    expect(() =>
+      serializeSyncSnapshot({
+        writerDeviceId: DEVICE_A,
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T05:00:00.000Z",
+        records: {
+          ...records,
+          books: [makeBook({ id: "seed", epubSha256: null as unknown as string })],
+        },
+      }),
+    ).toThrow();
+  });
+
+  it("builds exact device snapshot filenames and rejects temp or conflict copies", () => {
+    expect(deviceSnapshotFileName(DEVICE_A)).toBe(`${DEVICE_A}.json`);
+    expect(parseDeviceSnapshotFileName(`${DEVICE_A}.json`)).toBe(DEVICE_A);
+    expect(parseDeviceSnapshotFileName("device-local.json")).toBe("device-local");
+    expect(() => deviceSnapshotFileName("device (1)")).toThrow();
+    expect(() => deviceSnapshotFileName("../device")).toThrow();
+
+    for (const ignoredName of [
+      `.${DEVICE_A}.json`,
+      `${DEVICE_A} 2.json`,
+      `${DEVICE_A} (1).json`,
+      `${DEVICE_A}.json.tmp`,
+      `${DEVICE_A}.json.json`,
+      `${DEVICE_A}.txt`,
+      `${DEVICE_A}.JSON`,
+      "devices",
+      "../device.json",
+      "device name.json",
+    ]) {
+      expect(parseDeviceSnapshotFileName(ignoredName)).toBeNull();
+    }
+  });
+});
+
+describe("sync snapshot validation and failure isolation", () => {
+  it("skips invalid individual records while keeping valid records from the same file", () => {
+    const snapshot = makeSnapshot(
+      { writerDeviceId: DEVICE_B },
+      {
+        books: [
+          makeBook({ id: "book-valid", deviceId: DEVICE_B }),
+          { ...makeBook({ id: "book-seed", deviceId: DEVICE_B }), epubSha256: null },
+          { ...makeBook({ id: "book-bad-sha", deviceId: DEVICE_B }), epubSha256: "nope" },
+        ],
+        collections: [
+          makeCollection({ id: "col-valid", deviceId: DEVICE_B }),
+          { ...makeCollection({ id: "col-bad", deviceId: DEVICE_B }), name: "" },
+        ],
+      },
+    );
+    const parsed = parseSyncSnapshotText(JSON.stringify(snapshot), {
+      expectedWriterDeviceId: DEVICE_B,
+    });
+    expect(parsed.status).toBe("valid");
+    if (parsed.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(parsed.snapshot.records.books.map((book) => book.id)).toEqual(["book-valid"]);
+    expect(parsed.snapshot.records.collections.map((collection) => collection.id)).toEqual([
+      "col-valid",
+    ]);
+    expect(parsed.skippedRecordCount).toBe(3);
+    expect(parsed.skippedRecordsByEntity).toEqual({ books: 2, collections: 1 });
+  });
+
+  it("detects newer format versions before full validation and ignores malformed or mismatched files", () => {
+    const newer = JSON.stringify({
+      formatVersion: 7,
+      writerDeviceId: DEVICE_B,
+      records: { books: "not-an-array" },
+    });
+    expect(parseSyncSnapshotText(newer, { expectedWriterDeviceId: DEVICE_B })).toEqual({
+      status: "newer-format",
+      formatVersion: 7,
+    });
+
+    for (const invalid of [
+      "{not json",
+      JSON.stringify({ ...makeSnapshot(), writerDeviceId: DEVICE_A }),
+    ]) {
+      expect(parseSyncSnapshotText(invalid, { expectedWriterDeviceId: DEVICE_B })).toMatchObject({
+        status: "invalid",
+      });
+    }
+    for (const invalidVersion of [
+      { ...makeSnapshot(), formatVersion: 2.5 },
+      { ...makeSnapshot(), formatVersion: "2" },
+      { ...makeSnapshot(), formatVersion: 0 },
+      { ...makeSnapshot(), formatVersion: -1 },
+      { ...makeSnapshot(), formatVersion: undefined },
+    ]) {
+      const result = parseSyncSnapshotText(JSON.stringify(invalidVersion));
+      expect(result).toMatchObject({ status: "invalid" });
+    }
+    expect(parseSyncSnapshotText(JSON.stringify({ ...makeSnapshot(), extra: true }))).toMatchObject(
+      { status: "invalid" },
+    );
+    expect(
+      parseSyncSnapshotText(
+        JSON.stringify({
+          ...makeSnapshot(),
+          records: { ...makeSnapshot().records, readerFormatting: [] },
+        }),
+      ),
+    ).toMatchObject({ status: "invalid" });
+    expect(
+      parseSyncSnapshotText(JSON.stringify({ ...makeSnapshot(), writerDeviceId: "bad device" })),
+    ).toMatchObject({ status: "invalid" });
+  });
+
+  it("enforces explicit size, per-entity, and total record caps without truncating", () => {
+    const valid = JSON.stringify(makeSnapshot({ writerDeviceId: DEVICE_B }));
+
+    expect(
+      parseSyncSnapshotText(valid, {
+        expectedWriterDeviceId: DEVICE_B,
+        limits: { maxFileBytes: Buffer.byteLength(valid, "utf8") - 1 },
+      }),
+    ).toMatchObject({ status: "invalid", reason: "too-large" });
+
+    expect(
+      parseSyncSnapshotText(valid, {
+        expectedWriterDeviceId: DEVICE_B,
+        limits: { maxFileBytes: Buffer.byteLength(valid, "utf8") },
+      }).status,
+    ).toBe("valid");
+
+    const tooManyBooks = makeSnapshot(
+      { writerDeviceId: DEVICE_B },
+      {
+        books: [
+          makeBook({ id: "book-1", deviceId: DEVICE_B }),
+          makeBook({ id: "book-2", deviceId: DEVICE_B }),
+        ],
+        collections: [],
+      },
+    );
+    expect(
+      parseSyncSnapshotText(JSON.stringify(tooManyBooks), {
+        expectedWriterDeviceId: DEVICE_B,
+        limits: { maxRecordsPerEntity: 1 },
+      }),
+    ).toMatchObject({ status: "invalid", reason: "record-cap" });
+
+    const totalCap = makeSnapshot(
+      { writerDeviceId: DEVICE_B },
+      {
+        books: [makeBook({ id: "book-1", deviceId: DEVICE_B })],
+        collections: [makeCollection({ id: "col-1", deviceId: DEVICE_B })],
+      },
+    );
+    expect(
+      parseSyncSnapshotText(JSON.stringify(totalCap), {
+        expectedWriterDeviceId: DEVICE_B,
+        limits: { maxTotalRecords: 1 },
+      }),
+    ).toMatchObject({ status: "invalid", reason: "record-cap" });
+
+    expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxFileBytes).toBeGreaterThanOrEqual(16 * 1024 * 1024);
+    expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxRecordsPerEntity).toBeGreaterThanOrEqual(10_000);
+    expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxTotalRecords).toBeGreaterThanOrEqual(
+      DEFAULT_SYNC_SNAPSHOT_LIMITS.maxRecordsPerEntity,
+    );
+  });
+
+  it("scans only exact device snapshot filenames, isolates bad files, and merges deterministically", () => {
+    const fileA = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: DEVICE_A },
+        {
+          books: [makeBook({ id: "book-1", title: "A title" })],
+          collections: [makeCollection({ id: "col-1", name: "A col" })],
+        },
+      ),
+    );
+    const fileB = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: DEVICE_B },
+        {
+          books: [
+            makeBook({
+              id: "book-1",
+              title: "B title",
+              updatedAt: "2026-12-11T09:30:00.000Z",
+              deviceId: DEVICE_B,
+            }),
+          ],
+          collections: [makeCollection({ id: "col-2", name: "B col", deviceId: DEVICE_B })],
+        },
+      ),
+    );
+    const partialFile = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: "device-c" },
+        {
+          books: [
+            makeBook({ id: "book-valid-from-partial", deviceId: "device-c" }),
+            { ...makeBook({ id: "book-bad", deviceId: "device-c" }), title: "" },
+          ],
+          collections: [],
+        },
+      ),
+    );
+    const files = [
+      { fileName: `${DEVICE_A}.json`, content: fileA },
+      { fileName: `${DEVICE_B}.json`, content: fileB },
+      { fileName: "device-c.json", content: partialFile },
+      { fileName: ".device-c.json", content: fileB },
+      { fileName: "device-c 2.json", content: fileB },
+      { fileName: "device-c (1).json", content: fileB },
+      { fileName: "device-d.json", content: "{bad json" },
+      { fileName: "device-e.json", content: fileB },
+      { fileName: "notes.txt", content: fileB },
+    ];
+    const scanned = scanSyncSnapshots(files);
+    expect(scanned.status).toBe("ready");
+    if (scanned.status !== "ready") {
+      throw new Error("Expected ready scan");
+    }
+    expect(scanned.records.books.map((book) => book.id)).toEqual([
+      "book-1",
+      "book-valid-from-partial",
+    ]);
+    expect(scanned.records.books[0]).toMatchObject({ title: "B title", deviceId: DEVICE_B });
+    expect(scanned.records.collections.map((collection) => collection.id)).toEqual([
+      "col-1",
+      "col-2",
+    ]);
+    expect(scanned.diagnostics).toMatchObject({
+      validFileCount: 3,
+      invalidFileCount: 2,
+      ignoredFileCount: 4,
+      skippedRecordCount: 1,
+    });
+
+    const reversed = scanSyncSnapshots([...files].reverse());
+    expect(reversed).toEqual(scanned);
+
+    const blocked = scanSyncSnapshots([
+      { fileName: `${DEVICE_A}.json`, content: fileA },
+      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 2 }) },
+    ]);
+    expect(blocked.status).toBe("newer-format");
+    if (blocked.status !== "newer-format") {
+      throw new Error("Expected newer format block");
+    }
+    expect(blocked.formatVersion).toBe(2);
+
+    const noValidFiles = scanSyncSnapshots([
+      { fileName: ".hidden.json", content: fileA },
+      { fileName: "device-d.json", content: "{broken" },
+    ]);
+    expect(noValidFiles.status).toBe("ready");
+    if (noValidFiles.status !== "ready") {
+      throw new Error("Expected ready scan");
+    }
+    expect(noValidFiles.records).toEqual(emptyRecords());
+  });
+});
+
+describe("applying remote snapshots through the sync storage port", () => {
+  it("commits merged remote records and forwards the post-commit callback seam", () => {
+    const { storage, writes } = createFakeStorage();
+    const fileA = JSON.stringify(
+      makeSnapshot({ writerDeviceId: DEVICE_A }, { books: [makeBook({ id: "book-1" })] }),
+    );
+    const fileB = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: DEVICE_B },
+        {
+          books: [
+            makeBook({
+              id: "book-1",
+              title: "B winner",
+              updatedAt: "2026-12-12T00:00:00.000Z",
+              deviceId: DEVICE_B,
+            }),
+          ],
+        },
+      ),
+    );
+    let committed = 0;
+    const result = applyRemoteSyncSnapshots(
+      storage,
+      [
+        { fileName: `${DEVICE_A}.json`, content: fileA },
+        { fileName: `${DEVICE_B}.json`, content: fileB },
+      ],
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(result.status).toBe("merged");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.records.books[0]).toMatchObject({
+      id: "book-1",
+      title: "B winner",
+      updatedAt: "2026-12-12T00:00:00.000Z",
+      deviceId: DEVICE_B,
+    });
+    expect(committed).toBe(1);
+  });
+
+  it("does not write, merge, or broadcast when a newer format blocks the scan", () => {
+    const { storage, writes } = createFakeStorage();
+    let committed = 0;
+    const result = applyRemoteSyncSnapshots(
+      storage,
+      [
+        {
+          fileName: `${DEVICE_A}.json`,
+          content: JSON.stringify(makeSnapshot()),
+        },
+        {
+          fileName: `${DEVICE_B}.json`,
+          content: JSON.stringify({
+            formatVersion: 3,
+            writerDeviceId: DEVICE_B,
+            records: { books: "newer-layout" },
+          }),
+        },
+      ],
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(result).toMatchObject({ status: "blocked-newer-format", formatVersion: 3 });
+    expect(writes).toHaveLength(0);
+    expect(committed).toBe(0);
+  });
+
+  it("ignores malformed, temp, conflict, and mismatched files without writing or blocking valid data", () => {
+    const { storage, writes } = createFakeStorage();
+    let committed = 0;
+    const invalidOnly = applyRemoteSyncSnapshots(
+      storage,
+      [
+        { fileName: `${DEVICE_A} 2.json`, content: "{}" },
+        { fileName: `${DEVICE_B}.json`, content: "{broken" },
+        {
+          fileName: "device-c.json",
+          content: JSON.stringify(makeSnapshot({ writerDeviceId: DEVICE_A })),
+        },
+      ],
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(invalidOnly.status).toBe("unchanged");
+    expect(writes).toHaveLength(0);
+    expect(committed).toBe(0);
+
+    const result = applyRemoteSyncSnapshots(
+      storage,
+      [
+        { fileName: "device-d.json", content: "{broken" },
+        {
+          fileName: "device-e.json",
+          content: JSON.stringify(
+            makeSnapshot(
+              { writerDeviceId: "device-e" },
+              {
+                books: [
+                  makeBook({ id: "book-valid", deviceId: "device-e" }),
+                  { ...makeBook({ id: "book-invalid", deviceId: "device-e" }), title: "" },
+                ],
+              },
+            ),
+          ),
+        },
+      ],
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(result.status).toBe("merged");
+    if (result.status !== "merged") {
+      throw new Error("Expected merged result");
+    }
+    expect(result.diagnostics).toMatchObject({
+      validFileCount: 1,
+      invalidFileCount: 1,
+      skippedRecordCount: 1,
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.records.books.map((book) => book.id)).toEqual(["book-valid"]);
+    expect(committed).toBe(1);
+  });
+
+  it("propagates storage commit failures without invoking onCommitted", () => {
+    let committed = 0;
+    const { storage } = createFakeStorage({
+      writeSyncMerge: () => {
+        throw new Error("simulated write failure");
+      },
+    });
+    expect(() =>
+      applyRemoteSyncSnapshots(
+        storage,
+        [
+          {
+            fileName: `${DEVICE_A}.json`,
+            content: JSON.stringify(makeSnapshot()),
+          },
+        ],
+        {
+          onCommitted: () => {
+            committed += 1;
+          },
+        },
+      ),
+    ).toThrow(/simulated write failure/);
+    expect(committed).toBe(0);
+  });
+});
