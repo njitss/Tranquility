@@ -3,11 +3,8 @@ import type {
   LibraryChangeEvent,
   PartialAppSettings,
   SyncBookRecord,
-  SyncBookmarkRecord,
   SyncCollectionRecord,
   SyncErrorReason,
-  SyncHighlightRecord,
-  SyncNoteRecord,
   SyncRecords,
   SyncStateSnapshot,
 } from "@tranquility/shared";
@@ -21,7 +18,6 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import type {
   ConnectedFolderValidationResult,
-  ProviderErrorInfo,
   SnapshotScanResult,
   SnapshotWriteResult,
   TransportOperationFailure,
@@ -35,7 +31,6 @@ import {
   type SyncEngineOptions,
   type SyncEngineTimers,
   type SyncTransport,
-  type SyncTransportContext,
   type SyncTransportFactory,
 } from "../src/main/core/sync-engine.js";
 import { mergeSyncRecords } from "../src/main/core/sync-merge.js";
@@ -114,48 +109,6 @@ const makeBook = (id: string, title: string): SyncBookRecord => ({
   ],
   addedAt: "2026-11-16T08:00:00.000Z",
   lastOpenedAt: "2026-12-10T09:30:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
-const makeHighlight = (id: string, bookId: string): SyncHighlightRecord => ({
-  id,
-  bookId,
-  color: "botanical-sage",
-  anchor: {
-    cfi: "epubcfi(/6/2!/4/2,/1:0,/1:12)",
-    chapterId: "ch-1",
-    pageNumber: 1,
-    quote: "Early light",
-  },
-  createdAt: "2026-12-09T19:10:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
-const makeNote = (id: string, bookId: string, highlightId: string): SyncNoteRecord => ({
-  id,
-  bookId,
-  highlightId,
-  body: "Opening image.",
-  createdAt: "2026-12-09T19:12:00.000Z",
-  updatedAt: "2026-12-15T00:00:00.000Z",
-  deletedAt: null,
-  deviceId: REMOTE_DEVICE,
-});
-
-const makeBookmark = (id: string, bookId: string): SyncBookmarkRecord => ({
-  id,
-  bookId,
-  anchor: {
-    cfi: "epubcfi(/6/4!/4/2/1:0)",
-    chapterId: "ch-1",
-    pageNumber: 12,
-  },
-  label: "Chapter stop",
-  createdAt: "2026-12-10T09:30:00.000Z",
   updatedAt: "2026-12-15T00:00:00.000Z",
   deletedAt: null,
   deviceId: REMOTE_DEVICE,
@@ -312,7 +265,6 @@ class FakeTransport implements SyncTransport {
   constructor(
     private readonly world: FakeSyncWorld,
     private readonly folderPath: string,
-    private readonly context: SyncTransportContext,
   ) {}
 
   async validateFolder(): Promise<ConnectedFolderValidationResult> {
@@ -415,7 +367,7 @@ class FakeSyncWorld {
   private readonly snapshotsByFolder = new Map<string, Map<string, string>>();
 
   readonly factory: SyncTransportFactory = (folderPath, context) => {
-    const transport = new FakeTransport(this, folderPath, context);
+    const transport = new FakeTransport(this, folderPath);
     this.bindings.push({
       folderPath,
       signal: context.signal,

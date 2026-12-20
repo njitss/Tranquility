@@ -670,7 +670,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
 
   it.each(["media-session", "Overlay Pill", "Settings"])(
     "cancels chapter auto-advance on %s Stop after natural completion while forwarding shared idle overlays",
-    async (surface) => {
+    async (_surface) => {
       const harness = await createStopHarness({ chapterPauseMs: 250 });
       try {
         await harness.controller.play();

@@ -1520,7 +1520,6 @@ describe("AppShell", () => {
       fireEvent.click(within(menu).getByRole("button", { name: "Move Collection Ceramics" }));
       const dialog = await screen.findByRole("dialog", { name: /Move Collection/ });
       const moveButton = within(dialog).getByRole("button", { name: /^Move$/ });
-      const cancelButton = within(dialog).getByRole("button", { name: /^Cancel$/ });
       expect(moveButton).toBeDisabled();
 
       const topLevel = within(dialog).getByRole("radio", { name: "Top level" });

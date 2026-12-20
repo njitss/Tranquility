@@ -61,7 +61,6 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
 
     return (
       <div className="w-screen h-screen flex items-center justify-center p-1.5">
-        {/* biome-ignore lint/a11y/useSemanticElements: Stitch Overlay Pill status capsule uses role="status" */}
         <div
           role="status"
           aria-live="polite"

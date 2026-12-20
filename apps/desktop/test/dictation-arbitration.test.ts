@@ -15,7 +15,6 @@ import {
   type LoadModelRequest,
   type ModelEvent,
   type ModelStateResponse,
-  type OverlayViewState,
   type ProvidersResponse,
   type STTTranscribeRequest,
   type STTTranscribeResponse,

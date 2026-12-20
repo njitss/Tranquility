@@ -109,7 +109,6 @@ import {
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
-import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { type ParsedEpubDirectory, parseEpubDirectory, parseEpubFile } from "./epub-parser.js";
 import type {

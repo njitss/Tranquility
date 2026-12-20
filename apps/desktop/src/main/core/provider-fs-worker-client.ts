@@ -176,7 +176,7 @@ export class WorkerProviderFileSystem implements ProviderFileSystem {
     let worker: ProviderFsWorker;
     try {
       worker = this.workerFactory();
-    } catch (error) {
+    } catch {
       return null;
     }
     this.worker = worker;

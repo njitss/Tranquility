@@ -64,10 +64,7 @@ export type {
   PronunciationValidationErrors,
   UpdatePronunciationEntryInput,
 } from "./pronunciation.js";
-import type {
-  CreatePronunciationEntryInput,
-  PronunciationValidationErrors,
-} from "./pronunciation.js";
+import type { CreatePronunciationEntryInput } from "./pronunciation.js";
 import {
   type SaveSpokenPlaceInput,
   SaveSpokenPlaceInputSchema,

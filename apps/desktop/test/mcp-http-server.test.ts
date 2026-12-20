@@ -13,11 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type {
-  ListVoicesResult,
-  SpeechResult,
-  SpeechServicePort,
-} from "@tranquility/mcp-bridge/client";
+import type { ListVoicesResult, SpeechResult } from "@tranquility/mcp-bridge/client";
 import type { TTSControlResponse } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -159,23 +155,6 @@ function allocateFreePort(): Promise<number> {
 
 function readDiscovery(path: string): McpDiscoveryFile {
   return JSON.parse(readFileSync(path, "utf-8")) as McpDiscoveryFile;
-}
-
-function waitForStatus(
-  controller: McpHttpServerController,
-  predicate: (status: ReturnType<McpHttpServerController["getStatus"]>) => boolean,
-): Promise<void> {
-  if (predicate(controller.getStatus())) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const unsub = controller.onStatusChanged((status) => {
-      if (predicate(status)) {
-        unsub();
-        resolve();
-      }
-    });
-  });
 }
 
 describe("McpHttpServerController", () => {

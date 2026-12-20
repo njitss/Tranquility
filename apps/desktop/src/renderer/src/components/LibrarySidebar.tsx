@@ -272,7 +272,7 @@ export function LibrarySidebar({
     }
     trigger.focus();
     setPendingMoveFocusId(null);
-  });
+  }, [pendingMoveFocusId, movingCollection]);
 
   const toggleCollectionExpanded = (collectionId: string) => {
     setCollapsedCollectionIds((prev) => {

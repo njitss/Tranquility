@@ -1,0 +1,41 @@
+import { defineConfig } from "oxlint";
+
+export default defineConfig({
+  ignorePatterns: [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/out/**",
+    "**/coverage/**",
+    "**/.venv/**",
+    "**/test-results/**",
+    "**/playwright-report/**",
+    "apps/desktop/out/**",
+    "apps/desktop/src/renderer/src/vendor/**",
+    "packages/design-system/src/generated/**",
+    "packages/design-system/src/styles/generated/**",
+    "packages/design-system/dist/**",
+  ],
+  jsPlugins: [{ name: "tranquility", specifier: "./scripts/oxlint/plugin.ts" }],
+  plugins: ["react"],
+  categories: {
+    correctness: "error",
+    suspicious: "off",
+    perf: "off",
+    pedantic: "off",
+    style: "off",
+    restriction: "off",
+    nursery: "off",
+  },
+  rules: {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/refs": "off",
+    "react/set-state-in-effect": "off",
+    "tranquility/rule-via-factory": "error",
+    "tranquility/no-electron-outside-desktop-shell": "error",
+    "tranquility/no-node-builtins-in-sandboxed-code": "error",
+    "tranquility/no-zod-in-ipc-preload": "error",
+    "tranquility/typed-suppression": "error",
+  },
+});
