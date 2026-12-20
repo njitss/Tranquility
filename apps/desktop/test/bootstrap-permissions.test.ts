@@ -62,14 +62,25 @@ vi.mock("node:child_process", () => ({
 
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { FakeHotkeyAdapter, FakeSelectionCaptureAdapter } from "../src/main/adapters/mocks.js";
+import {
+  FakeHotkeyAdapter,
+  FakeSelectionCaptureAdapter,
+  RecordingTextInjectorAdapter,
+} from "../src/main/adapters/mocks.js";
 import {
   ACCESSIBILITY_SETTINGS_URL,
+  AppleDictationEngine,
   DarwinHotkeyAdapter,
   DarwinSelectionCaptureAdapter,
+  DarwinTextInjectorAdapter,
   INPUT_MONITORING_SETTINGS_URL,
 } from "../src/main/adapters/platform/darwin.js";
-import { createAdaptersForRuntime, resolveMacHelperPath } from "../src/main/bootstrap.js";
+import {
+  createAdaptersForRuntime,
+  createDictationEngineForRuntime,
+  resolveMacHelperPath,
+} from "../src/main/bootstrap.js";
+import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
 
 class FakeHelperCheckChild extends EventEmitter {
   public stdout = new EventEmitter();
@@ -284,6 +295,7 @@ describe("bootstrap macOS microphone permissions", () => {
     const live = createAdaptersForRuntime(false, "darwin", { helperPath: "/fake/helper" });
     expect(live.hotkeys).toBeInstanceOf(DarwinHotkeyAdapter);
     expect(live.selectionCapture).toBeInstanceOf(DarwinSelectionCaptureAdapter);
+    expect(live.textInjector).toBeInstanceOf(DarwinTextInjectorAdapter);
     expect(electronMocks.registerGlobalShortcut).not.toHaveBeenCalled();
 
     await live.hotkeys.register([{ id: "dictate", accelerator: "Alt+Space", action: "dictate" }]);
@@ -323,11 +335,40 @@ describe("bootstrap macOS microphone permissions", () => {
     ]) {
       expect(adapters.hotkeys).toBeInstanceOf(FakeHotkeyAdapter);
       expect(adapters.selectionCapture).toBeInstanceOf(FakeSelectionCaptureAdapter);
+      expect(adapters.textInjector).toBeInstanceOf(RecordingTextInjectorAdapter);
       await adapters.hotkeys.register([
         { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       ]);
     }
     expect(electronMocks.registerGlobalShortcut).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires AppleDictationEngine only in live non-mock macOS with no eager spawn or TCC", async () => {
+    electronMocks.spawnMock.mockClear();
+    const liveEngine = createDictationEngineForRuntime(false, "darwin", {
+      helperPath: "/fake/helper",
+      headlessE2e: false,
+      getLanguage: () => "auto",
+    });
+    expect(liveEngine).toBeInstanceOf(AppleDictationEngine);
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+
+    process.env.TRANQUILITY_E2E_HEADLESS = "1";
+    const headlessEngine = createDictationEngineForRuntime(false, "darwin", {
+      helperPath: "/fake/helper",
+    });
+    Reflect.deleteProperty(process.env, "TRANQUILITY_E2E_HEADLESS");
+    expect(headlessEngine).toBeInstanceOf(MockDictationEngine);
+    expect(createDictationEngineForRuntime(true, "darwin")).toBeInstanceOf(MockDictationEngine);
+    expect(createDictationEngineForRuntime(false, "linux")).toBeInstanceOf(MockDictationEngine);
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+    expect(electronMocks.getMediaAccessStatus).not.toHaveBeenCalled();
+    expect(electronMocks.askForMediaAccess).not.toHaveBeenCalled();
+    expect(electronMocks.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+
+    expect(() => createDictationEngineForRuntime(false, "darwin", { headlessE2e: false })).toThrow(
+      /helperPath is required/,
+    );
   });
 
   it("resolves development and packaged macOS helper paths from explicit inputs", () => {

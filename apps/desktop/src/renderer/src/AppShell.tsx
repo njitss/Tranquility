@@ -14,6 +14,7 @@ import {
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
+  type SettingsSection,
   type UpdateStateSnapshot,
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
@@ -59,6 +60,11 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
   }>({ activeProviderId: null, providers: [] });
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
+  const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
+    section: SettingsSection;
+    token: number;
+  } | null>(null);
+  const settingsFocusSeqRef = useRef(0);
   const updateSeqRef = useRef(0);
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
@@ -96,12 +102,20 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
     const unsubNavigate = bridge.onNavigate?.((nextRoute) => {
       setLibraryFeedback(null);
+      setSettingsFocusRequest(null);
       setRoute(nextRoute);
+    });
+    const unsubSettingsFocus = bridge.onSettingsFocus?.((section) => {
+      setLibraryFeedback(null);
+      setRoute("settings");
+      settingsFocusSeqRef.current += 1;
+      setSettingsFocusRequest({ section, token: settingsFocusSeqRef.current });
     });
     return () => {
       active = false;
       unsubSettings();
       unsubNavigate?.();
+      unsubSettingsFocus?.();
     };
   }, []);
 
@@ -435,6 +449,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onCycleTheme={handleCycleTheme}
         onOpenSettings={() => {
           setLibraryFeedback(null);
+          setSettingsFocusRequest(null);
           setRoute("settings");
         }}
       />
@@ -455,6 +470,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
               bridge={window.tranquility}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              focusRequest={settingsFocusRequest}
               updateState={updateState ?? undefined}
               onCheckForUpdates={handleCheckForUpdates}
               onOpenUpdateRelease={handleOpenUpdateRelease}

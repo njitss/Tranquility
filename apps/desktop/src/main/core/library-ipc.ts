@@ -136,6 +136,21 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.deletePronunciationEntry(req.entryId),
     changeEvent: () => ({ kind: "pronunciation" }),
   },
+  getNarrationSettings: {
+    execute: (repo, req) => repo.getNarrationSettings(req.bookId),
+  },
+  updateNarrationSettings: {
+    execute: (repo, req) => repo.updateNarrationSettings(req.bookId, req.patch),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
+  clearNarrationSetting: {
+    execute: (repo, req) => repo.clearNarrationSetting(req.bookId, req.field),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
+  resetNarrationSettings: {
+    execute: (repo, req) => repo.resetNarrationSettings(req.bookId),
+    changeEvent: (req) => ({ kind: "narration", bookId: req.bookId }),
+  },
   importEpub: {
     execute: (repo, req) => repo.importEpub(req.filePath),
     changeEvent: (_req, result) => {
