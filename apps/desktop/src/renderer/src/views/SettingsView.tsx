@@ -127,6 +127,26 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   readAloudTimer: { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT },
 };
 
+function normalizeDesktopState(state: DesktopAppState): DesktopAppState {
+  const dictation = state.dictation ?? DEFAULT_DICTATION_STATUS;
+  return {
+    ...DEFAULT_DESKTOP_STATE,
+    ...state,
+    permissions: {
+      ...DEFAULT_DESKTOP_STATE.permissions,
+      ...(state.permissions ?? {}),
+    },
+    dictation: {
+      ...DEFAULT_DICTATION_STATUS,
+      ...dictation,
+      shortcut: {
+        ...DEFAULT_DICTATION_STATUS.shortcut,
+        ...(dictation.shortcut ?? {}),
+      },
+    },
+  };
+}
+
 async function fetchPronunciationEntriesFromBridge(
   bridge: TranquilityBridge,
 ): Promise<PronunciationEntry[]> {
@@ -242,7 +262,7 @@ export function SettingsView({
         .getState()
         .then((nextState) => {
           if (active && nextState) {
-            setDesktopState(nextState);
+            setDesktopState(normalizeDesktopState(nextState));
           }
         })
         .catch(() => {});
@@ -252,7 +272,7 @@ export function SettingsView({
       typeof bridge.onStateChanged === "function"
         ? bridge.onStateChanged((nextState) => {
             if (active && nextState) {
-              setDesktopState(nextState);
+              setDesktopState(normalizeDesktopState(nextState));
               setLocalPlayback(null);
             }
           })
@@ -266,7 +286,7 @@ export function SettingsView({
         .refreshPermissions()
         .then((nextState) => {
           if (active && nextState) {
-            setDesktopState(nextState);
+            setDesktopState(normalizeDesktopState(nextState));
           }
         })
         .catch(() => {});
@@ -648,9 +668,18 @@ export function SettingsView({
       "Read-Aloud",
       "Speech Engine",
       "System Permissions",
+      "Permission",
       "Permissions",
       "Microphone",
+      "Speech Recognition",
       "Accessibility",
+      "Allow Microphone",
+      "Open Microphone Settings",
+      "Allow Speech Recognition",
+      "Open Speech Recognition Settings",
+      "Allow Accessibility",
+      "Open Accessibility Settings",
+      "About Dictation permissions",
       "Read-Aloud Shortcut",
       "Read Aloud Shortcut",
       "Option+Fn",
@@ -773,7 +802,23 @@ export function SettingsView({
 
   const sttMatches =
     sttTitleMatch ||
-    matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
+    matchesSearch(
+      searchQuery,
+      "Dictation",
+      "Speech-to-Text",
+      "STT",
+      "Apple Speech",
+      "On-device",
+      "Hold",
+      "Toggle",
+      "Language",
+      "Alt+Space",
+      "Download Language",
+      "Mock Dictation",
+      "Test mode",
+      "Unavailable",
+      "Ready",
+    );
 
   const anySectionVisible =
     generalMatches || appearanceMatches || storageMatches || ttsMatches || sttMatches;
@@ -815,7 +860,7 @@ export function SettingsView({
     try {
       const nextState = await bridge.refreshWorker();
       if (nextState) {
-        setDesktopState(nextState);
+        setDesktopState(normalizeDesktopState(nextState));
       }
     } catch {
       // Preserve last known state if worker refresh fails.
@@ -1298,38 +1343,60 @@ export function SettingsView({
     }
   };
 
+  const handleRequestMicrophonePermission = async () => {
+    if (!bridge || typeof bridge.requestMicrophonePermission !== "function") {
+      return;
+    }
+    const microphone = await bridge.requestMicrophonePermission();
+    if (microphone) {
+      setDesktopState((prev) => ({
+        ...prev,
+        permissions: { ...prev.permissions, microphone },
+      }));
+    }
+    return microphone;
+  };
+
+  const handleRequestSpeechRecognitionPermission = async () => {
+    if (!bridge || typeof bridge.requestSpeechRecognitionPermission !== "function") {
+      return;
+    }
+    const speechRecognition = await bridge.requestSpeechRecognitionPermission();
+    if (speechRecognition) {
+      setDesktopState((prev) => ({
+        ...prev,
+        permissions: { ...prev.permissions, speechRecognition },
+      }));
+    }
+    return speechRecognition;
+  };
+
   const handleRequestAccessibilityPermission = async () => {
     if (!bridge || typeof bridge.requestAccessibilityPermission !== "function") {
       return;
     }
-    try {
-      const accessibility = await bridge.requestAccessibilityPermission();
-      if (accessibility) {
-        setDesktopState((prev) => ({
-          ...prev,
-          permissions: { ...prev.permissions, accessibility },
-        }));
-      }
-    } catch {
-      // Main process remains authoritative via onStateChanged.
+    const accessibility = await bridge.requestAccessibilityPermission();
+    if (accessibility) {
+      setDesktopState((prev) => ({
+        ...prev,
+        permissions: { ...prev.permissions, accessibility },
+      }));
     }
+    return accessibility;
   };
 
   const handleRequestInputMonitoringPermission = async () => {
     if (!bridge || typeof bridge.requestInputMonitoringPermission !== "function") {
       return;
     }
-    try {
-      const inputMonitoring = await bridge.requestInputMonitoringPermission();
-      if (inputMonitoring) {
-        setDesktopState((prev) => ({
-          ...prev,
-          permissions: { ...prev.permissions, inputMonitoring },
-        }));
-      }
-    } catch {
-      // Main process remains authoritative via onStateChanged.
+    const inputMonitoring = await bridge.requestInputMonitoringPermission();
+    if (inputMonitoring) {
+      setDesktopState((prev) => ({
+        ...prev,
+        permissions: { ...prev.permissions, inputMonitoring },
+      }));
     }
+    return inputMonitoring;
   };
 
   const handleRetryMcpServer = async () => {
@@ -1574,14 +1641,24 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
           onUpdateSettings={updateSettingsFireAndForget}
+          onRequestMicrophonePermission={
+            typeof bridge?.requestMicrophonePermission === "function"
+              ? handleRequestMicrophonePermission
+              : undefined
+          }
+          onRequestSpeechRecognitionPermission={
+            typeof bridge?.requestSpeechRecognitionPermission === "function"
+              ? handleRequestSpeechRecognitionPermission
+              : undefined
+          }
           onRequestAccessibilityPermission={
             typeof bridge?.requestAccessibilityPermission === "function"
-              ? () => void handleRequestAccessibilityPermission()
+              ? handleRequestAccessibilityPermission
               : undefined
           }
           onRequestInputMonitoringPermission={
             typeof bridge?.requestInputMonitoringPermission === "function"
-              ? () => void handleRequestInputMonitoringPermission()
+              ? handleRequestInputMonitoringPermission
               : undefined
           }
           mcpServerStatus={mcpServerStatus}
@@ -1704,6 +1781,11 @@ export function SettingsView({
         <DictationSection
           open={isSearching ? true : openSections.stt}
           onOpenChange={(open) => setSectionOpen("stt", open)}
+          settings={settings}
+          dictation={desktopState.dictation}
+          searchQuery={searchQuery}
+          sectionMatches={sttTitleMatch}
+          onUpdateSettings={updateSettingsFireAndForget}
         />
       ) : null}
     </section>

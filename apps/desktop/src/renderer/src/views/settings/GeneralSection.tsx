@@ -2,6 +2,7 @@ import {
   Accessibility,
   AlertCircle,
   AppWindow,
+  AudioLines,
   Button,
   Card,
   CircleCheck,
@@ -11,6 +12,7 @@ import {
   ExternalLink,
   Globe,
   Icon,
+  LoaderCircle,
   type LucideIcon,
   Mic,
   Modal,
@@ -52,6 +54,13 @@ export const READ_ALOUD_SHORTCUT_FALLBACK_WARNING =
   "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.";
 export const MCP_SERVER_SECURITY_WARNING =
   "Anyone with this URL and token can trigger Read-Aloud on this device; keep it private.";
+export const DICTATION_PERMISSIONS_CAVEAT =
+  "In development builds, macOS may attribute permission prompts to your terminal or Electron instead of Tranquility. Packaged prompts for Tranquility itself. Restart Tranquility after changing permissions.";
+export const ACCESSIBILITY_PASTE_HELPER_COPY =
+  "Accessibility lets Tranquility paste dictated text into other apps.";
+
+type PermissionKey = "microphone" | "speechRecognition" | "accessibility" | "inputMonitoring";
+type PermissionAction = () => unknown;
 
 export interface GeneralSectionProps {
   settings: AppSettings;
@@ -62,8 +71,10 @@ export interface GeneralSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
-  onRequestAccessibilityPermission?: () => void;
-  onRequestInputMonitoringPermission?: () => void;
+  onRequestMicrophonePermission?: PermissionAction;
+  onRequestSpeechRecognitionPermission?: PermissionAction;
+  onRequestAccessibilityPermission?: PermissionAction;
+  onRequestInputMonitoringPermission?: PermissionAction;
   mcpServerStatus?: McpServerStatus;
   mcpServerRetrying?: boolean;
   onRetryMcpServer?: () => void;
@@ -206,6 +217,8 @@ export function GeneralSection({
   searchQuery,
   sectionMatches,
   onUpdateSettings,
+  onRequestMicrophonePermission,
+  onRequestSpeechRecognitionPermission,
   onRequestAccessibilityPermission,
   onRequestInputMonitoringPermission,
   mcpServerStatus = STOPPED_MCP_SERVER_STATUS,
@@ -223,6 +236,86 @@ export function GeneralSection({
     message: string;
   } | null>(null);
   const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
+  const [permissionBusy, setPermissionBusy] = useState<Partial<Record<PermissionKey, boolean>>>({});
+  const [permissionError, setPermissionError] = useState<{
+    key: PermissionKey;
+    message: string;
+  } | null>(null);
+  const speechRecognition = permissions.speechRecognition ?? "prompt";
+  const runPermissionAction = async (
+    key: PermissionKey,
+    label: string,
+    action: PermissionAction | undefined,
+  ): Promise<void> => {
+    if (!action || permissionBusy[key]) {
+      return;
+    }
+    setPermissionBusy((prev) => ({ ...prev, [key]: true }));
+    setPermissionError((prev) => (prev?.key === key ? null : prev));
+    try {
+      const result = await action();
+      if (result === "denied") {
+        setPermissionError({
+          key,
+          message: `${label} access wasn’t granted. Open System Settings to allow it.`,
+        });
+      }
+    } catch {
+      setPermissionError({ key, message: `Couldn’t request ${label} access.` });
+    } finally {
+      setPermissionBusy((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+  const renderPermissionAction = (
+    key: PermissionKey,
+    label: string,
+    status: PermissionStatus,
+    action: PermissionAction | undefined,
+    options: { forceOpen?: boolean } = {},
+  ) => {
+    if (status === "granted" && !options.forceOpen) {
+      return null;
+    }
+    if (permissionBusy[key]) {
+      return (
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled
+          aria-busy="true"
+          className="gap-1 px-2 py-1 text-[11px]"
+        >
+          <Icon icon={LoaderCircle} size="xs" className="animate-spin" />
+          <span>Requesting…</span>
+        </Button>
+      );
+    }
+    const actionLabel =
+      status === "prompt" && !options.forceOpen ? `Allow ${label}` : `Open ${label} Settings`;
+    return (
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!action}
+        onClick={() => void runPermissionAction(key, label, action)}
+        className="gap-1 px-2 py-1 text-[11px]"
+      >
+        {actionLabel}
+      </Button>
+    );
+  };
+  const renderPermissionStatus = (label: string, icon: LucideIcon, status: PermissionStatus) => (
+    <span
+      className="inline-flex items-center gap-1"
+      title={`${label}: ${status}`}
+      aria-label={`${label}: ${status}`}
+      data-permission-status={status}
+    >
+      <Icon icon={icon} size="xs" />
+      <span>{label}</span>
+      <PermissionStatusIcon status={status} />
+    </span>
+  );
   const mcpToken = mcpServerStatus.token ?? null;
   const mcpRunning = mcpServerStatus.status === "running";
   const tokenRevealed = Boolean(mcpToken && revealedToken === mcpToken);
@@ -323,8 +416,23 @@ export function GeneralSection({
       "Check for updates",
     );
 
-  const showMic = shouldShowRow(searchQuery, sectionMatches, "System Permissions", "Microphone");
-  const showPermissions = showMic;
+  const showPermissions = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "System Permissions",
+    "Permission",
+    "Permissions",
+    "Microphone",
+    "Speech Recognition",
+    "Accessibility",
+    "Allow Microphone",
+    "Open Microphone Settings",
+    "Allow Speech Recognition",
+    "Open Speech Recognition Settings",
+    "Allow Accessibility",
+    "Open Accessibility Settings",
+    "About Dictation permissions",
+  );
   const updateStatus = resolvedUpdateState ? updateStatusPresentation(resolvedUpdateState) : null;
   const updateRelease =
     resolvedUpdateState?.phase === "update-available" ? resolvedUpdateState.release : null;
@@ -629,19 +737,15 @@ export function GeneralSection({
                     <span>Accessibility</span>
                     <PermissionStatusIcon status={permissions.accessibility} />
                   </span>
-                  {permissions.accessibility !== "granted" ||
-                  permissions.postEvent !== "granted" ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!onRequestAccessibilityPermission}
-                      onClick={onRequestAccessibilityPermission}
-                    >
-                      {permissions.accessibility === "granted"
-                        ? "Open Accessibility Settings"
-                        : "Allow Accessibility"}
-                    </Button>
-                  ) : null}
+                  {permissions.accessibility !== "granted" || permissions.postEvent !== "granted"
+                    ? renderPermissionAction(
+                        "accessibility",
+                        "Accessibility",
+                        permissions.accessibility,
+                        onRequestAccessibilityPermission,
+                        { forceOpen: permissions.accessibility === "granted" },
+                      )
+                    : null}
                 </div>
 
                 <div
@@ -658,17 +762,23 @@ export function GeneralSection({
                     <span>Input Monitoring</span>
                     <PermissionStatusIcon status={permissions.inputMonitoring} />
                   </span>
-                  {permissions.inputMonitoring !== "granted" ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!onRequestInputMonitoringPermission}
-                      onClick={onRequestInputMonitoringPermission}
-                    >
-                      Allow Input Monitoring
-                    </Button>
-                  ) : null}
+                  {permissions.inputMonitoring !== "granted"
+                    ? renderPermissionAction(
+                        "inputMonitoring",
+                        "Input Monitoring",
+                        permissions.inputMonitoring,
+                        onRequestInputMonitoringPermission,
+                      )
+                    : null}
                 </div>
+                {permissionError?.key === "inputMonitoring" ? (
+                  <p
+                    role="alert"
+                    className="m-0 py-2 font-ui text-[11px] leading-snug text-status-err"
+                  >
+                    {permissionError.message}
+                  </p>
+                ) : null}
               </div>
             </Card>
           ) : null}
@@ -824,26 +934,65 @@ export function GeneralSection({
             <Card
               as="div"
               variant="nested"
-              className="flex flex-wrap items-center justify-between gap-2"
+              data-testid="system-permissions-row"
+              className="flex flex-col gap-2"
             >
-              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
-                <Icon icon={ShieldCheck} size="xs" className="text-primary" />
-                <span>System Permissions</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+                  <Icon icon={ShieldCheck} size="xs" className="text-primary" />
+                  <span>System Permissions</span>
+                  <InfoTooltip label="About Dictation permissions">
+                    <span>{DICTATION_PERMISSIONS_CAVEAT}</span>
+                  </InfoTooltip>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-ui text-label-md text-on-surface-variant">
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    {renderPermissionStatus("Microphone", Mic, permissions.microphone)}
+                    {renderPermissionAction(
+                      "microphone",
+                      "Microphone",
+                      permissions.microphone,
+                      onRequestMicrophonePermission,
+                    )}
+                  </div>
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    {renderPermissionStatus("Speech Recognition", AudioLines, speechRecognition)}
+                    {renderPermissionAction(
+                      "speechRecognition",
+                      "Speech Recognition",
+                      speechRecognition,
+                      onRequestSpeechRecognitionPermission,
+                    )}
+                  </div>
+                  {permissions.accessibility !== "granted" ||
+                  permissions.postEvent !== "granted" ? (
+                    <div className="inline-flex flex-wrap items-center gap-1.5">
+                      {renderPermissionStatus(
+                        "Accessibility",
+                        Accessibility,
+                        permissions.accessibility,
+                      )}
+                      <InfoTooltip label="About Accessibility permission">
+                        <span>{ACCESSIBILITY_PASTE_HELPER_COPY}</span>
+                      </InfoTooltip>
+                      {renderPermissionAction(
+                        "accessibility",
+                        "Accessibility",
+                        permissions.accessibility,
+                        onRequestAccessibilityPermission,
+                        { forceOpen: permissions.accessibility === "granted" },
+                      )}
+                    </div>
+                  ) : null}
+                </div>
               </div>
-              <div className="flex items-center gap-gutter-md font-ui text-label-md text-on-surface-variant">
-                {showMic ? (
-                  <span
-                    className="inline-flex items-center gap-1.5"
-                    title={`Microphone: ${permissions.microphone}`}
-                    aria-label={`Microphone: ${permissions.microphone}`}
-                    data-permission-status={permissions.microphone}
-                  >
-                    <Icon icon={Mic} size="xs" />
-                    <span>Microphone</span>
-                    <PermissionStatusIcon status={permissions.microphone} />
-                  </span>
-                ) : null}
-              </div>
+              {permissionError?.key === "microphone" ||
+              permissionError?.key === "speechRecognition" ||
+              permissionError?.key === "accessibility" ? (
+                <p role="alert" className="m-0 font-ui text-[11px] leading-snug text-status-err">
+                  {permissionError.message}
+                </p>
+              ) : null}
             </Card>
           ) : null}
         </div>
