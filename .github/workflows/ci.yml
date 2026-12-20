@@ -5,6 +5,7 @@ on:
     branches: [main, ready-for-release]
   pull_request:
     branches: [main, ready-for-release]
+  workflow_call:
 
 jobs:
   verify:
