@@ -246,6 +246,7 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
   const openBooks = new Set(options.openBooks ?? ["book-1", "book-2"]);
   let deliveryChain: Promise<void> = Promise.resolve();
   let forwardOverlays = true;
+  let speakReplyGate: Promise<void> | null = null;
   let controller: ReadingRoomReadAloudController | null = null;
   let idleBookTwoController: ReadingRoomReadAloudController | null = null;
 
@@ -275,7 +276,13 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
     bookId: "book-1",
     reader: reader.port,
     tts: {
-      speak: (request) => coordinator.speakText(request, "book-1"),
+      speak: async (request) => {
+        const response = await coordinator.speakText(request, "book-1");
+        if (speakReplyGate) {
+          await speakReplyGate;
+        }
+        return response;
+      },
       controlSpeech: (request) => coordinator.control(request),
     },
     chapterPauseMs: 10,
@@ -360,6 +367,16 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
     setForwardOverlays: (value: boolean) => {
       forwardOverlays = value;
     },
+    holdNextSpeakReply: () => {
+      let release!: () => void;
+      speakReplyGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        speakReplyGate = null;
+        release();
+      };
+    },
     cleanup: async () => {
       unregister();
       controller?.dispose();
@@ -423,6 +440,74 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       await harness.cleanup();
     }
   });
+
+  it.each(["Overlay Pill", "Settings", "media-session", "tray"])(
+    "cancels the worker and prevents playback when %s Stop fires during Reading Room loading with a buffered overlay session",
+    async (surface) => {
+      const harness = await createStopHarness();
+      let releaseSpeak = () => {};
+      try {
+        releaseSpeak = harness.holdNextSpeakReply();
+        const playPromise = harness.controller.play();
+        await vi.waitFor(() => {
+          expect(harness.controller.getSnapshot().status).toBe("loading");
+          expect(harness.coordinator.getActivePlayback()).toEqual({
+            sessionId: "sess-1",
+            ownerBookId: "book-1",
+          });
+          expect(harness.overlays.at(-1)).toMatchObject({
+            phase: "speaking",
+            sessionId: "sess-1",
+            ownerBookId: "book-1",
+          });
+        });
+        expect(harness.controller.getActiveSessionId()).toBeNull();
+
+        if (surface === "tray") {
+          await harness.dispatcher.dispatch("stop");
+          await harness.flushDeliveries();
+        } else {
+          await harness.invokeStop({ expectedSessionId: "sess-1" });
+        }
+
+        expect(harness.sent).toEqual([
+          { bookId: "book-1", message: { command: "stop", expectedSessionId: "sess-1" } },
+        ]);
+        expect(harness.controller.getSnapshot().status).toBe("idle");
+        expect(harness.reader.highlighted.at(-1)).toBeNull();
+        expect(harness.workerClient.controlCalls).toEqual([
+          { action: "cancel", session_id: "sess-1" },
+        ]);
+        expect(harness.coordinator.getActivePlayback()).toEqual({
+          sessionId: null,
+          ownerBookId: null,
+        });
+        expect(harness.overlays.at(-1)).toMatchObject({
+          phase: "idle",
+          sessionId: null,
+          ownerBookId: null,
+        });
+
+        releaseSpeak();
+        await playPromise;
+        await flushPromises();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(harness.controller.getSnapshot().status).toBe("idle");
+        expect(harness.reader.highlighted.at(-1)).toBeNull();
+        expect(harness.workerClient.controlCalls).toEqual([
+          { action: "cancel", session_id: "sess-1" },
+        ]);
+        expect(harness.workerClient.speakCalls).toHaveLength(1);
+        expect(harness.overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+        expect(harness.sent.every((entry) => entry.bookId === "book-1")).toBe(true);
+        expect(harness.idleBookTwoController.getSnapshot().status).toBe("idle");
+      } finally {
+        releaseSpeak();
+        await harness.cleanup();
+      }
+    },
+  );
 
   it("cancels ownerless selection, MCP, and Test Playback sessions through the coordinator with duplicate stops as no-ops", async () => {
     const harness = await createStopHarness();
