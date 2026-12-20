@@ -1,4 +1,4 @@
-import type { LibraryRpcRequest } from "@tranquility/shared";
+import { type LibraryRpcRequest, LibraryRpcRequestSchema } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
@@ -122,6 +122,79 @@ describe("createIpcLibraryRepository", () => {
 
     expect(libraryCall).toHaveBeenCalledTimes(31);
     expect(emittedEvents.length).toBe(21);
+  });
+
+  it("forwards Highlight palette RPC operations, emits palette events only on mutations, and hides raw sync metadata", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const defaults = await repo.listHighlightPalette();
+    expect(defaults.map((entry) => entry.id)).toEqual([
+      "botanical-sage",
+      "seafoam-teal",
+      "cerulean",
+      "iris-plum",
+      "coral-rose",
+    ]);
+    for (const entry of defaults) {
+      expect(Object.keys(entry).sort()).toEqual([
+        "color",
+        "createdAt",
+        "id",
+        "name",
+        "sortOrder",
+        "updatedAt",
+      ]);
+    }
+    expect(emittedEvents).toEqual([]);
+
+    const created = await repo.createHighlightPaletteEntry({
+      name: "Study Blue",
+      color: "#3a7d44",
+    });
+    expect(created.id).toMatch(/^hlc-/);
+    expect(emittedEvents).toEqual([{ kind: "palette" }]);
+
+    const updated = await repo.updateHighlightPaletteEntry(created.id, {
+      name: "Ocean",
+      color: "#224466",
+    });
+    expect(updated).toMatchObject({ name: "Ocean", color: "#224466" });
+    expect(emittedEvents).toEqual([{ kind: "palette" }, { kind: "palette" }]);
+
+    const inUse = await repo.createHighlight({
+      bookId: "book-sample-1",
+      color: created.id,
+      anchor: {
+        cfi: "epubcfi(/6/4!/4/10,/1:0,/1:5)",
+        chapterId: "sample-1-ch-02",
+        pageNumber: 12,
+        quote: "quiet",
+      },
+    });
+    expect((await repo.updateHighlight(inUse.id, { color: created.id })).color).toBe(created.id);
+    const eventsBeforeNoopDelete = emittedEvents.length;
+    expect(await repo.deleteHighlightPaletteEntry(created.id)).toEqual({
+      status: "in-use",
+      highlightCount: 1,
+    });
+    expect(emittedEvents).toHaveLength(eventsBeforeNoopDelete);
+    expect(await repo.deleteHighlightPaletteEntry(created.id, { reassignTo: "cerulean" })).toEqual({
+      status: "reassigned",
+      reassignedHighlightCount: 1,
+    });
+    expect(emittedEvents.at(-1)).toEqual({ kind: "palette" });
+
+    expect(LibraryRpcRequestSchema.safeParse({ method: "exportSyncRecords" }).success).toBe(false);
+    expect(Object.keys(repo)).not.toContain("exportSyncRecords");
+    expect(Object.keys(repo)).not.toContain("writeSyncMerge");
+    expect(Object.keys(repo)).not.toContain("deviceId");
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {

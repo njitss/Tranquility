@@ -21,8 +21,12 @@ Any reader-created mark attached to a book in the **Reading Room**, encompassing
 _Avoid_: Markup, margin item
 
 **Highlight**:
-A colored **Passage** marked inside the **Reading Room** using one of Tranquility's five highlight colors.
+A colored **Passage** marked inside the **Reading Room** using a color from the **Highlight Palette**.
 _Avoid_: Underline, swatch mark
+
+**Highlight Palette**:
+The user-managed ordered collection of named colors stored in the **Library**, seeded with five stable-ID defaults, that **Highlights** reference and that syncs and backs up with the **Library**.
+_Avoid_: Color catalog, swatch library, highlight color list
 
 **Note**:
 A user-written margin comment attached to a **Highlight** and its **Passage**.

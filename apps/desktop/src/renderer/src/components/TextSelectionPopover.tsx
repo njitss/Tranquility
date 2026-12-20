@@ -18,11 +18,12 @@ import {
 } from "@tranquility/design-system";
 import {
   DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_PALETTE_IDS,
   type DefinitionLookupResult,
-  HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
   type Note,
+  resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
 import {
   type FocusEvent as ReactFocusEvent,
@@ -65,7 +66,7 @@ const IRIS_SWATCH = tokens.palette.purples["muted-lavender"];
 const IRIS_BORDER = tokens.palette.purples["dusty-plum"];
 const CORAL_SWATCH = tokens.palette.pinks["rose-pink"];
 
-export const HIGHLIGHT_COLOR_META: Record<HighlightColor, HighlightColorMeta> = {
+export const HIGHLIGHT_COLOR_META: Record<string, HighlightColorMeta> = {
   "botanical-sage": {
     label: "Botanical Sage",
     swatchColor: SAGE_SWATCH,
@@ -97,6 +98,20 @@ export const HIGHLIGHT_COLOR_META: Record<HighlightColor, HighlightColorMeta> = 
     highlightBorder: withAlpha(CORAL_SWATCH, 0.65),
   },
 };
+
+const FALLBACK_HIGHLIGHT_COLOR_META = (() => {
+  const resolved = resolveHighlightPaletteEntry([], "unavailable");
+  return {
+    label: resolved.label,
+    swatchColor: resolved.swatchColor,
+    highlightBg: resolved.highlightBg,
+    highlightBorder: resolved.highlightBorder,
+  };
+})();
+
+export function getHighlightColorMeta(color: string): HighlightColorMeta {
+  return HIGHLIGHT_COLOR_META[color] ?? FALLBACK_HIGHLIGHT_COLOR_META;
+}
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -194,10 +209,11 @@ export function TextSelectionPopover({
   onLookupDefinition,
 }: TextSelectionPopoverProps) {
   const activeColor = highlight?.color ?? null;
-  const resolvedColorOrder = colorOrder && colorOrder.length > 0 ? colorOrder : HIGHLIGHT_COLORS;
+  const resolvedColorOrder =
+    colorOrder && colorOrder.length > 0 ? colorOrder : DEFAULT_HIGHLIGHT_PALETTE_IDS;
   const latestColor = resolvedColorOrder[0] ?? DEFAULT_HIGHLIGHT_COLOR;
   const displayedColor = activeColor ?? latestColor;
-  const displayedColorMeta = HIGHLIGHT_COLOR_META[displayedColor];
+  const displayedColorMeta = getHighlightColorMeta(displayedColor);
   const paletteColors = resolvedColorOrder.filter((color) => color !== displayedColor);
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note?.body ?? "");
@@ -752,7 +768,7 @@ export function TextSelectionPopover({
           }}
         >
           {paletteColors.map((color, index) => {
-            const meta = HIGHLIGHT_COLOR_META[color];
+            const meta = getHighlightColorMeta(color);
             return (
               <button
                 key={color}
