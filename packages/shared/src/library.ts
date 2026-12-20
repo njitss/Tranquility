@@ -528,6 +528,19 @@ export const ImportEpubResultSchema = z.discriminatedUnion("status", [
 ]);
 export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
 
+export const ImportEpubBatchResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("cancelled"),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("completed"),
+    results: z.array(ImportEpubResultSchema).min(1),
+    message: z.string().min(1),
+  }),
+]);
+export type ImportEpubBatchResult = z.infer<typeof ImportEpubBatchResultSchema>;
+
 export const DefinitionLookupResultSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("found"),
@@ -642,6 +655,7 @@ export interface LibraryRepository {
   ): Promise<PronunciationEntry>;
   deletePronunciationEntry(entryId: string): Promise<void>;
   importEpub(filePath?: string): Promise<ImportEpubResult>;
+  importEpubs(filePaths?: string[]): Promise<ImportEpubBatchResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
 
@@ -758,6 +772,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   }),
   z.object({ method: z.literal("deletePronunciationEntry"), entryId: NonEmptyIdSchema }),
   z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
+  z.object({ method: z.literal("importEpubs"), filePaths: z.array(z.string()).optional() }),
   z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
 ]);
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
@@ -1633,6 +1648,25 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       status: "stub",
       supportedInSprint: 2,
       ...(filePath !== undefined ? { filePath } : {}),
+      message: "EPUB file import is stubbed in Sprint 1 and arrives in Sprint 2.",
+    });
+  }
+
+  async importEpubs(filePaths?: string[]): Promise<ImportEpubBatchResult> {
+    if (filePaths !== undefined && filePaths.length === 0) {
+      return ImportEpubBatchResultSchema.parse({
+        status: "cancelled",
+        message: "EPUB import cancelled.",
+      });
+    }
+    const targets = filePaths ?? [undefined];
+    const results: ImportEpubResult[] = [];
+    for (const filePath of targets) {
+      results.push(await this.importEpub(filePath));
+    }
+    return ImportEpubBatchResultSchema.parse({
+      status: "completed",
+      results,
       message: "EPUB file import is stubbed in Sprint 1 and arrives in Sprint 2.",
     });
   }
