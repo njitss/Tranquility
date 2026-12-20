@@ -171,14 +171,14 @@ function classifyProviderWriteError(error: unknown): ProviderErrorInfo {
   return { kind: "write-failed", code };
 }
 
-interface BlobDescriptor {
+export interface BlobDescriptor {
   kind: BlobKind;
   sha256: string;
   ext: string;
   filename: string;
 }
 
-function descriptorForBlob(kind: BlobKind, sha256: string, ext?: string): BlobDescriptor {
+export function descriptorForBlob(kind: BlobKind, sha256: string, ext?: string): BlobDescriptor {
   const digest = normalizeSha256(sha256);
   if (kind === "epub") {
     return { kind, sha256: digest, ext: "epub", filename: `${digest}.epub` };

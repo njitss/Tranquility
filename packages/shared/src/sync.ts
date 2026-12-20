@@ -465,6 +465,16 @@ export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 export const SyncPhaseSchema = z.enum(["not-connected", "syncing", "synced", "paused", "error"]);
 export type SyncPhase = z.infer<typeof SyncPhaseSchema>;
 
+export const SyncStorageProviderSchema = z.enum(["local-folder", "google-drive"]);
+export type SyncStorageProvider = z.infer<typeof SyncStorageProviderSchema>;
+
+export const GoogleDriveConnectionMetadataSchema = z
+  .object({
+    connectedAt: SyncTimestampSchema,
+  })
+  .strict();
+export type GoogleDriveConnectionMetadata = z.infer<typeof GoogleDriveConnectionMetadataSchema>;
+
 export const SyncErrorReasonSchema = z.enum([
   "folder-unavailable",
   "permission-denied",
@@ -479,6 +489,7 @@ export const SyncStateSnapshotSchema = z
   .object({
     phase: SyncPhaseSchema,
     connectedFolderPath: z.string().min(1).nullable(),
+    connectedProvider: SyncStorageProviderSchema.optional(),
     lastSyncedAt: SyncTimestampSchema.nullable(),
     pendingCount: z.number().int().nonnegative(),
     errorReason: SyncErrorReasonSchema.nullable(),
@@ -516,3 +527,36 @@ export const SyncConnectResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("error"), reason: SyncConnectErrorReasonSchema }).strict(),
 ]);
 export type SyncConnectResult = z.infer<typeof SyncConnectResultSchema>;
+
+export const GoogleDriveConnectPhaseSchema = z.enum(["connecting", "waiting"]);
+export type GoogleDriveConnectPhase = z.infer<typeof GoogleDriveConnectPhaseSchema>;
+
+export const GoogleDriveConnectErrorReasonSchema = z.enum([
+  "not-configured",
+  "browser-open-failed",
+  "state-mismatch",
+  "authorization-failed",
+  "offline",
+  "token-storage-failed",
+  "folder-unavailable",
+  "permission-denied",
+  "newer-format",
+  "corrupt-remote",
+  "write-failed",
+  "sync-failed",
+]);
+export type GoogleDriveConnectErrorReason = z.infer<typeof GoogleDriveConnectErrorReasonSchema>;
+
+export const GoogleDriveConnectResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("connected") }).strict(),
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z.object({ status: z.literal("denied") }).strict(),
+  z.object({ status: z.literal("timeout") }).strict(),
+  z
+    .object({
+      status: z.literal("error"),
+      reason: GoogleDriveConnectErrorReasonSchema,
+    })
+    .strict(),
+]);
+export type GoogleDriveConnectResult = z.infer<typeof GoogleDriveConnectResultSchema>;

@@ -14,6 +14,7 @@ import {
   nativeTheme,
   powerMonitor,
   protocol,
+  safeStorage,
   shell,
 } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
@@ -31,6 +32,18 @@ import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
+import {
+  GoogleDriveOAuthClient,
+  resolveGoogleDriveOAuthConfig,
+} from "./core/google-drive-oauth.js";
+import {
+  GoogleDriveConnectionService,
+  createGoogleDriveSyncTransportFactory,
+} from "./core/google-drive-sync-controller.js";
+import {
+  GoogleDriveTokenStore,
+  createElectronSafeStorageCipher,
+} from "./core/google-drive-token-store.js";
 import { exportLibraryBackup } from "./core/library-backup-archive.js";
 import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
@@ -276,14 +289,33 @@ async function bootstrapApplication(): Promise<void> {
     userDataDir: runtime.userDataDir,
     appBundlePath: app.getAppPath(),
   });
+  const googleDriveOAuth = new GoogleDriveOAuthClient({
+    config: resolveGoogleDriveOAuthConfig(process.env),
+    tokenStore: new GoogleDriveTokenStore({
+      storageDir: runtime.userDataDir,
+      cipher: createElectronSafeStorageCipher(safeStorage),
+    }),
+    openExternal: (url) => shell.openExternal(url),
+  });
+  const syncEngineRef: { current: SyncEngine | null } = { current: null };
+  const googleDriveService = new GoogleDriveConnectionService({
+    oauth: googleDriveOAuth,
+    createTransport: createGoogleDriveSyncTransportFactory({
+      getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
+    }),
+    beforeDisconnect: () => syncEngineRef.current?.abortActiveSyncWork(),
+  });
   const syncEngine = new SyncEngine({
     settingsStore,
     storage: libraryRepository,
     appVersion: app.getVersion(),
     createTransport: createSyncTransport,
+    createGoogleDriveTransport: googleDriveService.createTransport,
     runBlobPass: createBookBlobPass(blobStore),
     onLibraryChanged: broadcastLibraryChanged,
   });
+  syncEngineRef.current = syncEngine;
+  cleanupSteps.push(() => googleDriveService.cancelConnect());
   cleanupSteps.push(() => syncEngine.dispose());
   const onBrowserWindowFocus = (): void => {
     if (!isQuitting) {
@@ -420,13 +452,38 @@ async function bootstrapApplication(): Promise<void> {
   );
   cleanupSteps.push(() => trayController.destroy());
 
+  const isGoogleDriveConnectedInSettings = (): boolean => {
+    const storage = settingsStore.get().storage;
+    return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
+  };
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
     detectSyncFolders: () => syncFolderDetector.detectCandidates(),
     pickSyncFolder: () => syncFolderDetector.pickFolder(),
-    connectSyncFolder: (folderPath) => syncEngine.connectSyncFolder(folderPath),
-    disconnectSyncFolder: () => syncEngine.disconnectSyncFolder(),
+    connectSyncFolder: async (folderPath) => {
+      const wasGoogleDrive = isGoogleDriveConnectedInSettings();
+      const result = await syncEngine.connectSyncFolder(folderPath);
+      if (wasGoogleDrive && result.status === "connected") {
+        try {
+          await googleDriveService.disconnect();
+        } catch {
+          // Switching providers is complete; best-effort old token cleanup failed.
+        }
+      }
+      return result;
+    },
+    connectGoogleDrive: () =>
+      googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),
+    cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
+    onGoogleDriveConnectPhaseChanged: (listener) =>
+      googleDriveService.onConnectPhaseChanged(listener),
+    disconnectSyncFolder: async () => {
+      if (isGoogleDriveConnectedInSettings()) {
+        await googleDriveService.disconnect();
+      }
+      return syncEngine.disconnectSyncFolder();
+    },
     setSyncPaused: (paused) => syncEngine.setSyncPaused(paused),
     syncNow: () => syncEngine.syncNow(),
   };
@@ -552,6 +609,9 @@ async function bootstrapApplication(): Promise<void> {
     return;
   }
   updateService.scheduleLaunchCheck();
+  if (!isGoogleDriveConnectedInSettings()) {
+    await googleDriveOAuth.revokeAndClearTokens().catch(() => {});
+  }
   syncEngine.start();
 }
 

@@ -23,6 +23,8 @@ import {
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
+  type GoogleDriveConnectPhase,
+  type GoogleDriveConnectResult,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
@@ -93,6 +95,12 @@ const STORAGE_SEARCH_TERMS = [
   "Resume",
   "Disconnect",
   "Connect Folder",
+  "Connect Google Drive",
+  "Google Drive sign-in",
+  "Google Drive OAuth",
+  "Google account",
+  "app data folder",
+  "OAuth",
   "Connected folder",
   "Sync folder",
   "iCloud",
@@ -482,6 +490,8 @@ export function SettingsView({
   const wasOpenRef = useRef(false);
   const navButtonRefs = useRef(new Map<SettingsSection, HTMLButtonElement | null>());
   const titleId = useId();
+  const [googleDriveConnectPhase, setGoogleDriveConnectPhase] =
+    useState<GoogleDriveConnectPhase | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -676,6 +686,22 @@ export function SettingsView({
       .catch(() => {});
     return () => {
       active = false;
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || typeof bridge.onGoogleDriveConnectPhaseChanged !== "function") {
+      return;
+    }
+    let active = true;
+    const unsubscribe = bridge.onGoogleDriveConnectPhaseChanged((phase) => {
+      if (active && phase) {
+        setGoogleDriveConnectPhase(phase);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
     };
   }, [bridge]);
 
@@ -1659,14 +1685,10 @@ export function SettingsView({
       setSyncState(NOT_CONNECTED_SYNC_STATE);
       return;
     }
-    try {
-      const nextState = await bridge.disconnectSyncFolder();
-      setSyncConnectError(null);
-      if (nextState) {
-        setSyncState(nextState);
-      }
-    } catch {
-      // Main process remains authoritative via onSyncStateChanged.
+    const nextState = await bridge.disconnectSyncFolder();
+    setSyncConnectError(null);
+    if (nextState) {
+      setSyncState(nextState);
     }
   };
 
@@ -1700,6 +1722,31 @@ export function SettingsView({
       return failure;
     } finally {
       setSyncConnecting(false);
+    }
+  };
+
+  const handleConnectGoogleDrive = async (): Promise<GoogleDriveConnectResult> => {
+    if (!bridge || typeof bridge.connectGoogleDrive !== "function") {
+      return { status: "error", reason: "authorization-failed" };
+    }
+    setGoogleDriveConnectPhase("connecting");
+    try {
+      return await bridge.connectGoogleDrive();
+    } catch {
+      return { status: "error", reason: "authorization-failed" };
+    } finally {
+      setGoogleDriveConnectPhase(null);
+    }
+  };
+
+  const handleCancelGoogleDriveConnect = async (): Promise<void> => {
+    if (!bridge || typeof bridge.cancelGoogleDriveConnect !== "function") {
+      return;
+    }
+    try {
+      await bridge.cancelGoogleDriveConnect();
+    } catch {
+      // Cancelling a pending OAuth listener is best-effort.
     }
   };
 
@@ -1919,6 +1966,9 @@ export function SettingsView({
                 onClearConnectError={() => setSyncConnectError(null)}
                 onPickFolder={handlePickSyncFolder}
                 onConnectFolder={handleConnectSyncFolder}
+                googleDriveConnectPhase={googleDriveConnectPhase}
+                onConnectGoogleDrive={handleConnectGoogleDrive}
+                onCancelGoogleDriveConnect={handleCancelGoogleDriveConnect}
                 onSyncNow={handleSyncNow}
                 onPause={handlePauseSync}
                 onResume={handleResumeSync}

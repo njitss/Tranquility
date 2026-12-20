@@ -22,6 +22,9 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type {
+  GoogleDriveConnectErrorReason,
+  GoogleDriveConnectPhase,
+  GoogleDriveConnectResult,
   LibraryBackupExportResult,
   LibraryBackupPreview,
   LibraryBackupRestoreConfirmResult,
@@ -39,7 +42,7 @@ export const STORAGE_PRIVACY_NOTE =
   "Tranquility saves unencrypted Library data in the sync folder. Your cloud provider finishes uploading changes in the background, and anyone with access to the folder can see those files.";
 
 export const STORAGE_NOT_CONNECTED_DESCRIPTION =
-  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder. Tranquility creates the folder for you.";
+  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you.";
 
 export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
 
@@ -64,6 +67,36 @@ export const CHOOSE_SYNC_FOLDER_DESCRIPTION =
 export const NO_SYNC_FOLDER_CANDIDATES_COPY =
   "No suggested folders found. Choose a folder to continue.";
 
+export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
+  "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";
+
+export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
+  "not-configured":
+    "Google Drive sign-in isn’t available in this build. Choose a sync folder instead.",
+  "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
+  "state-mismatch": "Google Drive sign-in couldn’t be verified. Try again.",
+  "authorization-failed": "Couldn’t connect to Google Drive. Try again.",
+  offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  "token-storage-failed": "Couldn’t store Google Drive sign-in securely in Keychain. Try again.",
+  "folder-unavailable":
+    "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  "permission-denied":
+    "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
+  "newer-format":
+    "This Google Drive sync data was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote": "Some files in Google Drive couldn’t be read. Try again.",
+  "write-failed": "Couldn’t save changes to Google Drive. Your Library is safe on this Mac.",
+  "sync-failed": "Google Drive isn’t connected. Couldn’t finish setting up sync. Try again.",
+};
+
+const GOOGLE_DRIVE_DENIED_COPY =
+  "Google Drive access was denied. Tranquility needs access to its app data folder to sync. Try again if you change your mind.";
+const GOOGLE_DRIVE_CANCELLED_COPY =
+  "Google Drive sign-in was cancelled. Try again when you’re ready.";
+const GOOGLE_DRIVE_TIMEOUT_COPY = "Google Drive sign-in timed out. Try again.";
+const GOOGLE_DRIVE_CONNECTING_COPY = "Connecting to Google Drive…";
+const GOOGLE_DRIVE_WAITING_COPY = "Waiting for you to finish signing in with your browser…";
+
 const SYNC_CONNECT_ERROR_COPY: Record<SyncConnectErrorReason, string> = {
   "invalid-folder": "That folder can’t be used for sync. Choose another folder.",
   "permission-denied":
@@ -86,6 +119,21 @@ const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"]>, str
   "corrupt-remote":
     "Some files in the sync folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
   "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
+};
+
+const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<
+  NonNullable<SyncStateSnapshot["errorReason"]>,
+  string
+> = {
+  "folder-unavailable": "Can’t reach Google Drive right now. Your Library is safe on this Mac.",
+  "provider-timeout": "Can’t reach Google Drive right now. Your Library is safe on this Mac.",
+  "permission-denied":
+    "Tranquility can’t access Google Drive. Disconnect and reconnect Google Drive, or try again.",
+  "newer-format":
+    "This Google Drive sync data was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in Google Drive couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed": "Couldn’t save changes to Google Drive. Your Library is safe on this Mac.",
 };
 
 const ICON_ACTION_CLASS =
@@ -114,6 +162,9 @@ export interface StorageSectionProps {
   onClearConnectError?: () => void;
   onPickFolder: () => Promise<SyncFolderPickResult>;
   onConnectFolder: (path: string) => Promise<SyncConnectResult>;
+  googleDriveConnectPhase?: GoogleDriveConnectPhase | null;
+  onConnectGoogleDrive?: () => Promise<GoogleDriveConnectResult>;
+  onCancelGoogleDriveConnect?: () => Promise<void>;
   onSyncNow: () => unknown;
   onPause: () => unknown;
   onResume: () => unknown;
@@ -135,6 +186,8 @@ function resolveStatus(syncState: SyncStateSnapshot, connecting: boolean): Statu
   if (connecting) {
     return { label: "Connecting…", detail: null, busy: true };
   }
+  const errorCopy =
+    syncState.connectedProvider === "google-drive" ? GOOGLE_DRIVE_SYNC_ERROR_COPY : SYNC_ERROR_COPY;
   switch (syncState.phase) {
     case "not-connected":
       return { label: "Not connected", detail: null, busy: false };
@@ -147,8 +200,8 @@ function resolveStatus(syncState: SyncStateSnapshot, connecting: boolean): Statu
         label: "Couldn’t sync",
         detail:
           syncState.errorReason !== null
-            ? SYNC_ERROR_COPY[syncState.errorReason]
-            : SYNC_ERROR_COPY["write-failed"],
+            ? errorCopy[syncState.errorReason]
+            : errorCopy["write-failed"],
         busy: false,
       };
     case "synced":
@@ -173,6 +226,9 @@ export function StorageSection({
   onClearConnectError,
   onPickFolder,
   onConnectFolder,
+  googleDriveConnectPhase = null,
+  onConnectGoogleDrive,
+  onCancelGoogleDriveConnect,
   onSyncNow,
   onPause,
   onResume,
@@ -188,8 +244,13 @@ export function StorageSection({
   const [pickerBusy, setPickerBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localConnectError, setLocalConnectError] = useState<SyncConnectErrorReason | null>(null);
+  const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false);
+  const [googleDriveOutcome, setGoogleDriveOutcome] = useState<GoogleDriveConnectResult | null>(
+    null,
+  );
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(false);
   const [libraryBackupOpen, setLibraryBackupOpen] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
@@ -218,6 +279,11 @@ export function StorageSection({
 
   const effectiveConnecting = connecting || submitting;
   const modalBusy = effectiveConnecting || pickerBusy;
+  const googleDriveBusy = googleDriveConnecting;
+  const connectFlowBusy = modalBusy || googleDriveBusy;
+  const effectiveGoogleDrivePhase = googleDriveBusy
+    ? (googleDriveConnectPhase ?? "connecting")
+    : null;
   const effectiveConnectError = connectError ?? localConnectError;
   const isConnected = syncState.phase !== "not-connected";
   const status = resolveStatus(syncState, effectiveConnecting);
@@ -296,6 +362,7 @@ export function StorageSection({
     if (controlsDisabled) {
       return;
     }
+    setDisconnectError(false);
     setConfirmingDisconnect(true);
   };
 
@@ -312,9 +379,12 @@ export function StorageSection({
       return;
     }
     setDisconnecting(true);
+    setDisconnectError(false);
     try {
       await onDisconnect();
       setConfirmingDisconnect(false);
+    } catch {
+      setDisconnectError(true);
     } finally {
       setDisconnecting(false);
     }
@@ -322,6 +392,7 @@ export function StorageSection({
 
   const clearConnectError = () => {
     setLocalConnectError(null);
+    setGoogleDriveOutcome(null);
     onClearConnectError?.();
   };
 
@@ -332,7 +403,7 @@ export function StorageSection({
   };
 
   const closeConnectModal = () => {
-    if (modalBusy) {
+    if (connectFlowBusy) {
       return;
     }
     setConnectModalOpen(false);
@@ -341,7 +412,7 @@ export function StorageSection({
   };
 
   const connectPath = async (path: string) => {
-    if (submitting || connecting) {
+    if (submitting || connecting || googleDriveConnecting) {
       return;
     }
     setSubmitting(true);
@@ -362,15 +433,52 @@ export function StorageSection({
     }
   };
 
+  const handleConnectGoogleDrive = async () => {
+    if (connectFlowBusy) {
+      return;
+    }
+    setGoogleDriveConnecting(true);
+    setGoogleDriveOutcome(null);
+    clearConnectError();
+    try {
+      const result: GoogleDriveConnectResult = onConnectGoogleDrive
+        ? await onConnectGoogleDrive()
+        : { status: "error", reason: "not-configured" };
+      if (result.status === "connected") {
+        setConnectModalOpen(false);
+        setSelectedPath(null);
+        setLocalConnectError(null);
+        setGoogleDriveOutcome(null);
+      } else {
+        setGoogleDriveOutcome(result);
+      }
+    } catch {
+      setGoogleDriveOutcome({ status: "error", reason: "authorization-failed" });
+    } finally {
+      setGoogleDriveConnecting(false);
+    }
+  };
+
+  const handleCancelGoogleDriveConnect = async () => {
+    if (!googleDriveConnecting) {
+      return;
+    }
+    try {
+      await onCancelGoogleDriveConnect?.();
+    } catch {
+      // Cancelling the pending Google Drive sign-in is best-effort.
+    }
+  };
+
   const handleUseSelected = () => {
-    if (!selectedPath || modalBusy) {
+    if (!selectedPath || connectFlowBusy) {
       return;
     }
     void connectPath(selectedPath);
   };
 
   const handleChooseAnother = async () => {
-    if (modalBusy) {
+    if (connectFlowBusy) {
       return;
     }
     setPickerBusy(true);
@@ -578,7 +686,15 @@ export function StorageSection({
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                      {syncState.connectedFolderPath ? (
+                      {syncState.connectedProvider === "google-drive" ? (
+                        <span
+                          title="Google Drive app data folder"
+                          aria-label="Sync provider: Google Drive"
+                          className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                        >
+                          Sync provider: Google Drive
+                        </span>
+                      ) : syncState.connectedFolderPath ? (
                         <span
                           title={syncState.connectedFolderPath}
                           aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
@@ -702,28 +818,37 @@ export function StorageSection({
                       className="m-0 min-w-0 rounded-default p-2.5 bg-error-container/40 border border-error/30 flex flex-wrap items-center justify-between gap-2"
                     >
                       <span className="font-ui text-label-md text-on-surface">
-                        Stop syncing with this folder? Local books stay on this Mac.
+                        {syncState.connectedProvider === "google-drive"
+                          ? "Disconnect Google Drive? Local books stay on this Mac. Data in Google Drive won’t be deleted."
+                          : "Stop syncing with this folder? Local books stay on this Mac."}
                       </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span ref={disconnectCancelWrapRef}>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <div className="flex items-center gap-1.5">
+                          <span ref={disconnectCancelWrapRef}>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={disconnecting}
+                              onClick={cancelDisconnectConfirm}
+                            >
+                              Cancel
+                            </Button>
+                          </span>
                           <Button
-                            variant="secondary"
+                            variant="danger"
                             size="sm"
                             disabled={disconnecting}
-                            onClick={cancelDisconnectConfirm}
+                            aria-busy={disconnecting ? true : undefined}
+                            onClick={() => void handleConfirmDisconnect()}
                           >
-                            Cancel
+                            Disconnect
                           </Button>
-                        </span>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          disabled={disconnecting}
-                          aria-busy={disconnecting ? true : undefined}
-                          onClick={() => void handleConfirmDisconnect()}
-                        >
-                          Disconnect
-                        </Button>
+                        </div>
+                        {disconnectError ? (
+                          <p role="alert" className="m-0 font-ui text-[11px] text-status-err">
+                            Couldn’t disconnect. Try again.
+                          </p>
+                        ) : null}
                       </div>
                     </fieldset>
                   ) : null}
@@ -825,9 +950,9 @@ export function StorageSection({
           }}
           aria-labelledby={titleId}
           aria-describedby={descriptionId}
-          aria-busy={modalBusy ? true : undefined}
-          closeOnEscape={!modalBusy}
-          closeOnBackdropClick={!modalBusy}
+          aria-busy={connectFlowBusy ? true : undefined}
+          closeOnEscape={!connectFlowBusy}
+          closeOnBackdropClick={!connectFlowBusy}
           className="max-w-[460px]"
         >
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/60">
@@ -844,7 +969,7 @@ export function StorageSection({
               type="button"
               aria-label="Close Choose a Sync Folder"
               title="Close Choose a Sync Folder"
-              disabled={modalBusy}
+              disabled={connectFlowBusy}
               onClick={closeConnectModal}
               className={ICON_ACTION_CLASS}
             >
@@ -858,6 +983,63 @@ export function StorageSection({
           >
             {CHOOSE_SYNC_FOLDER_DESCRIPTION}
           </p>
+
+          <section
+            aria-label="Google Drive sync option"
+            className="rounded-default bg-surface-container-low border border-outline-variant p-2.5 flex flex-col gap-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="font-label text-label-md font-semibold text-on-surface">
+                  Google Drive
+                </span>
+                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                  {GOOGLE_DRIVE_OPTION_DESCRIPTION}
+                </span>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={connectFlowBusy}
+                aria-busy={googleDriveBusy ? true : undefined}
+                onClick={() => void handleConnectGoogleDrive()}
+              >
+                {googleDriveBusy
+                  ? effectiveGoogleDrivePhase === "waiting"
+                    ? "Waiting for browser…"
+                    : "Connecting…"
+                  : "Connect Google Drive…"}
+              </Button>
+            </div>
+          </section>
+
+          {effectiveGoogleDrivePhase ? (
+            <output
+              aria-live="polite"
+              aria-busy="true"
+              className="font-ui text-label-md text-on-surface"
+            >
+              {effectiveGoogleDrivePhase === "waiting"
+                ? GOOGLE_DRIVE_WAITING_COPY
+                : GOOGLE_DRIVE_CONNECTING_COPY}
+            </output>
+          ) : googleDriveOutcome?.status === "cancelled" ? (
+            <output aria-live="polite" className="font-ui text-label-md text-on-surface-variant">
+              {GOOGLE_DRIVE_CANCELLED_COPY}
+            </output>
+          ) : googleDriveOutcome?.status === "denied" ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {GOOGLE_DRIVE_DENIED_COPY}
+            </p>
+          ) : googleDriveOutcome?.status === "timeout" ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {GOOGLE_DRIVE_TIMEOUT_COPY}
+            </p>
+          ) : googleDriveOutcome?.status === "error" ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {GOOGLE_DRIVE_CONNECT_ERROR_COPY[googleDriveOutcome.reason]}
+            </p>
+          ) : null}
 
           {candidates.length > 0 ? (
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
@@ -877,7 +1059,7 @@ export function StorageSection({
                       name="sync-folder-choice"
                       value={candidate.path}
                       checked={selected}
-                      disabled={modalBusy}
+                      disabled={connectFlowBusy}
                       onChange={() => {
                         setSelectedPath(candidate.path);
                         clearConnectError();
@@ -912,13 +1094,20 @@ export function StorageSection({
           ) : null}
 
           <div className="pt-2 flex items-center justify-end gap-2">
-            <Button variant="secondary" size="sm" disabled={modalBusy} onClick={closeConnectModal}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={modalBusy}
+              onClick={
+                googleDriveBusy ? () => void handleCancelGoogleDriveConnect() : closeConnectModal
+              }
+            >
               Cancel
             </Button>
             <Button
               variant="secondary"
               size="sm"
-              disabled={modalBusy}
+              disabled={connectFlowBusy}
               aria-busy={pickerBusy ? true : undefined}
               onClick={() => void handleChooseAnother()}
             >
@@ -927,7 +1116,7 @@ export function StorageSection({
             <Button
               variant="primary"
               size="sm"
-              disabled={!selectedPath || modalBusy}
+              disabled={!selectedPath || connectFlowBusy}
               aria-busy={effectiveConnecting ? true : undefined}
               onClick={handleUseSelected}
             >

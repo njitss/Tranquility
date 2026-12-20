@@ -3,6 +3,8 @@ import {
   CreateCustomVoiceRequestSchema,
   CustomVoiceIdSchema,
   DeleteModelCacheRequestSchema,
+  type GoogleDriveConnectPhase,
+  type GoogleDriveConnectResult,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
@@ -62,6 +64,9 @@ export interface StorageSyncIpcPort {
   detectSyncFolders(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder(): Promise<SyncFolderPickResult>;
   connectSyncFolder(path: string): Promise<SyncConnectResult>;
+  connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
+  cancelGoogleDriveConnect(): Promise<void>;
+  onGoogleDriveConnectPhaseChanged(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
   disconnectSyncFolder(): Promise<SyncStateSnapshot>;
   setSyncPaused(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow(): Promise<SyncStateSnapshot>;
@@ -391,6 +396,18 @@ export function registerIpcHandlers(
     }
     return options.sync.connectSyncFolder(folderPath);
   });
+  ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.connectGoogleDrive();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.cancelGoogleDriveConnect();
+  });
   ipcMain.handle(IPC_CHANNELS.SYNC_DISCONNECT, () => {
     if (!options.sync) {
       return unavailableSync();
@@ -473,6 +490,12 @@ export function registerIpcHandlers(
       })
     : () => {};
 
+  const unsubGoogleDrivePhase = options.sync
+    ? options.sync.onGoogleDriveConnectPhaseChanged((phase) => {
+        broadcast(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED, phase);
+      })
+    : () => {};
+
   return () => {
     detachAudioHost();
     unsubSettings();
@@ -481,6 +504,7 @@ export function registerIpcHandlers(
     unsubMcpStatus();
     unsubUpdateState();
     unsubSyncState();
+    unsubGoogleDrivePhase();
     for (const channel of Object.values(IPC_CHANNELS)) {
       ipcMain.removeHandler(channel);
     }
