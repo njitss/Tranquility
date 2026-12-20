@@ -344,6 +344,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       collections: collectionRows.map((row) => ({
         id: row.id,
         name: row.name,
+        parentId: row.parent_id,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
@@ -391,7 +392,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     });
   }
 
-  writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): void {
+  writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): boolean {
     const parsedRecords = SyncRecordsSchema.parse(input);
     const localSeedBookIds = new Set(
       (
@@ -445,10 +446,11 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         device_id = excluded.device_id
     `);
     const upsertCollection = this.db.prepare(`
-      INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
+        parent_id = excluded.parent_id,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at,
@@ -506,7 +508,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         device_id = excluded.device_id
     `);
 
-    const tx = this.db.transaction(() => {
+    const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
       const winningBooks = selectWinningRecords(records.books, localRecords.books);
       const winningCollections = selectWinningRecords(
@@ -549,6 +551,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         upsertCollection.run(
           collection.id,
           collection.name,
+          collection.parentId,
           collection.createdAt,
           collection.updatedAt,
           collection.deletedAt,
@@ -602,13 +605,25 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           bookmark.deviceId,
         );
       }
+      return (
+        winningBooks.length +
+          winningCollections.length +
+          winningBookCollections.length +
+          winningHighlights.length +
+          winningNotes.length +
+          winningBookmarks.length >
+        0
+      );
     });
-    tx();
+    const wroteChanges = tx();
 
     if (maxUpdatedAtMs !== null) {
       this.lastTimestampMs = Math.max(this.lastTimestampMs, maxUpdatedAtMs);
     }
-    options.onCommitted?.();
+    if (wroteChanges) {
+      options.onCommitted?.();
+    }
+    return wroteChanges;
   }
 
   private findMaxUpdatedAtMs(records: SyncRecords): number | null {

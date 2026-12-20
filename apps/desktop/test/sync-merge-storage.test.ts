@@ -66,7 +66,9 @@ const SEED_BOOK: Book = {
 
 const FIXTURE_SEED: LibrarySeedData = {
   books: [REAL_BOOK, SEED_BOOK],
-  collections: [{ id: "col-real", name: "Field Notes", createdAt: "2026-11-15T10:00:00.000Z" }],
+  collections: [
+    { id: "col-real", name: "Field Notes", parentId: null, createdAt: "2026-11-15T10:00:00.000Z" },
+  ],
   highlights: [
     {
       id: "hl-real",
@@ -165,6 +167,7 @@ const makeHighlight = (overrides: Record<string, unknown> = {}) => ({
 const makeCollection = (overrides: Record<string, unknown> = {}) => ({
   id: "col-real",
   name: "Field Notes",
+  parentId: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2099-01-04T00:00:00.000Z",
   deletedAt: null,
@@ -506,6 +509,163 @@ describe("SQLite sync merge integration", () => {
     ).toEqual(["bm-real", "hl-real", "note-real"]);
   });
 
+  it("does not broadcast or report merged for stale or identical remote records", async () => {
+    const { storage } = await openRepo();
+    const before = storage.exportSyncRecords();
+    let committed = 0;
+    const staleRecords = SyncRecordsSchema.parse({
+      ...emptyRecords(),
+      books: [
+        makeBook({
+          id: "book-real",
+          title: "Stale Remote Title",
+          updatedAt: "2020-01-01T00:00:00.000Z",
+        }),
+      ],
+    });
+    const wroteStale = storage.writeSyncMerge(staleRecords, {
+      onCommitted: () => {
+        committed += 1;
+      },
+    });
+    expect(wroteStale).toBe(false);
+    expect(committed).toBe(0);
+    expect(storage.exportSyncRecords()).toEqual(before);
+
+    const makeSnapshotFile = (records: SyncRecords) => ({
+      fileName: `${REMOTE_DEVICE}.json`,
+      content: JSON.stringify({
+        formatVersion: 1,
+        writerDeviceId: REMOTE_DEVICE,
+        appVersion: "0.1.0",
+        exportedAt: "2026-12-20T05:00:00.000Z",
+        records,
+      }),
+    });
+    const staleApply = applyRemoteSyncSnapshots(storage, [makeSnapshotFile(staleRecords)], {
+      onCommitted: () => {
+        committed += 1;
+      },
+    });
+    expect(staleApply.status).toBe("unchanged");
+    expect(committed).toBe(0);
+    expect(storage.exportSyncRecords()).toEqual(before);
+
+    const identicalApply = applyRemoteSyncSnapshots(storage, [makeSnapshotFile(before)], {
+      onCommitted: () => {
+        committed += 1;
+      },
+    });
+    expect(identicalApply.status).toBe("unchanged");
+    expect(committed).toBe(0);
+    expect(storage.exportSyncRecords()).toEqual(before);
+
+    const wroteFresh = storage.writeSyncMerge(
+      SyncRecordsSchema.parse({
+        ...emptyRecords(),
+        books: [
+          makeBook({
+            id: "book-real",
+            title: "Fresh Remote Title",
+            updatedAt: "2099-10-01T00:00:00.000Z",
+          }),
+        ],
+      }),
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(wroteFresh).toBe(true);
+    expect(committed).toBe(1);
+  });
+
+  it("resolves nested Collection children of tombstoned remote parents to root while local deletes keep cascading promotion", async () => {
+    const { repo, storage } = await openRepo();
+    const parent = await repo.createCollection({ name: "Parent" });
+    const child = await repo.createCollection({ name: "Child", parentId: parent.id });
+    await repo.assignBookToCollection("book-real", child.id);
+    expect(
+      (await repo.listCollections()).find((collection) => collection.id === child.id),
+    ).toMatchObject({
+      parentId: parent.id,
+    });
+
+    const parentTombstone = emptyRecords();
+    parentTombstone.collections = [
+      {
+        id: parent.id,
+        name: "Parent",
+        parentId: null,
+        createdAt: parent.createdAt,
+        updatedAt: "2099-11-01T00:00:00.000Z",
+        deletedAt: "2099-11-01T00:00:00.000Z",
+        deviceId: REMOTE_DEVICE,
+      },
+    ];
+    storage.writeSyncMerge(SyncRecordsSchema.parse(parentTombstone));
+
+    const afterTombstone = await repo.listCollections();
+    expect(afterTombstone.some((collection) => collection.id === parent.id)).toBe(false);
+    expect(afterTombstone.find((collection) => collection.id === child.id)?.parentId).toBeNull();
+    const exportedTombstone = storage.exportSyncRecords();
+    expect(
+      exportedTombstone.collections.find((collection) => collection.id === child.id)?.parentId,
+    ).toBe(parent.id);
+    expect(
+      exportedTombstone.collections.find((collection) => collection.id === parent.id),
+    ).toMatchObject({
+      parentId: null,
+      deletedAt: "2099-11-01T00:00:00.000Z",
+    });
+    expect((await repo.getBook("book-real"))?.collectionIds).toContain(child.id);
+
+    const parentLive = emptyRecords();
+    parentLive.collections = [
+      {
+        id: parent.id,
+        name: "Parent",
+        parentId: null,
+        createdAt: parent.createdAt,
+        updatedAt: "2099-12-01T00:00:00.000Z",
+        deletedAt: null,
+        deviceId: REMOTE_DEVICE,
+      },
+    ];
+    storage.writeSyncMerge(SyncRecordsSchema.parse(parentLive));
+    const afterReactivate = await repo.listCollections();
+    expect(afterReactivate.some((collection) => collection.id === parent.id)).toBe(true);
+    expect(afterReactivate.find((collection) => collection.id === child.id)?.parentId).toBe(
+      parent.id,
+    );
+
+    const localParent = await repo.createCollection({ name: "Local Parent" });
+    const localChild = await repo.createCollection({
+      name: "Local Child",
+      parentId: localParent.id,
+    });
+    await repo.assignBookToCollection("book-real", localParent.id);
+    await repo.assignBookToCollection("book-real", localChild.id);
+    await repo.deleteCollection(localParent.id);
+    const afterLocalDelete = await repo.listCollections();
+    expect(afterLocalDelete.some((collection) => collection.id === localParent.id)).toBe(false);
+    expect(
+      afterLocalDelete.find((collection) => collection.id === localChild.id)?.parentId,
+    ).toBeNull();
+    expect((await repo.getBook("book-real"))?.collectionIds).not.toContain(localParent.id);
+    expect((await repo.getBook("book-real"))?.collectionIds).toContain(localChild.id);
+    const exportedAfterLocalDelete = storage.exportSyncRecords();
+    expect(
+      exportedAfterLocalDelete.collections.find((collection) => collection.id === localChild.id)
+        ?.parentId,
+    ).toBeNull();
+    expect(
+      exportedAfterLocalDelete.collections.find((collection) => collection.id === localParent.id)
+        ?.deletedAt,
+    ).not.toBeNull();
+  });
+
   it("serializes the full local projection deterministically with tombstones and excludes seed/local-only data", async () => {
     const { repo, storage } = await openRepo();
     await repo.deleteBookmark("bm-real");
@@ -535,6 +695,10 @@ describe("SQLite sync merge integration", () => {
       throw new Error("Expected valid snapshot");
     }
     expect(parsed.snapshot.records.books.some((book) => book.id === "book-real")).toBe(true);
+    expect(
+      parsed.snapshot.records.collections.find((collection) => collection.id === "col-real")
+        ?.parentId,
+    ).toBeNull();
     expect(
       parsed.snapshot.records.bookmarks.find((bookmark) => bookmark.id === "bm-real")?.deletedAt,
     ).not.toBeNull();

@@ -89,6 +89,7 @@ export const SyncCollectionRecordSchema = z
   .object({
     id: z.string().min(1),
     name: z.string().min(1),
+    parentId: z.string().min(1).nullable(),
     createdAt: SyncTimestampSchema,
     ...SyncRecordMetadataSchema.shape,
   })

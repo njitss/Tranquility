@@ -74,6 +74,7 @@ const makeCollection = (
   overrides: Partial<SyncCollectionRecord> & Pick<SyncCollectionRecord, "id">,
 ): SyncCollectionRecord => ({
   name: "Field Notes",
+  parentId: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -106,6 +107,7 @@ const createFakeStorage = (overrides: Partial<SyncStoragePort> = {}) => {
     writeSyncMerge: (records, options) => {
       writes.push({ records, onCommitted: options?.onCommitted });
       options?.onCommitted?.();
+      return true;
     },
     ...overrides,
   };
@@ -127,7 +129,7 @@ describe("sync snapshot serialization and filenames", () => {
       }),
     ];
     records.collections = [
-      makeCollection({ id: "col-2" }),
+      makeCollection({ id: "col-2", parentId: "col-1" }),
       makeCollection({ id: "col-1", deletedAt: tombstoneAt, updatedAt: tombstoneAt }),
     ];
 
@@ -196,6 +198,7 @@ describe("sync snapshot serialization and filenames", () => {
       "col-1",
       "col-2",
     ]);
+    expect(parsed.records.collections[1]?.parentId).toBe("col-1");
     expect(parsed.records.books[0]).toMatchObject({
       title: "Deleted Book",
       epubSha256: REAL_SHA,
@@ -388,6 +391,112 @@ describe("sync snapshot validation and failure isolation", () => {
     expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxTotalRecords).toBeGreaterThanOrEqual(
       DEFAULT_SYNC_SNAPSHOT_LIMITS.maxRecordsPerEntity,
     );
+    expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxFiles).toBeGreaterThanOrEqual(128);
+    expect(DEFAULT_SYNC_SNAPSHOT_LIMITS.maxMergedRecords).toBeGreaterThanOrEqual(
+      DEFAULT_SYNC_SNAPSHOT_LIMITS.maxTotalRecords,
+    );
+  });
+
+  it("enforces aggregate scan file-count and merged-record caps without truncation", () => {
+    const fileA = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: DEVICE_A },
+        { books: [makeBook({ id: "book-1" })], collections: [] },
+      ),
+    );
+    const fileB = JSON.stringify(
+      makeSnapshot(
+        { writerDeviceId: DEVICE_B },
+        { books: [makeBook({ id: "book-2", deviceId: DEVICE_B })], collections: [] },
+      ),
+    );
+
+    const tooManyFiles = scanSyncSnapshots(
+      [
+        { fileName: `${DEVICE_A}.json`, content: fileA },
+        { fileName: `${DEVICE_B}.json`, content: fileB },
+      ],
+      { limits: { maxFiles: 1 } },
+    );
+    expect(tooManyFiles).toMatchObject({ status: "limit-exceeded", reason: "file-count" });
+    expect("records" in tooManyFiles).toBe(false);
+
+    const ignoredDoesNotCount = scanSyncSnapshots(
+      [
+        { fileName: `${DEVICE_A}.json`, content: fileA },
+        { fileName: `${DEVICE_B} 2.json`, content: fileB },
+        { fileName: ".hidden.json", content: fileB },
+      ],
+      { limits: { maxFiles: 1 } },
+    );
+    expect(ignoredDoesNotCount.status).toBe("ready");
+
+    const aggregateCap = scanSyncSnapshots(
+      [
+        { fileName: `${DEVICE_A}.json`, content: fileA },
+        { fileName: `${DEVICE_B}.json`, content: fileB },
+      ],
+      { limits: { maxMergedRecords: 1 } },
+    );
+    expect(aggregateCap).toMatchObject({ status: "limit-exceeded", reason: "record-count" });
+    expect("records" in aggregateCap).toBe(false);
+
+    const sameRecordConvergesUnderCap = scanSyncSnapshots(
+      [
+        {
+          fileName: `${DEVICE_A}.json`,
+          content: fileA,
+        },
+        {
+          fileName: `${DEVICE_B}.json`,
+          content: JSON.stringify(
+            makeSnapshot(
+              { writerDeviceId: DEVICE_B },
+              {
+                books: [
+                  makeBook({
+                    id: "book-1",
+                    title: "Newer Remote",
+                    deviceId: DEVICE_B,
+                    updatedAt: "2026-12-12T00:00:00.000Z",
+                  }),
+                ],
+                collections: [],
+              },
+            ),
+          ),
+        },
+      ],
+      { limits: { maxMergedRecords: 1 } },
+    );
+    expect(sameRecordConvergesUnderCap.status).toBe("ready");
+    if (sameRecordConvergesUnderCap.status !== "ready") {
+      throw new Error("Expected ready scan under deduplicated record cap");
+    }
+    expect(sameRecordConvergesUnderCap.records.books).toHaveLength(1);
+    expect(sameRecordConvergesUnderCap.records.books[0]?.title).toBe("Newer Remote");
+
+    const { storage, writes } = createFakeStorage();
+    let committed = 0;
+    const blockedApply = applyRemoteSyncSnapshots(
+      storage,
+      [
+        { fileName: `${DEVICE_A}.json`, content: fileA },
+        { fileName: `${DEVICE_B}.json`, content: fileB },
+      ],
+      {
+        limits: { maxFiles: 1 },
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(blockedApply).toMatchObject({
+      status: "blocked-limit-exceeded",
+      reason: "file-count",
+    });
+    expect(writes).toHaveLength(0);
+    expect(committed).toBe(0);
   });
 
   it("scans only exact device snapshot filenames, isolates bad files, and merges deterministically", () => {
@@ -620,6 +729,29 @@ describe("applying remote snapshots through the sync storage port", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0]?.records.books.map((book) => book.id)).toEqual(["book-valid"]);
     expect(committed).toBe(1);
+  });
+
+  it("reports unchanged without broadcasting when storage applies no changes", () => {
+    const { storage } = createFakeStorage({
+      writeSyncMerge: () => false,
+    });
+    let committed = 0;
+    const result = applyRemoteSyncSnapshots(
+      storage,
+      [
+        {
+          fileName: `${DEVICE_A}.json`,
+          content: JSON.stringify(makeSnapshot()),
+        },
+      ],
+      {
+        onCommitted: () => {
+          committed += 1;
+        },
+      },
+    );
+    expect(result.status).toBe("unchanged");
+    expect(committed).toBe(0);
   });
 
   it("propagates storage commit failures without invoking onCommitted", () => {

@@ -57,6 +57,7 @@ const baseBook = {
 const baseCollection = {
   id: "col-1",
   name: "Field Notes",
+  parentId: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -204,6 +205,57 @@ describe("Sync record contracts", () => {
         id: "not-deterministic",
       }),
     ).toThrow();
+    expect(() =>
+      SyncCollectionRecordSchema.parse({
+        id: baseCollection.id,
+        name: baseCollection.name,
+        createdAt: baseCollection.createdAt,
+        updatedAt: baseCollection.updatedAt,
+        deletedAt: baseCollection.deletedAt,
+        deviceId: baseCollection.deviceId,
+      }),
+    ).toThrow();
+  });
+
+  it("rejects unknown keys in nested anchor, chapter, and chapter page objects", () => {
+    expect(() =>
+      SyncHighlightRecordSchema.parse({
+        ...baseHighlight,
+        anchor: { ...baseHighlight.anchor, extra: "nope" },
+      }),
+    ).toThrow();
+    expect(() =>
+      SyncBookmarkRecordSchema.parse({
+        ...baseBookmark,
+        anchor: { ...baseBookmark.anchor, extra: "nope" },
+      }),
+    ).toThrow();
+    expect(() =>
+      SyncBookRecordSchema.parse({
+        ...baseBook,
+        chapters: [{ ...baseBook.chapters[0], extra: "nope" }],
+      }),
+    ).toThrow();
+    expect(() =>
+      SyncBookRecordSchema.parse({
+        ...baseBook,
+        chapters: [
+          {
+            ...baseBook.chapters[0],
+            pages: [{ ...baseBook.chapters[0]?.pages[0], extra: "nope" }],
+          },
+        ],
+      }),
+    ).toThrow();
+    expect(
+      SyncCollectionRecordSchema.parse({
+        ...baseCollection,
+        parentId: "col-parent",
+      }),
+    ).toEqual({
+      ...baseCollection,
+      parentId: "col-parent",
+    });
   });
 
   it("validates the strict versioned device snapshot contract", () => {

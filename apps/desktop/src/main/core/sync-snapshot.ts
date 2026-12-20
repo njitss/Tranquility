@@ -29,12 +29,16 @@ export interface SyncSnapshotLimits {
   readonly maxFileBytes: number;
   readonly maxRecordsPerEntity: number;
   readonly maxTotalRecords: number;
+  readonly maxFiles: number;
+  readonly maxMergedRecords: number;
 }
 
 export const DEFAULT_SYNC_SNAPSHOT_LIMITS: SyncSnapshotLimits = Object.freeze({
   maxFileBytes: 64 * 1024 * 1024,
   maxRecordsPerEntity: 100_000,
   maxTotalRecords: 250_000,
+  maxFiles: 1024,
+  maxMergedRecords: 500_000,
 });
 
 const SyncSnapshotEnvelopeSchema = z
@@ -99,6 +103,8 @@ export interface SyncSnapshotDiagnostics {
   readonly skippedRecordsByEntity: Partial<Record<SyncEntityName, number>>;
 }
 
+export type SyncSnapshotScanLimitReason = "file-count" | "record-count";
+
 export type SyncSnapshotsScanResult =
   | {
       readonly status: "ready";
@@ -108,6 +114,11 @@ export type SyncSnapshotsScanResult =
   | {
       readonly status: "newer-format";
       readonly formatVersion: number;
+      readonly diagnostics: SyncSnapshotDiagnostics;
+    }
+  | {
+      readonly status: "limit-exceeded";
+      readonly reason: SyncSnapshotScanLimitReason;
       readonly diagnostics: SyncSnapshotDiagnostics;
     };
 
@@ -126,6 +137,11 @@ export type ApplyRemoteSyncSnapshotsResult =
       readonly formatVersion: number;
       readonly diagnostics: SyncSnapshotDiagnostics;
     }
+  | {
+      readonly status: "blocked-limit-exceeded";
+      readonly reason: SyncSnapshotScanLimitReason;
+      readonly diagnostics: SyncSnapshotDiagnostics;
+    }
   | { readonly status: "merged"; readonly diagnostics: SyncSnapshotDiagnostics };
 
 function compareCodePoints(a: string, b: string): number {
@@ -138,6 +154,8 @@ function resolveLimits(limits?: Partial<SyncSnapshotLimits>): SyncSnapshotLimits
     maxRecordsPerEntity:
       limits?.maxRecordsPerEntity ?? DEFAULT_SYNC_SNAPSHOT_LIMITS.maxRecordsPerEntity,
     maxTotalRecords: limits?.maxTotalRecords ?? DEFAULT_SYNC_SNAPSHOT_LIMITS.maxTotalRecords,
+    maxFiles: limits?.maxFiles ?? DEFAULT_SYNC_SNAPSHOT_LIMITS.maxFiles,
+    maxMergedRecords: limits?.maxMergedRecords ?? DEFAULT_SYNC_SNAPSHOT_LIMITS.maxMergedRecords,
   };
 }
 
@@ -333,6 +351,7 @@ export function scanSyncSnapshots(
   files: readonly SyncSnapshotFile[],
   options: SyncSnapshotScanOptions = {},
 ): SyncSnapshotsScanResult {
+  const limits = resolveLimits(options.limits);
   const diagnostics = {
     ignoredFileCount: 0,
     invalidFileCount: 0,
@@ -340,8 +359,13 @@ export function scanSyncSnapshots(
     skippedRecordCount: 0,
     skippedRecordsByEntity: {} as Partial<Record<SyncEntityName, number>>,
   };
-  const validRecordSets: SyncRecords[] = [];
+  const cloneDiagnostics = (): SyncSnapshotDiagnostics => ({
+    ...diagnostics,
+    skippedRecordsByEntity: { ...diagnostics.skippedRecordsByEntity },
+  });
   const sortedFiles = [...files].sort((a, b) => compareCodePoints(a.fileName, b.fileName));
+  let exactFileCount = 0;
+  let mergedRecords = mergeSyncRecords([]);
 
   for (const file of sortedFiles) {
     const expectedWriterDeviceId = parseDeviceSnapshotFileName(file.fileName);
@@ -349,18 +373,23 @@ export function scanSyncSnapshots(
       diagnostics.ignoredFileCount += 1;
       continue;
     }
+    exactFileCount += 1;
+    if (exactFileCount > limits.maxFiles) {
+      return {
+        status: "limit-exceeded",
+        reason: "file-count",
+        diagnostics: cloneDiagnostics(),
+      };
+    }
     const parsed = parseSyncSnapshotText(file.content, {
       expectedWriterDeviceId,
-      ...(options.limits !== undefined ? { limits: options.limits } : {}),
+      limits,
     });
     if (parsed.status === "newer-format") {
       return {
         status: "newer-format",
         formatVersion: parsed.formatVersion,
-        diagnostics: {
-          ...diagnostics,
-          skippedRecordsByEntity: { ...diagnostics.skippedRecordsByEntity },
-        },
+        diagnostics: cloneDiagnostics(),
       };
     }
     if (parsed.status === "invalid") {
@@ -376,16 +405,20 @@ export function scanSyncSnapshots(
           (diagnostics.skippedRecordsByEntity[entity] ?? 0) + skipped;
       }
     }
-    validRecordSets.push(parsed.snapshot.records);
+    mergedRecords = mergeSyncRecords([mergedRecords, parsed.snapshot.records]);
+    if (countRecords(mergedRecords) > limits.maxMergedRecords) {
+      return {
+        status: "limit-exceeded",
+        reason: "record-count",
+        diagnostics: cloneDiagnostics(),
+      };
+    }
   }
 
   return {
     status: "ready",
-    records: mergeSyncRecords(validRecordSets),
-    diagnostics: {
-      ...diagnostics,
-      skippedRecordsByEntity: { ...diagnostics.skippedRecordsByEntity },
-    },
+    records: mergedRecords,
+    diagnostics: cloneDiagnostics(),
   };
 }
 
@@ -402,12 +435,21 @@ export function applyRemoteSyncSnapshots(
       diagnostics: scanned.diagnostics,
     };
   }
+  if (scanned.status === "limit-exceeded") {
+    return {
+      status: "blocked-limit-exceeded",
+      reason: scanned.reason,
+      diagnostics: scanned.diagnostics,
+    };
+  }
   if (scanned.diagnostics.validFileCount === 0 || countRecords(scanned.records) === 0) {
     return { status: "unchanged", diagnostics: scanned.diagnostics };
   }
-  storage.writeSyncMerge(
+  const changed = storage.writeSyncMerge(
     scanned.records,
     options.onCommitted ? { onCommitted: options.onCommitted } : {},
   );
-  return { status: "merged", diagnostics: scanned.diagnostics };
+  return changed
+    ? { status: "merged", diagnostics: scanned.diagnostics }
+    : { status: "unchanged", diagnostics: scanned.diagnostics };
 }

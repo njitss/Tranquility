@@ -64,6 +64,7 @@ const makeCollection = (
   overrides: Partial<SyncCollectionRecord> & Pick<SyncCollectionRecord, "id">,
 ): SyncCollectionRecord => ({
   name: "Field Notes",
+  parentId: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
