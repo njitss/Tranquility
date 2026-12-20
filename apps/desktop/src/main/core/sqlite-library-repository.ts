@@ -60,7 +60,17 @@ import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { parseEpubFile } from "./epub-parser.js";
+import {
+  CURRENT_SCHEMA_VERSION,
+  createPreMigrationBackup,
+  isEmptyLibraryDatabase,
+  prunePreMigrationBackups,
+  readUserVersion,
+  runPendingMigrations,
+} from "./sqlite-migrations.js";
 import { createWordNetDictionary } from "./wordnet-dictionary.js";
+
+export { CURRENT_SCHEMA_VERSION } from "./sqlite-migrations.js";
 
 export interface SqliteLibraryRepositoryOptions {
   userDataDir: string;
@@ -124,103 +134,6 @@ interface BookmarkRow {
   created_at: string;
 }
 
-const SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS books (
-  id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  author TEXT NOT NULL,
-  category TEXT NOT NULL,
-  cover_tone TEXT NOT NULL,
-  epub_sha256 TEXT,
-  cover_sha256 TEXT,
-  cover_ext TEXT,
-  total_pages INTEGER NOT NULL,
-  current_page INTEGER NOT NULL,
-  progress_percent REAL NOT NULL,
-  current_chapter_id TEXT,
-  current_cfi TEXT,
-  resume_quote TEXT,
-  chapters_json TEXT NOT NULL,
-  added_at TEXT NOT NULL,
-  last_opened_at TEXT,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS collections (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS book_collections (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL,
-  collection_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL,
-  UNIQUE(book_id, collection_id)
-);
-
-CREATE TABLE IF NOT EXISTS highlights (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL,
-  anchor_json TEXT NOT NULL,
-  color TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS notes (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL,
-  highlight_id TEXT NOT NULL,
-  body TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS bookmarks (
-  id TEXT PRIMARY KEY,
-  book_id TEXT NOT NULL,
-  anchor_json TEXT NOT NULL,
-  label TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS reader_formatting (
-  id TEXT PRIMARY KEY,
-  formatting_json TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  deleted_at TEXT,
-  device_id TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_books_epub_sha256 ON books(epub_sha256);
-CREATE INDEX IF NOT EXISTS idx_book_collections_book ON book_collections(book_id, deleted_at);
-CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, deleted_at);
-CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, deleted_at);
-CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
-`;
-
 function hashFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
@@ -243,17 +156,60 @@ export class SqliteLibraryRepository implements LibraryRepository {
   private readonly dictionary: DefinitionDictionary;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
-  constructor(options: SqliteLibraryRepositoryOptions) {
+  static async open(options: SqliteLibraryRepositoryOptions): Promise<SqliteLibraryRepository> {
     mkdirSync(options.userDataDir, { recursive: true });
     const dbPath = join(options.userDataDir, options.dbFileName ?? "library.db");
+    const db = new Database(dbPath);
+    try {
+      const fromVersion = readUserVersion(db);
+      if (fromVersion > CURRENT_SCHEMA_VERSION) {
+        throw new Error(
+          `Library database schema v${fromVersion} is newer than this app supports (v${CURRENT_SCHEMA_VERSION}). Update Tranquility to open this Library; the database was not modified.`,
+        );
+      }
+
+      const backupsDir = join(options.userDataDir, "backups");
+      const hasPendingMigrations = fromVersion < CURRENT_SCHEMA_VERSION;
+      let backupPath: string | undefined;
+      if (hasPendingMigrations && !isEmptyLibraryDatabase(db)) {
+        backupPath = await createPreMigrationBackup(db, {
+          backupsDir,
+          fromVersion,
+          toVersion: CURRENT_SCHEMA_VERSION,
+        });
+      }
+
+      db.pragma("journal_mode = WAL");
+      db.pragma("foreign_keys = ON");
+      if (hasPendingMigrations) {
+        try {
+          runPendingMigrations(db, fromVersion);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(
+            backupPath ? `${message} (pre-migration backup retained at ${backupPath})` : message,
+            { cause: error },
+          );
+        }
+        prunePreMigrationBackups(backupsDir, 3, backupPath);
+      }
+      return new SqliteLibraryRepository(options, db);
+    } catch (error) {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors while aborting an unsuccessful open.
+      }
+      throw error;
+    }
+  }
+
+  private constructor(options: SqliteLibraryRepositoryOptions, db: Database.Database) {
     this.blobStore = options.blobStore;
     this.pickEpubFile = options.pickEpubFile;
     this.seed = options.seed;
     this.dictionary = options.dictionary ?? createWordNetDictionary();
-    this.db = new Database(dbPath);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("foreign_keys = ON");
-    this.db.exec(SCHEMA_SQL);
+    this.db = db;
     this.deviceId = this.ensureDeviceId();
     this.seedIfNeeded();
   }

@@ -33,7 +33,11 @@ describe("SqliteLibraryRepository", () => {
   it("initializes library.db in WAL mode with sync-ready columns and persists CRUD across restarts", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo1 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo1);
 
     // Verify WAL mode and sync-ready columns on all synced tables
@@ -107,7 +111,11 @@ describe("SqliteLibraryRepository", () => {
     repo1.close();
 
     // Reopen from disk and verify state survived
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo2 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo2);
 
     const reloadedBook = await repo2.getBook(targetBook.id);
@@ -183,7 +191,7 @@ describe("SqliteLibraryRepository", () => {
   it("seeds starter catalog only once and never re-seeds after user deletes all books", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo1 = await SqliteLibraryRepository.open({ userDataDir, blobStore });
     openRepos.push(repo1);
 
     const initialBooks = await repo1.listBooks();
@@ -198,7 +206,7 @@ describe("SqliteLibraryRepository", () => {
     repo1.close();
 
     // Reopen: catalog must remain empty
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo2 = await SqliteLibraryRepository.open({ userDataDir, blobStore });
     openRepos.push(repo2);
     expect(await repo2.listBooks()).toEqual([]);
   });
@@ -206,7 +214,11 @@ describe("SqliteLibraryRepository", () => {
   it("soft-deletes book and annotations with deleted_at tombstones and unlinks unreferenced blobs", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo);
 
     const epubFile = join(userDataDir, "temp-import.epub");
@@ -227,7 +239,11 @@ describe("SqliteLibraryRepository", () => {
     ).run(epubBlob.sha256, coverBlob.sha256, coverBlob.ext, targetBook.id);
     db.close();
 
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo2 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo2);
 
     await repo2.removeBook(targetBook.id);
@@ -255,7 +271,11 @@ describe("SqliteLibraryRepository", () => {
   it("renames, unassigns, and soft-deletes Collections with tombstones that persist across restarts", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo1 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo1 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo1);
 
     const renamed = await repo1.renameCollection("col-beta", { name: "  Studio Craft  " });
@@ -305,7 +325,11 @@ describe("SqliteLibraryRepository", () => {
       inspectUnassign.close();
     }
 
-    const repo2 = new SqliteLibraryRepository({ userDataDir, blobStore, seed: TEST_LIBRARY_SEED });
+    const repo2 = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
     openRepos.push(repo2);
     expect((await repo2.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
       "Studio Craft",
@@ -402,7 +426,7 @@ describe("SqliteLibraryRepository", () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
     let pickedPath: string | null = null;
-    const repo = new SqliteLibraryRepository({
+    const repo = await SqliteLibraryRepository.open({
       userDataDir,
       blobStore,
       pickEpubFile: async () => pickedPath,
@@ -460,7 +484,7 @@ describe("SqliteLibraryRepository", () => {
   it("updates Book metadata and cover blobs, cleaning up unreferenced old covers", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo = new SqliteLibraryRepository({
+    const repo = await SqliteLibraryRepository.open({
       userDataDir,
       blobStore,
       seed: TEST_LIBRARY_SEED,
@@ -518,7 +542,7 @@ describe("SqliteLibraryRepository", () => {
     // Persisted changes survive reopening the database.
     repo.close();
     openRepos.splice(openRepos.indexOf(repo), 1);
-    const reopened = new SqliteLibraryRepository({
+    const reopened = await SqliteLibraryRepository.open({
       userDataDir,
       blobStore,
       seed: TEST_LIBRARY_SEED,
@@ -536,7 +560,7 @@ describe("SqliteLibraryRepository", () => {
   it("looks up definitions offline via the bundled WordNet dictionary and returns clean not-found results", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo = new SqliteLibraryRepository({ userDataDir, blobStore });
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore });
     openRepos.push(repo);
 
     expect(await repo.lookupDefinition("  Reflection, ")).toEqual({
