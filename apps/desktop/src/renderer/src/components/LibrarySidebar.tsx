@@ -597,7 +597,9 @@ export function LibrarySidebar({
                   >
                     <Icon icon={expanded ? ChevronDown : ChevronRight} size="xs" />
                   </button>
-                ) : null}
+                ) : (
+                  <span aria-hidden="true" className="w-5 h-6 shrink-0" />
+                )}
                 <button
                   type="button"
                   onClick={() => onSelectCollection(collection.id)}

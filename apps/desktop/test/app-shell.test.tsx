@@ -313,6 +313,84 @@ describe("AppShell", () => {
     }
   });
 
+  it("aligns parent, child, grandchild, and leaf Collection rows with consistent toggle slots and indentation", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-fiction", "Fiction", null, "2026-12-01T00:00:00.000Z"),
+        testCollection(
+          "col-harry-potter",
+          "Harry Potter",
+          "col-fiction",
+          "2026-12-01T00:00:01.000Z",
+        ),
+        testCollection("col-test-nested", "test", "col-harry-potter", "2026-12-01T00:00:02.000Z"),
+        testCollection("col-test-root", "test", null, "2026-12-01T00:00:03.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const fictionRow = await within(nav).findByRole("group", { name: "Collection Fiction" });
+      const harryRow = within(nav).getByRole("group", { name: "Collection Harry Potter" });
+      const rootList = within(nav).getByRole("list", { name: "Collections" });
+      const testRows = within(nav).getAllByRole("group", { name: "Collection test" });
+      expect(testRows).toHaveLength(2);
+      const rootTestRow = testRows.find((row) => row.closest("ul") === rootList);
+      const nestedTestRow = testRows.find((row) => row.closest("ul") !== rootList);
+      if (!rootTestRow || !nestedTestRow) {
+        throw new Error("Expected root and nested leaf Collection rows");
+      }
+
+      expect(rootList).toHaveClass("p-0");
+      const harryList = harryRow.closest("ul");
+      const nestedTestList = nestedTestRow.closest("ul");
+      expect(harryList).not.toBeNull();
+      expect(nestedTestList).not.toBeNull();
+      expect(harryList).not.toBe(rootList);
+      expect(nestedTestList).not.toBe(harryList);
+      expect(harryList).toHaveClass("pl-gutter-md");
+      expect(nestedTestList).toHaveClass("pl-gutter-md");
+      expect(fictionRow.closest("li")).toContainElement(harryList);
+      expect(harryRow.closest("li")).toContainElement(nestedTestList);
+      expect(rootTestRow.closest("ul")).toBe(rootList);
+
+      const fictionToggle = within(fictionRow).getByRole("button", { name: "Collapse Fiction" });
+      const harryToggle = within(harryRow).getByRole("button", {
+        name: "Collapse Harry Potter",
+      });
+      expect(fictionToggle).toHaveAttribute("aria-expanded", "true");
+      expect(harryToggle).toHaveAttribute("aria-expanded", "true");
+      expect(fictionToggle).toHaveClass("w-5", "shrink-0");
+      expect(harryToggle).toHaveClass("w-5", "shrink-0");
+      expect((fictionRow.firstElementChild as HTMLElement).firstElementChild).toBe(fictionToggle);
+      expect((harryRow.firstElementChild as HTMLElement).firstElementChild).toBe(harryToggle);
+
+      for (const row of [nestedTestRow, rootTestRow]) {
+        const rowBody = row.firstElementChild as HTMLElement;
+        const toggleSlot = rowBody.firstElementChild as HTMLElement;
+        expect(
+          within(row).queryByRole("button", { name: /Expand|Collapse/ }),
+        ).not.toBeInTheDocument();
+        expect(toggleSlot.tagName).toBe("SPAN");
+        expect(toggleSlot).toHaveAttribute("aria-hidden", "true");
+        expect(toggleSlot).toHaveClass("w-5", "h-6", "shrink-0");
+        expect(rowBody.children[1]).toBe(within(row).getByRole("button", { name: /^test$/ }));
+      }
+
+      fireEvent.click(
+        within(harryRow).getByRole("button", { name: "New Collection Inside Harry Potter" }),
+      );
+      const createForm = within(harryRow.closest("li") as HTMLElement)
+        .getByLabelText("Collection name")
+        .closest("form");
+      expect(createForm).toHaveClass("pl-gutter-md", "pr-gutter-xs");
+    } finally {
+      restore();
+    }
+  });
+
   it("opens Move Collection from the sidebar menu with cycle-safe indented destinations and preselected effective parent", async () => {
     const repository = createTestLibraryRepository({
       collections: [
