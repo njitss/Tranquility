@@ -297,7 +297,7 @@ describe("Library backup archive core", () => {
     const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
     expect(manifest).toMatchObject({
       format: "tranquility-library-backup",
-      formatVersion: 3,
+      formatVersion: 4,
       createdAt: "2026-12-20T10:00:00.000Z",
       appVersion: "0.1.0",
       records: {
@@ -326,8 +326,14 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
-    const { highlightPalette: _highlightPalette, ...repoBackupRecords } = repoRecords;
-    expect(records).toEqual(repoBackupRecords);
+    expect(records).toEqual(repoRecords);
+    expect(records.highlightPalette.map((record) => record.id)).toEqual([
+      "botanical-sage",
+      "cerulean",
+      "coral-rose",
+      "iris-plum",
+      "seafoam-teal",
+    ]);
     expect(records.books.map((book) => book.id)).toEqual(["book-real", "book-tombstone"]);
     expect(records.books.find((book) => book.id === "book-tombstone")?.deletedAt).not.toBeNull();
     expect(records.bookmarks[0]?.deletedAt).not.toBeNull();
@@ -355,7 +361,7 @@ describe("Library backup archive core", () => {
     expect(recordsBytes.toString("utf8")).not.toContain("book-local-seed");
     expect(recordsBytes.toString("utf8")).not.toContain("reader_formatting");
     expect(recordsBytes.toString("utf8")).not.toContain("pendingBlobs");
-    expect(recordsBytes.toString("utf8")).not.toContain("highlightPalette");
+    expect(recordsBytes.toString("utf8")).toContain('"highlightPalette"');
     expect(recordsBytes.toString("utf8")).toContain('"pronunciationEntries"');
     expect(recordsBytes.toString("utf8")).toContain('"narrationSettings"');
     expect(recordsBytes.toString("utf8")).toContain('"spokenPlaces"');
@@ -425,12 +431,17 @@ describe("Library backup archive core", () => {
     );
   });
 
-  it("round-trips v3 nullable Collection parentId including tombstones and raw stored parent values", async () => {
+  it("round-trips v4 nullable Collection parentId and Highlight palette active/tombstone records", async () => {
     const { repo } = await createSeededRepository();
     const parent = await repo.createCollection({ name: "Parent Collection" });
     const child = await repo.createCollection({ name: "Child Collection", parentId: parent.id });
     await repo.createCollection({ name: "Grandchild Collection", parentId: child.id });
     await repo.deleteCollection(child.id);
+    const customPalette = await repo.createHighlightPaletteEntry({
+      name: "Backup Blue",
+      color: "#224466",
+    });
+    await repo.deleteHighlightPaletteEntry(customPalette.id);
 
     const exportDir = createTempDir();
     const archivePath = join(exportDir, "nested-collections.zip");
@@ -449,9 +460,20 @@ describe("Library backup archive core", () => {
     if (validated.status !== "valid") {
       throw new Error("Expected valid archive");
     }
-    expect(validated.manifest.formatVersion).toBe(3);
-    const exportedCollections = repo.exportSyncRecords().collections;
-    expect(validated.records.collections).toEqual(exportedCollections);
+    expect(validated.manifest.formatVersion).toBe(4);
+    const exportedRecords = repo.exportSyncRecords();
+    expect(validated.records.collections).toEqual(exportedRecords.collections);
+    expect(validated.records.highlightPalette).toEqual(exportedRecords.highlightPalette);
+    expect(validated.records.highlightPalette).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: customPalette.id,
+          name: "Backup Blue",
+          color: "#224466",
+          deletedAt: expect.any(String),
+        }),
+      ]),
+    );
     const restoredParent = validated.records.collections.find((item) => item.id === parent.id);
     const restoredChild = validated.records.collections.find((item) => item.id === child.id);
     expect(restoredParent).toMatchObject({ parentId: null, deletedAt: null });

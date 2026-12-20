@@ -491,7 +491,19 @@ describe("Sync record contracts", () => {
         spokenPlaces: [{ ...spokenPlace, deletedAt: base.updatedAt }],
       },
     });
-    expect(SyncSnapshotSchema.safeParse({ ...v2Snapshot, formatVersion: 4 }).success).toBe(false);
+    expect(
+      SyncSnapshotSchema.parse({
+        ...v2Snapshot,
+        formatVersion: 4,
+        records: { ...v2Snapshot.records, highlightPalette: [] },
+      }),
+    ).toMatchObject({ formatVersion: 4 });
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v2Snapshot,
+        formatVersion: 4,
+      }).success,
+    ).toBe(false);
     expect(
       SyncSnapshotSchema.safeParse({
         ...v2Snapshot,
@@ -695,7 +707,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 4 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 5 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(

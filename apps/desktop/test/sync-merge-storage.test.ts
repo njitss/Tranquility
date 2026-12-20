@@ -827,7 +827,8 @@ describe("SQLite sync merge integration", () => {
     expect(first).not.toContain("reader_formatting");
     expect(first).not.toContain("collectionIds");
     expect(first).not.toContain("annotationCount");
-    expect(first).not.toContain("highlightPalette");
+    expect(first).toContain('"highlightPalette"');
+    expect(first).toContain("botanical-sage");
     expect(first).toContain('"pronunciationEntries"');
     expect(first).toContain('"narrationSettings"');
     expect(first).toContain('"spokenPlaces"');
