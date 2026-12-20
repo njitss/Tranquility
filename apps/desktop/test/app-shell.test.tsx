@@ -365,6 +365,61 @@ describe("AppShell", () => {
     }
   });
 
+  it("keeps a manually collapsed active Collection ancestor collapsed through unrelated Library refreshes", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const listCollectionsSpy = vi.spyOn(repository, "listCollections");
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const { restore } = installBridgeMock({
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Ceramics$/ }));
+      expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      expect(within(nav).getByRole("button", { name: "Expand Craft & Design" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+
+      const listCallsBeforeRefresh = listCollectionsSpy.mock.calls.length;
+      await repository.updateReadingProgress("book-sample-3", { currentPage: 50 });
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "annotations", bookId: "book-sample-3" });
+        }
+      });
+      await vi.waitFor(() => {
+        expect(listCollectionsSpy.mock.calls.length).toBeGreaterThan(listCallsBeforeRefresh);
+      });
+
+      expect(within(nav).getByRole("button", { name: "Expand Craft & Design" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
   it("creates a child Collection inside a collapsed parent with inline form focus, failure retry, pending state, and Escape cancel", async () => {
     const repository = createTestLibraryRepository({
       collections: [

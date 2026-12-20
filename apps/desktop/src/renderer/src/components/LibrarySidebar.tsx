@@ -214,14 +214,19 @@ export function LibrarySidebar({
     });
   };
 
+  const activeAncestorIdsKey = useMemo(
+    () =>
+      activeCollectionId
+        ? collectAncestorIds(activeCollectionId, collectionParents).join("\u0000")
+        : "",
+    [activeCollectionId, collectionParents],
+  );
+
   useEffect(() => {
-    if (!activeCollectionId) {
+    if (!activeCollectionId || !activeAncestorIdsKey) {
       return;
     }
-    const ancestorIds = collectAncestorIds(activeCollectionId, collectionParents);
-    if (ancestorIds.length === 0) {
-      return;
-    }
+    const ancestorIds = activeAncestorIdsKey.split("\u0000");
     setCollapsedCollectionIds((prev) => {
       if (!ancestorIds.some((id) => prev.has(id))) {
         return prev;
@@ -232,7 +237,7 @@ export function LibrarySidebar({
       }
       return next;
     });
-  }, [activeCollectionId, collectionParents]);
+  }, [activeCollectionId, activeAncestorIdsKey]);
 
   useEffect(() => {
     if (creatingCollection && creatingParentId !== null) {
