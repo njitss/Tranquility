@@ -1,5 +1,5 @@
 import { Card, Text, cn } from "@tranquility/design-system";
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
 import type { DragEvent } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
 import { BookCollection } from "./BookCollection.js";
@@ -17,11 +17,15 @@ export interface ChildCollectionSectionProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook: (bookId: string) => Promise<void> | void;
   onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
+  primaryColor?: string;
 }
 
 function formatDirectBookCount(count: number): string {
@@ -45,6 +49,7 @@ export function ChildCollectionSection({
   onRemoveBook,
   onDragStart,
   onDragEnd,
+  primaryColor,
 }: ChildCollectionSectionProps) {
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-gutter-md">
@@ -92,6 +97,7 @@ export function ChildCollectionSection({
           onRemoveBook={onRemoveBook}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
+          primaryColor={primaryColor}
         />
       )}
     </section>

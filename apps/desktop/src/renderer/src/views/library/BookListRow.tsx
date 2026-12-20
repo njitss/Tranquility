@@ -6,7 +6,7 @@ import {
   PenLine,
   cn,
 } from "@tranquility/design-system";
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
 import type { DragEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -21,11 +21,15 @@ export interface BookListRowProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection?: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
   onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
+  primaryColor?: string;
 }
 
 /**
@@ -44,6 +48,7 @@ export function BookListRow({
   onRemoveBook,
   onDragStart,
   onDragEnd,
+  primaryColor,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
@@ -148,6 +153,7 @@ export function BookListRow({
         onCreateCollection={onCreateCollection}
         onUpdateBook={onUpdateBook}
         onRemoveBook={onRemoveBook}
+        primaryColor={primaryColor}
       />
     </li>
   );

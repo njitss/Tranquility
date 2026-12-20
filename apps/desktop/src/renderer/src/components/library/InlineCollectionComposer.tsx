@@ -52,11 +52,7 @@ export function InlineCollectionComposer({
               disabled={submitting}
             />
           </div>
-          <CollectionIconFormButton
-            icon={icon}
-            disabled={submitting}
-            onClick={onChooseIcon}
-          />
+          <CollectionIconFormButton icon={icon} disabled={submitting} onClick={onChooseIcon} />
         </div>
         <div className="flex items-center justify-end gap-gutter-xs">
           <Button variant="tertiary" size="sm" onClick={onCancel} disabled={submitting}>

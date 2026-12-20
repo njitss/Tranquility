@@ -636,6 +636,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             onBookDragEnd={handleBookDragEnd}
             undoNotice={bookUndoNotice}
             onUndoNoticeChange={setBookUndoNotice}
+            primaryColor={resolvedAppTheme.colors.accent}
           />
         )}
       </main>
