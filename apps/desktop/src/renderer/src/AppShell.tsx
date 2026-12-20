@@ -444,6 +444,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
           settings ? (
             <SettingsView
               bridge={window.tranquility}
+              repository={activeRepository}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               focusRequest={settingsFocusRequest}
