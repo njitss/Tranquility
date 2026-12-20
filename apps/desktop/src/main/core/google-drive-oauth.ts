@@ -646,7 +646,7 @@ export class GoogleDriveOAuthClient {
         return { tokens, cleared: true };
       },
     );
-    if (captured.cleared && this.config && captured.tokens) {
+    if (captured.cleared && captured.tokens) {
       await this.revokeTokenBestEffort(
         captured.tokens.refreshToken || captured.tokens.accessToken,
         options.signal,
@@ -693,7 +693,7 @@ export class GoogleDriveOAuthClient {
         return { discarded, updated: true };
       },
     );
-    if (captured.updated && this.config && captured.discarded) {
+    if (captured.updated && captured.discarded) {
       await this.revokeTokenBestEffort(
         captured.discarded.refreshToken || captured.discarded.accessToken,
       );
