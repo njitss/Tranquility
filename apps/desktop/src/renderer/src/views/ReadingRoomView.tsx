@@ -1,12 +1,14 @@
 import {
   Bookmark as BookmarkIcon,
   Button,
+  Card,
   ChevronLeft,
   ChevronRight,
   Eye,
   Highlighter,
   Icon,
   List,
+  LoaderCircle,
   Search as SearchIcon,
   Text,
   type ThemePreference,
@@ -252,6 +254,7 @@ export interface ReadingRoomViewProps {
   themePreference?: ThemePreference;
   appearance?: AppearanceSettings;
   pageMeasurer?: FoliatePageMeasurer;
+  onRetryPendingBook?: () => Promise<void> | void;
 }
 
 interface ViewportSize {
@@ -510,8 +513,10 @@ export function ReadingRoomView({
   themePreference,
   appearance,
   pageMeasurer,
+  onRetryPendingBook,
 }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
+  const [retryingBook, setRetryingBook] = useState(false);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -729,6 +734,18 @@ export function ReadingRoomView({
   useEffect(() => {
     let active = true;
     const unsubLibrary = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "library") {
+        void repository
+          .getBook(bookId)
+          .then((loaded) => {
+            if (active) {
+              setBook(loaded);
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
       if (event.kind === "formatting") {
         const seq = ++formattingSeqRef.current;
         void repository
@@ -830,9 +847,13 @@ export function ReadingRoomView({
     return () => observer.disconnect();
   }, [canvasNode]);
 
+  const epubPending = book?.pendingBlobs?.includes("epub") ?? false;
   const spreads = useMemo(
-    () => (book && !book.epubSha256 ? buildSpreads(book.chapters, formatting, canvasSize) : []),
-    [book, formatting, canvasSize],
+    () =>
+      book && !book.epubSha256 && !epubPending
+        ? buildSpreads(book.chapters, formatting, canvasSize)
+        : [],
+    [book, epubPending, formatting, canvasSize],
   );
   useEffect(() => {
     if (!book || spreads.length === 0) {
@@ -851,7 +872,7 @@ export function ReadingRoomView({
   const leftPage = currentSpread?.pages[0] ?? null;
   const rightPage = currentSpread?.pages[1] ?? null;
 
-  const isFoliateBook = Boolean(book?.epubSha256);
+  const isFoliateBook = Boolean(book?.epubSha256) && !epubPending;
   // Live CFI page targets already measured for annotations/TOC; search matches reuse this map and
   // omit badges when unresolved rather than reading stored page snapshots or measuring more.
   const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
@@ -1357,8 +1378,28 @@ export function ReadingRoomView({
     [isFoliateBook, navigateToSpread, spreadIndex],
   );
 
+  const handleTryAgainPending = async () => {
+    if (retryingBook) {
+      return;
+    }
+    setRetryingBook(true);
+    try {
+      await onRetryPendingBook?.();
+    } catch {
+      // Stay calmer than the failure: re-check local availability and keep waiting if still missing.
+    }
+    try {
+      const refreshed = await repository.getBook(bookId);
+      setBook(refreshed);
+    } catch {
+      // Keep the quiet waiting state if the re-check fails.
+    } finally {
+      setRetryingBook(false);
+    }
+  };
+
   useEffect(() => {
-    if (!book || (!isFoliateBook && spreads.length === 0)) {
+    if (!book || epubPending || (!isFoliateBook && spreads.length === 0)) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1393,7 +1434,7 @@ export function ReadingRoomView({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [book, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
+  }, [book, epubPending, isFoliateBook, spreads.length, canGoPrev, canGoNext, navigateStep]);
 
   const spreadPageLabel =
     !isFoliateBook && leftPage
@@ -2347,6 +2388,44 @@ export function ReadingRoomView({
             Book not found.
           </Text>
         </div>
+      ) : epubPending ? (
+        /* biome-ignore lint/a11y/useSemanticElements: Stitch pending waiting state is a status region containing a block Card */
+        <section
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          aria-label="Book downloading"
+          className="flex-1 min-w-0 px-12 py-gutter-xl flex items-center justify-center"
+        >
+          <Card className="max-w-md w-full p-gutter-lg flex flex-col items-center text-center gap-3">
+            <div className="w-11 h-11 rounded-full bg-surface-container border border-outline-variant/70 flex items-center justify-center text-primary">
+              <Icon icon={LoaderCircle} size={22} className="animate-spin" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col gap-1 items-center">
+              <span className="font-label text-label-sm uppercase tracking-wider font-semibold text-primary">
+                Downloading…
+              </span>
+              <h2 className="m-0 font-headline text-title-md font-semibold text-on-surface">
+                {book.title}
+              </h2>
+              <p className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant">
+                This book hasn’t finished downloading to this Mac yet. Tranquility will open it when
+                it’s ready.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={retryingBook}
+                aria-busy={retryingBook || undefined}
+                onClick={() => void handleTryAgainPending()}
+              >
+                {retryingBook ? "Trying…" : "Try Again"}
+              </Button>
+            </div>
+          </Card>
+        </section>
       ) : (
         <div
           ref={setCanvasNode}
@@ -2409,7 +2488,7 @@ export function ReadingRoomView({
         </div>
       )}
 
-      {!loading && book
+      {!loading && book && !epubPending
         ? floatingNavButtons.map(({ edge, zoneTestId, label, icon, enabled, delta, zoneClass }) => {
             const isVisible = enabled && (hoveredEdge === edge || focusedEdge === edge);
             return (
@@ -2524,7 +2603,7 @@ export function ReadingRoomView({
         </ReadAloudFab>
       ) : null}
 
-      {!formatting.zenMode ? (
+      {!formatting.zenMode && !epubPending ? (
         <div
           data-testid="reader-footer-zone"
           onMouseEnter={() => setFooterHovered(true)}

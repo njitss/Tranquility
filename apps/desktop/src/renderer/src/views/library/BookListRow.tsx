@@ -1,4 +1,4 @@
-import { Book as BookIcon, Icon, PenLine } from "@tranquility/design-system";
+import { Book as BookIcon, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -32,24 +32,39 @@ export function BookListRow({
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
   const annotationLabel = formatAnnotationCount(book.annotationCount);
+  const pending = book.pendingBlobs.length > 0;
 
   return (
     <li
       aria-label={book.title}
-      className="px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change"
+      aria-busy={pending || undefined}
+      className={cn(
+        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
+        pending && "bg-surface-container-low/40 dark:bg-surface-container/40",
+      )}
     >
       <button
         type="button"
         onClick={() => onOpenBook(book.id)}
+        aria-busy={pending || undefined}
         className="flex-1 min-w-0 flex items-center justify-between gap-gutter-md text-left cursor-pointer rounded-sm py-0.5 focus-visible:outline-2 focus-visible:outline-primary"
       >
         <div className="flex items-center gap-gutter-md min-w-0">
           <div
-            aria-hidden={!coverUrl}
-            className="h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border border-outline-variant/40"
-            style={{ backgroundColor: tone.background, color: tone.foreground }}
+            aria-hidden={pending || !coverUrl}
+            className={cn(
+              "h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border",
+              pending
+                ? "border-outline-variant/60 bg-surface-container-low/75 dark:bg-surface-container/60 text-primary"
+                : "border-outline-variant/40",
+            )}
+            style={
+              pending ? undefined : { backgroundColor: tone.background, color: tone.foreground }
+            }
           >
-            {coverUrl ? (
+            {pending ? (
+              <Icon icon={LoaderCircle} size="sm" className="animate-spin" aria-hidden="true" />
+            ) : coverUrl ? (
               <BookCoverImage src={coverUrl} alt={`${book.title} cover`} />
             ) : (
               <Icon icon={BookIcon} size="sm" />
@@ -75,7 +90,11 @@ export function BookListRow({
               <span>{book.annotationCount}</span>
             </span>
           ) : null}
-          <BookStatusBadge book={book} />
+          {pending ? (
+            <span className="font-mono text-mono-sm text-primary">Downloading…</span>
+          ) : (
+            <BookStatusBadge book={book} />
+          )}
         </div>
       </button>
 
