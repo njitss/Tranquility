@@ -6,9 +6,14 @@ import type {
   CreateBookmarkInput,
   CreateCollectionInput,
   CreateHighlightInput,
+  CreateHighlightPaletteEntryInput,
   CreateNoteInput,
+  CreatePronunciationEntryInput,
   DefinitionLookupResult,
+  DeleteHighlightPaletteEntryOptions,
   Highlight,
+  HighlightPaletteDeleteResult,
+  HighlightPaletteEntry,
   ImportEpubResult,
   LibraryRepository,
   LibraryRpcRequest,
@@ -18,14 +23,17 @@ import type {
   NarrationSettingsField,
   Note,
   PartialReaderFormatting,
+  PronunciationEntry,
   ReaderFormatting,
   TranquilityBridge,
   UpdateBookInput,
   UpdateBookmarkInput,
   UpdateCollectionInput,
   UpdateHighlightInput,
+  UpdateHighlightPaletteEntryInput,
   UpdateNarrationSettingsInput,
   UpdateNoteInput,
+  UpdatePronunciationEntryInput,
   UpdateReadingProgressInput,
 } from "@tranquility/shared";
 
@@ -68,6 +76,17 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<ReaderFormatting>({ method: "updateReaderFormatting", patch }),
     resetReaderFormatting: () => call<ReaderFormatting>({ method: "resetReaderFormatting" }),
     listAnnotations: (bookId: string) => call<Annotation[]>({ method: "listAnnotations", bookId }),
+    listHighlightPalette: () => call<HighlightPaletteEntry[]>({ method: "listHighlightPalette" }),
+    createHighlightPaletteEntry: (input: CreateHighlightPaletteEntryInput) =>
+      call<HighlightPaletteEntry>({ method: "createHighlightPaletteEntry", input }),
+    updateHighlightPaletteEntry: (id: string, patch: UpdateHighlightPaletteEntryInput) =>
+      call<HighlightPaletteEntry>({ method: "updateHighlightPaletteEntry", id, patch }),
+    deleteHighlightPaletteEntry: (id: string, options?: DeleteHighlightPaletteEntryOptions) =>
+      call<HighlightPaletteDeleteResult>({
+        method: "deleteHighlightPaletteEntry",
+        id,
+        options,
+      }),
     createHighlight: (input: CreateHighlightInput) =>
       call<Highlight>({ method: "createHighlight", input }),
     updateHighlight: (highlightId: string, patch: UpdateHighlightInput) =>
@@ -83,6 +102,14 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
       call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
     deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
+    listPronunciationEntries: () =>
+      call<PronunciationEntry[]>({ method: "listPronunciationEntries" }),
+    createPronunciationEntry: (input: CreatePronunciationEntryInput) =>
+      call<PronunciationEntry>({ method: "createPronunciationEntry", input }),
+    updatePronunciationEntry: (entryId: string, patch: UpdatePronunciationEntryInput) =>
+      call<PronunciationEntry>({ method: "updatePronunciationEntry", entryId, patch }),
+    deletePronunciationEntry: (entryId: string) =>
+      call<void>({ method: "deletePronunciationEntry", entryId }),
     getNarrationSettings: (bookId: string) =>
       call<NarrationSettings | null>({ method: "getNarrationSettings", bookId }),
     updateNarrationSettings: (bookId: string, patch: UpdateNarrationSettingsInput) =>

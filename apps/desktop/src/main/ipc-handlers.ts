@@ -5,6 +5,7 @@ import {
   DeleteModelCacheRequestSchema,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
+  type LibraryChangeEvent,
   type LibraryRepository,
   LoadModelRequestSchema,
   type McpServerStatus,
@@ -14,6 +15,10 @@ import {
   type ReadAloudStopRequest,
   ReadAloudStopRequestSchema,
   STOPPED_MCP_SERVER_STATUS,
+  type SyncConnectResult,
+  type SyncFolderCandidate,
+  type SyncFolderPickResult,
+  type SyncStateSnapshot,
   TTSControlRequestSchema,
   TTSPlaybackProgressSchema,
   TTSSpeakRequestSchema,
@@ -45,12 +50,25 @@ export interface UpdateServiceIpcPort {
   onStateChanged(listener: (state: UpdateStateSnapshot) => void): () => void;
 }
 
+export interface StorageSyncIpcPort {
+  getSyncState(): SyncStateSnapshot;
+  onSyncStateChanged(listener: (state: SyncStateSnapshot) => void): () => void;
+  detectSyncFolders(): Promise<SyncFolderCandidate[]>;
+  pickSyncFolder(): Promise<SyncFolderPickResult>;
+  connectSyncFolder(path: string): Promise<SyncConnectResult>;
+  disconnectSyncFolder(): Promise<SyncStateSnapshot>;
+  setSyncPaused(paused: boolean): Promise<SyncStateSnapshot>;
+  syncNow(): Promise<SyncStateSnapshot>;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
   mcpServer?: McpServerIpcPort;
   stopReadAloud?: (request: ReadAloudStopRequest, requesterBookId?: string) => Promise<void> | void;
   updateService?: UpdateServiceIpcPort;
+  sync?: StorageSyncIpcPort;
+  onLibraryMutated?: (event: LibraryChangeEvent) => void;
 }
 
 export function registerIpcHandlers(
@@ -176,7 +194,13 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.LIBRARY_CALL, (_event, rawRequest: unknown) =>
     dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
+      if (changeEvent.kind === "pronunciation" || changeEvent.kind === "library") {
+        controller.invalidatePronunciationLexiconCache?.();
+      }
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
+      if (changeEvent.kind !== "formatting") {
+        options.onLibraryMutated?.(changeEvent);
+      }
     }),
   );
 
@@ -265,6 +289,54 @@ export function registerIpcHandlers(
     return options.updateService.openUpdateRelease();
   });
 
+  const unavailableSync = (): Promise<never> =>
+    Promise.reject(new Error("Sync service is unavailable."));
+
+  ipcMain.handle(IPC_CHANNELS.SYNC_STATE_GET, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.getSyncState();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_DETECT_FOLDERS, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.detectSyncFolders();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_PICK_FOLDER, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.pickSyncFolder();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_CONNECT, (_event, rawPath: unknown) => {
+    const folderPath = z.string().min(1).parse(rawPath);
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.connectSyncFolder(folderPath);
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_DISCONNECT, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.disconnectSyncFolder();
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_SET_PAUSED, (_event, rawPaused: unknown) => {
+    const paused = z.boolean().parse(rawPaused);
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.setSyncPaused(paused);
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_NOW, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.syncNow();
+  });
+
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
@@ -285,12 +357,19 @@ export function registerIpcHandlers(
       })
     : () => {};
 
+  const unsubSyncState = options.sync
+    ? options.sync.onSyncStateChanged((state) => {
+        broadcast(IPC_CHANNELS.SYNC_STATE_CHANGED, state);
+      })
+    : () => {};
+
   return () => {
     detachAudioHost();
     unsubSettings();
     unsubState();
     unsubMcpStatus();
     unsubUpdateState();
+    unsubSyncState();
     for (const channel of Object.values(IPC_CHANNELS)) {
       ipcMain.removeHandler(channel);
     }

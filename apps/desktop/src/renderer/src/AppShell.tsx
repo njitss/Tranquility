@@ -16,6 +16,7 @@ import {
   type PartialAppSettings,
   type SettingsSection,
   type UpdateStateSnapshot,
+  resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
@@ -68,6 +69,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
+  const activeCustomAppTheme = settings
+    ? resolveActiveCustomTheme(settings.appearance.appTheme)
+    : null;
   const resolvedAppTheme = useMemo(
     () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
     [currentTheme, settings?.appearance],
@@ -285,20 +289,28 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       return;
     }
     const seq = ++updateSeqRef.current;
-    try {
-      const next = await window.tranquility.updateSettings(patch);
-      if (updateSeqRef.current === seq) {
-        setSettings(next);
-      }
-    } catch {
-      // Main process remains authoritative via onSettingsChanged.
+    const next = await window.tranquility.updateSettings(patch);
+    if (updateSeqRef.current === seq) {
+      setSettings(next);
     }
   };
 
   const handleCycleTheme = () => {
     const index = THEME_CYCLE.indexOf(currentTheme);
     const nextTheme = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? "system";
-    void handleUpdateSettings({ general: { theme: nextTheme } });
+    if (settings && activeCustomAppTheme) {
+      void handleUpdateSettings({
+        general: { theme: nextTheme },
+        appearance: {
+          appTheme: {
+            ...settings.appearance.appTheme,
+            activeCustomThemeId: null,
+          },
+        },
+      }).catch(() => {});
+      return;
+    }
+    void handleUpdateSettings({ general: { theme: nextTheme } }).catch(() => {});
   };
 
   const handleCheckForUpdates = useCallback(async () => {
@@ -363,6 +375,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
+  const handleMoveCollection = async (collectionId: string, parentId: string | null) => {
+    setLibraryFeedback(null);
+    const moved = await activeRepository.moveCollection(collectionId, { parentId });
+    setCollections((prev) =>
+      prev.map((collection) => (collection.id === moved.id ? moved : collection)),
+    );
+  };
+
   const handleDeleteCollection = async (collectionId: string) => {
     setLibraryFeedback(null);
     try {
@@ -398,6 +418,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     void window.tranquility?.openBookWindow?.(bookId);
   };
 
+  const handleSelectCollection = (collectionId: string | null) => {
+    setActiveCollectionId(collectionId);
+    setLibraryFeedback(null);
+    setRoute("library");
+  };
+
   return (
     <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
       <WindowTitlebar />
@@ -407,16 +433,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         activeRoute={route}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
+        customThemeActive={Boolean(activeCustomAppTheme)}
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
-        onSelectCollection={(collectionId) => {
-          setActiveCollectionId(collectionId);
-          setLibraryFeedback(null);
-          setRoute("library");
-        }}
+        onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
+        onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
         onOpenVoiceDesign={() => {
           setLibraryFeedback(null);
@@ -469,6 +493,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             repository={activeRepository}
             activeCollectionId={activeCollectionId}
             onOpenBook={handleOpenBook}
+            onSelectCollection={handleSelectCollection}
             collections={collections}
             onLibraryMutated={refreshLibrary}
           />

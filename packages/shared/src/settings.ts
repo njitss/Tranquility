@@ -5,7 +5,8 @@ import {
   PartialAppearanceSettingsSchema,
   resolveActiveCustomTheme,
 } from "./appearance.js";
-import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./library.js";
+import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
+import { SyncTimestampSchema } from "./sync.js";
 
 export const DictationModeSchema = z.enum(["hold", "toggle"]);
 export type DictationMode = z.infer<typeof DictationModeSchema>;
@@ -58,6 +59,12 @@ export const TTSSettingsSchema = z.object({
 });
 export type TTSSettings = z.infer<typeof TTSSettingsSchema>;
 
+export const StorageSettingsSchema = z.object({
+  syncFolderPath: z.string().min(1).nullable().default(null),
+  syncPaused: z.boolean().default(false),
+  lastSyncedAt: SyncTimestampSchema.nullable().default(null),
+});
+
 const stripUndefined = <T extends Record<string, unknown>>(obj: T): T =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
 
@@ -69,6 +76,7 @@ export const AppSettingsSchema = z
     general: GeneralSettingsSchema.default({}),
     stt: STTSettingsSchema.default({}),
     tts: TTSSettingsSchema.default({}),
+    storage: StorageSettingsSchema.default({}),
     appearance: AppearanceSettingsSchema.default({}),
   })
   .default({});
@@ -79,12 +87,33 @@ export const PartialAppSettingsSchema = z
     general: partialSection(GeneralSettingsSchema),
     stt: partialSection(STTSettingsSchema),
     tts: partialSection(TTSSettingsSchema),
+    storage: partialSection(StorageSettingsSchema),
     appearance: PartialAppearanceSettingsSchema.optional(),
   })
   .transform(stripUndefined);
 export type PartialAppSettings = z.infer<typeof PartialAppSettingsSchema>;
 
 export const DEFAULT_APP_SETTINGS: AppSettings = AppSettingsSchema.parse({});
+
+export interface LastHighlightColorRepairResult {
+  value: string;
+  repaired: boolean;
+}
+
+/**
+ * Repairs only the persisted lastHighlightColor field when it is syntactically malformed.
+ * Valid IDs are preserved (including stale or tombstoned palette IDs); updates remain strict.
+ */
+export function repairLastHighlightColorSetting(value: unknown): LastHighlightColorRepairResult {
+  if (value === undefined) {
+    return { value: DEFAULT_HIGHLIGHT_COLOR, repaired: false };
+  }
+  const parsed = HighlightColorSchema.safeParse(value);
+  if (parsed.success) {
+    return { value: parsed.data, repaired: false };
+  }
+  return { value: DEFAULT_HIGHLIGHT_COLOR, repaired: true };
+}
 
 export type NativeThemeSource = "system" | "light" | "dark";
 

@@ -134,6 +134,37 @@ describe("preload bridge", () => {
     await bridge?.refreshPermissions?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
 
+    await bridge?.libraryCall?.({ method: "listPronunciationEntries" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "listPronunciationEntries",
+    });
+    await bridge?.libraryCall?.({
+      method: "createPronunciationEntry",
+      input: { phrase: "Siobhan", respelling: "Shiv-awn" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createPronunciationEntry",
+      input: { phrase: "Siobhan", respelling: "Shiv-awn" },
+    });
+    await bridge?.libraryCall?.({
+      method: "updatePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+      patch: { respelling: "Shiv-awn-n" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updatePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+      patch: { respelling: "Shiv-awn-n" },
+    });
+    await bridge?.libraryCall?.({
+      method: "deletePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deletePronunciationEntry",
+      entryId: "pronunciation::global::siobhan",
+    });
+
     await bridge?.getMcpServerStatus?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.MCP_SERVER_STATUS_GET,
@@ -176,6 +207,73 @@ describe("preload bridge", () => {
       IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
       expect.any(Function),
     );
+  });
+
+  it("maps dedicated sync bridge methods to IPC channels and unsubscribes state listeners cleanly", async () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    expect(bridge).not.toBeNull();
+
+    await bridge?.getSyncState?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_STATE_GET);
+
+    await bridge?.detectSyncFolders?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_DETECT_FOLDERS);
+
+    await bridge?.pickSyncFolder?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_PICK_FOLDER);
+
+    await bridge?.connectSyncFolder?.("/Users/tester/Drive");
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_CONNECT,
+      "/Users/tester/Drive",
+    );
+
+    await bridge?.disconnectSyncFolder?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_DISCONNECT);
+
+    await bridge?.setSyncPaused?.(true);
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_SET_PAUSED,
+      true,
+    );
+
+    await bridge?.syncNow?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_NOW);
+
+    const listener = vi.fn();
+    const unsubscribe = bridge?.onSyncStateChanged?.(listener);
+    expect(unsubscribe).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_STATE_CHANGED,
+      expect.any(Function),
+    );
+
+    const state = {
+      phase: "synced" as const,
+      connectedFolderPath: "/Users/tester/Drive",
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      pendingCount: 1,
+      errorReason: null,
+    };
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.SYNC_STATE_CHANGED) ??
+      []) {
+      handler({}, state);
+    }
+    expect(listener).toHaveBeenCalledWith(state);
+
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_STATE_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.SYNC_STATE_CHANGED) ??
+      []) {
+      handler({}, state);
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("invokes the validated Read-Aloud stop channel without a payload or with an expected session", async () => {

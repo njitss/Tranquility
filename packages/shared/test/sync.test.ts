@@ -1,16 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
+  AppSettingsSchema,
+  DEFAULT_APP_SETTINGS,
+  MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  PartialAppSettingsSchema,
   SYNC_ENTITY_NAMES,
   SyncBookCollectionRecordSchema,
   SyncBookRecordSchema,
   SyncBookmarkRecordSchema,
   SyncCollectionRecordSchema,
+  SyncConnectResultSchema,
   SyncDeviceIdSchema,
+  SyncErrorReasonSchema,
+  SyncFolderCandidateSchema,
+  SyncFolderPickResultSchema,
+  SyncHighlightPaletteRecordSchema,
   SyncHighlightRecordSchema,
   SyncNoteRecordSchema,
+  SyncPronunciationEntryRecordSchema,
   SyncRecordsSchema,
   SyncSnapshotSchema,
+  SyncStateSnapshotSchema,
+  pronunciationEntryId,
 } from "../src/index.js";
+import { IPC_CHANNELS } from "../src/ipc-channels.js";
 
 const REAL_SHA = "a".repeat(64);
 const COVER_SHA = "b".repeat(64);
@@ -125,7 +140,95 @@ describe("Sync record contracts", () => {
       "highlights",
       "notes",
       "bookmarks",
+      "highlightPalette",
+      "pronunciationEntries",
     ]);
+  });
+
+  it("projects raw Highlight palette records with tombstones and caps without changing snapshot v1", () => {
+    const paletteRecord = {
+      id: "botanical-sage",
+      name: "Botanical Sage",
+      color: "#597D58",
+      sortOrder: 0,
+      createdAt: "2000-01-01T00:00:00.000Z",
+      updatedAt: "2000-01-01T00:00:00.000Z",
+      deletedAt: null,
+      deviceId: "00000000-0000-0000-0000-000000000000",
+    };
+    expect(SyncHighlightPaletteRecordSchema.parse(paletteRecord)).toEqual(paletteRecord);
+    expect(
+      SyncHighlightPaletteRecordSchema.parse({
+        ...paletteRecord,
+        id: "hlc-123e4567-e89b-12d3-a456-426614174000",
+        name: "Duplicate",
+        color: "#3a7d44",
+        sortOrder: 12,
+        updatedAt: "2026-12-20T00:00:00.000Z",
+        deletedAt: "2026-12-20T00:00:00.000Z",
+        deviceId: "device-remote",
+      }),
+    ).toMatchObject({ deletedAt: "2026-12-20T00:00:00.000Z" });
+    for (const invalid of [
+      { ...paletteRecord, id: "Bad Id" },
+      { ...paletteRecord, name: "" },
+      { ...paletteRecord, name: "Line\nBreak" },
+      { ...paletteRecord, color: "#ABCDEF" },
+      { ...paletteRecord, sortOrder: 10_001 },
+      { ...paletteRecord, extra: true },
+    ]) {
+      expect(SyncHighlightPaletteRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+
+    const records = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [paletteRecord],
+    });
+    expect(records.highlightPalette).toEqual([paletteRecord]);
+    const maxed = Array.from({ length: MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS }, (_, index) => ({
+      ...paletteRecord,
+      id: `hlc-${String(index).padStart(4, "0")}-duplicate`,
+      name: "Duplicate",
+    }));
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...records,
+        highlightPalette: maxed,
+      }).success,
+    ).toBe(true);
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...records,
+        highlightPalette: [...maxed, { ...paletteRecord, id: "hlc-extra-over-cap" }],
+      }).success,
+    ).toBe(false);
+
+    const snapshot = {
+      formatVersion: 1,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+    };
+    expect(SyncSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: { ...snapshot.records, highlightPalette: [paletteRecord] },
+      }).success,
+    ).toBe(false);
   });
 
   it("validates stored-field projections with sync metadata and tombstones", () => {
@@ -157,6 +260,20 @@ describe("Sync record contracts", () => {
       }),
     ).toMatchObject({ label: null, deletedAt: "2026-12-11T09:30:00.000Z" });
 
+    const basePronunciationEntry = {
+      id: "pronunciation::global::siobhan",
+      bookId: null,
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+      createdAt: "2026-12-10T09:30:00.000Z",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deletedAt: null,
+      deviceId: "device-local",
+    };
+    expect(SyncPronunciationEntryRecordSchema.parse(basePronunciationEntry)).toEqual(
+      basePronunciationEntry,
+    );
+
     const records = SyncRecordsSchema.parse({
       books: [baseBook],
       collections: [baseCollection],
@@ -164,9 +281,78 @@ describe("Sync record contracts", () => {
       highlights: [baseHighlight],
       notes: [baseNote],
       bookmarks: [baseBookmark],
+      pronunciationEntries: [basePronunciationEntry],
     });
     expect(records.books).toHaveLength(1);
     expect(records.bookmarks).toHaveLength(1);
+    expect(records.pronunciationEntries).toHaveLength(1);
+
+    const pronunciationRecord = (bookId: string | null, index: number) => {
+      const phrase = `Term ${index}`;
+      return {
+        id: pronunciationEntryId(bookId, phrase),
+        bookId,
+        phrase,
+        respelling: "Resp-a",
+        createdAt: "2026-12-10T09:30:00.000Z",
+        updatedAt: "2026-12-10T09:30:00.000Z",
+        deletedAt: null,
+        deviceId: "device-local",
+      };
+    };
+    const maxedGlobal = Array.from({ length: MAX_PRONUNCIATION_ENTRIES_PER_SCOPE }, (_, index) =>
+      pronunciationRecord(null, index),
+    );
+    const emptyRecordSets = {
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+    };
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...emptyRecordSets,
+        pronunciationEntries: maxedGlobal,
+      }).success,
+    ).toBe(true);
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...emptyRecordSets,
+        pronunciationEntries: [...maxedGlobal, pronunciationRecord("book-1", 0)],
+      }).success,
+    ).toBe(true);
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...emptyRecordSets,
+        pronunciationEntries: [
+          ...maxedGlobal,
+          {
+            ...pronunciationRecord(null, MAX_PRONUNCIATION_ENTRIES_PER_SCOPE),
+            deletedAt: "2026-12-11T09:30:00.000Z",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    const overCap = SyncRecordsSchema.safeParse({
+      ...emptyRecordSets,
+      pronunciationEntries: [
+        ...maxedGlobal,
+        pronunciationRecord(null, MAX_PRONUNCIATION_ENTRIES_PER_SCOPE),
+      ],
+    });
+    expect(overCap.success).toBe(false);
+    if (!overCap.success) {
+      expect(overCap.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: PRONUNCIATION_ERROR_COPY.limit,
+            path: ["pronunciationEntries"],
+          }),
+        ]),
+      );
+    }
   });
 
   it("rejects seed/local-only books, malformed hashes, inconsistent covers, and raw fields", () => {
@@ -320,5 +506,123 @@ describe("Sync record contracts", () => {
         records: { ...snapshot.records, books: [{ ...baseBook, epubSha256: null }] },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("Sync state, folder, and storage settings contracts", () => {
+  it("parses every sync phase and structured error reason in strict state snapshots", () => {
+    const phases = ["not-connected", "syncing", "synced", "paused", "error"] as const;
+    for (const phase of phases) {
+      const snapshot = {
+        phase,
+        connectedFolderPath: phase === "not-connected" ? null : "/Users/tester/Drive",
+        lastSyncedAt: "2026-12-20T05:00:00.000Z",
+        pendingCount: 2,
+        errorReason: phase === "error" ? "newer-format" : null,
+      };
+      expect(SyncStateSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    }
+
+    for (const reason of [
+      "folder-unavailable",
+      "permission-denied",
+      "provider-timeout",
+      "newer-format",
+      "corrupt-remote",
+      "write-failed",
+    ]) {
+      expect(SyncErrorReasonSchema.parse(reason)).toBe(reason);
+    }
+
+    const base = {
+      phase: "synced",
+      connectedFolderPath: "/Users/tester/Drive",
+      lastSyncedAt: null,
+      pendingCount: 0,
+      errorReason: null,
+    };
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, phase: "connecting" }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, errorReason: "unknown" }).success).toBe(
+      false,
+    );
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, pendingCount: -1 }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, pendingCount: 1.5 }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, extra: true }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, connectedFolderPath: "" }).success).toBe(
+      false,
+    );
+  });
+
+  it("validates folder candidates, folder pick results, and connect results", () => {
+    expect(
+      SyncFolderCandidateSchema.parse({ label: "iCloud Drive", path: "/Users/tester/iCloud" }),
+    ).toEqual({ label: "iCloud Drive", path: "/Users/tester/iCloud" });
+    expect(SyncFolderCandidateSchema.safeParse({ label: "", path: "/x" }).success).toBe(false);
+    expect(SyncFolderCandidateSchema.safeParse({ label: "x", path: "/x", extra: 1 }).success).toBe(
+      false,
+    );
+
+    expect(SyncFolderPickResultSchema.parse({ status: "picked", path: "/x" })).toEqual({
+      status: "picked",
+      path: "/x",
+    });
+    expect(SyncFolderPickResultSchema.parse({ status: "cancelled" })).toEqual({
+      status: "cancelled",
+    });
+    expect(SyncFolderPickResultSchema.safeParse({ status: "picked", path: "" }).success).toBe(
+      false,
+    );
+
+    expect(SyncConnectResultSchema.parse({ status: "connected" })).toEqual({
+      status: "connected",
+    });
+    expect(SyncConnectResultSchema.parse({ status: "error", reason: "newer-format" })).toEqual({
+      status: "error",
+      reason: "newer-format",
+    });
+    expect(SyncConnectResultSchema.parse({ status: "error", reason: "invalid-folder" })).toEqual({
+      status: "error",
+      reason: "invalid-folder",
+    });
+    expect(SyncConnectResultSchema.safeParse({ status: "error", reason: "nope" }).success).toBe(
+      false,
+    );
+    expect(SyncConnectResultSchema.safeParse({ status: "connected", reason: null }).success).toBe(
+      false,
+    );
+  });
+
+  it("adds local storage settings defaults without migrating legacy settings", () => {
+    expect(DEFAULT_APP_SETTINGS.storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(AppSettingsSchema.parse({ general: { theme: "dark" } }).storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(
+      PartialAppSettingsSchema.parse({
+        storage: { syncFolderPath: "/Users/tester/Drive", syncPaused: true },
+      }),
+    ).toEqual({
+      storage: { syncFolderPath: "/Users/tester/Drive", syncPaused: true },
+    });
+    expect(AppSettingsSchema.safeParse({ storage: { lastSyncedAt: "not-a-date" } }).success).toBe(
+      false,
+    );
+  });
+
+  it("declares dedicated sync IPC channels", () => {
+    expect(IPC_CHANNELS.SYNC_STATE_GET).toBe("tranquility:sync:state-get");
+    expect(IPC_CHANNELS.SYNC_STATE_CHANGED).toBe("tranquility:sync:state-changed");
+    expect(IPC_CHANNELS.SYNC_DETECT_FOLDERS).toBe("tranquility:sync:detect-folders");
+    expect(IPC_CHANNELS.SYNC_PICK_FOLDER).toBe("tranquility:sync:pick-folder");
+    expect(IPC_CHANNELS.SYNC_CONNECT).toBe("tranquility:sync:connect");
+    expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
+    expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
+    expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
   });
 });

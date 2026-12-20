@@ -1,5 +1,22 @@
 import { z } from "zod";
 import {
+  type CreateHighlightPaletteEntryInput,
+  CreateHighlightPaletteEntryInputSchema,
+  type DeleteHighlightPaletteEntryOptions,
+  DeleteHighlightPaletteEntryOptionsSchema,
+  HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+  HighlightColorSchema,
+  type HighlightPaletteDeleteResult,
+  HighlightPaletteDeleteResultSchema,
+  type HighlightPaletteEntry,
+  HighlightPaletteEntrySchema,
+  HighlightPaletteIdSchema,
+  MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
+  type UpdateHighlightPaletteEntryInput,
+  UpdateHighlightPaletteEntryInputSchema,
+  createDefaultHighlightPaletteEntries,
+} from "./highlight-palette.js";
+import {
   SEED_BOOKMARKS,
   SEED_BOOKS,
   SEED_COLLECTIONS,
@@ -15,6 +32,42 @@ import {
   UpdateNarrationSettingsInputSchema,
   hasNarrationOverrides,
 } from "./narration-settings.js";
+import {
+  CreatePronunciationEntryInputSchema,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  type PronunciationEntry,
+  PronunciationEntrySchema,
+  type UpdatePronunciationEntryInput,
+  UpdatePronunciationEntryInputSchema,
+  duplicatePronunciationMessage,
+  normalizePronunciationKey,
+  normalizePronunciationPhrase,
+  normalizePronunciationRespelling,
+  pronunciationEntryId,
+  validatePronunciationPhrase,
+  validatePronunciationRespelling,
+} from "./pronunciation.js";
+export {
+  CreatePronunciationEntryInputSchema,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  PronunciationEntrySchema,
+  duplicatePronunciationMessage,
+  pronunciationEntryId,
+  validatePronunciationPhrase,
+  validatePronunciationRespelling,
+};
+export type {
+  CreatePronunciationEntryInput,
+  PronunciationEntry,
+  PronunciationValidationErrors,
+  UpdatePronunciationEntryInput,
+} from "./pronunciation.js";
+import type {
+  CreatePronunciationEntryInput,
+  PronunciationValidationErrors,
+} from "./pronunciation.js";
 
 export const EpubCfiSchema = z
   .string()
@@ -31,17 +84,6 @@ export const AnnotationAnchorSchema = z
   })
   .strict();
 export type AnnotationAnchor = z.infer<typeof AnnotationAnchorSchema>;
-
-export const HighlightColorSchema = z.enum([
-  "botanical-sage",
-  "seafoam-teal",
-  "cerulean",
-  "iris-plum",
-  "coral-rose",
-]);
-export type HighlightColor = z.infer<typeof HighlightColorSchema>;
-export const HIGHLIGHT_COLORS = HighlightColorSchema.options;
-export const DEFAULT_HIGHLIGHT_COLOR: HighlightColor = "botanical-sage";
 
 export const HighlightSchema = z.object({
   id: z.string().min(1),
@@ -542,6 +584,23 @@ export interface LibraryRepository {
   updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
   resetReaderFormatting(): Promise<ReaderFormatting>;
   listAnnotations(bookId: string): Promise<Annotation[]>;
+  listHighlightPalette(): Promise<HighlightPaletteEntry[]>;
+  createHighlightPaletteEntry(
+    input: CreateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry>;
+  updateHighlightPaletteEntry(
+    id: string,
+    patch: UpdateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry>;
+  /**
+   * Deletes a palette entry, reassigning active Highlights atomically when requested.
+   * The caller may best-effort update general.lastHighlightColor to reassignTo when it
+   * pointed at id, otherwise resolving to the first remaining active entry.
+   */
+  deleteHighlightPaletteEntry(
+    id: string,
+    options?: DeleteHighlightPaletteEntryOptions,
+  ): Promise<HighlightPaletteDeleteResult>;
   createHighlight(input: CreateHighlightInput): Promise<Highlight>;
   updateHighlight(highlightId: string, patch: UpdateHighlightInput): Promise<Highlight>;
   deleteHighlight(highlightId: string): Promise<void>;
@@ -561,6 +620,13 @@ export interface LibraryRepository {
     field: NarrationSettingsField,
   ): Promise<NarrationSettings | null>;
   resetNarrationSettings(bookId: string): Promise<void>;
+  listPronunciationEntries(): Promise<PronunciationEntry[]>;
+  createPronunciationEntry(input: CreatePronunciationEntryInput): Promise<PronunciationEntry>;
+  updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry>;
+  deletePronunciationEntry(entryId: string): Promise<void>;
   importEpub(filePath?: string): Promise<ImportEpubResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
@@ -608,6 +674,21 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("updateReaderFormatting"), patch: PartialReaderFormattingSchema }),
   z.object({ method: z.literal("resetReaderFormatting") }),
   z.object({ method: z.literal("listAnnotations"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("listHighlightPalette") }),
+  z.object({
+    method: z.literal("createHighlightPaletteEntry"),
+    input: CreateHighlightPaletteEntryInputSchema,
+  }),
+  z.object({
+    method: z.literal("updateHighlightPaletteEntry"),
+    id: HighlightPaletteIdSchema,
+    patch: UpdateHighlightPaletteEntryInputSchema,
+  }),
+  z.object({
+    method: z.literal("deleteHighlightPaletteEntry"),
+    id: HighlightPaletteIdSchema,
+    options: DeleteHighlightPaletteEntryOptionsSchema.optional(),
+  }),
   z.object({ method: z.literal("createHighlight"), input: CreateHighlightInputSchema }),
   z.object({
     method: z.literal("updateHighlight"),
@@ -641,13 +722,24 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     field: NarrationSettingsFieldSchema,
   }),
   z.object({ method: z.literal("resetNarrationSettings"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("listPronunciationEntries") }),
+  z.object({
+    method: z.literal("createPronunciationEntry"),
+    input: CreatePronunciationEntryInputSchema,
+  }),
+  z.object({
+    method: z.literal("updatePronunciationEntry"),
+    entryId: NonEmptyIdSchema,
+    patch: UpdatePronunciationEntryInputSchema,
+  }),
+  z.object({ method: z.literal("deletePronunciationEntry"), entryId: NonEmptyIdSchema }),
   z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
   z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
 ]);
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
 
 export const LibraryChangeEventSchema = z.object({
-  kind: z.enum(["library", "formatting", "annotations", "narration"]),
+  kind: z.enum(["library", "formatting", "annotations", "palette", "pronunciation", "narration"]),
   bookId: NonEmptyIdSchema.optional(),
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
@@ -681,6 +773,7 @@ export interface LibrarySeedData {
   highlights?: readonly Highlight[];
   notes?: readonly Note[];
   bookmarks?: readonly Bookmark[];
+  highlightPalette?: readonly HighlightPaletteEntry[];
 }
 
 export interface InMemoryLibraryRepositoryOptions {
@@ -696,12 +789,32 @@ const EMPTY_DEFINITION_DICTIONARY: DefinitionDictionary = {
     }),
 };
 
+interface StoredHighlightPaletteEntry extends HighlightPaletteEntry {
+  deletedAt: string | null;
+  deviceId: string;
+}
+
+function compareCodePointStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function generateInMemoryUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export class InMemoryLibraryRepository implements LibraryRepository {
   private books: Book[];
   private collections: Collection[];
   private highlights: Highlight[];
   private notes: Note[];
   private bookmarks: Bookmark[];
+  private highlightPalette: StoredHighlightPaletteEntry[];
+  private pronunciationEntries: Array<
+    PronunciationEntry & { deletedAt: string | null; deviceId: string }
+  > = [];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private narrationSettings = new Map<string, NarrationSettings>();
   private readonly dictionary: DefinitionDictionary;
@@ -714,6 +827,13 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     this.highlights = (seed.highlights ?? SEED_HIGHLIGHTS).map((hl) => structuredClone(hl));
     this.notes = (seed.notes ?? SEED_NOTES).map((note) => structuredClone(note));
     this.bookmarks = (seed.bookmarks ?? SEED_BOOKMARKS).map((bm) => structuredClone(bm));
+    this.highlightPalette = (seed.highlightPalette ?? createDefaultHighlightPaletteEntries()).map(
+      (entry) => ({
+        ...HighlightPaletteEntrySchema.parse(entry),
+        deletedAt: null,
+        deviceId: HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+      }),
+    );
     this.dictionary = options.dictionary ?? EMPTY_DEFINITION_DICTIONARY;
   }
 
@@ -962,9 +1082,168 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     return combined.map((item) => structuredClone(item));
   }
 
+  private activeHighlightPaletteRows(): StoredHighlightPaletteEntry[] {
+    return this.highlightPalette
+      .filter((entry) => entry.deletedAt === null)
+      .sort((a, b) => a.sortOrder - b.sortOrder || compareCodePointStrings(a.id, b.id));
+  }
+
+  private toCleanHighlightPaletteEntry(entry: HighlightPaletteEntry): HighlightPaletteEntry {
+    return HighlightPaletteEntrySchema.parse({
+      id: entry.id,
+      name: entry.name,
+      color: entry.color,
+      sortOrder: entry.sortOrder,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    });
+  }
+
+  private requireActiveHighlightPaletteEntry(id: string): StoredHighlightPaletteEntry {
+    const entry = this.highlightPalette.find(
+      (candidate) => candidate.id === id && candidate.deletedAt === null,
+    );
+    if (!entry) {
+      throw new Error(`Highlight palette entry not found: ${id}`);
+    }
+    return entry;
+  }
+
+  private requireActiveHighlightColor(colorId: string): void {
+    const active = this.highlightPalette.some(
+      (entry) => entry.id === colorId && entry.deletedAt === null,
+    );
+    if (!active) {
+      throw new Error(`Highlight color not found: ${colorId}`);
+    }
+  }
+
+  async listHighlightPalette(): Promise<HighlightPaletteEntry[]> {
+    return this.activeHighlightPaletteRows().map((entry) =>
+      this.toCleanHighlightPaletteEntry(entry),
+    );
+  }
+
+  async createHighlightPaletteEntry(
+    input: CreateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    const parsed = CreateHighlightPaletteEntryInputSchema.parse(input);
+    const activeRows = this.activeHighlightPaletteRows();
+    if (activeRows.length >= MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES) {
+      throw new Error(
+        `Maximum of ${MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES} highlight colors reached.`,
+      );
+    }
+    const normalizedName = parsed.name.toLowerCase();
+    if (activeRows.some((entry) => entry.name.toLowerCase() === normalizedName)) {
+      throw new Error("A highlight color with this name already exists.");
+    }
+    const maxSortOrder = this.highlightPalette.reduce(
+      (maximum, entry) => Math.max(maximum, entry.sortOrder),
+      -1,
+    );
+    let id = `hlc-${generateInMemoryUuid()}`;
+    while (this.highlightPalette.some((entry) => entry.id === id)) {
+      id = `hlc-${generateInMemoryUuid()}`;
+    }
+    const timestamp = this.nowIso();
+    const entry = HighlightPaletteEntrySchema.parse({
+      id,
+      name: parsed.name,
+      color: parsed.color,
+      sortOrder: maxSortOrder + 1,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    this.highlightPalette.push({
+      ...entry,
+      deletedAt: null,
+      deviceId: "in-memory-local-device",
+    });
+    return this.toCleanHighlightPaletteEntry(entry);
+  }
+
+  async updateHighlightPaletteEntry(
+    id: string,
+    patch: UpdateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsed = UpdateHighlightPaletteEntryInputSchema.parse(patch);
+    const row = this.requireActiveHighlightPaletteEntry(id);
+    if (parsed.name !== undefined) {
+      const normalizedName = parsed.name.toLowerCase();
+      if (
+        this.highlightPalette.some(
+          (entry) =>
+            entry.id !== id &&
+            entry.deletedAt === null &&
+            entry.name.toLowerCase() === normalizedName,
+        )
+      ) {
+        throw new Error("A highlight color with this name already exists.");
+      }
+      row.name = parsed.name;
+    }
+    if (parsed.color !== undefined) {
+      row.color = parsed.color;
+    }
+    row.updatedAt = this.nowIso();
+    row.deviceId = "in-memory-local-device";
+    return this.toCleanHighlightPaletteEntry(row);
+  }
+
+  async deleteHighlightPaletteEntry(
+    id: string,
+    options?: DeleteHighlightPaletteEntryOptions,
+  ): Promise<HighlightPaletteDeleteResult> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsedOptions = DeleteHighlightPaletteEntryOptionsSchema.parse(options ?? {});
+    const source = this.requireActiveHighlightPaletteEntry(id);
+    const activeRows = this.activeHighlightPaletteRows();
+    if (activeRows.length === 1) {
+      return HighlightPaletteDeleteResultSchema.parse({ status: "last-entry" });
+    }
+    if (parsedOptions.reassignTo !== undefined) {
+      if (parsedOptions.reassignTo === id) {
+        throw new Error("Cannot reassign Highlights to the color being deleted.");
+      }
+      const destination = this.highlightPalette.find(
+        (entry) => entry.id === parsedOptions.reassignTo && entry.deletedAt === null,
+      );
+      if (!destination) {
+        throw new Error(`Highlight palette entry not found: ${parsedOptions.reassignTo}`);
+      }
+    }
+    const affected = this.highlights.filter((highlight) => highlight.color === id);
+    if (affected.length > 0 && parsedOptions.reassignTo === undefined) {
+      return HighlightPaletteDeleteResultSchema.parse({
+        status: "in-use",
+        highlightCount: affected.length,
+      });
+    }
+    const timestamp = this.nowIso();
+    if (affected.length > 0 && parsedOptions.reassignTo !== undefined) {
+      for (const highlight of affected) {
+        highlight.color = parsedOptions.reassignTo;
+        highlight.updatedAt = timestamp;
+      }
+    }
+    source.deletedAt = timestamp;
+    source.updatedAt = timestamp;
+    source.deviceId = "in-memory-local-device";
+    if (affected.length > 0) {
+      return HighlightPaletteDeleteResultSchema.parse({
+        status: "reassigned",
+        reassignedHighlightCount: affected.length,
+      });
+    }
+    return HighlightPaletteDeleteResultSchema.parse({ status: "deleted" });
+  }
+
   async createHighlight(input: CreateHighlightInput): Promise<Highlight> {
     const parsed = CreateHighlightInputSchema.parse(input);
     requireById(this.books, parsed.bookId, "Book");
+    this.requireActiveHighlightColor(parsed.color);
     const timestamp = this.nowIso();
     const highlight: Highlight = HighlightSchema.parse({
       id: this.createId("hl", this.highlights),
@@ -983,6 +1262,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const parsed = UpdateHighlightInputSchema.parse(patch);
     const highlight = requireById(this.highlights, highlightId, "Highlight");
     if (parsed.color !== undefined) {
+      this.requireActiveHighlightColor(parsed.color);
       highlight.color = parsed.color;
     }
     if (parsed.anchor !== undefined) {
@@ -1060,11 +1340,155 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     deleteById(this.bookmarks, bookmarkId, "Bookmark");
   }
 
+  private toPronunciationEntrySnapshot(
+    entry: PronunciationEntry & { deletedAt?: string | null; deviceId?: string },
+  ): PronunciationEntry {
+    return {
+      id: entry.id,
+      bookId: entry.bookId,
+      phrase: entry.phrase,
+      respelling: entry.respelling,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    };
+  }
+
+  private activeGlobalPronunciationEntries(): Array<
+    PronunciationEntry & { deletedAt: string | null; deviceId: string }
+  > {
+    return this.pronunciationEntries.filter(
+      (entry) => entry.bookId === null && entry.deletedAt === null,
+    );
+  }
+
+  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
+    return this.activeGlobalPronunciationEntries()
+      .slice()
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((entry) => this.toPronunciationEntrySnapshot(entry));
+  }
+
+  async createPronunciationEntry(
+    input: CreatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const phrase = normalizePronunciationPhrase(parsed.phrase);
+    const key = normalizePronunciationKey(phrase);
+    const active = this.activeGlobalPronunciationEntries();
+    if (active.some((entry) => normalizePronunciationKey(entry.phrase) === key)) {
+      throw new Error(duplicatePronunciationMessage(phrase));
+    }
+    const id = pronunciationEntryId(null, phrase);
+    const existingTombstone = this.pronunciationEntries.find(
+      (entry) => entry.id === id && entry.bookId === null,
+    );
+    if (existingTombstone && existingTombstone.deletedAt === null) {
+      throw new Error(duplicatePronunciationMessage(phrase));
+    }
+    if (active.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+    }
+    const now = this.nowIso();
+    const entry: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
+      id,
+      bookId: null,
+      phrase,
+      respelling: normalizePronunciationRespelling(parsed.respelling),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      deviceId: "in-memory",
+    };
+    if (existingTombstone) {
+      Object.assign(existingTombstone, entry);
+      return this.toPronunciationEntrySnapshot(existingTombstone);
+    }
+    this.pronunciationEntries.push(entry);
+    return this.toPronunciationEntrySnapshot(entry);
+  }
+
+  async updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
+    const existing = this.pronunciationEntries.find(
+      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+    );
+    if (!existing) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? existing.phrase);
+    const nextRespelling = normalizePronunciationRespelling(
+      parsed.respelling ?? existing.respelling,
+    );
+    const nextId = pronunciationEntryId(null, nextPhrase);
+    const now = this.nowIso();
+
+    if (nextId === existing.id) {
+      existing.phrase = nextPhrase;
+      existing.respelling = nextRespelling;
+      existing.updatedAt = now;
+      return this.toPronunciationEntrySnapshot(existing);
+    }
+
+    const active = this.activeGlobalPronunciationEntries();
+    if (
+      active.some(
+        (entry) =>
+          entry.id !== existing.id &&
+          normalizePronunciationKey(entry.phrase) === normalizePronunciationKey(nextPhrase),
+      )
+    ) {
+      throw new Error(duplicatePronunciationMessage(nextPhrase));
+    }
+
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+    const existingTarget = this.pronunciationEntries.find(
+      (entry) => entry.id === nextId && entry.bookId === null,
+    );
+    if (existingTarget?.deletedAt === null) {
+      throw new Error(duplicatePronunciationMessage(nextPhrase));
+    }
+    const replacement: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
+      id: nextId,
+      bookId: null,
+      phrase: nextPhrase,
+      respelling: nextRespelling,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      deviceId: "in-memory",
+    };
+    if (existingTarget) {
+      Object.assign(existingTarget, replacement);
+      return this.toPronunciationEntrySnapshot(existingTarget);
+    }
+    this.pronunciationEntries.push(replacement);
+    return this.toPronunciationEntrySnapshot(replacement);
+  }
+
+  async deletePronunciationEntry(entryId: string): Promise<void> {
+    const existing = this.pronunciationEntries.find(
+      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+    );
+    if (!existing) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const now = this.nowIso();
+    existing.deletedAt = now;
+    existing.updatedAt = now;
+  }
+
   async removeBook(bookId: string): Promise<void> {
     deleteById(this.books, bookId, "Book");
     this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
     this.notes = this.notes.filter((item) => item.bookId !== bookId);
     this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
+    this.pronunciationEntries = this.pronunciationEntries.filter(
+      (entry) => entry.bookId !== bookId,
+    );
     this.narrationSettings.delete(bookId);
   }
 

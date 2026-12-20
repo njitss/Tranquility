@@ -14,6 +14,10 @@ import type {
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
   SettingsSection,
+  SyncConnectResult,
+  SyncFolderCandidate,
+  SyncFolderPickResult,
+  SyncStateSnapshot,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSPlaybackProgress,
@@ -110,6 +114,15 @@ const bridge: TranquilityBridge = {
   openUpdateRelease: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATE_OPEN_RELEASE),
   onUpdateStateChanged: (listener: (state: UpdateStateSnapshot) => void) =>
     subscribeChannel(IPC_CHANNELS.UPDATE_STATE_CHANGED, listener),
+  getSyncState: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_STATE_GET),
+  onSyncStateChanged: (listener: (state: SyncStateSnapshot) => void) =>
+    subscribeChannel(IPC_CHANNELS.SYNC_STATE_CHANGED, listener),
+  detectSyncFolders: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DETECT_FOLDERS),
+  pickSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_PICK_FOLDER),
+  connectSyncFolder: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_CONNECT, path),
+  disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
+  setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
+  syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

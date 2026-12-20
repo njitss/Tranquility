@@ -30,6 +30,7 @@ import {
   TTSStreamAckSchema,
   TTSStreamEventSchema,
   UnloadModelRequestSchema,
+  repairLastHighlightColorSetting,
 } from "../src/index.js";
 import { IPC_CHANNELS as DirectIpcChannels } from "../src/ipc-channels.js";
 
@@ -120,6 +121,42 @@ describe("@tranquility/shared contracts and fixtures", () => {
     expect(TTSControlRequestSchema.parse(fixture.control_request).action).toBe("pause");
     expect(TTSControlResponseSchema.parse(fixture.control_response).status).toBe("paused");
     expect(TTSStreamAckSchema.parse(fixture.ack).sentence_index).toBe(0);
+  });
+
+  it("validates pronunciation rewrite display_text, preview overlay, and spoken sentence fields", () => {
+    const fixture = loadFixture<{
+      speak_request: unknown;
+      speak_request_preview: unknown;
+      speak_response: unknown;
+      sentence_event: unknown;
+    }>("tts-pronunciation-rewrite.json");
+    const request = TTSSpeakRequestSchema.parse(fixture.speak_request);
+    expect(request.text).toBe("Shiv-awn reads. Second sentence.");
+    expect(request.display_text).toBe("Siobhan reads. Second sentence.");
+    const preview = TTSSpeakRequestSchema.parse(fixture.speak_request_preview);
+    expect(preview.pronunciation_overlay).toEqual({
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+    expect(TTSSpeakResponseSchema.parse(fixture.speak_response).sentence_count).toBe(2);
+    const event = TTSStreamEventSchema.parse(fixture.sentence_event);
+    expect(event).toMatchObject({
+      type: "sentence",
+      text: "Siobhan reads.",
+      spoken_text: "Shiv-awn reads.",
+    });
+    expect(() =>
+      TTSSpeakRequestSchema.parse({
+        text: "Siobhan reads.",
+        pronunciation_overlay: { phrase: "Siobhan", respelling: "Shiv-4wn" },
+      }),
+    ).toThrow();
+    expect(() =>
+      TTSSpeakRequestSchema.parse({
+        text: "Siobhan reads.",
+        pronunciation_overlay: { phrase: "Siobhan.", respelling: "Shiv-awn" },
+      }),
+    ).toThrow();
   });
 
   it("requires a session_id when appending and a sentence_index when seeking", () => {
@@ -298,11 +335,31 @@ describe("@tranquility/shared contracts and fixtures", () => {
       AppSettingsSchema.parse({ general: { lastHighlightColor: "coral-rose" } }).general
         .lastHighlightColor,
     ).toBe("coral-rose");
+    const stalePaletteId = "hlc-123e4567-e89b-12d3-a456-426614174000";
+    expect(
+      AppSettingsSchema.parse({ general: { lastHighlightColor: stalePaletteId } }).general
+        .lastHighlightColor,
+    ).toBe(stalePaletteId);
     expect(PartialAppSettingsSchema.parse({ general: { lastHighlightColor: "cerulean" } })).toEqual(
       { general: { lastHighlightColor: "cerulean" } },
     );
     expect(() =>
-      AppSettingsSchema.parse({ general: { lastHighlightColor: "not-a-color" } }),
+      AppSettingsSchema.parse({ general: { lastHighlightColor: "Not A Color" } }),
     ).toThrow();
+    expect(() =>
+      PartialAppSettingsSchema.parse({ general: { lastHighlightColor: "bad_color" } }),
+    ).toThrow();
+    expect(repairLastHighlightColorSetting(undefined)).toEqual({
+      value: "botanical-sage",
+      repaired: false,
+    });
+    expect(repairLastHighlightColorSetting(stalePaletteId)).toEqual({
+      value: stalePaletteId,
+      repaired: false,
+    });
+    expect(repairLastHighlightColorSetting("Bad Color!")).toEqual({
+      value: "botanical-sage",
+      repaired: true,
+    });
   });
 });

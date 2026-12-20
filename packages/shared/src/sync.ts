@@ -1,12 +1,26 @@
 import { z } from "zod";
 import {
+  HighlightColorSchema,
+  HighlightPaletteIdSchema,
+  HighlightPaletteNameSchema,
+  HighlightPaletteSortOrderSchema,
+  HighlightPaletteStoredColorSchema,
+  MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
+} from "./highlight-palette.js";
+import {
   AnnotationAnchorSchema,
   BOOK_COVER_EXTENSIONS,
   BookCoverToneSchema,
   ChapterSchema,
   EpubCfiSchema,
-  HighlightColorSchema,
 } from "./library.js";
+import {
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
+  PronunciationPhraseSchema,
+  PronunciationRespellingSchema,
+  pronunciationEntryId,
+} from "./pronunciation.js";
 
 export const SYNC_ENTITY_NAMES = [
   "books",
@@ -15,6 +29,8 @@ export const SYNC_ENTITY_NAMES = [
   "highlights",
   "notes",
   "bookmarks",
+  "highlightPalette",
+  "pronunciationEntries",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
@@ -175,7 +191,77 @@ export const SyncNarrationSettingsRecordSchema = z
   });
 export type SyncNarrationSettingsRecord = z.infer<typeof SyncNarrationSettingsRecordSchema>;
 
+export const SyncHighlightPaletteRecordSchema = z
+  .object({
+    id: HighlightPaletteIdSchema,
+    name: HighlightPaletteNameSchema,
+    color: HighlightPaletteStoredColorSchema,
+    sortOrder: HighlightPaletteSortOrderSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncHighlightPaletteRecord = z.infer<typeof SyncHighlightPaletteRecordSchema>;
+
+export const SyncPronunciationEntryRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1).nullable(),
+    phrase: PronunciationPhraseSchema,
+    respelling: PronunciationRespellingSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .refine((value) => value.id === pronunciationEntryId(value.bookId, value.phrase), {
+    message: "Pronunciation entry id must be derived from scope and normalized phrase",
+    path: ["id"],
+  });
+export type SyncPronunciationEntryRecord = z.infer<typeof SyncPronunciationEntryRecordSchema>;
+
 export const SyncRecordsSchema = z
+  .object({
+    books: z.array(SyncBookRecordSchema),
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: z.array(SyncBookCollectionRecordSchema),
+    highlights: z.array(SyncHighlightRecordSchema),
+    notes: z.array(SyncNoteRecordSchema),
+    bookmarks: z.array(SyncBookmarkRecordSchema),
+    highlightPalette: z
+      .array(SyncHighlightPaletteRecordSchema)
+      .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
+      .default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const activeByScope = new Map<string | null, number>();
+    for (const entry of value.pronunciationEntries) {
+      if (entry.deletedAt !== null) {
+        continue;
+      }
+      const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+      if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: PRONUNCIATION_ERROR_COPY.limit,
+          path: ["pronunciationEntries"],
+        });
+        return;
+      }
+      activeByScope.set(entry.bookId, count);
+    }
+  });
+export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
+
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+
+/**
+ * Snapshot format v1 stays on the original six Library entities; Highlight
+ * Palette and Pronunciation Lexicon join the snapshot contract in a later
+ * formatVersion revision.
+ */
+export const SyncSnapshotRecordsSchema = z
   .object({
     books: z.array(SyncBookRecordSchema),
     collections: z.array(SyncCollectionRecordSchema),
@@ -185,9 +271,7 @@ export const SyncRecordsSchema = z
     bookmarks: z.array(SyncBookmarkRecordSchema),
   })
   .strict();
-export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
-
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+export type SyncSnapshotRecords = z.infer<typeof SyncSnapshotRecordsSchema>;
 
 export const SyncSnapshotSchema = z
   .object({
@@ -195,7 +279,62 @@ export const SyncSnapshotSchema = z
     writerDeviceId: SyncDeviceIdSchema,
     appVersion: z.string().min(1),
     exportedAt: SyncTimestampSchema,
-    records: SyncRecordsSchema,
+    records: SyncSnapshotRecordsSchema,
   })
   .strict();
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
+
+export const SyncPhaseSchema = z.enum(["not-connected", "syncing", "synced", "paused", "error"]);
+export type SyncPhase = z.infer<typeof SyncPhaseSchema>;
+
+export const SyncErrorReasonSchema = z.enum([
+  "folder-unavailable",
+  "permission-denied",
+  "provider-timeout",
+  "newer-format",
+  "corrupt-remote",
+  "write-failed",
+]);
+export type SyncErrorReason = z.infer<typeof SyncErrorReasonSchema>;
+
+export const SyncStateSnapshotSchema = z
+  .object({
+    phase: SyncPhaseSchema,
+    connectedFolderPath: z.string().min(1).nullable(),
+    lastSyncedAt: SyncTimestampSchema.nullable(),
+    pendingCount: z.number().int().nonnegative(),
+    errorReason: SyncErrorReasonSchema.nullable(),
+  })
+  .strict();
+export type SyncStateSnapshot = z.infer<typeof SyncStateSnapshotSchema>;
+
+export const SyncFolderCandidateSchema = z
+  .object({
+    label: z.string().min(1),
+    path: z.string().min(1),
+  })
+  .strict();
+export type SyncFolderCandidate = z.infer<typeof SyncFolderCandidateSchema>;
+
+export const SyncFolderPickResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("picked"), path: z.string().min(1) }).strict(),
+  z.object({ status: z.literal("cancelled") }).strict(),
+]);
+export type SyncFolderPickResult = z.infer<typeof SyncFolderPickResultSchema>;
+
+export const SyncConnectErrorReasonSchema = z.enum([
+  "invalid-folder",
+  "folder-unavailable",
+  "permission-denied",
+  "provider-timeout",
+  "newer-format",
+  "corrupt-remote",
+  "write-failed",
+]);
+export type SyncConnectErrorReason = z.infer<typeof SyncConnectErrorReasonSchema>;
+
+export const SyncConnectResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("connected") }).strict(),
+  z.object({ status: z.literal("error"), reason: SyncConnectErrorReasonSchema }).strict(),
+]);
+export type SyncConnectResult = z.infer<typeof SyncConnectResultSchema>;

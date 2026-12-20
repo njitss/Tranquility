@@ -21,8 +21,12 @@ Any reader-created mark attached to a book in the **Reading Room**, encompassing
 _Avoid_: Markup, margin item
 
 **Highlight**:
-A colored **Passage** marked inside the **Reading Room** using one of Tranquility's five highlight colors.
+A colored **Passage** marked inside the **Reading Room** using a color from the **Highlight Palette**.
 _Avoid_: Underline, swatch mark
+
+**Highlight Palette**:
+The user-managed ordered collection of named colors stored in the **Library**, seeded with five stable-ID defaults, that **Highlights** reference and that syncs and backs up with the **Library**.
+_Avoid_: Color catalog, swatch library, highlight color list
 
 **Note**:
 A user-written margin comment attached to a **Highlight** and its **Passage**.
@@ -59,6 +63,10 @@ _Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 **Read-Aloud**:
 Text-to-speech playback of written text.
 _Avoid_: Speech synthesis; use “Narration” only for per-book **Narration Settings** and their controls, not as a synonym for the Read-Aloud feature
+
+**Pronunciation Lexicon**:
+A **Settings**-managed collection of word or phrase → phonetic respelling entries applied only to **Read-Aloud** synthesis without altering the EPUB text.
+_Avoid_: Pronunciation Lab, respelling manager
 
 **Paragraph**:
 A filtered contiguous block-level speech unit produced by **Read-Aloud** sentence extraction (`p`, headings `h1`–`h6`, `li`, each block inside `blockquote`, table cells `td`/`th`, `pre`, or a direct inline run around nested blocks in a `div`) used for Previous/Next Paragraph navigation.

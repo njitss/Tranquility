@@ -1,4 +1,4 @@
-import type { SyncRecords } from "@tranquility/shared";
+import type { SyncRecords, SyncSnapshotRecords } from "@tranquility/shared";
 
 export interface SyncRecordMergeMetadata {
   readonly id: string;
@@ -91,7 +91,19 @@ function mergeEntityRecords<T extends SyncRecordMergeMetadata>(
  * Pure, deterministic, idempotent, convergent merge of sync record sets by id.
  * Records are stored independently; merges never synthesize cascading tombstones.
  */
-export function mergeSyncRecords(recordSets: ReadonlyArray<SyncRecords>): SyncRecords {
+export type SyncMergeRecordSet = SyncRecords | SyncSnapshotRecords;
+
+export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>): SyncRecords {
+  const highlightPaletteRecordSets: Array<SyncRecords["highlightPalette"]> = [];
+  const pronunciationRecordSets: Array<SyncRecords["pronunciationEntries"]> = [];
+  for (const records of recordSets) {
+    if ("highlightPalette" in records) {
+      highlightPaletteRecordSets.push(records.highlightPalette);
+    }
+    if ("pronunciationEntries" in records) {
+      pronunciationRecordSets.push(records.pronunciationEntries);
+    }
+  }
   return {
     books: mergeEntityRecords(recordSets.map((records) => records.books)),
     collections: mergeEntityRecords(recordSets.map((records) => records.collections)),
@@ -99,5 +111,7 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncRecords>): SyncRe
     highlights: mergeEntityRecords(recordSets.map((records) => records.highlights)),
     notes: mergeEntityRecords(recordSets.map((records) => records.notes)),
     bookmarks: mergeEntityRecords(recordSets.map((records) => records.bookmarks)),
+    highlightPalette: mergeEntityRecords(highlightPaletteRecordSets),
+    pronunciationEntries: mergeEntityRecords(pronunciationRecordSets),
   };
 }

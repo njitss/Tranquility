@@ -62,6 +62,22 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     changeEvent: () => ({ kind: "formatting" }),
   },
   listAnnotations: { execute: (repo, req) => repo.listAnnotations(req.bookId) },
+  listHighlightPalette: { execute: (repo) => repo.listHighlightPalette() },
+  createHighlightPaletteEntry: {
+    execute: (repo, req) => repo.createHighlightPaletteEntry(req.input),
+    changeEvent: () => ({ kind: "palette" }),
+  },
+  updateHighlightPaletteEntry: {
+    execute: (repo, req) => repo.updateHighlightPaletteEntry(req.id, req.patch),
+    changeEvent: () => ({ kind: "palette" }),
+  },
+  deleteHighlightPaletteEntry: {
+    execute: (repo, req) => repo.deleteHighlightPaletteEntry(req.id, req.options),
+    changeEvent: (_req, result) => {
+      const status = (result as { status?: string }).status;
+      return status === "deleted" || status === "reassigned" ? { kind: "palette" } : null;
+    },
+  },
   createHighlight: {
     execute: (repo, req) => repo.createHighlight(req.input),
     changeEvent: (req) => ({ kind: "annotations", bookId: req.input.bookId }),
@@ -106,6 +122,19 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
   deleteBookmark: {
     execute: (repo, req) => repo.deleteBookmark(req.bookmarkId),
     changeEvent: () => ({ kind: "annotations" }),
+  },
+  listPronunciationEntries: { execute: (repo) => repo.listPronunciationEntries() },
+  createPronunciationEntry: {
+    execute: (repo, req) => repo.createPronunciationEntry(req.input),
+    changeEvent: () => ({ kind: "pronunciation" }),
+  },
+  updatePronunciationEntry: {
+    execute: (repo, req) => repo.updatePronunciationEntry(req.entryId, req.patch),
+    changeEvent: () => ({ kind: "pronunciation" }),
+  },
+  deletePronunciationEntry: {
+    execute: (repo, req) => repo.deletePronunciationEntry(req.entryId),
+    changeEvent: () => ({ kind: "pronunciation" }),
   },
   getNarrationSettings: {
     execute: (repo, req) => repo.getNarrationSettings(req.bookId),

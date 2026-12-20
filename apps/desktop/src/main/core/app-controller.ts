@@ -22,6 +22,7 @@ import {
   type OverlayViewState,
   type PartialAppSettings,
   type PermissionStatus,
+  type PronunciationEntry,
   type ProvidersResponse,
   type ReadAloudCommand,
   type ReadAloudShortcutState,
@@ -75,6 +76,9 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+  getPronunciationEntries?: () =>
+    | Promise<readonly PronunciationEntry[]>
+    | readonly PronunciationEntry[];
 }
 
 function deriveDictationShortcutState(
@@ -211,6 +215,7 @@ export class AppController {
       onOverlayUpdate: updateTtsOverlay,
       cancelDictation: () =>
         this.dictation.isActive() ? this.dictation.cancelActive() : undefined,
+      getPronunciationEntries: deps.getPronunciationEntries,
       narrationSettingsReader: deps.narrationSettingsReader,
       getTtsProviders: () => this.state.providers.tts,
     });
@@ -347,6 +352,7 @@ export class AppController {
   async updateSettings(patch: PartialAppSettings): Promise<AppSettings> {
     const previous = this.settingsStore.get();
     const updated = this.settingsStore.update(patch);
+    this.tts.invalidatePronunciationLexiconCache();
 
     if (previous.general.launchAtLogin !== updated.general.launchAtLogin) {
       await this.adapters.autostart.setEnabled(updated.general.launchAtLogin);
@@ -563,6 +569,10 @@ export class AppController {
 
   async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {
     return this.tts.speakText(request, ownerBookId);
+  }
+
+  invalidatePronunciationLexiconCache(): void {
+    this.tts.invalidatePronunciationLexiconCache();
   }
 
   async speakAndWait(

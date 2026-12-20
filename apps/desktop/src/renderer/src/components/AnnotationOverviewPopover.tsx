@@ -20,13 +20,30 @@ import {
 import {
   type Bookmark,
   type Chapter,
-  HIGHLIGHT_COLORS,
   type Highlight,
   type HighlightColor,
+  type HighlightPaletteEntry,
   type Note,
+  createDefaultHighlightPaletteEntries,
+  resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useMemo, useState } from "react";
-import { HIGHLIGHT_COLOR_META, copyTextToClipboard } from "./TextSelectionPopover.js";
+import { copyTextToClipboard } from "./TextSelectionPopover.js";
+
+const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = createDefaultHighlightPaletteEntries();
+
+function isActivePaletteEntry(entry: HighlightPaletteEntry): boolean {
+  return (entry as { deletedAt?: string | null }).deletedAt == null;
+}
+
+function sortPaletteEntriesInOrder(
+  palette: readonly HighlightPaletteEntry[] | undefined,
+): HighlightPaletteEntry[] {
+  const source = palette ?? DEFAULT_HIGHLIGHT_PALETTE_ENTRIES;
+  return source
+    .filter(isActivePaletteEntry)
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 
 export type AnnotationFilterTab = "all" | "highlights" | "bookmarks";
 
@@ -39,6 +56,7 @@ export interface AnnotationOverviewPopoverProps {
   highlights: readonly Highlight[];
   notes: readonly Note[];
   bookmarks: readonly Bookmark[];
+  palette?: readonly HighlightPaletteEntry[];
   livePageNumbersByCfi?: Readonly<Record<string, number>>;
   onSelectLocation: (location: { chapterId: string; pageNumber: number; cfi?: string }) => void;
 }
@@ -145,9 +163,15 @@ export function AnnotationOverviewPopover({
   highlights,
   notes,
   bookmarks,
+  palette,
   livePageNumbersByCfi,
   onSelectLocation,
 }: AnnotationOverviewPopoverProps) {
+  const activePalette = useMemo(() => sortPaletteEntriesInOrder(palette), [palette]);
+  const activePaletteIds = useMemo(
+    () => new Set(activePalette.map((entry) => entry.id)),
+    [activePalette],
+  );
   const [activeTab, setActiveTab] = useState<AnnotationFilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedColor, setSelectedColor] = useState<HighlightColor | null>(null);
@@ -158,6 +182,15 @@ export function AnnotationOverviewPopover({
       setCopyFeedback(null);
     }
   }, [open]);
+
+  const activeSelectedColor =
+    selectedColor && activePaletteIds.has(selectedColor) ? selectedColor : null;
+
+  useEffect(() => {
+    if (selectedColor && !activePaletteIds.has(selectedColor)) {
+      setSelectedColor(null);
+    }
+  }, [activePaletteIds, selectedColor]);
 
   const chapterById = useMemo(
     () => new Map(chapters.map((chapter) => [chapter.id, chapter])),
@@ -221,8 +254,8 @@ export function AnnotationOverviewPopover({
       if (activeTab === "bookmarks" && item.kind !== "bookmark") {
         return false;
       }
-      if (activeTab !== "bookmarks" && selectedColor) {
-        if (item.kind !== "highlight" || item.highlight.color !== selectedColor) {
+      if (activeTab !== "bookmarks" && activeSelectedColor) {
+        if (item.kind !== "highlight" || item.highlight.color !== activeSelectedColor) {
           return false;
         }
       }
@@ -241,7 +274,7 @@ export function AnnotationOverviewPopover({
       const labelMatch = (item.bookmark.label ?? "").toLowerCase().includes(query);
       return pageMatch || chapterMatch || labelMatch;
     });
-  }, [activeTab, allItems, searchQuery, selectedColor]);
+  }, [activeSelectedColor, activeTab, allItems, searchQuery]);
 
   const groupedByChapter = useMemo<ChapterGroup[]>(() => {
     const groups = new Map<string, ChapterGroup>();
@@ -318,11 +351,24 @@ export function AnnotationOverviewPopover({
             <ul className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
               {group.items.map((item) => {
                 if (item.kind === "highlight") {
-                  const meta = HIGHLIGHT_COLOR_META[item.highlight.color];
+                  const meta = resolveHighlightPaletteEntry(activePalette, item.highlight.color);
+                  const pageStamp =
+                    item.pageNumber === null ? "Page unavailable" : `p. ${item.pageNumber}`;
+                  const accessibleRowLabel = [
+                    meta.label,
+                    "Highlight",
+                    item.highlight.anchor.quote ?? "",
+                    item.note?.body ?? "",
+                    `${pageStamp} · ${formatAnnotationTimestamp(item.createdAt)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
                   return (
                     <li key={item.id}>
                       <button
                         type="button"
+                        aria-label={accessibleRowLabel}
+                        title={meta.label}
                         onClick={() => {
                           onSelectLocation({
                             chapterId: item.chapterId,
@@ -341,6 +387,7 @@ export function AnnotationOverviewPopover({
                           <span className="inline-flex items-center gap-1.5">
                             <span
                               aria-hidden="true"
+                              title={meta.label}
                               className="h-2.5 w-2.5 rounded-full shrink-0"
                               style={{ backgroundColor: meta.swatchColor }}
                             />
@@ -481,25 +528,25 @@ export function AnnotationOverviewPopover({
 
         <fieldset
           aria-label="Filter by highlight color"
-          className="m-0 p-0 border-0 flex items-center justify-center gap-gutter-md"
+          className="m-0 p-0 border-0 min-w-0 max-w-full flex flex-wrap items-center justify-center gap-gutter-sm"
         >
-          {HIGHLIGHT_COLORS.map((color) => {
-            const meta = HIGHLIGHT_COLOR_META[color];
-            const isSelected = selectedColor === color;
+          {activePalette.map((entry) => {
+            const meta = resolveHighlightPaletteEntry(activePalette, entry.id);
+            const isSelected = activeSelectedColor === entry.id;
             return (
               <button
-                key={color}
+                key={entry.id}
                 type="button"
                 aria-label={`${meta.label} color filter`}
                 aria-pressed={isSelected}
                 title={meta.label}
-                onClick={() => setSelectedColor((prev) => (prev === color ? null : color))}
+                onClick={() => setSelectedColor((prev) => (prev === entry.id ? null : entry.id))}
                 style={{ backgroundColor: meta.swatchColor }}
                 className={cn(
-                  "h-6 w-6 rounded-full border-2 flex items-center justify-center text-white cursor-pointer",
+                  "h-5 w-5 rounded-full inline-flex items-center justify-center text-white cursor-pointer",
                   "transition-transform duration-state-change ease-state-change hover:scale-110",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                  isSelected ? "border-on-surface ring-2 ring-primary/40" : "border-white/70",
+                  isSelected ? "ring-2 ring-offset-2 ring-primary ring-offset-surface" : "",
                 )}
               >
                 {isSelected ? <Check size={12} strokeWidth={3} aria-hidden="true" /> : null}

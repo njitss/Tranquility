@@ -1,4 +1,4 @@
-import { type HTMLAttributes, type ReactNode, useEffect, useRef } from "react";
+import { type HTMLAttributes, type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { cn } from "../utils/cn.js";
 
 const FOCUSABLE_SELECTOR =
@@ -17,6 +17,7 @@ export interface ModalProps extends HTMLAttributes<HTMLDivElement> {
   closeOnBackdropClick?: boolean;
   role?: "dialog" | "alertdialog";
   backdropClassName?: string;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
 
@@ -32,12 +33,15 @@ export function Modal({
   tabIndex = -1,
   className,
   backdropClassName,
+  initialFocusRef,
   children,
   ...props
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const pointerDownOnBackdropRef = useRef(false);
+  const initialFocusRefLatest = useRef(initialFocusRef);
+  initialFocusRefLatest.current = initialFocusRef;
 
   useEffect(() => {
     pointerDownOnBackdropRef.current = false;
@@ -50,8 +54,18 @@ export function Modal({
 
     const container = dialogRef.current;
     if (container) {
-      const focusables = getFocusableElements(container);
-      (focusables[0] ?? container).focus();
+      const preferred = initialFocusRefLatest.current?.current;
+      if (
+        preferred &&
+        container.contains(preferred) &&
+        !preferred.hasAttribute("disabled") &&
+        preferred.getAttribute("aria-hidden") !== "true"
+      ) {
+        preferred.focus();
+      } else {
+        const focusables = getFocusableElements(container);
+        (focusables[0] ?? container).focus();
+      }
     }
 
     return () => {

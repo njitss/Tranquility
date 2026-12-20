@@ -11,7 +11,11 @@ import {
   SqliteLibraryRepository,
 } from "../src/main/core/sqlite-library-repository.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
-import { createLegacyLibraryDatabase, insertLegacyBook } from "./helpers/legacy-library-fixture.js";
+import {
+  createFrozenV4LibraryDatabase,
+  createLegacyLibraryDatabase,
+  insertLegacyBook,
+} from "./helpers/legacy-library-fixture.js";
 import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
 
 describe("Narration Settings SQLite migration, repository, and IPC seams", () => {
@@ -120,6 +124,133 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
           }
         ).title,
       ).toBe("Legacy V1 Book");
+    } finally {
+      backupDb.close();
+    }
+  });
+
+  it("backs up a frozen v4 library before appending narration_settings as v5 and preserves v4 data", async () => {
+    const userDataDir = createTempDir();
+    createFrozenV4LibraryDatabase({
+      userDataDir,
+      deviceId: "legacy-v4-device",
+      populate: (db) => {
+        insertLegacyBook(db, {
+          id: "legacy-v4-book",
+          title: "Legacy V4 Book",
+          deviceId: "legacy-v4-device",
+        });
+        db.prepare(`
+          INSERT INTO highlight_palette (
+            id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `).run(
+          "legacy-palette-entry",
+          "Legacy Palette",
+          "#445566",
+          1,
+          "2025-01-03T00:00:00.000Z",
+          "2025-01-04T00:00:00.000Z",
+          "legacy-v4-device",
+        );
+        db.prepare(`
+          INSERT INTO pronunciation_entries (
+            id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `).run(
+          "pronunciation::global::kjell",
+          null,
+          "Kjell",
+          "shell",
+          "2025-01-05T00:00:00.000Z",
+          "2025-01-06T00:00:00.000Z",
+          "legacy-v4-device",
+        );
+      },
+    });
+
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore: new BookBlobStore(userDataDir),
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-v4-book"]);
+    expect(await repo.listPronunciationEntries()).toEqual([
+      expect.objectContaining({
+        id: "pronunciation::global::kjell",
+        bookId: null,
+        phrase: "Kjell",
+        respelling: "shell",
+      }),
+    ]);
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(inspectDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      const columns = (
+        inspectDb.prepare("PRAGMA table_info(narration_settings)").all() as Array<{ name: string }>
+      ).map((column) => column.name);
+      expect(columns).toEqual(
+        expect.arrayContaining([
+          "id",
+          "book_id",
+          "provider_id",
+          "model_id",
+          "voice_id",
+          "speed",
+          "expressiveness",
+          "created_at",
+          "updated_at",
+          "deleted_at",
+          "device_id",
+        ]),
+      );
+      const indexes = (
+        inspectDb
+          .prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'narration_settings'",
+          )
+          .all() as Array<{ name: string }>
+      ).map((index) => index.name);
+      expect(indexes).toContain("idx_narration_settings_book");
+      expect(
+        inspectDb
+          .prepare("SELECT phrase, respelling FROM pronunciation_entries WHERE id = ?")
+          .get("pronunciation::global::kjell"),
+      ).toEqual({ phrase: "Kjell", respelling: "shell" });
+      expect(
+        inspectDb
+          .prepare("SELECT name, color, sort_order FROM highlight_palette WHERE id = ?")
+          .get("legacy-palette-entry"),
+      ).toEqual({ name: "Legacy Palette", color: "#445566", sort_order: 1 });
+    } finally {
+      inspectDb.close();
+    }
+
+    const backupsDir = join(userDataDir, "backups");
+    expect(existsSync(backupsDir)).toBe(true);
+    const backups = readdirSync(backupsDir);
+    expect(backups).toHaveLength(1);
+    expect(backups[0]).toMatch(
+      new RegExp(
+        `^library-pre-v4-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(backupsDir, backups[0] ?? ""), { readonly: true });
+    try {
+      expect(backupDb.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(4);
+      const narrationTable = backupDb
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+        .get("narration_settings");
+      expect(narrationTable).toBeUndefined();
+      expect(
+        backupDb
+          .prepare("SELECT phrase FROM pronunciation_entries WHERE id = ?")
+          .get("pronunciation::global::kjell"),
+      ).toEqual({ phrase: "Kjell" });
     } finally {
       backupDb.close();
     }

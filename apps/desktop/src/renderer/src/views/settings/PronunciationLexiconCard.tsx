@@ -1,0 +1,688 @@
+import {
+  Button,
+  Card,
+  ChevronDown,
+  Icon,
+  Input,
+  Languages,
+  PenLine,
+  Play,
+  Plus,
+  Square,
+  Text,
+  Trash2,
+  cn,
+} from "@tranquility/design-system";
+import {
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  type PronunciationEntry,
+  type PronunciationValidationErrors,
+  normalizePronunciationPhrase,
+  normalizePronunciationRespelling,
+  validatePronunciationDraft,
+  validatePronunciationPhrase,
+  validatePronunciationRespelling,
+} from "@tranquility/shared";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { InfoTooltip } from "../../components/InfoTooltip.js";
+
+export const PRONUNCIATION_LEXICON_DESCRIPTION =
+  "Applies to Read-Aloud synthesis only; EPUB text is unchanged.";
+export const PRONUNCIATION_LEXICON_HONESTY_LINE =
+  "Respelling is sent as ordinary text; pronunciation varies by engine, voice, and language.";
+export const PRONUNCIATION_LEXICON_EMPTY_COPY =
+  "No global pronunciations yet. Add a word or phrase to change how Read-Aloud says it.";
+export const PRONUNCIATION_LEXICON_LOADING_COPY = "Loading Pronunciation Lexicon…";
+export const PRONUNCIATION_LEXICON_LOAD_ERROR_COPY =
+  "Couldn’t load the Pronunciation Lexicon. Try again.";
+export const PRONUNCIATION_LEXICON_SAVE_ERROR_COPY = "Couldn’t save this entry. Try again.";
+export const PRONUNCIATION_LEXICON_DELETE_ERROR_COPY = "Couldn’t remove this entry. Try again.";
+export const PRONUNCIATION_LEXICON_LIMIT_COPY = "2,000 entry limit reached.";
+export const PRONUNCIATION_LEXICON_MOCK_NOTE =
+  "Mock TTS plays a tone instead of spoken pronunciation.";
+export const PRONUNCIATION_LEXICON_MATCHING_HELPER =
+  "Whole words and phrases match regardless of case; the longest matching phrase wins.";
+export const PRONUNCIATION_LEXICON_INFO_COPY = [
+  "Respelling is sent as ordinary text. Pronunciation varies by Speech Engine, Voice, and language.",
+  "Use readable syllables rather than SSML or IPA symbols. Preview uses your current Speech Engine and Voice settings.",
+] as const;
+
+export interface PronunciationLexiconDraft {
+  phrase: string;
+  respelling: string;
+}
+
+export interface PronunciationLexiconCardProps {
+  entries: readonly PronunciationEntry[];
+  loading: boolean;
+  loadError: boolean;
+  saving: boolean;
+  saveError: string | null;
+  deleteError: string | null;
+  previewBusy: boolean;
+  previewError: string | null;
+  previewingDraft: boolean;
+  previewingEntryId: string | null;
+  isMockTts: boolean;
+  disabled?: boolean;
+  onRetryLoad: () => void;
+  onSaveEntry: (
+    entryId: string | null,
+    draft: PronunciationLexiconDraft,
+  ) => Promise<boolean> | boolean | undefined;
+  onDeleteEntry: (entryId: string) => Promise<boolean> | boolean | undefined;
+  onPreviewDraft: (draft: PronunciationLexiconDraft) => void | Promise<void>;
+  onPreviewEntry: (entry: PronunciationEntry) => void | Promise<void>;
+  onStopPreview: () => void | Promise<void>;
+  onClearDeleteError?: () => void;
+  onClearSaveError?: () => void;
+  onClearPreviewError?: () => void;
+}
+
+type FocusRequest =
+  | { type: "confirm" }
+  | { type: "delete"; entryId: string }
+  | { type: "phrase" }
+  | { type: "add" }
+  | { type: "heading" };
+
+function globalRemovalCopy(phrase: string): string {
+  return `Remove “${phrase}” from the global Pronunciation Lexicon? Per-book overrides for this phrase will stay.`;
+}
+
+/**
+ * Progressive-disclosure Global Pronunciation Lexicon manager nested in Read-Aloud Settings.
+ * Presentational only: data loading, persistence, and speech live behind callbacks.
+ */
+export function PronunciationLexiconCard({
+  entries,
+  loading,
+  loadError,
+  saving,
+  saveError,
+  deleteError,
+  previewBusy,
+  previewError,
+  previewingDraft,
+  previewingEntryId,
+  isMockTts,
+  disabled = false,
+  onRetryLoad,
+  onSaveEntry,
+  onDeleteEntry,
+  onPreviewDraft,
+  onPreviewEntry,
+  onStopPreview,
+  onClearDeleteError,
+  onClearSaveError,
+  onClearPreviewError,
+}: PronunciationLexiconCardProps) {
+  const [open, setOpen] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<PronunciationLexiconDraft>({ phrase: "", respelling: "" });
+  const [errors, setErrors] = useState<PronunciationValidationErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
+  const helperId = `${baseId}-matching-helper`;
+  const phraseErrorId = `${baseId}-phrase-error`;
+  const respellingErrorId = `${baseId}-respelling-error`;
+  const phraseInputId = `${baseId}-phrase`;
+  const respellingInputId = `${baseId}-respelling`;
+
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const phraseInputRef = useRef<HTMLInputElement | null>(null);
+  const listHeadingRef = useRef<HTMLDivElement | null>(null);
+  const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
+
+  const busy = saving || submitting;
+  const atLimit = entries.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
+  const showMockNote = isMockTts && (previewingDraft || previewingEntryId !== null);
+
+  useEffect(() => {
+    const request = focusRequest;
+    if (!request) {
+      return;
+    }
+    setFocusRequest(null);
+    if (request.type === "confirm") {
+      cancelRef.current?.focus();
+    } else if (request.type === "delete") {
+      deleteButtonRefs.current.get(request.entryId)?.focus();
+    } else if (request.type === "phrase") {
+      phraseInputRef.current?.focus();
+    } else if (request.type === "add") {
+      if (addButtonRef.current && !addButtonRef.current.disabled) {
+        addButtonRef.current.focus();
+      } else {
+        listHeadingRef.current?.focus();
+      }
+    } else if (request.type === "heading") {
+      listHeadingRef.current?.focus();
+    }
+  }, [focusRequest]);
+
+  const resetForm = () => {
+    setFormOpen(false);
+    setEditingId(null);
+    setDraft({ phrase: "", respelling: "" });
+    setErrors({});
+  };
+
+  const handleToggleOpen = async () => {
+    if (open) {
+      if (previewingDraft || previewingEntryId !== null) {
+        await onStopPreview();
+      }
+      onClearSaveError?.();
+      onClearPreviewError?.();
+    }
+    setOpen((prev) => !prev);
+  };
+
+  const handleOpenAdd = () => {
+    onClearSaveError?.();
+    onClearPreviewError?.();
+    setEditingId(null);
+    setDraft({ phrase: "", respelling: "" });
+    setErrors({});
+    setConfirmingId(null);
+    setFormOpen(true);
+    setFocusRequest({ type: "phrase" });
+  };
+
+  const handleOpenEdit = (entry: PronunciationEntry) => {
+    onClearSaveError?.();
+    onClearPreviewError?.();
+    setEditingId(entry.id);
+    setDraft({ phrase: entry.phrase, respelling: entry.respelling });
+    setErrors({});
+    setConfirmingId(null);
+    setFormOpen(true);
+    setFocusRequest({ type: "phrase" });
+  };
+
+  const handleCancelForm = async () => {
+    if (busy) {
+      return;
+    }
+    if (previewingDraft) {
+      await onStopPreview();
+    }
+    onClearSaveError?.();
+    onClearPreviewError?.();
+    resetForm();
+    setFocusRequest({ type: "add" });
+  };
+
+  const handleSave = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy || disabled) {
+      return;
+    }
+    const nextErrors = validatePronunciationDraft(draft, entries, editingId);
+    setErrors(nextErrors);
+    if (nextErrors.phrase || nextErrors.respelling) {
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const result = await onSaveEntry(editingId, {
+        phrase: normalizePronunciationPhrase(draft.phrase),
+        respelling: normalizePronunciationRespelling(draft.respelling),
+      });
+      if (result !== false) {
+        if (previewingDraft) {
+          await onStopPreview();
+        }
+        onClearSaveError?.();
+        onClearPreviewError?.();
+        resetForm();
+        setFocusRequest({ type: "add" });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePreviewDraft = async () => {
+    if (busy || disabled) {
+      return;
+    }
+    if (previewingDraft) {
+      await onStopPreview();
+      return;
+    }
+    const nextErrors: PronunciationValidationErrors = {};
+    const phraseError = validatePronunciationPhrase(draft.phrase);
+    if (phraseError) {
+      nextErrors.phrase = phraseError;
+    }
+    const respellingError = validatePronunciationRespelling(draft.respelling);
+    if (respellingError) {
+      nextErrors.respelling = respellingError;
+    }
+    setErrors(nextErrors);
+    if (nextErrors.phrase || nextErrors.respelling) {
+      return;
+    }
+    await onPreviewDraft({
+      phrase: normalizePronunciationPhrase(draft.phrase),
+      respelling: normalizePronunciationRespelling(draft.respelling),
+    });
+  };
+
+  const handlePreviewEntry = async (entry: PronunciationEntry) => {
+    if (busy || previewBusy || disabled) {
+      return;
+    }
+    if (previewingEntryId === entry.id) {
+      await onStopPreview();
+      return;
+    }
+    await onPreviewEntry(entry);
+  };
+
+  const handleStartDelete = (entry: PronunciationEntry) => {
+    onClearDeleteError?.();
+    setConfirmingId(entry.id);
+    setFocusRequest({ type: "confirm" });
+  };
+
+  const handleCancelDelete = (entryId: string) => {
+    setConfirmingId(null);
+    onClearDeleteError?.();
+    setFocusRequest({ type: "delete", entryId });
+  };
+
+  const handleConfirmDelete = async (entryId: string) => {
+    if (busy || deletingId !== null || disabled) {
+      return;
+    }
+    setDeletingId(entryId);
+    try {
+      const result = await onDeleteEntry(entryId);
+      if (result !== false) {
+        setConfirmingId(null);
+        setFocusRequest({ type: "add" });
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <Card
+      as="div"
+      variant="nested"
+      data-testid="pronunciation-lexicon-card"
+      className="flex flex-col gap-2"
+    >
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={() => void handleToggleOpen()}
+            className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary min-w-0"
+          >
+            <Icon icon={Languages} size="xs" className="text-on-surface-variant" />
+            <span className="font-label text-label-md font-semibold text-on-surface truncate">
+              Pronunciation Lexicon
+            </span>
+            <Icon
+              icon={ChevronDown}
+              size="xs"
+              className={cn(
+                "text-on-surface-variant transition-transform duration-state-change ease-state-change",
+                open ? "rotate-0" : "-rotate-90",
+              )}
+            />
+          </button>
+          <InfoTooltip label="About pronunciation respellings">
+            {PRONUNCIATION_LEXICON_INFO_COPY.map((paragraph) => (
+              <span key={paragraph}>{paragraph}</span>
+            ))}
+          </InfoTooltip>
+        </div>
+        <p className="font-ui text-ui-sm text-on-surface-variant m-0">
+          {PRONUNCIATION_LEXICON_DESCRIPTION}
+        </p>
+      </div>
+
+      <section
+        id={panelId}
+        hidden={!open}
+        aria-label="Pronunciation Lexicon"
+        className="flex flex-col gap-2.5 pt-1"
+      >
+        {loading ? (
+          <output className="block font-ui text-ui-sm text-on-surface-variant m-0">
+            {PRONUNCIATION_LEXICON_LOADING_COPY}
+          </output>
+        ) : loadError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2">
+            <Text variant="ui-md" className="text-status-err">
+              {PRONUNCIATION_LEXICON_LOAD_ERROR_COPY}
+            </Text>
+            <Button variant="utility" size="sm" onClick={onRetryLoad}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <>
+            {formOpen ? (
+              <form
+                aria-label={editingId ? "Edit pronunciation entry" : "Add pronunciation entry"}
+                aria-busy={busy || undefined}
+                onSubmit={(event) => void handleSave(event)}
+                className="flex flex-col gap-2 rounded-default border border-outline-variant/80 bg-surface-container-low/60 p-2.5"
+              >
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor={phraseInputId}
+                    className="font-label text-label-md text-on-surface-variant"
+                  >
+                    Word or phrase
+                  </label>
+                  <Input
+                    ref={phraseInputRef}
+                    id={phraseInputId}
+                    className="py-1.5"
+                    value={draft.phrase}
+                    placeholder="e.g. Siobhan"
+                    aria-invalid={Boolean(errors.phrase) || undefined}
+                    aria-describedby={cn(helperId, errors.phrase ? phraseErrorId : undefined)}
+                    disabled={busy || disabled}
+                    onChange={(event) => {
+                      onClearSaveError?.();
+                      onClearPreviewError?.();
+                      setDraft((prev) => ({ ...prev, phrase: event.target.value }));
+                      if (errors.phrase) {
+                        setErrors((prev) => ({ ...prev, phrase: undefined }));
+                      }
+                    }}
+                  />
+                  {errors.phrase ? (
+                    <p
+                      id={phraseErrorId}
+                      role="alert"
+                      className="font-ui text-ui-sm text-status-err m-0"
+                    >
+                      {errors.phrase}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor={respellingInputId}
+                    className="font-label text-label-md text-on-surface-variant"
+                  >
+                    Phonetic respelling
+                  </label>
+                  <Input
+                    id={respellingInputId}
+                    className="py-1.5"
+                    value={draft.respelling}
+                    placeholder="e.g. Shiv-awn"
+                    aria-invalid={Boolean(errors.respelling) || undefined}
+                    aria-describedby={cn(
+                      helperId,
+                      errors.respelling ? respellingErrorId : undefined,
+                    )}
+                    disabled={busy || disabled}
+                    onChange={(event) => {
+                      onClearSaveError?.();
+                      onClearPreviewError?.();
+                      setDraft((prev) => ({ ...prev, respelling: event.target.value }));
+                      if (errors.respelling) {
+                        setErrors((prev) => ({ ...prev, respelling: undefined }));
+                      }
+                    }}
+                  />
+                  {errors.respelling ? (
+                    <p
+                      id={respellingErrorId}
+                      role="alert"
+                      className="font-ui text-ui-sm text-status-err m-0"
+                    >
+                      {errors.respelling}
+                    </p>
+                  ) : null}
+                </div>
+
+                <p id={helperId} className="font-ui text-ui-sm text-on-surface-variant m-0">
+                  {PRONUNCIATION_LEXICON_MATCHING_HELPER}
+                </p>
+
+                {saveError ? (
+                  <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
+                    {saveError}
+                  </p>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    aria-busy={previewBusy || undefined}
+                    disabled={disabled || busy || previewBusy}
+                    onClick={() => void handlePreviewDraft()}
+                  >
+                    <Icon icon={previewingDraft ? Square : Play} size="xs" />
+                    <span>{previewingDraft ? "Stop" : "Preview"}</span>
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    aria-busy={busy || undefined}
+                    disabled={disabled || busy}
+                  >
+                    {busy ? "Saving…" : "Save"}
+                  </Button>
+                  <Button
+                    variant="utility"
+                    size="sm"
+                    disabled={disabled || busy}
+                    onClick={() => void handleCancelForm()}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+
+                {showMockNote ? (
+                  <p
+                    data-testid="mock-tts-note"
+                    className="font-ui text-ui-sm text-on-surface-variant m-0"
+                  >
+                    {PRONUNCIATION_LEXICON_MOCK_NOTE}
+                  </p>
+                ) : null}
+                {previewError ? (
+                  <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
+                    {previewError}
+                  </p>
+                ) : null}
+              </form>
+            ) : null}
+
+            {previewError && !formOpen ? (
+              <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
+                {previewError}
+              </p>
+            ) : null}
+
+            {entries.length === 0 ? (
+              <p className="font-ui text-ui-md text-on-surface-variant m-0">
+                {PRONUNCIATION_LEXICON_EMPTY_COPY}
+              </p>
+            ) : (
+              <>
+                <div ref={listHeadingRef} tabIndex={-1} className="sr-only">
+                  Global pronunciation entries
+                </div>
+                <ul
+                  aria-label="Global pronunciation entries"
+                  className="list-none m-0 p-0 rounded-default border border-outline-variant/80 bg-surface-container-lowest divide-y divide-outline-variant/50"
+                >
+                  {entries.map((entry) => {
+                    const isConfirming = confirmingId === entry.id;
+                    const isPreviewing = previewingEntryId === entry.id;
+                    const isDeleting = deletingId === entry.id;
+                    return (
+                      <li key={entry.id} data-testid={`pronunciation-row-${entry.id}`}>
+                        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                            <span className="font-ui text-ui-md font-medium text-on-surface">
+                              {entry.phrase}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="font-mono text-label-md text-on-surface-variant"
+                            >
+                              →
+                            </span>
+                            <span className="font-mono text-label-md text-on-surface-variant">
+                              {entry.respelling}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={
+                                isPreviewing
+                                  ? `Stop “${entry.phrase}”`
+                                  : `Preview “${entry.phrase}”`
+                              }
+                              title={
+                                isPreviewing
+                                  ? `Stop “${entry.phrase}”`
+                                  : `Preview “${entry.phrase}”`
+                              }
+                              aria-busy={isPreviewing && previewBusy ? true : undefined}
+                              disabled={
+                                disabled || busy || previewBusy || (saving && !isPreviewing)
+                              }
+                              onClick={() => void handlePreviewEntry(entry)}
+                              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={isPreviewing ? Square : Play} size="xs" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Edit “${entry.phrase}”`}
+                              title={`Edit “${entry.phrase}”`}
+                              disabled={disabled || busy}
+                              onClick={() => handleOpenEdit(entry)}
+                              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={PenLine} size="xs" />
+                            </button>
+                            <button
+                              ref={(node) => {
+                                deleteButtonRefs.current.set(entry.id, node);
+                              }}
+                              type="button"
+                              aria-label={`Delete “${entry.phrase}”`}
+                              title={`Delete “${entry.phrase}”`}
+                              disabled={disabled || busy}
+                              onClick={() => handleStartDelete(entry)}
+                              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={Trash2} size="xs" />
+                            </button>
+                          </div>
+                        </div>
+                        {isConfirming ? (
+                          <fieldset
+                            aria-label={`Confirm removal of “${entry.phrase}”`}
+                            className="mx-2.5 mb-2 min-w-0 rounded-default border border-outline-variant/80 bg-surface-container-low p-2 flex flex-col gap-1.5"
+                          >
+                            <p className="font-ui text-ui-sm text-on-surface m-0">
+                              {globalRemovalCopy(entry.phrase)}
+                            </p>
+                            {deleteError ? (
+                              <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
+                                {deleteError}
+                              </p>
+                            ) : null}
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                ref={cancelRef}
+                                type="button"
+                                disabled={busy || isDeleting}
+                                onClick={() => handleCancelDelete(entry.id)}
+                                className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                aria-busy={isDeleting || undefined}
+                                disabled={busy || isDeleting}
+                                onClick={() => void handleConfirmDelete(entry.id)}
+                                className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-status-err hover:bg-surface-container disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                              >
+                                {isDeleting ? "Removing…" : "Remove"}
+                              </button>
+                            </div>
+                          </fieldset>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+
+            {showMockNote && !formOpen ? (
+              <p
+                data-testid="mock-tts-note"
+                className="font-ui text-ui-sm text-on-surface-variant m-0"
+              >
+                {PRONUNCIATION_LEXICON_MOCK_NOTE}
+              </p>
+            ) : null}
+
+            {!formOpen ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  ref={addButtonRef}
+                  type="button"
+                  disabled={disabled || atLimit || busy}
+                  onClick={handleOpenAdd}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container-high px-2.5 py-1 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <Icon icon={Plus} size="xs" />
+                  <span>Add entry</span>
+                </button>
+                {atLimit ? (
+                  <p className="font-ui text-ui-sm text-on-surface-variant m-0">
+                    {PRONUNCIATION_LEXICON_LIMIT_COPY}
+                  </p>
+                ) : null}
+              </div>
+            ) : atLimit ? (
+              <p className="font-ui text-ui-sm text-on-surface-variant m-0">
+                {PRONUNCIATION_LEXICON_LIMIT_COPY}
+              </p>
+            ) : null}
+
+            <p className="font-ui text-ui-sm text-on-surface-variant m-0">
+              {PRONUNCIATION_LEXICON_HONESTY_LINE}
+            </p>
+          </>
+        )}
+      </section>
+    </Card>
+  );
+}

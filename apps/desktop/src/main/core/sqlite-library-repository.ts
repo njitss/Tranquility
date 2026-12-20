@@ -15,20 +15,33 @@ import {
   CreateCollectionInputSchema,
   type CreateHighlightInput,
   CreateHighlightInputSchema,
+  type CreateHighlightPaletteEntryInput,
+  CreateHighlightPaletteEntryInputSchema,
   type CreateNoteInput,
   CreateNoteInputSchema,
+  type CreatePronunciationEntryInput,
+  CreatePronunciationEntryInputSchema,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   type DefinitionLookupResult,
   DefinitionLookupResultSchema,
+  type DeleteHighlightPaletteEntryOptions,
+  DeleteHighlightPaletteEntryOptionsSchema,
   type Highlight,
   HighlightColorSchema,
+  type HighlightPaletteDeleteResult,
+  HighlightPaletteDeleteResultSchema,
+  type HighlightPaletteEntry,
+  HighlightPaletteEntrySchema,
+  HighlightPaletteIdSchema,
   type ImportEpubResult,
   ImportEpubResultSchema,
   type LibraryRepository,
   type LibrarySeedData,
   type ListBooksQuery,
   ListBooksQuerySchema,
+  MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   type MoveCollectionInput,
   MoveCollectionInputSchema,
   type NarrationSettings,
@@ -36,8 +49,11 @@ import {
   NarrationSettingsFieldSchema,
   NarrationSettingsSchema,
   type Note,
+  PRONUNCIATION_ERROR_COPY,
   type PartialReaderFormatting,
   PartialReaderFormattingSchema,
+  type PronunciationEntry,
+  PronunciationEntrySchema,
   type ReaderFormatting,
   ReaderFormattingSchema,
   SEED_BOOKMARKS,
@@ -55,23 +71,37 @@ import {
   UpdateCollectionInputSchema,
   type UpdateHighlightInput,
   UpdateHighlightInputSchema,
+  type UpdateHighlightPaletteEntryInput,
+  UpdateHighlightPaletteEntryInputSchema,
   type UpdateNarrationSettingsInput,
   UpdateNarrationSettingsInputSchema,
   type UpdateNoteInput,
   UpdateNoteInputSchema,
+  type UpdatePronunciationEntryInput,
+  UpdatePronunciationEntryInputSchema,
   type UpdateReadingProgressInput,
   UpdateReadingProgressInputSchema,
   compareByRecent,
   decodeBookCoverBase64,
+  duplicatePronunciationMessage,
   hasNarrationOverrides,
   nextCoverTone,
   normalizeDefinitionTerm,
+  normalizePronunciationKey,
+  normalizePronunciationPhrase,
+  normalizePronunciationRespelling,
+  pronunciationEntryId,
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { parseEpubFile } from "./epub-parser.js";
+import type {
+  LibraryBackupSource,
+  LibraryBackupSourceBlob,
+  LibraryBackupStoragePort,
+} from "./library-backup-storage-port.js";
 import {
   CURRENT_SCHEMA_VERSION,
   createPreMigrationBackup,
@@ -154,6 +184,17 @@ interface HighlightRow {
   device_id: string;
 }
 
+interface HighlightPaletteRow {
+  id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
 interface NoteRow {
   id: string;
   book_id: string;
@@ -190,6 +231,17 @@ interface NarrationSettingsRow {
   device_id: string;
 }
 
+interface PronunciationEntryRow {
+  id: string;
+  book_id: string | null;
+  phrase: string;
+  respelling: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
 function selectWinningRecords<T extends SyncRecordMergeMetadata>(
   incoming: readonly T[],
   local: readonly T[],
@@ -199,6 +251,22 @@ function selectWinningRecords<T extends SyncRecordMergeMetadata>(
     const existing = localById.get(record.id);
     return !existing || compareSyncRecordWinners(record, existing) > 0;
   });
+}
+
+function assertPronunciationEntryScopeCaps(
+  entries: readonly Pick<SyncRecords["pronunciationEntries"][number], "bookId" | "deletedAt">[],
+): void {
+  const activeByScope = new Map<string | null, number>();
+  for (const entry of entries) {
+    if (entry.deletedAt !== null) {
+      continue;
+    }
+    const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+    if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+    }
+    activeByScope.set(entry.bookId, count);
+  }
 }
 
 function hashFileSha256(filePath: string): Promise<string> {
@@ -214,7 +282,9 @@ function hashFileSha256(filePath: string): Promise<string> {
 /**
  * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
  */
-export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePort {
+export class SqliteLibraryRepository
+  implements LibraryRepository, SyncStoragePort, LibraryBackupStoragePort
+{
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
   readonly deviceId: string;
@@ -342,6 +412,17 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         ORDER BY id ASC
       `)
       .all() as BookmarkRow[];
+    const highlightPaletteRows = this.db
+      .prepare("SELECT * FROM highlight_palette ORDER BY id ASC")
+      .all() as HighlightPaletteRow[];
+    const pronunciationEntryRows = this.db
+      .prepare(`
+        SELECT * FROM pronunciation_entries
+        WHERE book_id IS NULL
+           OR book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as PronunciationEntryRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -414,7 +495,62 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deletedAt: row.deleted_at,
         deviceId: row.device_id,
       })),
+      highlightPalette: highlightPaletteRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        color: row.color,
+        sortOrder: row.sort_order,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
+      pronunciationEntries: pronunciationEntryRows.map((row) => ({
+        id: row.id,
+        bookId: row.book_id,
+        phrase: row.phrase,
+        respelling: row.respelling,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
     });
+  }
+
+  readLibraryBackupSource(): LibraryBackupSource {
+    const read = this.db.transaction((): LibraryBackupSource => {
+      const records = this.exportSyncRecords();
+      const blobsByPath = new Map<string, LibraryBackupSourceBlob>();
+      for (const book of records.books) {
+        if (book.deletedAt !== null) {
+          continue;
+        }
+        const epubPath = this.blobStore.getEpubPath(book.epubSha256);
+        blobsByPath.set(epubPath, {
+          kind: "epub",
+          sha256: book.epubSha256,
+          path: epubPath,
+        });
+        if (book.coverSha256 !== null && book.coverExt !== null) {
+          const coverPath = this.blobStore.getCoverPath(book.coverSha256, book.coverExt);
+          blobsByPath.set(coverPath, {
+            kind: "cover",
+            sha256: book.coverSha256,
+            ext: book.coverExt,
+            path: coverPath,
+          });
+        }
+      }
+      const blobs = [...blobsByPath.values()].sort((a, b) => {
+        if (a.kind !== b.kind) {
+          return a.kind === "epub" ? -1 : 1;
+        }
+        return a.sha256.localeCompare(b.sha256) || (a.ext ?? "").localeCompare(b.ext ?? "");
+      });
+      return { records, blobs };
+    });
+    return read();
   }
 
   writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): boolean {
@@ -438,6 +574,10 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       notes: parsedRecords.notes.filter((note) => !localSeedBookIds.has(note.bookId)),
       bookmarks: parsedRecords.bookmarks.filter(
         (bookmark) => !localSeedBookIds.has(bookmark.bookId),
+      ),
+      highlightPalette: parsedRecords.highlightPalette,
+      pronunciationEntries: parsedRecords.pronunciationEntries.filter(
+        (entry) => entry.bookId === null || !localSeedBookIds.has(entry.bookId),
       ),
     };
     const records = mergeSyncRecords([filteredRecords]);
@@ -532,6 +672,32 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertHighlightPalette = this.db.prepare(`
+      INSERT INTO highlight_palette (
+        id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        color = excluded.color,
+        sort_order = excluded.sort_order,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
+    const upsertPronunciationEntry = this.db.prepare(`
+      INSERT INTO pronunciation_entries (
+        id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        book_id = excluded.book_id,
+        phrase = excluded.phrase,
+        respelling = excluded.respelling,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -547,6 +713,21 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       const winningHighlights = selectWinningRecords(records.highlights, localRecords.highlights);
       const winningNotes = selectWinningRecords(records.notes, localRecords.notes);
       const winningBookmarks = selectWinningRecords(records.bookmarks, localRecords.bookmarks);
+      const winningHighlightPalette = selectWinningRecords(
+        records.highlightPalette,
+        localRecords.highlightPalette,
+      );
+      const winningPronunciationEntries = selectWinningRecords(
+        records.pronunciationEntries,
+        localRecords.pronunciationEntries,
+      );
+      const effectivePronunciationEntries = new Map(
+        localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
+      );
+      for (const entry of winningPronunciationEntries) {
+        effectivePronunciationEntries.set(entry.id, entry);
+      }
+      assertPronunciationEntryScopeCaps([...effectivePronunciationEntries.values()]);
 
       for (const book of winningBooks) {
         upsertBook.run(
@@ -630,13 +811,39 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           bookmark.deviceId,
         );
       }
+      for (const paletteEntry of winningHighlightPalette) {
+        upsertHighlightPalette.run(
+          paletteEntry.id,
+          paletteEntry.name,
+          paletteEntry.color,
+          paletteEntry.sortOrder,
+          paletteEntry.createdAt,
+          paletteEntry.updatedAt,
+          paletteEntry.deletedAt,
+          paletteEntry.deviceId,
+        );
+      }
+      for (const entry of winningPronunciationEntries) {
+        upsertPronunciationEntry.run(
+          entry.id,
+          entry.bookId,
+          entry.phrase,
+          entry.respelling,
+          entry.createdAt,
+          entry.updatedAt,
+          entry.deletedAt,
+          entry.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
           winningBookCollections.length +
           winningHighlights.length +
           winningNotes.length +
-          winningBookmarks.length >
+          winningBookmarks.length +
+          winningHighlightPalette.length +
+          winningPronunciationEntries.length >
         0
       );
     });
@@ -660,6 +867,8 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       records.highlights,
       records.notes,
       records.bookmarks,
+      records.highlightPalette,
+      records.pronunciationEntries,
     ];
     for (const group of recordGroups) {
       for (const record of group) {
@@ -1255,7 +1464,13 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         )
         .run(now, now, this.deviceId, bookId);
 
-      for (const table of ["book_collections", "highlights", "notes", "bookmarks"]) {
+      for (const table of [
+        "book_collections",
+        "highlights",
+        "notes",
+        "bookmarks",
+        "pronunciation_entries",
+      ]) {
         this.db
           .prepare(
             `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE book_id = ? AND deleted_at IS NULL`,
@@ -1369,6 +1584,210 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     return this.updateReaderFormatting(DEFAULT_READER_FORMATTING);
   }
 
+  private listActiveHighlightPaletteRows(): HighlightPaletteRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM highlight_palette WHERE deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
+      )
+      .all() as HighlightPaletteRow[];
+  }
+
+  private toCleanHighlightPaletteEntry(row: HighlightPaletteRow): HighlightPaletteEntry {
+    return HighlightPaletteEntrySchema.parse({
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      sortOrder: row.sort_order,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  }
+
+  private requireActiveHighlightPaletteRow(id: string): HighlightPaletteRow {
+    const row = this.db
+      .prepare("SELECT * FROM highlight_palette WHERE id = ? AND deleted_at IS NULL")
+      .get(id) as HighlightPaletteRow | undefined;
+    if (!row) {
+      throw new Error(`Highlight palette entry not found: ${id}`);
+    }
+    return row;
+  }
+
+  private requireActiveHighlightColor(colorId: string): void {
+    const row = this.db
+      .prepare("SELECT id FROM highlight_palette WHERE id = ? AND deleted_at IS NULL")
+      .get(colorId) as { id: string } | undefined;
+    if (!row) {
+      throw new Error(`Highlight color not found: ${colorId}`);
+    }
+  }
+
+  async listHighlightPalette(): Promise<HighlightPaletteEntry[]> {
+    return this.listActiveHighlightPaletteRows().map((row) =>
+      this.toCleanHighlightPaletteEntry(row),
+    );
+  }
+
+  async createHighlightPaletteEntry(
+    input: CreateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    const parsed = CreateHighlightPaletteEntryInputSchema.parse(input);
+    const tx = this.db.transaction((): HighlightPaletteEntry => {
+      const activeRows = this.listActiveHighlightPaletteRows();
+      if (activeRows.length >= MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES) {
+        throw new Error(
+          `Maximum of ${MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES} highlight colors reached.`,
+        );
+      }
+      const normalizedName = parsed.name.toLowerCase();
+      if (activeRows.some((row) => row.name.trim().toLowerCase() === normalizedName)) {
+        throw new Error("A highlight color with this name already exists.");
+      }
+      const maxRow = this.db
+        .prepare("SELECT COALESCE(MAX(sort_order), -1) AS max_sort_order FROM highlight_palette")
+        .get() as { max_sort_order: number };
+      let id = `hlc-${randomUUID()}`;
+      while (
+        this.db.prepare("SELECT 1 FROM highlight_palette WHERE id = ?").get(id) !== undefined
+      ) {
+        id = `hlc-${randomUUID()}`;
+      }
+      const now = this.nowIso();
+      const entry = HighlightPaletteEntrySchema.parse({
+        id,
+        name: parsed.name,
+        color: parsed.color,
+        sortOrder: maxRow.max_sort_order + 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+      this.db
+        .prepare(`
+          INSERT INTO highlight_palette (
+            id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          entry.id,
+          entry.name,
+          entry.color,
+          entry.sortOrder,
+          entry.createdAt,
+          entry.updatedAt,
+          this.deviceId,
+        );
+      return entry;
+    });
+    return tx();
+  }
+
+  async updateHighlightPaletteEntry(
+    id: string,
+    patch: UpdateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsed = UpdateHighlightPaletteEntryInputSchema.parse(patch);
+    const tx = this.db.transaction((): HighlightPaletteEntry => {
+      const row = this.requireActiveHighlightPaletteRow(id);
+      if (parsed.name !== undefined) {
+        const normalizedName = parsed.name.toLowerCase();
+        const activeRows = this.listActiveHighlightPaletteRows();
+        if (
+          activeRows.some(
+            (candidate) =>
+              candidate.id !== id && candidate.name.trim().toLowerCase() === normalizedName,
+          )
+        ) {
+          throw new Error("A highlight color with this name already exists.");
+        }
+      }
+      const nextName = parsed.name ?? row.name;
+      const nextColor = parsed.color ?? row.color;
+      const now = this.nowIso();
+      this.db
+        .prepare(`
+          UPDATE highlight_palette
+          SET name = ?, color = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(nextName, nextColor, now, this.deviceId, id);
+      return this.toCleanHighlightPaletteEntry({
+        ...row,
+        name: nextName,
+        color: nextColor,
+        updated_at: now,
+        device_id: this.deviceId,
+      });
+    });
+    return tx();
+  }
+
+  async deleteHighlightPaletteEntry(
+    id: string,
+    options?: DeleteHighlightPaletteEntryOptions,
+  ): Promise<HighlightPaletteDeleteResult> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsedOptions = DeleteHighlightPaletteEntryOptionsSchema.parse(options ?? {});
+    const tx = this.db.transaction((): HighlightPaletteDeleteResult => {
+      this.requireActiveHighlightPaletteRow(id);
+      const activeCount = (
+        this.db
+          .prepare("SELECT COUNT(*) AS count FROM highlight_palette WHERE deleted_at IS NULL")
+          .get() as { count: number }
+      ).count;
+      if (activeCount === 1) {
+        return { status: "last-entry" };
+      }
+      if (parsedOptions.reassignTo !== undefined) {
+        if (parsedOptions.reassignTo === id) {
+          throw new Error("Cannot reassign Highlights to the color being deleted.");
+        }
+        this.requireActiveHighlightPaletteRow(parsedOptions.reassignTo);
+      }
+      const highlightCount = (
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM highlights WHERE color = ? AND deleted_at IS NULL",
+          )
+          .get(id) as { count: number }
+      ).count;
+      if (highlightCount === 0) {
+        const now = this.nowIso();
+        this.db
+          .prepare(`
+            UPDATE highlight_palette
+            SET deleted_at = ?, updated_at = ?, device_id = ?
+            WHERE id = ? AND deleted_at IS NULL
+          `)
+          .run(now, now, this.deviceId, id);
+        return { status: "deleted" };
+      }
+      if (parsedOptions.reassignTo === undefined) {
+        return { status: "in-use", highlightCount };
+      }
+      const now = this.nowIso();
+      const updateResult = this.db
+        .prepare(`
+          UPDATE highlights
+          SET color = ?, updated_at = ?, device_id = ?
+          WHERE color = ? AND deleted_at IS NULL
+        `)
+        .run(parsedOptions.reassignTo, now, this.deviceId, id);
+      if (updateResult.changes !== highlightCount) {
+        throw new Error("Highlight reassignment count mismatch.");
+      }
+      this.db
+        .prepare(`
+          UPDATE highlight_palette
+          SET deleted_at = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(now, now, this.deviceId, id);
+      return { status: "reassigned", reassignedHighlightCount: highlightCount };
+    });
+    return HighlightPaletteDeleteResultSchema.parse(tx());
+  }
+
   async listAnnotations(bookId: string): Promise<Annotation[]> {
     this.requireActiveBookRow(bookId);
 
@@ -1432,6 +1851,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
   async createHighlight(input: CreateHighlightInput): Promise<Highlight> {
     const parsed = CreateHighlightInputSchema.parse(input);
     this.requireActiveBookRow(parsed.bookId);
+    this.requireActiveHighlightColor(parsed.color);
     const id = `hl-${randomUUID()}`;
     const now = this.nowIso();
 
@@ -1462,6 +1882,9 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       throw new Error(`Highlight not found: ${highlightId}`);
     }
 
+    if (parsed.color !== undefined) {
+      this.requireActiveHighlightColor(parsed.color);
+    }
     const nextColor = parsed.color ?? row.color;
     const nextAnchor = parsed.anchor ?? AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json));
     const now = this.nowIso();
@@ -1632,6 +2055,176 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
 
   async deleteBookmark(bookmarkId: string): Promise<void> {
     this.softDeleteRow("bookmarks", bookmarkId, "Bookmark", this.nowIso());
+  }
+
+  private toPronunciationEntry(row: PronunciationEntryRow): PronunciationEntry {
+    return PronunciationEntrySchema.parse({
+      id: row.id,
+      bookId: row.book_id,
+      phrase: row.phrase,
+      respelling: row.respelling,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  }
+
+  private activeGlobalPronunciationRows(): PronunciationEntryRow[] {
+    return this.db
+      .prepare(`
+        SELECT * FROM pronunciation_entries
+        WHERE book_id IS NULL AND deleted_at IS NULL
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all() as PronunciationEntryRow[];
+  }
+
+  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
+    return this.activeGlobalPronunciationRows().map((row) => this.toPronunciationEntry(row));
+  }
+
+  async createPronunciationEntry(
+    input: CreatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const phrase = normalizePronunciationPhrase(parsed.phrase);
+    const respelling = normalizePronunciationRespelling(parsed.respelling);
+    const key = normalizePronunciationKey(phrase);
+    const id = pronunciationEntryId(null, phrase);
+    const now = this.nowIso();
+
+    return this.db.transaction(() => {
+      const activeRows = this.activeGlobalPronunciationRows();
+      if (activeRows.some((row) => normalizePronunciationKey(row.phrase) === key)) {
+        throw new Error(duplicatePronunciationMessage(phrase));
+      }
+      const existing = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
+        .get(id) as PronunciationEntryRow | undefined;
+      if (existing && existing.deleted_at === null) {
+        throw new Error(duplicatePronunciationMessage(phrase));
+      }
+      if (activeRows.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+        throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+      }
+      if (existing) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, created_at = ?, updated_at = ?, deleted_at = NULL,
+                device_id = ?
+            WHERE id = ?
+          `)
+          .run(phrase, respelling, now, now, this.deviceId, id);
+      } else {
+        this.db
+          .prepare(`
+            INSERT INTO pronunciation_entries (
+              id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(id, phrase, respelling, now, now, this.deviceId);
+      }
+      const saved = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+        .get(id) as PronunciationEntryRow;
+      return this.toPronunciationEntry(saved);
+    })();
+  }
+
+  async updatePronunciationEntry(
+    entryId: string,
+    patch: UpdatePronunciationEntryInput,
+  ): Promise<PronunciationEntry> {
+    const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
+    const row = this.db
+      .prepare(
+        "SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL",
+      )
+      .get(entryId) as PronunciationEntryRow | undefined;
+    if (!row) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? row.phrase);
+    const nextRespelling = normalizePronunciationRespelling(parsed.respelling ?? row.respelling);
+    const nextId = pronunciationEntryId(null, nextPhrase);
+    const now = this.nowIso();
+
+    return this.db.transaction(() => {
+      if (nextId === row.id) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, updated_at = ?, device_id = ?
+            WHERE id = ? AND deleted_at IS NULL
+          `)
+          .run(nextPhrase, nextRespelling, now, this.deviceId, row.id);
+        return this.toPronunciationEntry(
+          this.db
+            .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+            .get(row.id) as PronunciationEntryRow,
+        );
+      }
+
+      const nextKey = normalizePronunciationKey(nextPhrase);
+      const activeRows = this.activeGlobalPronunciationRows();
+      if (
+        activeRows.some(
+          (entry) => entry.id !== row.id && normalizePronunciationKey(entry.phrase) === nextKey,
+        )
+      ) {
+        throw new Error(duplicatePronunciationMessage(nextPhrase));
+      }
+
+      this.db
+        .prepare(
+          "UPDATE pronunciation_entries SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, row.id);
+
+      const target = this.db
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
+        .get(nextId) as PronunciationEntryRow | undefined;
+      if (target && target.deleted_at === null) {
+        throw new Error(duplicatePronunciationMessage(nextPhrase));
+      }
+      if (target) {
+        this.db
+          .prepare(`
+            UPDATE pronunciation_entries
+            SET phrase = ?, respelling = ?, created_at = ?, updated_at = ?, deleted_at = NULL,
+                device_id = ?
+            WHERE id = ?
+          `)
+          .run(nextPhrase, nextRespelling, now, now, this.deviceId, nextId);
+      } else {
+        this.db
+          .prepare(`
+            INSERT INTO pronunciation_entries (
+              id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(nextId, nextPhrase, nextRespelling, now, now, this.deviceId);
+      }
+      return this.toPronunciationEntry(
+        this.db
+          .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
+          .get(nextId) as PronunciationEntryRow,
+      );
+    })();
+  }
+
+  async deletePronunciationEntry(entryId: string): Promise<void> {
+    const now = this.nowIso();
+    const result = this.db
+      .prepare(`
+        UPDATE pronunciation_entries
+        SET deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL
+      `)
+      .run(now, now, this.deviceId, entryId);
+    if (result.changes === 0) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
   }
 
   private toNarrationSettings(row: NarrationSettingsRow): NarrationSettings {

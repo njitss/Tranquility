@@ -1,8 +1,12 @@
 import {
   type ActiveSlotStatus,
+  type CompiledPronunciationLexicon,
   type ModelEvent,
   type NarrationSettings,
   type OverlayViewState,
+  type PronunciationDraft,
+  PronunciationDraftSchema,
+  type PronunciationEntry,
   type ProviderDescriptor,
   type ReadAloudCommand,
   type TTSControlRequest,
@@ -11,6 +15,8 @@ import {
   type TTSSpeakRequest,
   type TTSSpeakResponse,
   type TTSStreamEvent,
+  compilePronunciationLexicon,
+  normalizePronunciationKey,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
@@ -51,6 +57,12 @@ interface ModelLoadOperation {
 
 function sanitizeProviderConfig(config: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(config).filter(([key]) => key !== "expressiveness"));
+}
+
+interface PronunciationLexiconCacheEntry {
+  readonly revision: number;
+  readonly entries: readonly PronunciationEntry[];
+  readonly lexicon: CompiledPronunciationLexicon;
 }
 
 function createCancelledSpeakResponse(): TTSSpeakResponse {
@@ -104,6 +116,9 @@ export interface TTSQueueCoordinatorDeps {
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
   cancelDictation?: () => Promise<void> | void;
+  getPronunciationEntries?: () =>
+    | Promise<readonly PronunciationEntry[]>
+    | readonly PronunciationEntry[];
   narrationSettingsReader?: NarrationSettingsReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
 }
@@ -149,6 +164,13 @@ export class TTSQueueCoordinator {
     string,
     { totalSentences: number; texts: Map<number, string> }
   >();
+  private pronunciationLexiconRevision = 0;
+  private pronunciationLexiconCache: PronunciationLexiconCacheEntry | null = null;
+  private pronunciationLexiconPromise: {
+    readonly revision: number;
+    readonly promise: Promise<PronunciationLexiconCacheEntry>;
+  } | null = null;
+  private readonly pronunciationOverlayLexicons = new Map<string, CompiledPronunciationLexicon>();
 
   constructor(deps: TTSQueueCoordinatorDeps) {
     this.deps = deps;
@@ -945,6 +967,83 @@ export class TTSQueueCoordinator {
     return this.speakTextRequest(request, ownerBookId ?? null, selectionToken ?? null);
   }
 
+  invalidatePronunciationLexiconCache(): void {
+    this.pronunciationLexiconRevision += 1;
+    this.pronunciationLexiconCache = null;
+    this.pronunciationLexiconPromise = null;
+    this.pronunciationOverlayLexicons.clear();
+  }
+
+  private async loadPronunciationLexiconBase(): Promise<PronunciationLexiconCacheEntry> {
+    const revision = this.pronunciationLexiconRevision;
+    if (this.pronunciationLexiconCache?.revision === revision) {
+      return this.pronunciationLexiconCache;
+    }
+    if (this.pronunciationLexiconPromise?.revision === revision) {
+      return this.pronunciationLexiconPromise.promise;
+    }
+    const promise = Promise.resolve()
+      .then(() => this.deps.getPronunciationEntries?.() ?? [])
+      .then((entries) => {
+        const effectiveEntries = entries.filter((entry) => entry.bookId === null);
+        const cacheEntry: PronunciationLexiconCacheEntry = Object.freeze({
+          revision,
+          entries: effectiveEntries,
+          lexicon: compilePronunciationLexicon(effectiveEntries),
+        });
+        if (this.pronunciationLexiconRevision === revision) {
+          this.pronunciationLexiconCache = cacheEntry;
+        }
+        if (this.pronunciationLexiconPromise?.revision === revision) {
+          this.pronunciationLexiconPromise = null;
+        }
+        return cacheEntry;
+      })
+      .catch((error: unknown) => {
+        if (this.pronunciationLexiconPromise?.revision === revision) {
+          this.pronunciationLexiconPromise = null;
+        }
+        throw error;
+      });
+    this.pronunciationLexiconPromise = { revision, promise };
+    return promise;
+  }
+
+  private async resolvePronunciationLexicon(
+    overlayInput?: PronunciationDraft,
+  ): Promise<CompiledPronunciationLexicon> {
+    const base = await this.loadPronunciationLexiconBase();
+    if (overlayInput === undefined) {
+      return base.lexicon;
+    }
+    const overlay = PronunciationDraftSchema.parse(overlayInput);
+    const overlayKey = normalizePronunciationKey(overlay.phrase);
+    const cacheKey = `${base.revision}:${base.lexicon.version}:${overlayKey}:${overlay.respelling}`;
+    const cached = this.pronunciationOverlayLexicons.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const effectiveEntries = [
+      ...base.entries.filter((entry) => normalizePronunciationKey(entry.phrase) !== overlayKey),
+      {
+        id: `pronunciation::overlay::${overlayKey}`,
+        bookId: null,
+        phrase: overlay.phrase,
+        respelling: overlay.respelling,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ];
+    const lexicon = compilePronunciationLexicon(effectiveEntries);
+    if (this.pronunciationLexiconRevision === base.revision) {
+      if (this.pronunciationOverlayLexicons.size >= 16) {
+        this.pronunciationOverlayLexicons.clear();
+      }
+      this.pronunciationOverlayLexicons.set(cacheKey, lexicon);
+    }
+    return lexicon;
+  }
+
   private speakTextRequest(
     request: TTSSpeakRequest,
     ownerBookId: string | null,
@@ -1052,10 +1151,16 @@ export class TTSQueueCoordinator {
       : Object.fromEntries(
           Object.entries(request.options ?? {}).filter(([key]) => key !== "expressiveness"),
         );
+    const rawDisplayText = request.display_text ?? request.text;
+    const lexicon = await this.resolvePronunciationLexicon(request.pronunciation_overlay);
+    const spokenText = lexicon.rewrite(rawDisplayText);
+    const { pronunciation_overlay: _pronunciationOverlay, ...workerRequestBase } = request;
     let response: TTSSpeakResponse;
     try {
       response = await this.deps.workerClient.speak({
-        ...request,
+        ...workerRequestBase,
+        text: spokenText,
+        display_text: rawDisplayText,
         voice_id: request.voice_id ?? effective.voiceId,
         speed: request.speed ?? effective.speed,
         pitch: request.pitch ?? effective.pitch,
@@ -1112,12 +1217,12 @@ export class TTSQueueCoordinator {
     if (streamState !== "active") {
       this.activeSessionId = response.session_id;
       this.activeOwnerBookId = resolvedOwner;
-      this.lastSubtitle = request.text;
+      this.lastSubtitle = rawDisplayText;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
       this.updateOverlay({
         phase: "speaking",
-        subtitle: request.text,
+        subtitle: rawDisplayText,
         sessionId: response.session_id,
         ownerBookId: this.activeOwnerBookId,
         sentenceIndex: 0,
@@ -1130,7 +1235,9 @@ export class TTSQueueCoordinator {
         phase: "speaking",
         subtitle:
           this.lastSubtitle ??
-          (this.activeSessionId === response.session_id ? PREPARING_SPEECH_SUBTITLE : request.text),
+          (this.activeSessionId === response.session_id
+            ? PREPARING_SPEECH_SUBTITLE
+            : rawDisplayText),
         sessionId: response.session_id,
         ownerBookId: this.activeOwnerBookId ?? resolvedOwner,
         sentenceIndex: this.lastSentenceIndex ?? 0,

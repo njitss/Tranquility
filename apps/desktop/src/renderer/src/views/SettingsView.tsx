@@ -8,14 +8,22 @@ import {
   type ModelStateResponse,
   type OverlayPhase,
   type PartialAppSettings,
+  type PronunciationEntry,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
+  type TTSSpeakRequest,
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useEffect, useRef, useState } from "react";
+import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
+import {
+  PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+  PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+  type PronunciationLexiconDraft,
+} from "./settings/PronunciationLexiconCard.js";
 import { ReadAloudSection } from "./settings/ReadAloudSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
@@ -29,7 +37,9 @@ export interface SettingsViewProps {
   onOpenUpdateRelease?: () => Promise<void> | void;
 }
 
-type SettingsSectionKey = "general" | "tts" | "stt";
+type SettingsSectionKey = "general" | "appearance" | "tts" | "stt";
+
+type PreviewTarget = { kind: "draft" } | { kind: "entry"; entryId: string };
 
 const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   workerConnected: false,
@@ -54,6 +64,16 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
   dictation: { ...DEFAULT_DICTATION_STATUS },
 };
+
+async function fetchPronunciationEntriesFromBridge(
+  bridge: TranquilityBridge,
+): Promise<PronunciationEntry[]> {
+  if (typeof bridge.libraryCall !== "function") {
+    return [];
+  }
+  const result = await bridge.libraryCall({ method: "listPronunciationEntries" });
+  return Array.isArray(result) ? (result as PronunciationEntry[]) : [];
+}
 
 /**
  * Single-column Zen Settings workspace for General, Read-Aloud, and Dictation preferences.
@@ -80,10 +100,21 @@ export function SettingsView({
     phase: OverlayPhase;
     sessionId: string | null;
   } | null>(null);
+  const [pronunciationEntries, setPronunciationEntries] = useState<PronunciationEntry[]>([]);
+  const [pronunciationLoading, setPronunciationLoading] = useState(false);
+  const [pronunciationLoadError, setPronunciationLoadError] = useState(false);
+  const [pronunciationSaving, setPronunciationSaving] = useState(false);
+  const [pronunciationSaveError, setPronunciationSaveError] = useState<string | null>(null);
+  const [pronunciationDeleteError, setPronunciationDeleteError] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
+    appearance: true,
     tts: true,
     stt: true,
   });
@@ -178,12 +209,84 @@ export function SettingsView({
     };
   }, [bridge]);
 
+  const refreshPronunciationEntries = async (showLoading = false): Promise<boolean> => {
+    if (showLoading) {
+      setPronunciationLoading(true);
+    }
+    try {
+      const entries = bridge ? await fetchPronunciationEntriesFromBridge(bridge) : [];
+      setPronunciationEntries(entries);
+      setPronunciationLoadError(false);
+      return true;
+    } catch {
+      setPronunciationLoadError(true);
+      return false;
+    } finally {
+      if (showLoading) {
+        setPronunciationLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!bridge || typeof bridge.libraryCall !== "function") {
+      setPronunciationEntries([]);
+      setPronunciationLoading(false);
+      setPronunciationLoadError(false);
+      return;
+    }
+    let active = true;
+    setPronunciationLoading(true);
+    void fetchPronunciationEntriesFromBridge(bridge)
+      .then((entries) => {
+        if (active) {
+          setPronunciationEntries(entries);
+          setPronunciationLoadError(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setPronunciationLoadError(true);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setPronunciationLoading(false);
+        }
+      });
+    const unsubscribe =
+      typeof bridge.onLibraryChanged === "function"
+        ? bridge.onLibraryChanged((event) => {
+            if (!active || event?.kind !== "pronunciation") {
+              return;
+            }
+            void fetchPronunciationEntriesFromBridge(bridge)
+              .then((entries) => {
+                if (active) {
+                  setPronunciationEntries(entries);
+                  setPronunciationLoadError(false);
+                }
+              })
+              .catch(() => {
+                if (active) {
+                  setPronunciationLoadError(true);
+                }
+              });
+          })
+        : undefined;
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [bridge]);
+
   const isWorkerConnected =
     desktopState.workerConnected && desktopState.workerHealth?.status === "ok";
   const normalizedQuery = searchQuery.trim();
   const isSearching = normalizedQuery.length > 0;
 
   const generalTitleMatch = matchesSearch(searchQuery, "General");
+  const appearanceTitleMatch = matchesSearch(searchQuery, "Appearance");
   const ttsTitleMatch = matchesSearch(searchQuery, "Read-Aloud", "Text-to-Speech", "TTS");
   const sttTitleMatch = matchesSearch(searchQuery, "Dictation", "Speech-to-Text", "STT");
 
@@ -244,6 +347,26 @@ export function SettingsView({
       "Check for updates",
     );
 
+  const appearanceMatches =
+    appearanceTitleMatch ||
+    matchesSearch(
+      searchQuery,
+      "App Appearance",
+      "App Theme",
+      "app theme",
+      "theme",
+      "color",
+      "contrast",
+      "preview",
+      "custom theme",
+      "palette",
+      "swatch",
+      "Light",
+      "Dark",
+      "System",
+      "Custom",
+    );
+
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
   const ttsModel = ttsProvider?.models.find((m) => m.id === settings.tts.modelId);
   const ttsSchemaTerms = collectSchemaSearchTerms(ttsProvider, ttsModel);
@@ -268,6 +391,14 @@ export function SettingsView({
       "Test Playback",
       "Play",
       "Stop",
+      "Pronunciation Lexicon",
+      "Pronunciation",
+      "Lexicon",
+      "Pronounce",
+      "Respelling",
+      "Phonetic",
+      "Word or phrase",
+      "Preview",
       ...ttsSchemaTerms,
     );
 
@@ -275,7 +406,7 @@ export function SettingsView({
     sttTitleMatch ||
     matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
 
-  const anySectionVisible = generalMatches || ttsMatches || sttMatches;
+  const anySectionVisible = generalMatches || appearanceMatches || ttsMatches || sttMatches;
 
   useEffect(() => {
     if (pendingReadAloudFocusToken === null || searchQuery.trim() !== "" || !ttsMatches) {
@@ -293,6 +424,17 @@ export function SettingsView({
 
   const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
     setOpenSections((prev) => ({ ...prev, [section]: open }));
+  };
+
+  const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
+    try {
+      const result = onUpdateSettings(patch);
+      if (result && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    } catch {
+      // Fire-and-forget settings rows stay non-blocking; modal editors surface inline failures.
+    }
   };
 
   const handleRefreshWorker = async () => {
@@ -412,25 +554,62 @@ export function SettingsView({
   const ttsDownloadProgress =
     desktopState.modelDownloads?.[`${settings.tts.providerId}:${settings.tts.modelId}`] ?? null;
 
+  useEffect(() => {
+    if (playbackBusy || previewTarget === null) {
+      return;
+    }
+    if (
+      activePlaybackPhase === "idle" ||
+      activePlaybackPhase === "error" ||
+      activePlaybackPhase === "recording" ||
+      activePlaybackPhase === "transcribing" ||
+      (previewSessionId !== null &&
+        activeSessionId !== null &&
+        activeSessionId !== previewSessionId)
+    ) {
+      setPreviewTarget(null);
+      setPreviewSessionId(null);
+    }
+  }, [activePlaybackPhase, activeSessionId, playbackBusy, previewSessionId, previewTarget]);
+
+  const buildSpeakRequest = (
+    text: string,
+    pronunciationOverlay?: PronunciationLexiconDraft,
+  ): TTSSpeakRequest => {
+    const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
+    return {
+      text,
+      ...(pronunciationOverlay
+        ? {
+            pronunciation_overlay: {
+              phrase: pronunciationOverlay.phrase,
+              respelling: pronunciationOverlay.respelling,
+            },
+          }
+        : {}),
+      voice_id: settings.tts.voiceId,
+      speed: settings.tts.speed,
+      pitch: settings.tts.pitch,
+      volume: settings.tts.volume,
+      sentence_pause_ms: settings.tts.sentencePauseMs,
+      options: {
+        ...providerConfig,
+        expressiveness: settings.tts.expressiveness,
+      },
+    };
+  };
+
   const handleSpeak = async (text: string) => {
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
     }
+    previewRequestSeq.current += 1;
+    setPreviewTarget(null);
+    setPreviewSessionId(null);
+    setPreviewError(null);
     setPlaybackBusy(true);
     try {
-      const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
-      const response = await bridge.speak({
-        text,
-        voice_id: settings.tts.voiceId,
-        speed: settings.tts.speed,
-        pitch: settings.tts.pitch,
-        volume: settings.tts.volume,
-        sentence_pause_ms: settings.tts.sentencePauseMs,
-        options: {
-          ...providerConfig,
-          expressiveness: settings.tts.expressiveness,
-        },
-      });
+      const response = await bridge.speak(buildSpeakRequest(text));
       if (response) {
         setLocalPlayback({
           phase: "speaking",
@@ -441,6 +620,124 @@ export function SettingsView({
       // Main process remains authoritative via onStateChanged.
     } finally {
       setPlaybackBusy(false);
+    }
+  };
+
+  const handleSavePronunciationEntry = async (
+    entryId: string | null,
+    draft: PronunciationLexiconDraft,
+  ): Promise<boolean> => {
+    if (!bridge || typeof bridge.libraryCall !== "function") {
+      return false;
+    }
+    setPronunciationSaving(true);
+    setPronunciationSaveError(null);
+    try {
+      if (entryId) {
+        await bridge.libraryCall({
+          method: "updatePronunciationEntry",
+          entryId,
+          patch: { phrase: draft.phrase, respelling: draft.respelling },
+        });
+      } else {
+        await bridge.libraryCall({
+          method: "createPronunciationEntry",
+          input: { phrase: draft.phrase, respelling: draft.respelling },
+        });
+      }
+      await refreshPronunciationEntries();
+      return true;
+    } catch {
+      setPronunciationSaveError(PRONUNCIATION_LEXICON_SAVE_ERROR_COPY);
+      return false;
+    } finally {
+      setPronunciationSaving(false);
+    }
+  };
+
+  const handleDeletePronunciationEntry = async (entryId: string): Promise<boolean> => {
+    if (!bridge || typeof bridge.libraryCall !== "function") {
+      return false;
+    }
+    setPronunciationDeleteError(null);
+    try {
+      await bridge.libraryCall({ method: "deletePronunciationEntry", entryId });
+      await refreshPronunciationEntries();
+      return true;
+    } catch {
+      setPronunciationDeleteError(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
+      return false;
+    }
+  };
+
+  const runPreviewRequest = async (
+    request: TTSSpeakRequest,
+    target: PreviewTarget,
+  ): Promise<void> => {
+    if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
+      return;
+    }
+    const seq = ++previewRequestSeq.current;
+    setPreviewError(null);
+    setPreviewTarget(target);
+    setPreviewSessionId(null);
+    setPlaybackBusy(true);
+    try {
+      const response = await bridge.speak(request);
+      if (!response) {
+        return;
+      }
+      if (seq !== previewRequestSeq.current) {
+        void bridge
+          .controlSpeech?.({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
+        return;
+      }
+      setPreviewSessionId(response.session_id);
+      setLocalPlayback({
+        phase: "speaking",
+        sessionId: response.session_id,
+      });
+    } catch (error) {
+      if (seq === previewRequestSeq.current) {
+        setPreviewTarget(null);
+        setPreviewSessionId(null);
+        setPreviewError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      setPlaybackBusy(false);
+    }
+  };
+
+  const handlePreviewDraft = (draft: PronunciationLexiconDraft): Promise<void> =>
+    runPreviewRequest(buildSpeakRequest(draft.phrase, draft), { kind: "draft" });
+
+  const handlePreviewEntry = (entry: PronunciationEntry): Promise<void> =>
+    runPreviewRequest(buildSpeakRequest(entry.phrase), {
+      kind: "entry",
+      entryId: entry.id,
+    });
+
+  const handleStopPreview = async () => {
+    previewRequestSeq.current += 1;
+    const expectedSessionId = previewSessionId ?? activeSessionId;
+    const previewSuperseded =
+      previewSessionId !== null && activeSessionId !== null && activeSessionId !== previewSessionId;
+    setPreviewTarget(null);
+    setPreviewSessionId(null);
+    setPreviewError(null);
+    if (previewSuperseded) {
+      return;
+    }
+    if (!bridge || typeof bridge.stopReadAloud !== "function") {
+      setLocalPlayback({ phase: "idle", sessionId: null });
+      return;
+    }
+    try {
+      await bridge.stopReadAloud(expectedSessionId ? { expectedSessionId } : {});
+      setLocalPlayback({ phase: "idle", sessionId: null });
+    } catch {
+      // Main process remains authoritative via onStateChanged.
     }
   };
 
@@ -593,7 +890,7 @@ export function SettingsView({
           onOpenChange={(open) => setSectionOpen("general", open)}
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
-          onUpdateSettings={onUpdateSettings}
+          onUpdateSettings={updateSettingsFireAndForget}
           onRequestAccessibilityPermission={
             typeof bridge?.requestAccessibilityPermission === "function"
               ? () => void handleRequestAccessibilityPermission()
@@ -612,6 +909,17 @@ export function SettingsView({
           updateState={updateState}
           onCheckForUpdates={onCheckForUpdates}
           onOpenUpdateRelease={onOpenUpdateRelease}
+        />
+      ) : null}
+
+      {appearanceMatches ? (
+        <AppearanceSection
+          settings={settings}
+          open={isSearching ? true : openSections.appearance}
+          onOpenChange={(open) => setSectionOpen("appearance", open)}
+          searchQuery={searchQuery}
+          sectionMatches={appearanceTitleMatch}
+          onUpdateSettings={onUpdateSettings}
         />
       ) : null}
 
@@ -635,13 +943,36 @@ export function SettingsView({
             modelBusy={ttsModelBusy}
             cacheBusy={cacheBusy}
             playbackBusy={playbackBusy}
-            onUpdateSettings={onUpdateSettings}
+            onUpdateSettings={updateSettingsFireAndForget}
             onLoadModel={() => void handleLoadTtsModel()}
             onUnloadModel={() => void handleUnloadTtsModel()}
             onCancelDownload={() => void handleCancelDownload()}
             onDeleteCache={() => void handleDeleteCache()}
             onSpeak={(text) => void handleSpeak(text)}
             onStop={() => void handleStopSpeech()}
+            pronunciationLexicon={{
+              entries: pronunciationEntries,
+              loading: pronunciationLoading,
+              loadError: pronunciationLoadError,
+              saving: pronunciationSaving,
+              saveError: pronunciationSaveError,
+              deleteError: pronunciationDeleteError,
+              previewBusy: playbackBusy,
+              previewError,
+              previewingDraft: previewTarget?.kind === "draft",
+              previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
+              isMockTts: settings.tts.providerId === "mock-tts",
+              disabled: !bridge || typeof bridge.libraryCall !== "function",
+              onRetryLoad: () => void refreshPronunciationEntries(true),
+              onSaveEntry: handleSavePronunciationEntry,
+              onDeleteEntry: handleDeletePronunciationEntry,
+              onPreviewDraft: (draft) => void handlePreviewDraft(draft),
+              onPreviewEntry: (entry) => void handlePreviewEntry(entry),
+              onStopPreview: () => void handleStopPreview(),
+              onClearDeleteError: () => setPronunciationDeleteError(null),
+              onClearSaveError: () => setPronunciationSaveError(null),
+              onClearPreviewError: () => setPreviewError(null),
+            }}
           />
         </div>
       ) : null}
