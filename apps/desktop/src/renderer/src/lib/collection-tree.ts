@@ -1,5 +1,12 @@
-import type { Collection } from "@tranquility/shared";
+import {
+  type Collection,
+  MAX_COLLECTION_DEPTH,
+  getCollectionDepth as getEffectiveCollectionDepth,
+  getCollectionSubtreeHeight as getEffectiveCollectionSubtreeHeight,
+  resolveEffectiveCollectionParentIds,
+} from "@tranquility/shared";
 
+export { MAX_COLLECTION_DEPTH };
 export const MAX_COLLECTION_INDENT_STEPS = 4;
 
 export interface CollectionTreeNode {
@@ -33,4 +40,60 @@ export function buildCollectionTree(collections: readonly Collection[]): Collect
     }
   }
   return roots;
+}
+
+/**
+ * Returns a Collection's 1-based level using effective parent links.
+ */
+export function collectionDepth(collections: readonly Collection[], collectionId: string): number {
+  return getEffectiveCollectionDepth(
+    collectionId,
+    resolveEffectiveCollectionParentIds(collections),
+  );
+}
+
+/**
+ * Returns the number of levels occupied by a Collection and its descendants.
+ */
+export function collectionSubtreeHeight(
+  collections: readonly Collection[],
+  collectionId: string,
+): number {
+  return getEffectiveCollectionSubtreeHeight(
+    collectionId,
+    resolveEffectiveCollectionParentIds(collections),
+  );
+}
+
+/**
+ * Allows child Collection creation only while the parent stays below the max depth.
+ */
+export function canCreateCollectionInside(
+  collections: readonly Collection[],
+  parentId: string,
+): boolean {
+  return collectionDepth(collections, parentId) < MAX_COLLECTION_DEPTH;
+}
+
+/**
+ * Checks whether moving a Collection and its complete subtree under a destination fits the max depth.
+ */
+export function canMoveCollectionToParent(
+  collections: readonly Collection[],
+  collectionId: string,
+  destinationParentId: string | null,
+): boolean {
+  const effectiveParentIds = resolveEffectiveCollectionParentIds(collections);
+  if (!effectiveParentIds.has(collectionId)) {
+    return false;
+  }
+  if (destinationParentId !== null && !effectiveParentIds.has(destinationParentId)) {
+    return false;
+  }
+  const destinationDepth =
+    destinationParentId === null
+      ? 0
+      : getEffectiveCollectionDepth(destinationParentId, effectiveParentIds);
+  const subtreeHeight = getEffectiveCollectionSubtreeHeight(collectionId, effectiveParentIds);
+  return destinationDepth + subtreeHeight <= MAX_COLLECTION_DEPTH;
 }

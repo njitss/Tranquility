@@ -971,6 +971,38 @@ describe("LibraryView", () => {
     });
   });
 
+  it("keeps top-level Collection creation available alongside legacy Collections nested beyond three levels", async () => {
+    const { repository, spies } = createFakeRepository({
+      collections: [
+        testCollection("col-level-1", "Level 1", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-level-2", "Level 2", "col-level-1", "2026-11-16T10:00:00.000Z"),
+        testCollection("col-level-3", "Level 3", "col-level-2", "2026-11-17T10:00:00.000Z"),
+        testCollection("col-level-4", "Level 4", "col-level-3", "2026-11-18T10:00:00.000Z"),
+      ],
+    });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    expect(
+      within(collectionMenu).getByRole("button", { name: "Add to Level 4" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "Top Level New" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Top Level New" });
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Top Level New",
+    );
+    expect(created?.parentId).toBeNull();
+  });
+
   it("edits Book details from the book options menu, falls back to defaults for blank fields, and refreshes the Library", async () => {
     const { repository, spies } = createFakeRepository();
     const onLibraryMutated = vi.fn();

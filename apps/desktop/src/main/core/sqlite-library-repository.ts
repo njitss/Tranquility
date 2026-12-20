@@ -44,6 +44,7 @@ import {
   type ListBooksQuery,
   ListBooksQuerySchema,
   MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
+  MAX_COLLECTION_DEPTH,
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   type MoveCollectionInput,
   MoveCollectionInputSchema,
@@ -92,6 +93,8 @@ import {
   createLegacyHighlightPaletteArchiveRecords,
   decodeBookCoverBase64,
   duplicatePronunciationMessage,
+  getCollectionDepth,
+  getCollectionSubtreeHeight,
   hasNarrationOverrides,
   nextCoverTone,
   normalizeDefinitionTerm,
@@ -1622,6 +1625,10 @@ export class SqliteLibraryRepository
     const parentId = parsed.parentId ?? null;
     if (parentId !== null) {
       this.requireActiveCollectionRow(parentId, "Parent Collection");
+      const effectiveParentIds = this.effectiveCollectionParentIds(this.listActiveCollectionRows());
+      if (getCollectionDepth(parentId, effectiveParentIds) >= MAX_COLLECTION_DEPTH) {
+        throw new Error(`Cannot create Collection deeper than ${MAX_COLLECTION_DEPTH} levels.`);
+      }
     }
     const id = `col-${randomUUID()}`;
     const now = this.nowIso();
@@ -1679,6 +1686,12 @@ export class SqliteLibraryRepository
     }
     if ((effectiveParentIds.get(collectionId) ?? null) === parsed.parentId) {
       return this.getCleanCollection(collectionId);
+    }
+    const destinationDepth =
+      parsed.parentId === null ? 0 : getCollectionDepth(parsed.parentId, effectiveParentIds);
+    const subtreeHeight = getCollectionSubtreeHeight(collectionId, effectiveParentIds);
+    if (destinationDepth + subtreeHeight > MAX_COLLECTION_DEPTH) {
+      throw new Error(`Cannot move Collection deeper than ${MAX_COLLECTION_DEPTH} levels.`);
     }
     const now = this.nowIso();
     this.db

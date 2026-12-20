@@ -197,6 +197,36 @@ describe("createIpcLibraryRepository", () => {
     expect(Object.keys(repo)).not.toContain("deviceId");
   });
 
+  it("rejects Collection depth violations over IPC without emitting Library change events", async () => {
+    const hostRepo = createTestLibraryRepository({ collections: [] });
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const root = await repo.createCollection({ name: "Root" });
+    const child = await repo.createCollection({ name: "Child", parentId: root.id });
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+    const otherRoot = await repo.createCollection({ name: "Other Root" });
+    const otherChild = await repo.createCollection({
+      name: "Other Child",
+      parentId: otherRoot.id,
+    });
+    await repo.createCollection({ name: "Other Grandchild", parentId: otherChild.id });
+    const eventCountBeforeRejections = emittedEvents.length;
+
+    await expect(
+      repo.createCollection({ name: "Too Deep", parentId: grandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+    await expect(repo.moveCollection(child.id, { parentId: otherChild.id })).rejects.toThrow(
+      /3 levels/i,
+    );
+    expect(emittedEvents).toHaveLength(eventCountBeforeRejections);
+  });
+
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {
     const repo = createIpcLibraryRepository({});
     await expect(repo.listBooks()).rejects.toThrow(/libraryCall/i);
