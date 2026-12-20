@@ -91,20 +91,13 @@ export function Slider({
         className,
       )}
     >
-      {headerAction ? (
-        <div className="flex items-center justify-between gap-gutter-sm">
-          <div className="flex items-center gap-gutter-sm min-w-0">
-            {labelElement}
-            {valueElement}
-          </div>
-          <div className="shrink-0">{headerAction}</div>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-gutter-sm">
-          {labelElement}
+      <div className="flex items-center justify-between gap-gutter-sm">
+        {labelElement}
+        <div className="flex items-center gap-gutter-sm min-w-0">
           {valueElement}
+          {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
         </div>
-      )}
+      </div>
       <input
         id={inputId}
         type="range"

@@ -130,6 +130,22 @@ export function getNarrationEngineVoices(
   return model && model.voices.length > 0 ? model.voices : provider.voices;
 }
 
+export function narrationEngineSupportsExpressiveness(
+  provider: ProviderDescriptor | null | undefined,
+  model?: ModelDescriptor | null,
+): boolean {
+  if (!provider) {
+    return false;
+  }
+  if (provider.capabilities.expressiveness) {
+    return true;
+  }
+  return (
+    "expressiveness" in provider.settings_schema.properties ||
+    Boolean(model && "expressiveness" in model.settings_schema.properties)
+  );
+}
+
 export interface NarrationEngineOption {
   key: string;
   providerId: string;
@@ -322,9 +338,11 @@ export function resolveEffectiveNarrationSettings(
 
   const providersById = new Map(providers.map((provider) => [provider.id, provider]));
   const effectiveProvider = selectedProvider ?? providersById.get(providerId) ?? null;
+  const effectiveModel =
+    selectedModel ?? effectiveProvider?.models.find((model) => model.id === modelId) ?? null;
   const supportsExpressiveness =
     effectiveProvider !== null
-      ? Boolean(effectiveProvider.capabilities.expressiveness)
+      ? narrationEngineSupportsExpressiveness(effectiveProvider, effectiveModel)
       : providers.length === 0;
   const speed = override?.speed ?? global.speed;
   const requestedExpressiveness = override?.expressiveness ?? global.expressiveness;
