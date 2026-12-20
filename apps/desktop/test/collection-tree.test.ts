@@ -1,6 +1,7 @@
 import type { Collection } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
 import {
+  buildCollectionTree,
   canCreateCollectionInside,
   canMoveCollectionToParent,
   collectionDepth,
@@ -23,6 +24,42 @@ const nestedCollections: Collection[] = [
 ];
 
 describe("collection-tree depth helpers", () => {
+  it("builds parent, child, grandchild, and root leaf Collections in creation order", () => {
+    const tree = buildCollectionTree([
+      {
+        id: "col-root-leaf",
+        name: "test",
+        parentId: null,
+        createdAt: "2026-12-01T00:00:03.000Z",
+      },
+      {
+        id: "col-harry-potter",
+        name: "Harry Potter",
+        parentId: "col-fiction",
+        createdAt: "2026-12-01T00:00:01.000Z",
+      },
+      {
+        id: "col-fiction",
+        name: "Fiction",
+        parentId: null,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        id: "col-nested-leaf",
+        name: "test",
+        parentId: "col-harry-potter",
+        createdAt: "2026-12-01T00:00:02.000Z",
+      },
+    ]);
+
+    const [fiction, rootLeaf] = tree;
+    expect(tree.map((node) => node.collection.name)).toEqual(["Fiction", "test"]);
+    expect(fiction?.children.map((node) => node.collection.name)).toEqual(["Harry Potter"]);
+    expect(fiction?.children[0]?.children.map((node) => node.collection.name)).toEqual(["test"]);
+    expect(fiction?.children[0]?.children[0]?.children).toEqual([]);
+    expect(rootLeaf?.children).toEqual([]);
+  });
+
   it("computes 1-based depths and subtree heights for nested Collections", () => {
     expect(collectionDepth(nestedCollections, "level-1")).toBe(1);
     expect(collectionDepth(nestedCollections, "level-3")).toBe(3);
