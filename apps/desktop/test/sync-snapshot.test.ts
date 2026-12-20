@@ -590,7 +590,7 @@ describe("sync snapshot validation and failure isolation", () => {
     if (noValidFiles.status !== "ready") {
       throw new Error("Expected ready scan");
     }
-    expect(noValidFiles.records).toEqual(emptyRecords());
+    expect(noValidFiles.records).toEqual({ ...emptyRecords(), pronunciationEntries: [] });
   });
 });
 

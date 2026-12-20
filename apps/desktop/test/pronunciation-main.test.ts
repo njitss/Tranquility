@@ -245,6 +245,21 @@ describe("Main speech seam pronunciation rewrite", () => {
     await controller.dispose();
   });
 
+  it("uses display_text for the initial Overlay Pill subtitle when spoken text is already rewritten", async () => {
+    const { controller, workerClient } = await createHarness([makeEntry("Siobhan", "Shiv-awn")]);
+    await controller.speak({
+      text: "Shiv-awn reads.",
+      display_text: "Siobhan reads.",
+    });
+    expect(workerClient.speakCalls.at(-1)).toMatchObject({
+      text: "Shiv-awn reads.",
+      display_text: "Siobhan reads.",
+    });
+    expect(controller.getState().overlay.phase).toBe("speaking");
+    expect(controller.getState().overlay.subtitle).toBe("Siobhan reads.");
+    await controller.dispose();
+  });
+
   it("applies mid-playback lexicon edits only to subsequent unsent sentences without restarting", async () => {
     const { controller, workerClient, setEntries } = await createHarness([
       makeEntry("Oneiric", "oh-nye-rik"),

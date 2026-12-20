@@ -461,7 +461,6 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       ),
     };
     const records = mergeSyncRecords([filteredRecords]);
-    const incomingPronunciationEntries = filteredRecords.pronunciationEntries;
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
 
     const upsertBook = this.db.prepare(`
@@ -582,7 +581,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       const winningNotes = selectWinningRecords(records.notes, localRecords.notes);
       const winningBookmarks = selectWinningRecords(records.bookmarks, localRecords.bookmarks);
       const winningPronunciationEntries = selectWinningRecords(
-        incomingPronunciationEntries,
+        records.pronunciationEntries,
         localRecords.pronunciationEntries,
       );
 
@@ -1730,7 +1729,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       if (existing && existing.deleted_at === null) {
         throw new Error(duplicatePronunciationMessage(phrase));
       }
-      if (!existing && activeRows.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      if (activeRows.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
         throw new Error(PRONUNCIATION_ERROR_COPY.limit);
       }
       if (existing) {

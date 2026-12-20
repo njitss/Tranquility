@@ -75,11 +75,14 @@ export interface PronunciationLexiconCardProps {
   onPreviewEntry: (entry: PronunciationEntry) => void | Promise<void>;
   onStopPreview: () => void | Promise<void>;
   onClearDeleteError?: () => void;
+  onClearSaveError?: () => void;
+  onClearPreviewError?: () => void;
 }
 
 type FocusRequest =
   | { type: "confirm" }
   | { type: "delete"; entryId: string }
+  | { type: "phrase" }
   | { type: "add" }
   | { type: "heading" };
 
@@ -111,6 +114,8 @@ export function PronunciationLexiconCard({
   onPreviewEntry,
   onStopPreview,
   onClearDeleteError,
+  onClearSaveError,
+  onClearPreviewError,
 }: PronunciationLexiconCardProps) {
   const [open, setOpen] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -132,6 +137,7 @@ export function PronunciationLexiconCard({
 
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const phraseInputRef = useRef<HTMLInputElement | null>(null);
   const listHeadingRef = useRef<HTMLDivElement | null>(null);
   const deleteButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
 
@@ -149,6 +155,8 @@ export function PronunciationLexiconCard({
       cancelRef.current?.focus();
     } else if (request.type === "delete") {
       deleteButtonRefs.current.get(request.entryId)?.focus();
+    } else if (request.type === "phrase") {
+      phraseInputRef.current?.focus();
     } else if (request.type === "add") {
       if (addButtonRef.current && !addButtonRef.current.disabled) {
         addButtonRef.current.focus();
@@ -167,26 +175,48 @@ export function PronunciationLexiconCard({
     setErrors({});
   };
 
+  const handleToggleOpen = async () => {
+    if (open) {
+      if (previewingDraft || previewingEntryId !== null) {
+        await onStopPreview();
+      }
+      onClearSaveError?.();
+      onClearPreviewError?.();
+    }
+    setOpen((prev) => !prev);
+  };
+
   const handleOpenAdd = () => {
+    onClearSaveError?.();
+    onClearPreviewError?.();
     setEditingId(null);
     setDraft({ phrase: "", respelling: "" });
     setErrors({});
     setConfirmingId(null);
     setFormOpen(true);
+    setFocusRequest({ type: "phrase" });
   };
 
   const handleOpenEdit = (entry: PronunciationEntry) => {
+    onClearSaveError?.();
+    onClearPreviewError?.();
     setEditingId(entry.id);
     setDraft({ phrase: entry.phrase, respelling: entry.respelling });
     setErrors({});
     setConfirmingId(null);
     setFormOpen(true);
+    setFocusRequest({ type: "phrase" });
   };
 
-  const handleCancelForm = () => {
+  const handleCancelForm = async () => {
     if (busy) {
       return;
     }
+    if (previewingDraft) {
+      await onStopPreview();
+    }
+    onClearSaveError?.();
+    onClearPreviewError?.();
     resetForm();
     setFocusRequest({ type: "add" });
   };
@@ -208,6 +238,11 @@ export function PronunciationLexiconCard({
         respelling: normalizePronunciationRespelling(draft.respelling),
       });
       if (result !== false) {
+        if (previewingDraft) {
+          await onStopPreview();
+        }
+        onClearSaveError?.();
+        onClearPreviewError?.();
         resetForm();
         setFocusRequest({ type: "add" });
       }
@@ -295,7 +330,7 @@ export function PronunciationLexiconCard({
             type="button"
             aria-expanded={open}
             aria-controls={panelId}
-            onClick={() => setOpen((prev) => !prev)}
+            onClick={() => void handleToggleOpen()}
             className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary min-w-0"
           >
             <Icon icon={Languages} size="xs" className="text-on-surface-variant" />
@@ -358,6 +393,7 @@ export function PronunciationLexiconCard({
                     Word or phrase
                   </label>
                   <Input
+                    ref={phraseInputRef}
                     id={phraseInputId}
                     className="py-1.5"
                     value={draft.phrase}
@@ -366,6 +402,8 @@ export function PronunciationLexiconCard({
                     aria-describedby={cn(helperId, errors.phrase ? phraseErrorId : undefined)}
                     disabled={busy || disabled}
                     onChange={(event) => {
+                      onClearSaveError?.();
+                      onClearPreviewError?.();
                       setDraft((prev) => ({ ...prev, phrase: event.target.value }));
                       if (errors.phrase) {
                         setErrors((prev) => ({ ...prev, phrase: undefined }));
@@ -402,6 +440,8 @@ export function PronunciationLexiconCard({
                     )}
                     disabled={busy || disabled}
                     onChange={(event) => {
+                      onClearSaveError?.();
+                      onClearPreviewError?.();
                       setDraft((prev) => ({ ...prev, respelling: event.target.value }));
                       if (errors.respelling) {
                         setErrors((prev) => ({ ...prev, respelling: undefined }));
@@ -453,7 +493,7 @@ export function PronunciationLexiconCard({
                     variant="utility"
                     size="sm"
                     disabled={disabled || busy}
-                    onClick={handleCancelForm}
+                    onClick={() => void handleCancelForm()}
                   >
                     Cancel
                   </Button>

@@ -392,6 +392,12 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(within(form).getByRole("alert")).toHaveTextContent(
       "Couldn’t save this entry. Try again.",
     );
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    });
+    expect(within(saveCard).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(within(saveCard).getByRole("button", { name: /Add entry/ }));
+    expect(within(saveCard).queryByRole("alert")).not.toBeInTheDocument();
     cleanup();
 
     const failingDeleteCall = vi.fn(async (request: LibraryRpcRequest) => {
@@ -469,18 +475,16 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
     expect(within(form).getByRole("button", { name: "Stop" })).toBeEnabled();
     await act(async () => {
-      fireEvent.click(within(form).getByRole("button", { name: "Stop" }));
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     });
     expect(controlSpeech).toHaveBeenCalledWith({
       action: "cancel",
       session_id: "sess-preview",
     });
     expect(previewVoiceDesign).not.toHaveBeenCalled();
+    expect(within(card).queryByRole("form")).not.toBeInTheDocument();
 
     // Saved row preview uses the same path without an overlay (main rewrites saved entries).
-    await act(async () => {
-      fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
-    });
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
     });
@@ -509,6 +513,12 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(within(errorForm).getByRole("alert")).toHaveTextContent(
       "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
     );
+    await act(async () => {
+      fireEvent.click(within(errorForm).getByRole("button", { name: "Cancel" }));
+    });
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
     expect(previewVoiceDesign).not.toHaveBeenCalled();
   });
 });

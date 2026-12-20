@@ -957,12 +957,12 @@ export class TTSQueueCoordinator {
     if (streamState !== "active") {
       this.activeSessionId = response.session_id;
       this.activeOwnerBookId = resolvedOwner;
-      this.lastSubtitle = request.text;
+      this.lastSubtitle = rawDisplayText;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
       this.updateOverlay({
         phase: "speaking",
-        subtitle: request.text,
+        subtitle: rawDisplayText,
         sessionId: response.session_id,
         ownerBookId: this.activeOwnerBookId,
         sentenceIndex: 0,
@@ -975,7 +975,9 @@ export class TTSQueueCoordinator {
         phase: "speaking",
         subtitle:
           this.lastSubtitle ??
-          (this.activeSessionId === response.session_id ? PREPARING_SPEECH_SUBTITLE : request.text),
+          (this.activeSessionId === response.session_id
+            ? PREPARING_SPEECH_SUBTITLE
+            : rawDisplayText),
         sessionId: response.session_id,
         ownerBookId: this.activeOwnerBookId ?? resolvedOwner,
         sentenceIndex: this.lastSentenceIndex ?? 0,

@@ -96,6 +96,30 @@ async def test_http_auth_and_lifecycle_and_stt_tts_endpoints() -> None:
             assert unload_stt.json()["state"] == "unloaded"
 
 
+def test_tts_speak_rejects_invalid_pronunciation_overlay() -> None:
+    token = "overlay-validation-token"
+    app = create_app(_make_config(token))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        for overlay in [
+            {"phrase": "Siobhan.", "respelling": "Shiv-awn"},
+            {"phrase": "Siobhan", "respelling": "Shiv-4wn"},
+            {"phrase": "Siobhan", "respelling": "<phoneme>shiv</phoneme>"},
+            {"phrase": "x" * 101, "respelling": "Shiv-awn"},
+            {"phrase": "Siobhan", "respelling": "a" * 121},
+        ]:
+            response = client.post(
+                "/v1/tts/speak",
+                headers=headers,
+                json={
+                    "text": "Siobhan reads.",
+                    "pronunciation_overlay": overlay,
+                },
+            )
+            assert response.status_code == 422
+
+
 def test_websocket_streams_json_sentence_metadata_then_f32le_audio() -> None:
     token = "ws-frames-token"
     app = create_app(_make_config(token))

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { CURRENT_SCHEMA_VERSION } from "../src/main/core/sqlite-migrations.js";
 import { createIpcLibraryRepository } from "../src/renderer/src/lib/ipc-library-repository.js";
 import { createLegacyLibraryDatabase, insertLegacyBook } from "./helpers/legacy-library-fixture.js";
 import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
@@ -103,6 +104,108 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
           "idx_pronunciation_entries_phrase",
         ]),
       );
+    } finally {
+      liveDb.close();
+    }
+  });
+
+  it("migrates a frozen v2 Library with collections.parent_id and preserves a verified pre-migration backup", async () => {
+    const userDataDir = createTempDir();
+    createLegacyLibraryDatabase({
+      userDataDir,
+      userVersion: 2,
+      journalMode: "delete",
+      populate: (db) => {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+        const insertCollection = db.prepare(`
+          INSERT INTO collections (
+            id, name, parent_id, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, NULL, ?)
+        `);
+        insertCollection.run(
+          "col-root",
+          "Root",
+          null,
+          "2026-12-01T00:00:00.000Z",
+          "2026-12-01T00:00:00.000Z",
+          "legacy-v2-device",
+        );
+        insertCollection.run(
+          "col-child",
+          "Child",
+          "col-root",
+          "2026-12-01T00:00:00.000Z",
+          "2026-12-01T00:00:00.000Z",
+          "legacy-v2-device",
+        );
+        insertLegacyBook(db, { id: "legacy-book", title: "Legacy Book" });
+      },
+    });
+
+    const { repo } = await openRepo(userDataDir);
+    expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
+    expect(
+      (await repo.listCollections()).map((collection) => ({
+        id: collection.id,
+        parentId: collection.parentId,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { id: "col-root", parentId: null },
+        { id: "col-child", parentId: "col-root" },
+      ]),
+    );
+
+    const backups = readdirSync(join(userDataDir, "backups"));
+    expect(backups).toHaveLength(1);
+    const backupName = backups[0] ?? "";
+    expect(backupName).toMatch(
+      new RegExp(
+        `^library-pre-v2-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(userDataDir, "backups", backupName), { readonly: true });
+    try {
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(2);
+      expect(backupDb.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(
+        backupDb
+          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+          .get("pronunciation_entries"),
+      ).toBeUndefined();
+      const parentColumns = backupDb.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      expect(parentColumns.map((column) => column.name)).toContain("parent_id");
+      const child = backupDb
+        .prepare("SELECT parent_id FROM collections WHERE id = ?")
+        .get("col-child") as { parent_id: string | null };
+      expect(child.parent_id).toBe("col-root");
+    } finally {
+      backupDb.close();
+    }
+
+    const liveDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(liveDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      expect(
+        liveDb
+          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+          .get("pronunciation_entries"),
+      ).toBeTruthy();
+      const indexes = liveDb.prepare("PRAGMA index_list(pronunciation_entries)").all() as Array<{
+        name: string;
+      }>;
+      expect(indexes.map((index) => index.name)).toEqual(
+        expect.arrayContaining([
+          "idx_pronunciation_entries_scope",
+          "idx_pronunciation_entries_phrase",
+        ]),
+      );
+      const child = liveDb
+        .prepare("SELECT parent_id FROM collections WHERE id = ?")
+        .get("col-child") as { parent_id: string | null };
+      expect(child.parent_id).toBe("col-root");
     } finally {
       liveDb.close();
     }
@@ -210,6 +313,12 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       repo.createPronunciationEntry({ phrase: "Good", respelling: "<phoneme>bad</phoneme>" }),
     ).rejects.toThrow();
 
+    const tombstoned = await repo.createPronunciationEntry({
+      phrase: "Revive Me",
+      respelling: "Ree-vive",
+    });
+    await repo.deletePronunciationEntry(tombstoned.id);
+
     const rawDb = new Database(join(userDataDir, "library.db"));
     try {
       const insert = rawDb.prepare(`
@@ -239,7 +348,13 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
     await expect(
       repo.createPronunciationEntry({ phrase: "Overflow", respelling: "Oh-ver-flow" }),
     ).rejects.toThrow("2,000 entry limit reached.");
+    await expect(
+      repo.createPronunciationEntry({ phrase: "Revive Me", respelling: "Ree-vive" }),
+    ).rejects.toThrow("2,000 entry limit reached.");
     expect((await repo.listPronunciationEntries()).length).toBe(2000);
+    expect(
+      (await repo.listPronunciationEntries()).some((entry) => entry.phrase === "Revive Me"),
+    ).toBe(false);
   });
 
   it("exports and merges sync records with tombstones while keeping seed-book overrides local", async () => {
@@ -337,6 +452,59 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       afterMerge.pronunciationEntries.find((entry) => entry.id === created.id)?.deletedAt,
     ).not.toBeNull();
     expect(JSON.stringify(afterMerge)).not.toContain("Seed");
+  });
+
+  it("deduplicates conflicting remote pronunciation entries deterministically during sync merge", async () => {
+    const { repo } = await openRepo();
+    const id = pronunciationEntryId(null, "Oneiric");
+    const older = {
+      id,
+      bookId: null,
+      phrase: "Oneiric",
+      respelling: "Old-respelling",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "remote-device-a",
+    };
+    const newer = {
+      id,
+      bookId: null,
+      phrase: "Oneiric",
+      respelling: "New-respelling",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-12T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "remote-device-b",
+    };
+    // Put the older duplicate last so raw input order would otherwise overwrite the winner.
+    repo.writeSyncMerge(
+      SyncRecordsSchema.parse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        pronunciationEntries: [newer, older],
+      }),
+    );
+    expect(await repo.listPronunciationEntries()).toEqual([
+      expect.objectContaining({
+        id,
+        phrase: "Oneiric",
+        respelling: "New-respelling",
+      }),
+    ]);
+    const exported = SyncRecordsSchema.parse(repo.exportSyncRecords());
+    expect(exported.pronunciationEntries).toEqual([
+      expect.objectContaining({
+        id,
+        respelling: "New-respelling",
+        updatedAt: "2026-12-12T10:00:00.000Z",
+        deviceId: "remote-device-b",
+      }),
+    ]);
   });
 
   it("exposes only clean CRUD RPC/preload seams without raw sync metadata", async () => {

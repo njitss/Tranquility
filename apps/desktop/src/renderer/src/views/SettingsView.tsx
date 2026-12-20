@@ -16,7 +16,7 @@ import {
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import {
@@ -113,6 +113,7 @@ export function SettingsView({
     { kind: "draft" } | { kind: "entry"; entryId: string } | null
   >(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
@@ -611,20 +612,30 @@ export function SettingsView({
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
     }
+    const seq = ++previewRequestSeq.current;
     setPreviewError(null);
     setPreviewTarget({ kind: "draft" });
     setPlaybackBusy(true);
     try {
       const response = await bridge.speak(buildSpeakRequest(draft.phrase, draft));
-      if (response) {
-        setLocalPlayback({
-          phase: "speaking",
-          sessionId: response.session_id,
-        });
+      if (!response) {
+        return;
       }
+      if (seq !== previewRequestSeq.current) {
+        void bridge
+          .controlSpeech?.({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
+        return;
+      }
+      setLocalPlayback({
+        phase: "speaking",
+        sessionId: response.session_id,
+      });
     } catch (error) {
-      setPreviewTarget(null);
-      setPreviewError(error instanceof Error ? error.message : String(error));
+      if (seq === previewRequestSeq.current) {
+        setPreviewTarget(null);
+        setPreviewError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setPlaybackBusy(false);
     }
@@ -634,32 +645,57 @@ export function SettingsView({
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
     }
+    const seq = ++previewRequestSeq.current;
     setPreviewError(null);
     setPreviewTarget({ kind: "entry", entryId: entry.id });
     setPlaybackBusy(true);
     try {
       const response = await bridge.speak(buildSpeakRequest(entry.phrase));
-      if (response) {
-        setLocalPlayback({
-          phase: "speaking",
-          sessionId: response.session_id,
-        });
+      if (!response) {
+        return;
       }
+      if (seq !== previewRequestSeq.current) {
+        void bridge
+          .controlSpeech?.({ action: "cancel", session_id: response.session_id })
+          .catch(() => {});
+        return;
+      }
+      setLocalPlayback({
+        phase: "speaking",
+        sessionId: response.session_id,
+      });
     } catch (error) {
-      setPreviewTarget(null);
-      setPreviewError(error instanceof Error ? error.message : String(error));
+      if (seq === previewRequestSeq.current) {
+        setPreviewTarget(null);
+        setPreviewError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setPlaybackBusy(false);
     }
   };
 
   const handleStopPreview = async () => {
-    if (playbackBusy) {
-      return;
-    }
-    await handleControlSpeech("cancel");
+    previewRequestSeq.current += 1;
     setPreviewTarget(null);
     setPreviewError(null);
+    if (!bridge || typeof bridge.controlSpeech !== "function") {
+      return;
+    }
+    try {
+      const response = await bridge.controlSpeech({
+        action: "cancel",
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
+      });
+      if (response) {
+        const nextPhase = playbackStatusToPhase(response.status);
+        setLocalPlayback({
+          phase: nextPhase,
+          sessionId: nextPhase === "idle" ? null : response.session_id,
+        });
+      }
+    } catch {
+      // Main process remains authoritative via onStateChanged.
+    }
   };
 
   const handleControlSpeech = async (action: TTSControlAction) => {
@@ -680,7 +716,9 @@ export function SettingsView({
         });
       }
       if (action === "cancel") {
+        previewRequestSeq.current += 1;
         setPreviewTarget(null);
+        setPreviewError(null);
       }
     } catch {
       // Main process remains authoritative via onStateChanged.
@@ -887,6 +925,8 @@ export function SettingsView({
             onPreviewEntry: (entry) => void handlePreviewEntry(entry),
             onStopPreview: () => void handleStopPreview(),
             onClearDeleteError: () => setPronunciationDeleteError(null),
+            onClearSaveError: () => setPronunciationSaveError(null),
+            onClearPreviewError: () => setPreviewError(null),
           }}
         />
       ) : null}

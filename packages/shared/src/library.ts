@@ -1130,7 +1130,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     if (existingTombstone && existingTombstone.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(phrase));
     }
-    if (!existingTombstone && active.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+    if (active.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
       throw new Error(PRONUNCIATION_ERROR_COPY.limit);
     }
     const now = this.nowIso();

@@ -152,8 +152,13 @@ describe("PronunciationLexiconCard", () => {
   it("opens an inline add form with labels, placeholders, matching helper only in form, validation/duplicate errors, and busy save", async () => {
     const onSaveEntry = vi.fn().mockResolvedValue(true);
     const { rerender } = render(<PronunciationLexiconCard {...makeProps({ onSaveEntry })} />);
-    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(
+      within(screen.getByTestId("pronunciation-lexicon-card")).getByRole("button", {
+        name: /Add entry/,
+      }),
+    );
     const form = screen.getByRole("form", { name: "Add pronunciation entry" });
+    expect(within(form).getByLabelText("Word or phrase")).toHaveFocus();
     expect(within(form).getByLabelText("Word or phrase")).toHaveAttribute(
       "placeholder",
       "e.g. Siobhan",
@@ -226,6 +231,7 @@ describe("PronunciationLexiconCard", () => {
     const form = screen.getByRole("form", { name: "Edit pronunciation entry" });
     const phraseInput = within(form).getByLabelText("Word or phrase");
     const respellingInput = within(form).getByLabelText("Phonetic respelling");
+    expect(phraseInput).toHaveFocus();
     expect(phraseInput).toHaveValue("oneiric");
     expect(respellingInput).toHaveValue("oh-nye-rik");
 
@@ -297,6 +303,95 @@ describe("PronunciationLexiconCard", () => {
       fireEvent.click(within(form).getByRole("button", { name: "Stop" }));
     });
     expect(onStopPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops draft previews and clears stale errors on Cancel, card close, and save success", async () => {
+    const onStopPreview = vi.fn();
+    const onSaveEntry = vi.fn().mockResolvedValue(true);
+    const onClearSaveError = vi.fn();
+    const onClearPreviewError = vi.fn();
+    const base = {
+      onStopPreview,
+      onSaveEntry,
+      onClearSaveError,
+      onClearPreviewError,
+    };
+    const { rerender } = render(<PronunciationLexiconCard {...makeProps(base)} />);
+    const card = screen.getByTestId("pronunciation-lexicon-card");
+
+    // Cancel without an active preview still clears stale error state.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    let form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    });
+    expect(onStopPreview).not.toHaveBeenCalled();
+    expect(onClearSaveError).toHaveBeenCalled();
+    expect(onClearPreviewError).toHaveBeenCalled();
+
+    // Cancelling an active draft preview stops playback and closes the form.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          ...base,
+          previewingDraft: true,
+          previewError: "Preview failed.",
+          saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+        })}
+      />,
+    );
+    form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+
+    // Collapsing the card while a draft preview is active stops preview and clears errors.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          ...base,
+          previewingDraft: true,
+          previewError: "Preview failed.",
+          saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+        })}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(2);
+    expect(within(card).getByRole("button", { name: /Pronunciation Lexicon/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
+    });
+    form = screen.getByRole("form");
+
+    // Saving while previewing a draft stops preview before the form closes.
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "Bachelard" },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Bah-shuh-lar" },
+    });
+    rerender(<PronunciationLexiconCard {...makeProps({ ...base, previewingDraft: true })} />);
+    form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    });
+    expect(onSaveEntry).toHaveBeenCalledWith(null, {
+      phrase: "Bachelard",
+      respelling: "Bah-shuh-lar",
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(3);
+    expect(onClearSaveError).toHaveBeenCalled();
+    expect(onClearPreviewError).toHaveBeenCalled();
   });
 
   it("supports saved-entry Preview/Stop, busy state, and inline preview errors", () => {

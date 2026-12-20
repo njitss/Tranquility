@@ -381,6 +381,7 @@ describe("pure sync record merge", () => {
     const merged = mergeSyncRecords([orphanSet]);
     expect(merged).toEqual({
       ...orphanSet,
+      pronunciationEntries: [],
       bookCollections: [...orphanSet.bookCollections].sort((a, b) => (a.id < b.id ? -1 : 1)),
     });
     expect(merged.books).toEqual([]);

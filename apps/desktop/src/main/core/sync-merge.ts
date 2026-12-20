@@ -100,9 +100,7 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
       pronunciationRecordSets.push(records.pronunciationEntries);
     }
   }
-  const pronunciationEntries = pronunciationRecordSets.some((entries) => entries.length > 0)
-    ? mergeEntityRecords(pronunciationRecordSets)
-    : [];
+  const pronunciationEntries = mergeEntityRecords(pronunciationRecordSets);
   const merged = {
     books: mergeEntityRecords(recordSets.map((records) => records.books as SyncRecords["books"])),
     collections: mergeEntityRecords(
@@ -119,8 +117,5 @@ export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>):
       recordSets.map((records) => records.bookmarks as SyncRecords["bookmarks"]),
     ),
   };
-  if (pronunciationEntries.length > 0) {
-    return { ...merged, pronunciationEntries };
-  }
-  return merged as SyncRecords;
+  return { ...merged, pronunciationEntries };
 }
