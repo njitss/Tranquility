@@ -234,6 +234,15 @@ describe("SettingsStore", () => {
           },
         },
       },
+      {
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            selectionMode: "invalid-mode",
+            customThemes: [],
+          },
+        },
+      },
     ]) {
       expect(() => store.update(patch)).toThrow();
     }
@@ -319,6 +328,54 @@ describe("SettingsStore", () => {
     expect(store.get().appearance.readerTheme.customThemes).toHaveLength(1);
     expect(store.get().appearance.readerTheme.activeCustomThemeId).toBe("reader-1");
     expect(readdirSync(dir)).toEqual(["settings.json"]);
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
+  });
+
+  it("repairs dangling persisted light/dark pair IDs to matching saved themes without quarantining settings", () => {
+    const dir = makeTempDir();
+    const validTts = { ...DEFAULT_APP_SETTINGS.tts, speed: 1.3 };
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: { theme: "dark", launchAtLogin: true },
+        tts: validTts,
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            selectionMode: "pair",
+            lightCustomThemeId: "missing-light",
+            darkCustomThemeId: "missing-dark",
+            customThemes: [
+              { id: "day", name: "Day", baseMode: "light", colors: {} },
+              { id: "night", name: "Night", baseMode: "dark", colors: {} },
+            ],
+          },
+          readerTheme: {
+            activeCustomThemeId: null,
+            selectionMode: "pair",
+            lightCustomThemeId: "missing-light",
+            darkCustomThemeId: "night",
+            customThemes: [{ id: "night", name: "Night", baseMode: "dark", colors: {} }],
+          },
+        },
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general).toMatchObject({ theme: "dark", launchAtLogin: true });
+    expect(store.get().tts.speed).toBe(1.3);
+    expect(store.get().appearance.appTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "day",
+      darkCustomThemeId: "night",
+      customThemes: [{ id: "day" }, { id: "night" }],
+    });
+    expect(store.get().appearance.readerTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "night",
+      darkCustomThemeId: "night",
+    });
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
   });
 

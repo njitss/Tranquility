@@ -1,4 +1,9 @@
-import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
+import {
+  resolveAppTheme,
+  useSyncTheme,
+  useSystemPrefersDark,
+  useThemeOverrides,
+} from "@tranquility/design-system";
 import {
   type AppSettings,
   InMemoryLibraryRepository,
@@ -28,9 +33,15 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const currentTheme = settings?.general.theme ?? "system";
+  const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
-    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
-    [currentTheme, settings?.appearance],
+    () =>
+      resolveAppTheme({
+        preset: currentTheme,
+        appearance: settings?.appearance,
+        systemPrefersDark,
+      }),
+    [currentTheme, settings?.appearance, systemPrefersDark],
   );
   useSyncTheme(resolvedAppTheme.dataTheme);
   useThemeOverrides(resolvedAppTheme.overrides);

@@ -9,6 +9,10 @@ export const THEME_BASE_MODES = ["standard", "light", "dark"] as const;
 export const ThemeBaseModeSchema = z.enum(THEME_BASE_MODES);
 export type ThemeBaseMode = z.infer<typeof ThemeBaseModeSchema>;
 
+export const THEME_SELECTION_MODES = ["single", "pair"] as const;
+export const ThemeSelectionModeSchema = z.enum(THEME_SELECTION_MODES);
+export type ThemeSelectionMode = z.infer<typeof ThemeSelectionModeSchema>;
+
 export const APP_THEME_ROLE_KEYS = [
   "accent",
   "background",
@@ -127,10 +131,17 @@ function validateThemeLibraryEntries(
   });
 }
 
+const optionalThemeSelectionFields = {
+  selectionMode: ThemeSelectionModeSchema.optional(),
+  lightCustomThemeId: CustomThemeIdSchema.nullable().optional(),
+  darkCustomThemeId: CustomThemeIdSchema.nullable().optional(),
+};
+
 const CompleteAppThemeLibrarySchema = z
   .object({
     activeCustomThemeId: CustomThemeIdSchema.nullable(),
     customThemes: z.array(CustomAppThemeSchema),
+    ...optionalThemeSelectionFields,
   })
   .strict()
   .superRefine((library, ctx) => validateThemeLibraryEntries("App", library, ctx));
@@ -139,6 +150,7 @@ const CompleteReaderThemeLibrarySchema = z
   .object({
     activeCustomThemeId: CustomThemeIdSchema.nullable(),
     customThemes: z.array(CustomReaderThemeSchema),
+    ...optionalThemeSelectionFields,
   })
   .strict()
   .superRefine((library, ctx) => validateThemeLibraryEntries("Reader", library, ctx));
@@ -147,6 +159,7 @@ export const AppThemeLibrarySchema = z
   .object({
     activeCustomThemeId: CustomThemeIdSchema.nullable().default(null),
     customThemes: z.array(CustomAppThemeSchema).default([]),
+    ...optionalThemeSelectionFields,
   })
   .strict()
   .superRefine((library, ctx) => validateThemeLibraryEntries("App", library, ctx));
@@ -156,6 +169,7 @@ export const ReaderThemeLibrarySchema = z
   .object({
     activeCustomThemeId: CustomThemeIdSchema.nullable().default(null),
     customThemes: z.array(CustomReaderThemeSchema).default([]),
+    ...optionalThemeSelectionFields,
   })
   .strict()
   .superRefine((library, ctx) => validateThemeLibraryEntries("Reader", library, ctx));
@@ -192,19 +206,64 @@ export function createDefaultReaderThemeLibrary(): ReaderThemeLibrary {
   return { activeCustomThemeId: null, customThemes: [] };
 }
 
-export function resolveActiveCustomTheme<T extends { id: string }>(
-  library:
-    | {
-        activeCustomThemeId: string | null;
-        customThemes: readonly T[];
-      }
-    | null
-    | undefined,
+export interface ThemeSelectionLibrary<T extends { id: string; baseMode?: string }> {
+  activeCustomThemeId: string | null;
+  customThemes: readonly T[];
+  selectionMode?: ThemeSelectionMode;
+  lightCustomThemeId?: string | null;
+  darkCustomThemeId?: string | null;
+}
+
+export interface ResolveActiveCustomThemeOptions {
+  systemPrefersDark?: boolean;
+}
+
+export function getThemeSelectionMode(
+  library: Pick<ThemeSelectionLibrary<{ id: string }>, "selectionMode"> | null | undefined,
+): ThemeSelectionMode {
+  return library?.selectionMode ?? "single";
+}
+
+export function resolveActiveCustomTheme<T extends { id: string; baseMode?: string }>(
+  library: ThemeSelectionLibrary<T> | null | undefined,
+  options: ResolveActiveCustomThemeOptions = {},
 ): T | null {
-  if (!library?.activeCustomThemeId) {
+  if (!library) {
     return null;
   }
-  return library.customThemes.find((theme) => theme.id === library.activeCustomThemeId) ?? null;
+  const findTheme = (id: string | null | undefined): T | null =>
+    id ? (library.customThemes.find((theme) => theme.id === id) ?? null) : null;
+
+  if (getThemeSelectionMode(library) === "pair") {
+    const lightId = library.lightCustomThemeId ?? null;
+    const darkId = library.darkCustomThemeId ?? null;
+    if (!lightId && !darkId) {
+      return null;
+    }
+    const prefersDark = options.systemPrefersDark === true;
+    const preferred = findTheme(prefersDark ? darkId : lightId);
+    if (preferred) {
+      return preferred;
+    }
+    const matchingBaseMode = prefersDark
+      ? library.customThemes.find((theme) => theme.baseMode === "dark")
+      : (library.customThemes.find((theme) => theme.baseMode === "light") ??
+        library.customThemes.find((theme) => theme.baseMode === "standard") ??
+        library.customThemes.find((theme) => theme.baseMode !== "dark"));
+    if (matchingBaseMode) {
+      return matchingBaseMode;
+    }
+    return findTheme(prefersDark ? lightId : darkId) ?? library.customThemes[0] ?? null;
+  }
+
+  return findTheme(library.activeCustomThemeId);
+}
+
+export function isCustomThemeActive<T extends { id: string; baseMode?: string }>(
+  library: ThemeSelectionLibrary<T> | null | undefined,
+  options: ResolveActiveCustomThemeOptions = {},
+): boolean {
+  return resolveActiveCustomTheme(library, options) !== null;
 }
 
 export function generateCustomThemeId(
@@ -259,14 +318,45 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
       repaired = true;
       return makeDefault();
     }
-    if (
-      library.activeCustomThemeId !== null &&
-      !library.customThemes.some((theme) => theme.id === library.activeCustomThemeId)
-    ) {
-      repaired = true;
-      return { ...library, activeCustomThemeId: null };
+    let next = library;
+    let changed = false;
+    const ids = new Set(library.customThemes.map((theme) => theme.id));
+    const repairId = (
+      current: string | null | undefined,
+      fallback: "null" | "light" | "dark",
+    ): string | null | undefined => {
+      if (current === undefined || current === null || ids.has(current)) {
+        return current;
+      }
+      changed = true;
+      if (fallback === "null") {
+        return null;
+      }
+      if (library.customThemes.length === 0) {
+        return null;
+      }
+      const themed = library.customThemes as ReadonlyArray<{ id: string; baseMode?: string }>;
+      return fallback === "light"
+        ? ((themed.find((theme) => theme.baseMode !== "dark") ?? themed[0])?.id ?? null)
+        : ((themed.find((theme) => theme.baseMode === "dark") ?? themed[0])?.id ?? null);
+    };
+
+    const activeCustomThemeId = repairId(library.activeCustomThemeId, "null");
+    const lightCustomThemeId = repairId(library.lightCustomThemeId, "light");
+    const darkCustomThemeId = repairId(library.darkCustomThemeId, "dark");
+    if (changed) {
+      next = { ...library, activeCustomThemeId };
+      if (lightCustomThemeId !== undefined) {
+        next = { ...next, lightCustomThemeId };
+      }
+      if (darkCustomThemeId !== undefined) {
+        next = { ...next, darkCustomThemeId };
+      }
     }
-    return library;
+    if (changed) {
+      repaired = true;
+    }
+    return next;
   };
 
   const appTheme = repairKind(

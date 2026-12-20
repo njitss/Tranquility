@@ -209,7 +209,7 @@ export function resolveAppTheme({
   appearance = DEFAULT_APPEARANCE_SETTINGS,
   systemPrefersDark = false,
 }: ResolveAppThemeInput): ResolvedAppTheme {
-  const activeCustomTheme = resolveActiveCustomTheme(appearance.appTheme);
+  const activeCustomTheme = resolveActiveCustomTheme(appearance.appTheme, { systemPrefersDark });
   if (!activeCustomTheme) {
     const scheme: ResolvedColorScheme =
       preset === "dark"
@@ -270,7 +270,9 @@ export function resolveReaderTheme({
   formatting,
   systemPrefersDark = false,
 }: ResolveReaderThemeInput): ResolvedReaderTheme {
-  const activeCustomTheme = resolveActiveCustomTheme(appearance.readerTheme);
+  const activeCustomTheme = resolveActiveCustomTheme(appearance.readerTheme, {
+    systemPrefersDark,
+  });
   if (activeCustomTheme) {
     const scheme: ResolvedColorScheme = activeCustomTheme.baseMode === "dark" ? "dark" : "light";
     const baseline = scheme === "dark" ? readerDarkColors() : readerPaperColors();

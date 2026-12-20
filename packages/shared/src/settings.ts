@@ -3,6 +3,7 @@ import {
   AppearanceSettingsSchema,
   type PartialAppearanceSettings,
   PartialAppearanceSettingsSchema,
+  getThemeSelectionMode,
   resolveActiveCustomTheme,
 } from "./appearance.js";
 import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
@@ -130,7 +131,16 @@ export type NativeThemeSource = "system" | "light" | "dark";
 export function resolveNativeThemeSource(
   settings: Pick<AppSettings, "general" | "appearance">,
 ): NativeThemeSource {
-  const activeCustomTheme = resolveActiveCustomTheme(settings.appearance.appTheme);
+  const appTheme = settings.appearance.appTheme;
+  const readerTheme = settings.appearance.readerTheme;
+  const activeCustomTheme = resolveActiveCustomTheme(appTheme);
+  const activeReaderCustomTheme = resolveActiveCustomTheme(readerTheme);
+  if (
+    (activeCustomTheme && getThemeSelectionMode(appTheme) === "pair") ||
+    (activeReaderCustomTheme && getThemeSelectionMode(readerTheme) === "pair")
+  ) {
+    return "system";
+  }
   if (activeCustomTheme) {
     return activeCustomTheme.baseMode === "dark" ? "dark" : "light";
   }

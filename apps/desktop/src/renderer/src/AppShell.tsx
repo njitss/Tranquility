@@ -1,8 +1,14 @@
-import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
+import {
+  resolveAppTheme,
+  useSyncTheme,
+  useSystemPrefersDark,
+  useThemeOverrides,
+} from "@tranquility/design-system";
 import {
   type AppRoute,
   type AppSettings,
   type AppTheme,
+  type AppThemeLibrary,
   type Book,
   type Collection,
   InMemoryLibraryRepository,
@@ -25,6 +31,14 @@ import { SettingsView } from "./views/SettingsView.js";
 import { VoiceDesignView } from "./views/VoiceDesignView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
+
+function clearActiveCustomThemeSelection(library: AppThemeLibrary): AppThemeLibrary {
+  const cleared: AppThemeLibrary = { ...library, activeCustomThemeId: null };
+  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
+    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
+  }
+  return cleared;
+}
 
 export interface AppShellProps {
   repository?: LibraryRepository;
@@ -63,12 +77,18 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
+  const systemPrefersDark = useSystemPrefersDark();
   const activeCustomAppTheme = settings
-    ? resolveActiveCustomTheme(settings.appearance.appTheme)
+    ? resolveActiveCustomTheme(settings.appearance.appTheme, { systemPrefersDark })
     : null;
   const resolvedAppTheme = useMemo(
-    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
-    [currentTheme, settings?.appearance],
+    () =>
+      resolveAppTheme({
+        preset: currentTheme,
+        appearance: settings?.appearance,
+        systemPrefersDark,
+      }),
+    [currentTheme, settings?.appearance, systemPrefersDark],
   );
   useSyncTheme(resolvedAppTheme.dataTheme);
   useThemeOverrides(resolvedAppTheme.overrides);
@@ -282,10 +302,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       void handleUpdateSettings({
         general: { theme: nextTheme },
         appearance: {
-          appTheme: {
-            ...settings.appearance.appTheme,
-            activeCustomThemeId: null,
-          },
+          appTheme: clearActiveCustomThemeSelection(settings.appearance.appTheme),
         },
       }).catch(() => {});
       return;

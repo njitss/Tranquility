@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   THEME_OVERRIDE_PROPERTY_ALLOWLIST,
   type ThemeOverrideMap,
@@ -127,4 +127,40 @@ export function useSyncTheme(theme: ThemePreference): void {
   useEffect(() => {
     applyDocumentTheme(theme);
   }, [theme]);
+}
+
+const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
+
+function readSystemPrefersDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(SYSTEM_DARK_QUERY).matches;
+}
+
+/**
+ * Tracks the OS `prefers-color-scheme` preference live so runtime theme resolution can switch
+ * custom light/dark pairs when the system appearance changes.
+ */
+export function useSystemPrefersDark(): boolean {
+  const [prefersDark, setPrefersDark] = useState(readSystemPrefersDark);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mediaQuery = window.matchMedia(SYSTEM_DARK_QUERY);
+    setPrefersDark(mediaQuery.matches);
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersDark(event.matches);
+    };
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", handleChange);
+      return () => mediaQuery.removeEventListener("change", handleChange);
+    }
+    mediaQuery.addListener(handleChange);
+    return () => mediaQuery.removeListener(handleChange);
+  }, []);
+
+  return prefersDark;
 }

@@ -181,6 +181,7 @@ export {
   type ThemePreference,
   type UseThemeOverridesOptions,
   useSyncTheme,
+  useSystemPrefersDark,
   useThemeOverrides,
 } from "./theme/apply-theme.js";
 export {

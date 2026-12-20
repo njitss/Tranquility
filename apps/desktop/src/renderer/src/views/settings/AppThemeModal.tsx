@@ -10,6 +10,7 @@ import {
   X,
   cn,
   resolveAppTheme,
+  useSystemPrefersDark,
 } from "@tranquility/design-system";
 import {
   type AppTheme,
@@ -20,9 +21,11 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   type HexColor,
   type ThemeBaseMode,
+  type ThemeSelectionMode,
   contrastRatio,
   generateCustomThemeId,
   normalizeHexColor,
+  resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -226,16 +229,27 @@ function AppThemeModalContent({
   const createErrorId = useId();
   const hexErrorPrefix = useId();
 
+  const systemPrefersDark = useSystemPrefersDark();
   const initialThemes = library.customThemes;
+  const selectionMode: ThemeSelectionMode = library.selectionMode ?? "single";
+  const initialLightId = library.lightCustomThemeId ?? null;
+  const initialDarkId = library.darkCustomThemeId ?? null;
   const initialActiveId = initialThemes.some((theme) => theme.id === library.activeCustomThemeId)
     ? library.activeCustomThemeId
     : null;
-  const initialSelectedId = initialActiveId ?? initialThemes[0]?.id ?? null;
+  const initialResolvedActive = resolveActiveCustomTheme(library, { systemPrefersDark });
+  const initialSelectedId =
+    (selectionMode === "pair" ? initialResolvedActive?.id : initialActiveId) ??
+    initialResolvedActive?.id ??
+    initialThemes[0]?.id ??
+    null;
   const initialSelectedTheme =
     initialThemes.find((theme) => theme.id === initialSelectedId) ?? null;
 
   const [themes, setThemes] = useState<CustomAppTheme[]>(initialThemes);
   const [activeId, setActiveId] = useState<string | null>(initialActiveId);
+  const [lightId, setLightId] = useState<string | null>(initialLightId);
+  const [darkId, setDarkId] = useState<string | null>(initialDarkId);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [creating, setCreating] = useState(Boolean(startCreating));
   const [createName, setCreateName] = useState("");
@@ -259,6 +273,7 @@ function AppThemeModalContent({
   const saveSeqRef = useRef(0);
   const skipConfirmReturnRef = useRef(false);
   const previousConfirmRef = useRef<ConfirmMode>(null);
+  const manuallySelectedRef = useRef(false);
 
   const createNameRef = useRef<HTMLInputElement | null>(null);
   const editNameRef = useRef<HTMLInputElement | null>(null);
@@ -279,6 +294,64 @@ function AppThemeModalContent({
     () => (selectedTheme ? resolveColorsForTheme(selectedTheme) : null),
     [selectedTheme],
   );
+
+  useEffect(() => {
+    if (selectionMode !== "pair" || manuallySelectedRef.current) {
+      return;
+    }
+    const active = resolveActiveCustomTheme(
+      {
+        activeCustomThemeId: null,
+        customThemes: themes,
+        selectionMode: "pair",
+        lightCustomThemeId: lightId,
+        darkCustomThemeId: darkId,
+      },
+      { systemPrefersDark },
+    );
+    if (!active || active.id === selectedId) {
+      return;
+    }
+    setSelectedId(active.id);
+    setNameDraft(active.name);
+    setNameError(null);
+    setHexDrafts(makeHexDrafts(active));
+    setHexErrors({});
+    setSaveError(null);
+  }, [selectionMode, systemPrefersDark, lightId, darkId, themes, selectedId]);
+  const isThemeActive = (theme: CustomAppTheme): boolean =>
+    selectionMode === "pair" ? lightId === theme.id || darkId === theme.id : activeId === theme.id;
+  const buildLibrary = (
+    nextThemes: CustomAppTheme[],
+    nextActiveId: string | null = activeId,
+    nextLightId: string | null = lightId,
+    nextDarkId: string | null = darkId,
+  ): AppThemeLibrary => {
+    if (selectionMode === "pair") {
+      return {
+        ...library,
+        selectionMode: "pair",
+        activeCustomThemeId: null,
+        lightCustomThemeId: nextLightId,
+        darkCustomThemeId: nextDarkId,
+        customThemes: nextThemes,
+      };
+    }
+    const next: AppThemeLibrary = {
+      ...library,
+      activeCustomThemeId: nextActiveId,
+      customThemes: nextThemes,
+    };
+    if (library.selectionMode !== undefined || "lightCustomThemeId" in library) {
+      return {
+        ...next,
+        selectionMode: "single",
+        lightCustomThemeId: null,
+        darkCustomThemeId: null,
+      };
+    }
+    return next;
+  };
 
   const contrastWarnings = useMemo(() => {
     const warnings: Partial<Record<AppThemeRole, string[]>> = {};
@@ -379,9 +452,26 @@ function AppThemeModalContent({
       colors: {},
     };
     const nextThemes = [...themes, newTheme];
+    let nextActiveId = activeId;
+    let nextLightId = lightId;
+    let nextDarkId = darkId;
+    if (selectionMode === "pair") {
+      nextActiveId = null;
+      if (createBase === "dark") {
+        nextLightId =
+          lightId ?? nextThemes.find((theme) => theme.baseMode !== "dark")?.id ?? newTheme.id;
+        nextDarkId = newTheme.id;
+      } else {
+        nextLightId = newTheme.id;
+        nextDarkId =
+          darkId ?? nextThemes.find((theme) => theme.baseMode === "dark")?.id ?? newTheme.id;
+      }
+    } else {
+      nextActiveId = newTheme.id;
+    }
     setCreateError(null);
     setCreateBusy(true);
-    const saved = await runSave({ activeCustomThemeId: newTheme.id, customThemes: nextThemes });
+    const saved = await runSave(buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId));
     if (!mountedRef.current) {
       return;
     }
@@ -389,8 +479,11 @@ function AppThemeModalContent({
     if (!saved) {
       return;
     }
+    manuallySelectedRef.current = true;
     setThemes(nextThemes);
-    setActiveId(newTheme.id);
+    setActiveId(nextActiveId);
+    setLightId(nextLightId);
+    setDarkId(nextDarkId);
     setSelectedId(newTheme.id);
     setNameDraft(trimmedName);
     setNameError(null);
@@ -404,15 +497,34 @@ function AppThemeModalContent({
   };
 
   const handleSelectTheme = (theme: CustomAppTheme) => {
+    manuallySelectedRef.current = true;
     setSelectedId(theme.id);
     setNameDraft(theme.name);
     setNameError(null);
     setHexDrafts(makeHexDrafts(theme));
     setHexErrors({});
     setSaveError(null);
+    if (selectionMode === "pair") {
+      if (lightId === theme.id || darkId === theme.id) {
+        return;
+      }
+      const nextLightId =
+        theme.baseMode === "dark"
+          ? (lightId ?? themes.find((item) => item.baseMode !== "dark")?.id ?? theme.id)
+          : theme.id;
+      const nextDarkId =
+        theme.baseMode === "dark"
+          ? theme.id
+          : (darkId ?? themes.find((item) => item.baseMode === "dark")?.id ?? theme.id);
+      setLightId(nextLightId);
+      setDarkId(nextDarkId);
+      setActiveId(null);
+      void runSave(buildLibrary(themes, null, nextLightId, nextDarkId));
+      return;
+    }
     if (activeId !== theme.id) {
       setActiveId(theme.id);
-      void runSave({ activeCustomThemeId: theme.id, customThemes: themes });
+      void runSave(buildLibrary(themes, theme.id));
     }
   };
 
@@ -434,7 +546,7 @@ function AppThemeModalContent({
     const nextTheme: CustomAppTheme = { ...selectedTheme, name: trimmedName };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handleBaseChange = (baseMode: ThemeBaseMode) => {
@@ -446,7 +558,7 @@ function AppThemeModalContent({
     setThemes(nextThemes);
     setHexDrafts(makeHexDrafts(nextTheme));
     setHexErrors({});
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handleRoleColorChange = (role: AppThemeRole, rawValue: string) => {
@@ -473,7 +585,7 @@ function AppThemeModalContent({
     };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handlePickerColorChange = (role: AppThemeRole, value: string) => {
@@ -499,7 +611,7 @@ function AppThemeModalContent({
     setResetting(true);
     setSaveError(null);
     try {
-      await onSaveAppTheme({ activeCustomThemeId: activeId, customThemes: nextThemes });
+      await onSaveAppTheme(buildLibrary(nextThemes));
       if (!mountedRef.current) {
         return;
       }
@@ -536,17 +648,28 @@ function AppThemeModalContent({
     }
     const deletedId = selectedTheme.id;
     const deletedIndex = themes.findIndex((theme) => theme.id === deletedId);
-    const deletedWasActive = deletedId === activeId;
+    const deletedWasActive = isThemeActive(selectedTheme);
     const fallbackToSystem = deletedWasActive && themes.length === 1;
     const nextThemes = themes.filter((theme) => theme.id !== deletedId);
-    const nextActiveId = deletedWasActive ? null : activeId;
+    let nextActiveId = activeId;
+    let nextLightId = lightId === deletedId ? null : lightId;
+    let nextDarkId = darkId === deletedId ? null : darkId;
+    if (selectionMode === "pair") {
+      if (deletedWasActive) {
+        nextActiveId = null;
+        nextLightId = null;
+        nextDarkId = null;
+      }
+    } else if (deletedWasActive) {
+      nextActiveId = null;
+    }
     const nextSelectedIndex = Math.min(deletedIndex, nextThemes.length - 1);
     const nextSelectedTheme = nextSelectedIndex >= 0 ? nextThemes[nextSelectedIndex] : null;
     setDeleting(true);
     setDeleteError(null);
     try {
       await onDeleteAppTheme(
-        { activeCustomThemeId: nextActiveId, customThemes: nextThemes },
+        buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId),
         fallbackToSystem,
       );
       if (!mountedRef.current) {
@@ -555,6 +678,8 @@ function AppThemeModalContent({
       saveSeqRef.current += 1;
       setThemes(nextThemes);
       setActiveId(nextActiveId);
+      setLightId(nextLightId);
+      setDarkId(nextDarkId);
       setSelectedId(nextSelectedTheme?.id ?? null);
       setNameDraft(nextSelectedTheme?.name ?? "");
       setNameError(null);
@@ -615,9 +740,11 @@ function AppThemeModalContent({
     : "max-w-lg rounded-card gap-gutter-sm";
 
   const deletePresetLabel =
-    selectedTheme && selectedTheme.id === activeId && themes.length === 1
+    selectedTheme && isThemeActive(selectedTheme) && themes.length === 1
       ? "System"
       : THEME_PRESET_LABELS[presetTheme];
+  const pairLightThemeName = themes.find((theme) => theme.id === lightId)?.name ?? "None";
+  const pairDarkThemeName = themes.find((theme) => theme.id === darkId)?.name ?? "None";
 
   return (
     <Modal
@@ -722,6 +849,15 @@ function AppThemeModalContent({
             </button>
           </div>
 
+          {selectionMode === "pair" ? (
+            <p
+              data-testid="app-theme-pair-summary"
+              className="m-0 font-ui text-label-md text-on-surface-variant"
+            >
+              {`Light: ${pairLightThemeName} · Dark: ${pairDarkThemeName}`}
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <fieldset
               data-testid="app-theme-library"
@@ -734,17 +870,18 @@ function AppThemeModalContent({
                 </span>
               ) : (
                 themes.map((theme) => {
-                  const isSelected = theme.id === selectedId;
+                  const isPressed =
+                    selectionMode === "pair" ? isThemeActive(theme) : theme.id === selectedId;
                   const accent = resolveColorsForTheme(theme).accent;
                   return (
                     <button
                       key={theme.id}
                       type="button"
-                      aria-pressed={isSelected}
+                      aria-pressed={isPressed}
                       onClick={() => handleSelectTheme(theme)}
                       className={cn(
                         "px-2.5 py-1 rounded-full border font-label text-label-md font-medium flex items-center gap-1.5 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                        isSelected
+                        isPressed
                           ? "border-primary bg-primary/10 text-on-surface"
                           : "border-outline-variant/70 bg-surface-container-low text-on-surface-variant hover:text-on-surface",
                       )}

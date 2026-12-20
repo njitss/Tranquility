@@ -894,6 +894,314 @@ describe("Settings Appearance App Theme row and modal", () => {
     expect(brush).toHaveFocus();
   });
 
+  it("switches custom App Themes between a single theme and a light/dark pair and preserves libraries on built-in presets", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const day = createCustomTheme("theme-app-day", "Day", {
+      baseMode: "light",
+      colors: { accent: "#123456" },
+    });
+    const night = createCustomTheme("theme-app-night", "Night", {
+      baseMode: "dark",
+      colors: { accent: "#abcdef" },
+    });
+    settings.appearance.appTheme = {
+      activeCustomThemeId: day.id,
+      customThemes: [day, night],
+    };
+    const { onUpdateSettings } = renderSettings(settings);
+    const appSubsection = screen.getByTestId("app-appearance-subsection");
+
+    const modeGroup = within(appSubsection).getByRole("radiogroup", {
+      name: "Custom App Theme Mode",
+    });
+    expect(within(modeGroup).getByRole("radio", { name: "Single Theme" })).toBeChecked();
+    expect(within(appSubsection).getByLabelText("Custom Theme")).toHaveValue(day.id);
+
+    fireEvent.click(within(modeGroup).getByRole("radio", { name: "Light & Dark" }));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: day.id,
+          darkCustomThemeId: night.id,
+          customThemes: [day, night],
+        },
+      },
+    });
+    const lightSelect = within(appSubsection).getByLabelText("Light Theme");
+    const darkSelect = within(appSubsection).getByLabelText("Dark Theme");
+    expect(lightSelect).toHaveValue(day.id);
+    expect(darkSelect).toHaveValue(night.id);
+    expect(
+      Array.from(lightSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Day", "Night"]);
+
+    fireEvent.change(darkSelect, { target: { value: day.id } });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: day.id,
+          darkCustomThemeId: day.id,
+          customThemes: [day, night],
+        },
+      },
+    });
+    expect(within(appSubsection).getByLabelText("Dark Theme")).toHaveValue(day.id);
+
+    fireEvent.click(
+      within(
+        within(appSubsection).getByRole("radiogroup", { name: "Custom App Theme Mode" }),
+      ).getByRole("radio", { name: "Single Theme" }),
+    );
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: day.id,
+          selectionMode: "single",
+          lightCustomThemeId: null,
+          darkCustomThemeId: null,
+          customThemes: [day, night],
+        },
+      },
+    });
+    expect(within(appSubsection).getByLabelText("Custom Theme")).toHaveValue(day.id);
+
+    await act(async () => {
+      fireEvent.change(within(appSubsection).getByLabelText("Custom Theme"), {
+        target: { value: night.id },
+      });
+    });
+    expect(within(appSubsection).getByLabelText("Custom Theme")).toHaveValue(night.id);
+    await act(async () => {
+      fireEvent.click(
+        within(
+          within(appSubsection).getByRole("radiogroup", { name: "Custom App Theme Mode" }),
+        ).getByRole("radio", { name: "Light & Dark" }),
+      );
+    });
+    expect(
+      within(appSubsection).getByRole("radiogroup", { name: "Custom App Theme Mode" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(within(appSubsection).getByLabelText("App Appearance"), {
+      target: { value: "light" },
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: expect.objectContaining({
+            activeCustomThemeId: null,
+            lightCustomThemeId: null,
+            darkCustomThemeId: null,
+            customThemes: [day, night],
+          }),
+        },
+      }),
+    );
+  });
+
+  it("shows pair summary, preserves pair metadata on edits, and clears pair selection when deleting an active pair theme", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const day = createCustomTheme("theme-app-day", "Day", {
+      baseMode: "light",
+      colors: { accent: "#123456" },
+    });
+    const night = createCustomTheme("theme-app-night", "Night", {
+      baseMode: "dark",
+      colors: { accent: "#abcdef" },
+    });
+    settings.general.theme = "system";
+    settings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: day.id,
+      darkCustomThemeId: night.id,
+      customThemes: [day, night],
+    };
+    const { onUpdateSettings } = renderSettings(settings);
+    const dialog = openThemeModal();
+
+    expect(within(dialog).getByTestId("app-theme-pair-summary")).toHaveTextContent(
+      "Light: Day · Dark: Night",
+    );
+    expect(within(dialog).getByRole("button", { name: "Day" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(dialog).getByRole("button", { name: "Night" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Night" }));
+    });
+    fireEvent.change(within(dialog).getByLabelText("Accent hex color"), {
+      target: { value: "#654321" },
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: day.id,
+          darkCustomThemeId: night.id,
+          customThemes: [day, { ...night, colors: { accent: "#654321" } }],
+        },
+      },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Night”?" });
+    expect(confirmDialog).toHaveTextContent(
+      "This removes “Night” from your saved App Themes and switches the app back to the System app theme.",
+    );
+    await act(async () => {
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+    });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: null,
+          darkCustomThemeId: null,
+          customThemes: [day],
+        },
+      },
+    });
+  });
+
+  it("updates the pair preview live when OS appearance changes until a theme is manually selected", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "app-day",
+      darkCustomThemeId: "app-night",
+      customThemes: [
+        {
+          id: "app-day",
+          name: "Day",
+          baseMode: "light",
+          colors: { background: "#fefefc", accent: "#123456" },
+        },
+        {
+          id: "app-night",
+          name: "Night",
+          baseMode: "dark",
+          colors: { background: "#101010", accent: "#abcdef" },
+        },
+      ],
+    };
+
+    try {
+      renderSettings(settings);
+      const dialog = openThemeModal();
+      const preview = within(dialog).getByTestId("app-theme-preview");
+      expect(preview).toHaveStyle({ backgroundColor: "#fefefc" });
+      expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Day");
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(preview).toHaveStyle({ backgroundColor: "#101010" });
+      expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Night");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(preview).toHaveStyle({ backgroundColor: "#fefefc" });
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Night" }));
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Night");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it("creates a new App Theme into the matching pair slot when editing a light/dark pair", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const day = createCustomTheme("theme-app-day", "Day", { baseMode: "light" });
+    const night = createCustomTheme("theme-app-night", "Night", { baseMode: "dark" });
+    settings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: day.id,
+      darkCustomThemeId: night.id,
+      customThemes: [day, night],
+    };
+    const { onUpdateSettings } = renderSettings(settings);
+    const dialog = openThemeModal();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "New Theme" }));
+    const input = within(dialog).getByLabelText("New App Theme name");
+    fireEvent.change(input, { target: { value: "Dawn" } });
+    const creationForm = input.closest("form") as HTMLFormElement;
+    fireEvent.click(within(creationForm).getByRole("radio", { name: "Dark" }));
+    await act(async () => {
+      fireEvent.click(within(creationForm).getByRole("button", { name: "Create" }));
+    });
+
+    const lastCall = onUpdateSettings.mock.calls.at(-1)?.[0];
+    const nextLibrary = lastCall?.appearance?.appTheme;
+    expect(nextLibrary).toMatchObject({
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: day.id,
+      darkCustomThemeId: expect.stringMatching(/^theme-app-/),
+      customThemes: [day, night, expect.objectContaining({ name: "Dawn", baseMode: "dark" })],
+    });
+    expect(nextLibrary.darkCustomThemeId).toBe(nextLibrary.customThemes[2].id);
+    expect(within(dialog).getByTestId("app-theme-pair-summary")).toHaveTextContent(
+      "Light: Day · Dark: Dawn",
+    );
+  });
+
   it("matches essential App Theme, theme, color, contrast, and preview search terms", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     renderSettings(settings);

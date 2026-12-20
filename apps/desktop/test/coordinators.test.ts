@@ -624,6 +624,19 @@ describe("AppController & Coordinators", () => {
     expect(themeChangeSpy).toHaveBeenLastCalledWith("dark");
 
     await controller.updateSettings({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: standardTheme.id,
+          darkCustomThemeId: darkTheme.id,
+          customThemes: [standardTheme, darkTheme],
+        },
+      },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("system");
+
+    await controller.updateSettings({
       appearance: { appTheme: { activeCustomThemeId: null, customThemes: [darkTheme] } },
       general: { theme: "system" },
     });
