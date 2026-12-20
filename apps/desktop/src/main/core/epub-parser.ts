@@ -1,9 +1,17 @@
-import { posix } from "node:path";
+import { createWriteStream, mkdtempSync, rmSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { XMLParser } from "fast-xml-parser";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
+import { ZipFile as YazlZipFile } from "yazl";
 
 const MAX_XML_BYTES = 2 * 1024 * 1024;
 const MAX_COVER_BYTES = 20 * 1024 * 1024;
+const EPUB_MIMETYPE = "application/epub+zip";
+const DETERMINISTIC_ZIP_MTIME = new Date(1980, 0, 1, 0, 0, 0);
 const FONT_OBFUSCATION_ALGORITHMS = new Set([
   "http://www.idpf.org/2008/embedding",
   "http://ns.adobe.com/pdf/enc#RC",
@@ -114,6 +122,22 @@ function inferCoverExt(mediaType: string, href: string): string | null {
   return null;
 }
 
+async function indexZipEntries(zip: ZipFile): Promise<Map<string, Entry>> {
+  const entries = new Map<string, Entry>();
+  await new Promise<void>((resolve, reject) => {
+    zip.on("entry", (entry: Entry) => {
+      entries.set(entry.fileName, entry);
+      zip.readEntry();
+    });
+    zip.on("end", () => resolve());
+    zip.on("error", (err: Error) => {
+      reject(new EpubParseError(`Corrupt EPUB archive: ${err.message}`));
+    });
+    zip.readEntry();
+  });
+  return entries;
+}
+
 async function openZipIndex(filePath: string): Promise<{
   zip: ZipFile;
   entries: Map<string, Entry>;
@@ -128,25 +152,183 @@ async function openZipIndex(filePath: string): Promise<{
     });
   });
 
-  const entries = new Map<string, Entry>();
   try {
-    await new Promise<void>((resolve, reject) => {
-      zip.on("entry", (entry: Entry) => {
-        entries.set(entry.fileName, entry);
-        zip.readEntry();
-      });
-      zip.on("end", () => resolve());
-      zip.on("error", (err: Error) => {
-        reject(new EpubParseError(`Corrupt EPUB archive: ${err.message}`));
-      });
-      zip.readEntry();
-    });
+    return { zip, entries: await indexZipEntries(zip) };
   } catch (err) {
     zip.close();
     throw err;
   }
+}
 
-  return { zip, entries };
+interface DirectoryFileEntry {
+  archivePath: string;
+  sourcePath: string;
+}
+
+type DeterministicZipEntry =
+  | { archivePath: string; bytes: Buffer; compress: boolean }
+  | { archivePath: string; sourcePath: string; compress: boolean };
+
+function directoryReadError(err: unknown): EpubParseError {
+  if (err instanceof EpubParseError) {
+    return err;
+  }
+  const detail = err instanceof Error ? err.message : "unknown error";
+  return new EpubParseError(`Unable to read EPUB directory: ${detail}`);
+}
+
+function archiveBuildError(err: unknown): EpubParseError {
+  if (err instanceof EpubParseError) {
+    return err;
+  }
+  const detail = err instanceof Error ? err.message : "unknown error";
+  return new EpubParseError(`Unable to build EPUB archive: ${detail}`);
+}
+
+async function hasRegularContainerFile(directoryPath: string): Promise<boolean> {
+  try {
+    const metaInf = await lstat(join(directoryPath, "META-INF"));
+    if (!metaInf.isDirectory()) {
+      return false;
+    }
+    const container = await lstat(join(directoryPath, "META-INF", "container.xml"));
+    return container.isFile();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return false;
+    }
+    throw directoryReadError(err);
+  }
+}
+
+async function collectDirectoryFiles(
+  currentDir: string,
+  archivePrefix: string,
+  files: DirectoryFileEntry[],
+): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(currentDir);
+  } catch (err) {
+    throw directoryReadError(err);
+  }
+
+  for (const name of names) {
+    const archivePath = archivePrefix === "" ? name : posix.join(archivePrefix, name);
+    const normalized = posix.normalize(archivePath);
+    if (
+      normalized === "." ||
+      normalized === ".." ||
+      normalized.startsWith("../") ||
+      posix.isAbsolute(normalized)
+    ) {
+      throw new EpubParseError(`Invalid EPUB directory entry path: ${archivePath}`);
+    }
+    const sourcePath = join(currentDir, name);
+    let stats: Awaited<ReturnType<typeof lstat>>;
+    try {
+      stats = await lstat(sourcePath);
+    } catch (err) {
+      throw directoryReadError(err);
+    }
+    if (stats.isSymbolicLink()) {
+      continue;
+    }
+    if (stats.isDirectory()) {
+      await collectDirectoryFiles(sourcePath, normalized, files);
+    } else if (stats.isFile()) {
+      files.push({ archivePath: normalized, sourcePath });
+    }
+  }
+}
+
+async function writeDeterministicZipFile(
+  targetPath: string,
+  entries: readonly DeterministicZipEntry[],
+): Promise<void> {
+  const zip = new YazlZipFile();
+  const output = createWriteStream(targetPath, { flags: "wx", mode: 0o600 });
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const fail = (error: unknown) => {
+      (zip as unknown as { errored: boolean }).errored = true;
+      (zip.outputStream as unknown as Readable).destroy();
+      output.destroy();
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(archiveBuildError(error));
+    };
+    zip.on("error", fail);
+    const pipePromise = pipeline(zip.outputStream as unknown as Readable, output);
+    pipePromise.then(
+      () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve();
+      },
+      (error: unknown) => {
+        fail(error);
+      },
+    );
+    try {
+      for (const entry of entries) {
+        const options = {
+          mtime: DETERMINISTIC_ZIP_MTIME,
+          mode: 0o100644,
+          compress: entry.compress,
+          forceDosTimestamp: true,
+        };
+        if ("bytes" in entry) {
+          zip.addBuffer(entry.bytes, entry.archivePath, options);
+        } else {
+          zip.addFile(entry.sourcePath, entry.archivePath, options);
+        }
+      }
+      zip.end();
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+async function packEpubDirectory(directoryPath: string, archivePath: string): Promise<void> {
+  if (!(await hasRegularContainerFile(directoryPath))) {
+    throw new EpubParseError("EPUB is missing META-INF/container.xml.");
+  }
+
+  const files: DirectoryFileEntry[] = [];
+  await collectDirectoryFiles(directoryPath, "", files);
+  files.sort((left, right) => {
+    if (left.archivePath < right.archivePath) {
+      return -1;
+    }
+    if (left.archivePath > right.archivePath) {
+      return 1;
+    }
+    return 0;
+  });
+
+  const payloads: DeterministicZipEntry[] = [];
+  for (const file of files) {
+    if (file.archivePath === "mimetype") {
+      continue;
+    }
+    payloads.push({
+      archivePath: file.archivePath,
+      sourcePath: file.sourcePath,
+      compress: true,
+    });
+  }
+
+  await writeDeterministicZipFile(archivePath, [
+    { archivePath: "mimetype", bytes: Buffer.from(EPUB_MIMETYPE, "utf8"), compress: false },
+    ...payloads,
+  ]);
 }
 
 function readEntryBytes(zip: ZipFile, entry: Entry, maxBytes: number): Promise<Buffer> {
@@ -215,11 +397,7 @@ function extractRootfilePath(containerXml: string): string {
   return posix.normalize(fullPath);
 }
 
-/**
- * Streams and validates an `.epub` archive in the main process, returning normalized metadata and optional cover bytes.
- */
-export async function parseEpubFile(filePath: string): Promise<ParsedEpub> {
-  const { zip, entries } = await openZipIndex(filePath);
+async function parseOpenedEpubZip(zip: ZipFile, entries: Map<string, Entry>): Promise<ParsedEpub> {
   try {
     const encryptionEntry = entries.get("META-INF/encryption.xml");
     if (encryptionEntry) {
@@ -357,5 +535,49 @@ export async function parseEpubFile(filePath: string): Promise<ParsedEpub> {
     return { title, author, category, language, cover };
   } finally {
     zip.close();
+  }
+}
+
+/**
+ * Streams and validates an `.epub` archive in the main process, returning normalized metadata and optional cover bytes.
+ */
+export async function parseEpubFile(filePath: string): Promise<ParsedEpub> {
+  const { zip, entries } = await openZipIndex(filePath);
+  return parseOpenedEpubZip(zip, entries);
+}
+
+export interface ParsedEpubDirectory {
+  parsed: ParsedEpub;
+  archivePath: string;
+  cleanup: () => void;
+}
+
+/**
+ * Streams an exploded/unpacked EPUB directory into a deterministic standards-valid `.epub` zip
+ * file, then validates it with the same parser rules as `parseEpubFile`. Call `cleanup()` when
+ * finished with the temporary archive path.
+ */
+export async function parseEpubDirectory(directoryPath: string): Promise<ParsedEpubDirectory> {
+  const tempDir = mkdtempSync(join(tmpdir(), "tranquility-epub-directory-"));
+  let cleaned = false;
+  const cleanup = (): void => {
+    if (cleaned) {
+      return;
+    }
+    cleaned = true;
+    try {
+      rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of the temporary archive directory.
+    }
+  };
+  const archivePath = join(tempDir, "package.epub");
+  try {
+    await packEpubDirectory(directoryPath, archivePath);
+    const parsed = await parseEpubFile(archivePath);
+    return { parsed, archivePath, cleanup };
+  } catch (err) {
+    cleanup();
+    throw err;
   }
 }

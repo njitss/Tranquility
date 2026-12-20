@@ -6,8 +6,10 @@ import type { Book } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+import { parseEpubFile } from "../src/main/core/epub-parser.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
 import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
+import { writeExplodedEpubDirectory } from "./helpers/exploded-epub-helper.js";
 import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
 import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
@@ -1377,6 +1379,173 @@ describe("SqliteLibraryRepository", () => {
     await expect(repo.importEpubs([])).resolves.toMatchObject({ status: "cancelled" });
   });
 
+  it("imports an exploded EPUB package directory into a deterministic stored EPUB blob and deduplicates reimports", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore });
+    openRepos.push(repo);
+    const coverBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const explodedDir = writeExplodedEpubDirectory(
+      userDataDir,
+      "The Hobbit.epub",
+      createExplodedEpubEntries("The Hobbit", "J. R. R. Tolkien", "Fantasy", coverBytes),
+    );
+
+    const imported = await repo.importEpub(explodedDir);
+    expect(imported.status).toBe("imported");
+    if (imported.status !== "imported") {
+      throw new Error("Expected imported");
+    }
+    expect(imported.filePath).toBe(explodedDir);
+    expect(imported.book).toMatchObject({
+      title: "The Hobbit",
+      author: "J. R. R. Tolkien",
+      category: "Fantasy",
+    });
+    if (!imported.book.epubSha256 || !imported.book.coverSha256) {
+      throw new Error("Expected EPUB and cover digests");
+    }
+    const storedPath = blobStore.getEpubPath(imported.book.epubSha256);
+    expect(existsSync(storedPath)).toBe(true);
+    const storedBytes = readFileSync(storedPath);
+    expect(createHash("sha256").update(storedBytes).digest("hex")).toBe(imported.book.epubSha256);
+    expect(blobStore.hasCover(imported.book.coverSha256, "png")).toBe(true);
+
+    const storedParsed = await parseEpubFile(storedPath);
+    expect(storedParsed).toMatchObject({
+      title: "The Hobbit",
+      author: "J. R. R. Tolkien",
+      category: "Fantasy",
+      language: "en",
+    });
+    expect(storedParsed.cover).not.toBeNull();
+    expect(Buffer.from(storedParsed.cover?.bytes ?? []).equals(Buffer.from(coverBytes))).toBe(true);
+
+    const duplicate = await repo.importEpub(explodedDir);
+    expect(duplicate).toMatchObject({
+      status: "duplicate",
+      filePath: explodedDir,
+      book: { id: imported.book.id, epubSha256: imported.book.epubSha256 },
+    });
+    expect((await repo.listBooks()).filter((book) => book.title === "The Hobbit")).toHaveLength(1);
+
+    await repo.removeBook(imported.book.id);
+    const restored = await repo.importEpub(explodedDir);
+    expect(restored).toMatchObject({
+      status: "restored",
+      filePath: explodedDir,
+      book: { id: imported.book.id, epubSha256: imported.book.epubSha256 },
+    });
+    expect(await repo.getBook(imported.book.id)).not.toBeNull();
+  });
+
+  it("imports mixed batches of zip EPUBs, exploded EPUB directories, duplicates, and malformed directories in order", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({ userDataDir, blobStore });
+    openRepos.push(repo);
+    const coverBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
+    const regularPath = join(userDataDir, "regular.epub");
+    writeFileSync(regularPath, createMinimalEpubBuffer("Regular Zip", "Author A", "Fiction"));
+    const explodedDir = writeExplodedEpubDirectory(
+      userDataDir,
+      "Exploded Book.epub",
+      createExplodedEpubEntries("Exploded Book", "Author B", "History", coverBytes),
+    );
+    const restoreDir = writeExplodedEpubDirectory(
+      userDataDir,
+      "Restore Book.epub",
+      createExplodedEpubEntries("Restore Book", "Author C", "Science", coverBytes),
+    );
+    const malformedDir = writeExplodedEpubDirectory(userDataDir, "Malformed.epub", [
+      { name: "notes.txt", data: "not an EPUB package" },
+    ]);
+    const badPath = join(userDataDir, "bad.epub");
+    writeFileSync(badPath, "not-an-epub");
+
+    const regularSeed = await repo.importEpub(regularPath);
+    const restoreSeed = await repo.importEpub(restoreDir);
+    if (regularSeed.status !== "imported" || restoreSeed.status !== "imported") {
+      throw new Error("Expected seeded imports to succeed");
+    }
+    await repo.removeBook(restoreSeed.book.id);
+    const countBeforeBatch = (await repo.listBooks()).length;
+
+    const batch = await repo.importEpubs([
+      explodedDir,
+      malformedDir,
+      regularPath,
+      restoreDir,
+      explodedDir,
+      badPath,
+    ]);
+
+    expect(batch.status).toBe("completed");
+    if (batch.status !== "completed") {
+      throw new Error("Expected completed batch");
+    }
+    expect(batch.results.map((result) => result.status)).toEqual([
+      "imported",
+      "error",
+      "duplicate",
+      "restored",
+      "duplicate",
+      "error",
+    ]);
+    expect(batch.results.map((result) => result.filePath)).toEqual([
+      explodedDir,
+      malformedDir,
+      regularPath,
+      restoreDir,
+      explodedDir,
+      badPath,
+    ]);
+    const imported = batch.results[0];
+    if (!imported || imported.status !== "imported") {
+      throw new Error("Expected imported result");
+    }
+    expect(imported.book).toMatchObject({
+      title: "Exploded Book",
+      author: "Author B",
+      category: "History",
+    });
+    if (!imported.book.epubSha256) {
+      throw new Error("Expected epubSha256");
+    }
+    expect(blobStore.hasEpub(imported.book.epubSha256)).toBe(true);
+    expect(batch.results[1]).toMatchObject({
+      status: "error",
+      filePath: malformedDir,
+      message: expect.stringMatching(/missing META-INF\/container\.xml/i),
+    });
+    expect(batch.results[1]?.message).not.toMatch(/EISDIR/);
+    expect(batch.results[2]).toMatchObject({
+      status: "duplicate",
+      book: { id: regularSeed.book.id, title: "Regular Zip" },
+    });
+    expect(batch.results[3]).toMatchObject({
+      status: "restored",
+      book: { id: restoreSeed.book.id, title: "Restore Book" },
+    });
+    expect(batch.results[4]).toMatchObject({
+      status: "duplicate",
+      book: { id: imported.book.id, title: "Exploded Book" },
+    });
+    expect(batch.results[5]).toMatchObject({
+      status: "error",
+      filePath: badPath,
+      message: expect.stringContaining("Invalid EPUB archive"),
+    });
+
+    const booksAfterBatch = await repo.listBooks();
+    expect(booksAfterBatch).toHaveLength(countBeforeBatch + 2);
+    expect(booksAfterBatch.map((book) => book.title)).toEqual(
+      expect.arrayContaining(["Regular Zip", "Exploded Book", "Restore Book"]),
+    );
+    expect(await repo.getBook(restoreSeed.book.id)).not.toBeNull();
+  });
+
   it("updates Book metadata and cover blobs, cleaning up unreferenced old covers", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
@@ -1689,4 +1858,39 @@ function createMinimalEpubBuffer(title: string, author: string, subject: string)
     { name: "nav.xhtml", data: "<html/>" },
     { name: "ch1.xhtml", data: "<html/>" },
   ]);
+}
+
+function createExplodedEpubEntries(
+  title: string,
+  author: string,
+  subject: string,
+  coverBytes: Uint8Array,
+): Array<{ name: string; data: string | Uint8Array }> {
+  const container = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`;
+  const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>${title}</dc:title>
+    <dc:creator>${author}</dc:creator>
+    <dc:subject>${subject}</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover-img" href="images/cover.png" media-type="image/png" properties="cover-image"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+  return [
+    { name: "mimetype", data: "application/epub+zip" },
+    { name: "META-INF/container.xml", data: container },
+    { name: "OEBPS/content.opf", data: opf },
+    { name: "OEBPS/nav.xhtml", data: "<html/>" },
+    { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+    { name: "OEBPS/images/cover.png", data: coverBytes },
+  ];
 }

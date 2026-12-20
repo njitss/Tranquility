@@ -8,7 +8,10 @@ import {
 const expectedOptions: EpubOpenDialogOptions = {
   title: "Import EPUB",
   filters: [{ name: "EPUB Books", extensions: ["epub"] }],
-  properties: ["openFile", "multiSelections"],
+  properties:
+    process.platform === "darwin"
+      ? ["openFile", "openDirectory", "multiSelections"]
+      : ["openFile", "multiSelections"],
 };
 
 describe("createNativeEpubPicker", () => {

@@ -1,8 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EpubParseError, parseEpubFile } from "../src/main/core/epub-parser.js";
+import yauzl, { type Entry } from "yauzl";
+import {
+  EpubParseError,
+  type ParsedEpubDirectory,
+  parseEpubDirectory,
+  parseEpubFile,
+} from "../src/main/core/epub-parser.js";
+import { writeExplodedEpubDirectory } from "./helpers/exploded-epub-helper.js";
 import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
 const CONTAINER_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -12,7 +19,84 @@ const CONTAINER_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </rootfiles>
 </container>`;
 
-describe("parseEpubFile", () => {
+interface ReadZipEntry {
+  fileName: string;
+  compressionMethod: number;
+  extraFieldLength: number;
+  data: Buffer;
+}
+
+function readZipEntries(buffer: Buffer): Promise<ReadZipEntry[]> {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true }, (error, zip) => {
+      if (error || !zip) {
+        reject(error ?? new Error("Unable to open zip buffer"));
+        return;
+      }
+      const entries: ReadZipEntry[] = [];
+      zip.on("entry", (entry: Entry) => {
+        zip.openReadStream(entry, (streamError, stream) => {
+          if (streamError || !stream) {
+            zip.close();
+            reject(streamError ?? new Error("Unable to read zip entry"));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+          stream.on("end", () => {
+            entries.push({
+              fileName: entry.fileName,
+              compressionMethod: entry.compressionMethod,
+              extraFieldLength: entry.extraFieldLength,
+              data: Buffer.concat(chunks),
+            });
+            zip.readEntry();
+          });
+          stream.on("error", (readError) => {
+            zip.close();
+            reject(readError);
+          });
+        });
+      });
+      zip.on("end", () => resolve(entries));
+      zip.on("error", (zipError) => reject(zipError as Error));
+      zip.readEntry();
+    });
+  });
+}
+
+function createExplodedEpubFixtureFiles(
+  coverBytes: Uint8Array,
+): Array<{ name: string; data: string | Uint8Array }> {
+  const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>The Hobbit</dc:title>
+    <dc:creator>J. R. R. Tolkien</dc:creator>
+    <dc:subject>Fantasy</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover-img" href="images/cover.png" media-type="image/png" properties="cover-image"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+  </spine>
+</package>`;
+  return [
+    { name: "mimetype", data: "application/epub+zip" },
+    { name: "META-INF/container.xml", data: CONTAINER_XML },
+    { name: "OEBPS/content.opf", data: opf },
+    { name: "OEBPS/nav.xhtml", data: "<html/>" },
+    { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+    { name: "OEBPS/images/cover.png", data: coverBytes },
+    { name: "OEBPS/iTunesMetadata.plist", data: "<plist/>" },
+  ];
+}
+
+describe("epub-parser", () => {
   const tempDirs: string[] = [];
 
   function writeTempFile(name: string, content: Buffer | string): string {
@@ -21,6 +105,15 @@ describe("parseEpubFile", () => {
     const filePath = join(dir, name);
     writeFileSync(filePath, content);
     return filePath;
+  }
+
+  function createExplodedDir(
+    files: ReadonlyArray<{ name: string; data: Buffer | string }>,
+    name = "exploded.epub",
+  ): string {
+    const parentDir = mkdtempSync(join(tmpdir(), "tranquility-epub-"));
+    tempDirs.push(parentDir);
+    return writeExplodedEpubDirectory(parentDir, name, files);
   }
 
   afterEach(() => {
@@ -165,5 +258,124 @@ describe("parseEpubFile", () => {
     );
 
     await expect(parseEpubFile(filePath)).rejects.toThrow(/DRM|encrypted/i);
+  });
+
+  it("parses an exploded EPUB directory into a deterministic valid EPUB zip archive", async () => {
+    const coverBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const dir = createExplodedDir(createExplodedEpubFixtureFiles(coverBytes), "The Hobbit.epub");
+
+    const first = await parseEpubDirectory(dir);
+    let second: ParsedEpubDirectory | null = null;
+    try {
+      second = await parseEpubDirectory(dir);
+
+      expect(first.parsed.title).toBe("The Hobbit");
+      expect(first.parsed.author).toBe("J. R. R. Tolkien");
+      expect(first.parsed.category).toBe("Fantasy");
+      expect(first.parsed.language).toBe("en");
+      expect(first.parsed.cover).toEqual({ bytes: coverBytes, ext: "png" });
+
+      const firstBytes = readFileSync(first.archivePath);
+      const secondBytes = readFileSync(second.archivePath);
+      expect(secondBytes.equals(firstBytes)).toBe(true);
+
+      const entries = await readZipEntries(firstBytes);
+      expect(entries.map((entry) => entry.fileName)).toEqual([
+        "mimetype",
+        "META-INF/container.xml",
+        "OEBPS/ch1.xhtml",
+        "OEBPS/content.opf",
+        "OEBPS/iTunesMetadata.plist",
+        "OEBPS/images/cover.png",
+        "OEBPS/nav.xhtml",
+      ]);
+      expect(entries[0]).toMatchObject({
+        fileName: "mimetype",
+        compressionMethod: 0,
+        data: Buffer.from("application/epub+zip"),
+      });
+      expect(entries.every((entry) => entry.extraFieldLength === 0)).toBe(true);
+    } finally {
+      first.cleanup();
+      second?.cleanup();
+    }
+  });
+
+  it("rejects an exploded EPUB directory missing META-INF/container.xml without raw filesystem errors", async () => {
+    const dir = createExplodedDir([
+      { name: "mimetype", data: "application/epub+zip" },
+      { name: "notes.txt", data: "not an EPUB package" },
+    ]);
+
+    const error = await parseEpubDirectory(dir).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(EpubParseError);
+    expect((error as Error).message).toMatch(/missing META-INF\/container\.xml/i);
+    expect((error as Error).message).not.toMatch(/EISDIR/);
+  });
+
+  it("applies DRM refusal to exploded EPUB directories", async () => {
+    const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Locked</dc:title>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    const encryptionXml = `<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+    <EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+  </EncryptedData>
+</encryption>`;
+    const dir = createExplodedDir([
+      { name: "mimetype", data: "application/epub+zip" },
+      { name: "META-INF/container.xml", data: CONTAINER_XML },
+      { name: "META-INF/encryption.xml", data: encryptionXml },
+      { name: "OEBPS/content.opf", data: opf },
+      { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+    ]);
+
+    await expect(parseEpubDirectory(dir)).rejects.toThrow(EpubParseError);
+    await expect(parseEpubDirectory(dir)).rejects.toThrow(/DRM|encrypted/i);
+  });
+
+  it("skips symlinks inside an exploded EPUB directory and never reads outside the package", async () => {
+    const coverBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const outsideDir = mkdtempSync(join(tmpdir(), "tranquility-epub-outside-"));
+    tempDirs.push(outsideDir);
+    const outsideCoverPath = join(outsideDir, "cover.png");
+    writeFileSync(outsideCoverPath, coverBytes);
+    const outsideChapterPath = join(outsideDir, "ch1.xhtml");
+    writeFileSync(outsideChapterPath, "<html>outside</html>");
+
+    const dir = createExplodedDir(
+      createExplodedEpubFixtureFiles(coverBytes).filter(
+        (file) => file.name !== "OEBPS/images/cover.png",
+      ),
+    );
+    mkdirSync(join(dir, "OEBPS", "images"), { recursive: true });
+    symlinkSync(outsideCoverPath, join(dir, "OEBPS", "images", "cover.png"));
+    symlinkSync(outsideDir, join(dir, "OEBPS", "linked-outside"));
+    symlinkSync(outsideChapterPath, join(dir, "OEBPS", "linked-ch1.xhtml"));
+
+    const result = await parseEpubDirectory(dir);
+    try {
+      expect(result.parsed.title).toBe("The Hobbit");
+      expect(result.parsed.cover).toBeNull();
+      const entryNames = (await readZipEntries(readFileSync(result.archivePath))).map(
+        (entry) => entry.fileName,
+      );
+      expect(entryNames).not.toContain("OEBPS/images/cover.png");
+      expect(entryNames).not.toContain("OEBPS/linked-ch1.xhtml");
+      expect(entryNames.some((name) => name.startsWith("OEBPS/linked-outside/"))).toBe(false);
+    } finally {
+      result.cleanup();
+    }
   });
 });
