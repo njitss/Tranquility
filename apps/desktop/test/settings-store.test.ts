@@ -362,4 +362,109 @@ describe("SettingsStore", () => {
     expect(store.get().appearance.readerTheme.activeCustomThemeId).toBeNull();
     expect(store.get().appearance.readerTheme.customThemes).toHaveLength(1);
   });
+
+  it("repairs malformed persisted lastHighlightColor without quarantining unrelated settings", () => {
+    const dir = makeTempDir();
+    const validTts = { ...DEFAULT_APP_SETTINGS.tts, speed: 1.4 };
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: {
+          theme: "dark",
+          launchAtLogin: true,
+          lastHighlightColor: "Not A Valid Color!",
+        },
+        tts: validTts,
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.theme).toBe("dark");
+    expect(store.get().general.launchAtLogin).toBe(true);
+    expect(store.get().general.lastHighlightColor).toBe("botanical-sage");
+    expect(store.get().tts.speed).toBe(1.4);
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
+  });
+
+  it("preserves valid stale or custom palette IDs and rejects malformed updates strictly", () => {
+    const dir = makeTempDir();
+    const customId = "hlc-123e4567-e89b-12d3-a456-426614174000";
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ general: { lastHighlightColor: customId } }),
+      "utf-8",
+    );
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.lastHighlightColor).toBe(customId);
+    expect(
+      store.update({ general: { lastHighlightColor: "cerulean" } }).general.lastHighlightColor,
+    ).toBe("cerulean");
+    expect(() => store.update({ general: { lastHighlightColor: "bad color" } })).toThrow();
+    expect(store.get().general.lastHighlightColor).toBe("cerulean");
+  });
+});
+
+describe("SettingsStore storage settings", () => {
+  const dirs: string[] = [];
+  const makeTempDir = () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-settings-storage-"));
+    dirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("inherits storage defaults from legacy settings JSON without migration", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ general: { theme: "dark" } }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+  });
+
+  it("persists storage connection, pause, and last synced fields across reloads", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.update({
+      storage: {
+        syncFolderPath: "/Users/tester/Drive",
+        syncPaused: true,
+        lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      },
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().storage).toEqual({
+      syncFolderPath: "/Users/tester/Drive",
+      syncPaused: true,
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+    });
+
+    const updated = reloaded.update({ storage: { syncPaused: false } });
+    expect(updated.storage).toEqual({
+      syncFolderPath: "/Users/tester/Drive",
+      syncPaused: false,
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+    });
+    expect(new SettingsStore({ storageDir: dir }).get().storage.syncPaused).toBe(false);
+  });
 });

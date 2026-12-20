@@ -7,6 +7,7 @@ import {
   type PartialAppSettings,
   PartialAppSettingsSchema,
   repairAppearanceSettings,
+  repairLastHighlightColorSetting,
 } from "@tranquility/shared";
 import { ZodError } from "zod";
 
@@ -57,20 +58,37 @@ export class SettingsStore {
       return fallback;
     }
 
-    let normalized = parsed;
-    let repairedAppearance = false;
+    let normalized: unknown = parsed;
+    let repairedSettings = false;
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const rawRecord = parsed as Record<string, unknown>;
+      let candidate = rawRecord;
       const repair = repairAppearanceSettings(rawRecord.appearance);
       if (repair.repaired) {
-        normalized = { ...rawRecord, appearance: repair.appearance };
-        repairedAppearance = true;
+        candidate = { ...candidate, appearance: repair.appearance };
+        repairedSettings = true;
       }
+      const rawGeneral = rawRecord.general;
+      if (typeof rawGeneral === "object" && rawGeneral !== null && !Array.isArray(rawGeneral)) {
+        const generalRecord = rawGeneral as Record<string, unknown>;
+        const repairedLastColor = repairLastHighlightColorSetting(generalRecord.lastHighlightColor);
+        if (repairedLastColor.repaired) {
+          candidate = {
+            ...candidate,
+            general: {
+              ...generalRecord,
+              lastHighlightColor: repairedLastColor.value,
+            },
+          };
+          repairedSettings = true;
+        }
+      }
+      normalized = candidate;
     }
 
     try {
       const settings = AppSettingsSchema.parse(normalized);
-      if (repairedAppearance) {
+      if (repairedSettings) {
         this.writeAtomically(settings);
       }
       return settings;
@@ -116,6 +134,10 @@ export class SettingsStore {
         providerConfig: validatedPatch.tts?.providerConfig
           ? { ...this.current.tts.providerConfig, ...validatedPatch.tts.providerConfig }
           : this.current.tts.providerConfig,
+      },
+      storage: {
+        ...this.current.storage,
+        ...(validatedPatch.storage ?? {}),
       },
       appearance: {
         ...this.current.appearance,

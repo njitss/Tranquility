@@ -119,7 +119,20 @@ const emptyRecords = (): SyncRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
 });
+
+const emptySnapshotRecords = () => {
+  const records = emptyRecords();
+  return {
+    books: records.books,
+    collections: records.collections,
+    bookCollections: records.bookCollections,
+    highlights: records.highlights,
+    notes: records.notes,
+    bookmarks: records.bookmarks,
+  };
+};
 
 const makeBook = (
   overrides: Partial<SyncBookRecord> & Pick<SyncBookRecord, "id">,
@@ -688,6 +701,7 @@ describe("SQLite sync merge integration", () => {
     expect(first).not.toContain("reader_formatting");
     expect(first).not.toContain("collectionIds");
     expect(first).not.toContain("annotationCount");
+    expect(first).not.toContain("highlightPalette");
 
     const parsed = parseSyncSnapshotText(first, { expectedWriterDeviceId: storage.deviceId });
     expect(parsed.status).toBe("valid");
@@ -719,7 +733,7 @@ describe("SQLite sync merge integration", () => {
             appVersion: "0.1.0",
             exportedAt: "2026-12-20T05:00:00.000Z",
             records: {
-              ...emptyRecords(),
+              ...emptySnapshotRecords(),
               books: [
                 makeBook({
                   id: "book-real",

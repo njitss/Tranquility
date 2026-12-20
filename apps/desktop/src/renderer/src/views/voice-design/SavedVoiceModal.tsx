@@ -175,6 +175,17 @@ export function SavedVoiceModal({
     }
   };
 
+  const handleActivate = async () => {
+    setErrorMessage(null);
+    try {
+      await onActivate(voice);
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to activate Custom Voice.");
+      }
+    }
+  };
+
   const handleDelete = async () => {
     if (deleting) {
       return;
@@ -287,7 +298,7 @@ export function SavedVoiceModal({
                 variant="primary"
                 size="sm"
                 disabled={isActive}
-                onClick={() => void onActivate(voice)}
+                onClick={() => void handleActivate()}
                 className="rounded-control px-3 py-1.5 text-[12px] leading-tight font-semibold"
               >
                 {isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}

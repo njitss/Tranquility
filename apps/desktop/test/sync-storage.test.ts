@@ -168,6 +168,7 @@ describe("SQLite sync storage port", () => {
       "bookmarks",
       "books",
       "collections",
+      "highlightPalette",
       "highlights",
       "notes",
     ]);
@@ -217,6 +218,112 @@ describe("SQLite sync storage port", () => {
     expect(withTombstones.notes[0]?.deletedAt).not.toBeNull();
     expect(withTombstones.bookmarks[0]?.deletedAt).not.toBeNull();
     expect(JSON.stringify(withTombstones)).not.toContain("book-local-seed");
+  });
+
+  it("projects Highlight palette active/tombstone rows, merges them by LWW, and uses palette timestamps in the watermark", async () => {
+    const { repo, storage, userDataDir } = await openRepo();
+    const initial = storage.exportSyncRecords().highlightPalette;
+    expect(initial.map((entry) => entry.id)).toEqual([
+      "botanical-sage",
+      "cerulean",
+      "coral-rose",
+      "iris-plum",
+      "seafoam-teal",
+    ]);
+    expect(initial.find((entry) => entry.id === "botanical-sage")).toEqual({
+      id: "botanical-sage",
+      name: "Botanical Sage",
+      color: "#597D58",
+      sortOrder: 0,
+      createdAt: "2000-01-01T00:00:00.000Z",
+      updatedAt: "2000-01-01T00:00:00.000Z",
+      deletedAt: null,
+      deviceId: "00000000-0000-0000-0000-000000000000",
+    });
+
+    const custom = await repo.createHighlightPaletteEntry({
+      name: "Study Blue",
+      color: "#3a7d44",
+    });
+    await repo.updateHighlightPaletteEntry(custom.id, { name: "Ocean", color: "#224466" });
+    await repo.deleteHighlightPaletteEntry(custom.id);
+    const exported = storage.exportSyncRecords().highlightPalette;
+    const tombstone = exported.find((entry) => entry.id === custom.id);
+    expect(Object.keys(tombstone ?? {}).sort()).toEqual([
+      "color",
+      "createdAt",
+      "deletedAt",
+      "deviceId",
+      "id",
+      "name",
+      "sortOrder",
+      "updatedAt",
+    ]);
+    expect(tombstone).toMatchObject({
+      id: custom.id,
+      name: "Ocean",
+      color: "#224466",
+      sortOrder: 5,
+      deviceId: storage.deviceId,
+    });
+    expect(tombstone?.deletedAt).toBe(tombstone?.updatedAt);
+
+    const remoteUpdate = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [
+        {
+          ...tombstone,
+          name: "Remote Ocean",
+          color: "#112233",
+          updatedAt: "2099-08-01T00:00:00.000Z",
+          deletedAt: null,
+          deviceId: "device-remote",
+        },
+      ],
+    });
+    expect(storage.writeSyncMerge(remoteUpdate)).toBe(true);
+    expect(
+      (await repo.listHighlightPalette()).find((entry) => entry.id === custom.id),
+    ).toMatchObject({ name: "Remote Ocean", color: "#112233" });
+    const staleUpdate = SyncRecordsSchema.parse({
+      ...remoteUpdate,
+      highlightPalette: [
+        {
+          ...remoteUpdate.highlightPalette[0],
+          name: "Stale",
+          updatedAt: "2020-01-01T00:00:00.000Z",
+          deviceId: "other-device",
+        },
+      ],
+    });
+    expect(storage.writeSyncMerge(staleUpdate)).toBe(false);
+    expect((await repo.listHighlightPalette()).find((entry) => entry.id === custom.id)?.name).toBe(
+      "Remote Ocean",
+    );
+
+    repo.close();
+    openRepos.splice(openRepos.indexOf(repo), 1);
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      rawDb
+        .prepare("UPDATE highlight_palette SET updated_at = ?, deleted_at = ? WHERE id = ?")
+        .run("2099-10-01T00:00:00.000Z", "2099-10-01T00:00:00.000Z", custom.id);
+    } finally {
+      rawDb.close();
+    }
+    const reopened = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore: new BookBlobStore(userDataDir),
+      seed: SYNC_FIXTURE_SEED,
+    });
+    openRepos.push(reopened);
+    const created = await reopened.createCollection({ name: "After Palette Watermark" });
+    expect(Date.parse(created.createdAt)).toBeGreaterThan(Date.parse("2099-10-01T00:00:00.000Z"));
   });
 
   it("writes merge winners transactionally preserving timestamps and device IDs, then advances the local clock", async () => {
@@ -718,6 +825,11 @@ describe("SQLite sync storage port", () => {
       { entity: "highlights", tableName: "highlights", createdAtColumn: "created_at" },
       { entity: "notes", tableName: "notes", createdAtColumn: "created_at" },
       { entity: "bookmarks", tableName: "bookmarks", createdAtColumn: "created_at" },
+      {
+        entity: "highlightPalette",
+        tableName: "highlight_palette",
+        createdAtColumn: "created_at",
+      },
     ]);
     for (const registration of SYNC_ENTITY_REGISTRY) {
       expect(registration.requiredColumns).toEqual(

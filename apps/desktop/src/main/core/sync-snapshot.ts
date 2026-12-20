@@ -16,8 +16,9 @@ import {
   type SyncNoteRecord,
   SyncNoteRecordSchema,
   type SyncRecords,
-  SyncRecordsSchema,
   type SyncSnapshot,
+  type SyncSnapshotRecords,
+  SyncSnapshotRecordsSchema,
   SyncSnapshotSchema,
   SyncTimestampSchema,
 } from "@tranquility/shared";
@@ -40,6 +41,15 @@ export const DEFAULT_SYNC_SNAPSHOT_LIMITS: SyncSnapshotLimits = Object.freeze({
   maxFiles: 1024,
   maxMergedRecords: 500_000,
 });
+
+const SNAPSHOT_ENTITY_NAMES = [
+  "books",
+  "collections",
+  "bookCollections",
+  "highlights",
+  "notes",
+  "bookmarks",
+] as const;
 
 const SyncSnapshotEnvelopeSchema = z
   .object({
@@ -64,7 +74,7 @@ export interface SyncSnapshotWriteInput {
   readonly writerDeviceId: string;
   readonly appVersion: string;
   readonly exportedAt: string;
-  readonly records: SyncRecords;
+  readonly records: SyncRecords | SyncSnapshotRecords;
 }
 
 export type SyncSnapshotInvalidReason =
@@ -169,7 +179,14 @@ export function createSyncSnapshot(input: SyncSnapshotWriteInput): SyncSnapshot 
     writerDeviceId: input.writerDeviceId,
     appVersion: input.appVersion,
     exportedAt: input.exportedAt,
-    records: input.records,
+    records: {
+      books: input.records.books,
+      collections: input.records.collections,
+      bookCollections: input.records.bookCollections,
+      highlights: input.records.highlights,
+      notes: input.records.notes,
+      bookmarks: input.records.bookmarks,
+    },
   });
   return {
     formatVersion: parsed.formatVersion,
@@ -273,7 +290,7 @@ export function parseSyncSnapshotText(
   }
 
   let totalRecordCount = 0;
-  for (const entity of SYNC_ENTITY_NAMES) {
+  for (const entity of SNAPSHOT_ENTITY_NAMES) {
     const rawEntityRecords = envelope.records[entity];
     if (rawEntityRecords.length > limits.maxRecordsPerEntity) {
       return { status: "invalid", reason: "record-cap" };
@@ -321,7 +338,7 @@ export function parseSyncSnapshotText(
     0,
   );
 
-  const records: SyncRecords = SyncRecordsSchema.parse({
+  const records = SyncSnapshotRecordsSchema.parse({
     books: books.records,
     collections: collections.records,
     bookCollections: bookCollections.records,
@@ -344,7 +361,7 @@ export function parseSyncSnapshotText(
 }
 
 function countRecords(records: SyncRecords): number {
-  return SYNC_ENTITY_NAMES.reduce((total, entity) => total + records[entity].length, 0);
+  return SYNC_ENTITY_NAMES.reduce((total, entity) => total + (records[entity]?.length ?? 0), 0);
 }
 
 export function scanSyncSnapshots(

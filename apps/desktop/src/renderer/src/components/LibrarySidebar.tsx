@@ -1,4 +1,6 @@
 import {
+  AlertCircle,
+  ArrowRight,
   Badge,
   BookOpen,
   Button,
@@ -6,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Folder,
   FolderOpen,
   Icon,
   Input,
@@ -26,7 +29,16 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type CollectionTreeNode,
   MAX_COLLECTION_INDENT_STEPS,
@@ -66,12 +78,14 @@ export interface LibrarySidebarProps {
   activeRoute: AppRoute;
   activeCollectionId: string | null;
   theme: AppTheme;
+  customThemeActive?: boolean;
   collapsed: boolean;
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string, parentId?: string | null) => Promise<void> | void;
   onRenameCollection: (collectionId: string, name: string) => Promise<void> | void;
+  onMoveCollection: (collectionId: string, parentId: string | null) => Promise<void> | void;
   onDeleteCollection: (collectionId: string) => Promise<void> | void;
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
@@ -82,14 +96,18 @@ interface CollectionOptionsMenuProps {
   collection: Collection;
   onRename: (collection: Collection) => void;
   onCreateInside: (collection: Collection) => void;
+  onMove: (collection: Collection) => void;
   onDelete: (collection: Collection) => void;
+  registerTrigger: (collectionId: string, node: HTMLButtonElement | null) => void;
 }
 
 function CollectionOptionsMenu({
   collection,
   onRename,
   onCreateInside,
+  onMove,
   onDelete,
+  registerTrigger,
 }: CollectionOptionsMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
@@ -97,7 +115,10 @@ function CollectionOptionsMenu({
   return (
     <div className="relative shrink-0">
       <button
-        ref={anchorRef}
+        ref={(node) => {
+          anchorRef.current = node;
+          registerTrigger(collection.id, node);
+        }}
         type="button"
         aria-label={`Collection options ${collection.name}`}
         aria-expanded={open}
@@ -143,6 +164,19 @@ function CollectionOptionsMenu({
         </button>
         <button
           type="button"
+          aria-label={`Move Collection ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            anchorRef.current?.focus();
+            onMove(collection);
+          }}
+          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon icon={ArrowRight} size="xs" />
+          <span>Move Collection…</span>
+        </button>
+        <button
+          type="button"
           aria-label={`Delete Collection ${collection.name}`}
           onClick={() => {
             setOpen(false);
@@ -168,12 +202,14 @@ export function LibrarySidebar({
   activeRoute,
   activeCollectionId,
   theme,
+  customThemeActive = false,
   collapsed,
   hasUpdateAvailable = false,
   onToggleCollapsed,
   onSelectCollection,
   onCreateCollection,
   onRenameCollection,
+  onMoveCollection,
   onDeleteCollection,
   onOpenVoiceDesign,
   onCycleTheme,
@@ -189,10 +225,28 @@ export function LibrarySidebar({
   const [renaming, setRenaming] = useState(false);
   const [deletingCollection, setDeletingCollection] = useState<Collection | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [movingCollection, setMovingCollection] = useState<Collection | null>(null);
+  const [moveDestination, setMoveDestination] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState(false);
+  const [pendingMoveFocusId, setPendingMoveFocusId] = useState<string | null>(null);
+  const moveDestinationGroupName = useId();
   const [collapsedCollectionIds, setCollapsedCollectionIds] = useState<Set<string>>(
     () => new Set(),
   );
   const creationInputRef = useRef<HTMLInputElement | null>(null);
+  const collectionTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const registerCollectionTrigger = useCallback(
+    (collectionId: string, node: HTMLButtonElement | null) => {
+      if (node) {
+        collectionTriggerRefs.current.set(collectionId, node);
+      } else {
+        collectionTriggerRefs.current.delete(collectionId);
+      }
+    },
+    [],
+  );
 
   const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
   const collectionParents = useMemo(
@@ -244,6 +298,18 @@ export function LibrarySidebar({
       creationInputRef.current?.focus();
     }
   }, [creatingCollection, creatingParentId]);
+
+  useEffect(() => {
+    if (!pendingMoveFocusId || movingCollection) {
+      return;
+    }
+    const trigger = collectionTriggerRefs.current.get(pendingMoveFocusId);
+    if (!trigger) {
+      return;
+    }
+    trigger.focus();
+    setPendingMoveFocusId(null);
+  });
 
   const toggleCollectionExpanded = (collectionId: string) => {
     setCollapsedCollectionIds((prev) => {
@@ -334,6 +400,108 @@ export function LibrarySidebar({
     }
   };
 
+  const openMoveModal = (collection: Collection) => {
+    setMoving(false);
+    setMoveError(false);
+    setMoveDestination(collection.parentId ?? null);
+    setMovingCollection(collection);
+  };
+
+  const closeMoveModal = () => {
+    if (moving) {
+      return;
+    }
+    setMovingCollection(null);
+    setMoveDestination(null);
+    setMoveError(false);
+  };
+
+  const handleConfirmMove = async () => {
+    if (!movingCollection || moving) {
+      return;
+    }
+    const destination = moveDestination;
+    if (destination === (movingCollection.parentId ?? null)) {
+      return;
+    }
+    const movedCollectionId = movingCollection.id;
+    setMoving(true);
+    setMoveError(false);
+    try {
+      await onMoveCollection(movedCollectionId, destination);
+      if (destination !== null) {
+        expandCollection(destination);
+      }
+      setMovingCollection(null);
+      setMoveDestination(null);
+      setPendingMoveFocusId(movedCollectionId);
+    } catch {
+      setMoveError(true);
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const renderDestinationNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
+    nodes.map((node) => {
+      const { collection, children } = node;
+      if (movingCollection && collection.id === movingCollection.id) {
+        return null;
+      }
+      const selected = moveDestination === collection.id;
+      return (
+        <li key={collection.id} className="min-w-0">
+          <label
+            className={cn(
+              "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left cursor-pointer transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
+              selected
+                ? "bg-primary/10 text-on-surface"
+                : "text-on-surface-variant hover:bg-surface-container",
+              moving && "opacity-60 cursor-not-allowed",
+            )}
+          >
+            <input
+              type="radio"
+              name={moveDestinationGroupName}
+              value={collection.id}
+              checked={selected}
+              onChange={() => setMoveDestination(collection.id)}
+              disabled={moving}
+              className="sr-only"
+            />
+            <span className="flex items-center gap-gutter-sm min-w-0">
+              <Icon icon={Folder} size="sm" className={selected ? "text-primary" : undefined} />
+              <span className="font-ui text-ui-md truncate">{collection.name}</span>
+            </span>
+            {selected ? <Icon icon={Check} size="xs" className="text-primary shrink-0" /> : null}
+          </label>
+          {children.length > 0 ? (
+            <ul
+              className={cn(
+                "m-0 list-none flex flex-col gap-0.5",
+                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md" : "pl-0",
+              )}
+            >
+              {renderDestinationNodes(children, depth + 1)}
+            </ul>
+          ) : null}
+        </li>
+      );
+    });
+
+  const deletingChildCollections = deletingCollection
+    ? collections.filter((collection) => collection.parentId === deletingCollection.id)
+    : [];
+  const deletingParentName = deletingCollection?.parentId
+    ? collections.find((collection) => collection.id === deletingCollection.parentId)?.name
+    : undefined;
+  const deleteBody =
+    deletingChildCollections.length > 0
+      ? deletingParentName
+        ? `This removes the Collection from your Library. Its child Collections move to “${deletingParentName}”. Books and Annotations stay in your Library.`
+        : "This removes the Collection from your Library. Its child Collections move to the top level. Books and Annotations stay in your Library."
+      : "This removes the Collection from your Library. Books and Annotations stay in your Library.";
+
   const renderCollectionNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
     nodes.map((node) => {
       const { collection, children } = node;
@@ -421,7 +589,9 @@ export function LibrarySidebar({
                   collection={collection}
                   onRename={openRenameForm}
                   onCreateInside={(target) => openCreationForm(target.id)}
+                  onMove={openMoveModal}
                   onDelete={setDeletingCollection}
+                  registerTrigger={registerCollectionTrigger}
                 />
                 <button
                   type="button"
@@ -725,17 +895,23 @@ export function LibrarySidebar({
         <button
           type="button"
           onClick={onCycleTheme}
-          aria-label={collapsed ? `Appearance (${THEME_LABELS[theme]})` : undefined}
+          aria-label={
+            collapsed
+              ? `Appearance (${customThemeActive ? "Custom" : THEME_LABELS[theme]})`
+              : undefined
+          }
           className={cn(
             "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
             collapsed ? "h-9 w-9 justify-center p-0" : "w-full justify-between px-gutter-sm py-2",
           )}
         >
           <span className="inline-flex items-center gap-gutter-sm min-w-0">
-            <Icon icon={THEME_ICONS[theme]} size="md" />
+            <Icon icon={customThemeActive ? Palette : THEME_ICONS[theme]} size="md" />
             {!collapsed && <span className="truncate">Appearance</span>}
           </span>
-          {!collapsed && <Badge variant="status">{THEME_LABELS[theme]}</Badge>}
+          {!collapsed && (
+            <Badge variant="status">{customThemeActive ? "Custom" : THEME_LABELS[theme]}</Badge>
+          )}
         </button>
 
         <button
@@ -766,6 +942,91 @@ export function LibrarySidebar({
         </button>
       </div>
 
+      {movingCollection ? (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (!open && !moving) {
+              closeMoveModal();
+            }
+          }}
+          aria-label={`Move Collection ${movingCollection.name}`}
+          closeOnEscape={!moving}
+          closeOnBackdropClick={!moving}
+        >
+          <div className="flex flex-col gap-gutter-xs">
+            <Text as="h3" variant="title-md">
+              Move Collection…
+            </Text>
+            <Text variant="ui-md" tone="muted">
+              Choose a new parent for {movingCollection.name}.
+            </Text>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Destination collection"
+            className="tq-nested-card p-2 bg-surface-container-lowest/80 dark:bg-surface-container-low/80 flex flex-col gap-0.5"
+          >
+            <label
+              className={cn(
+                "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left cursor-pointer transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
+                moveDestination === null
+                  ? "bg-primary/10 text-on-surface"
+                  : "text-on-surface-variant hover:bg-surface-container",
+                moving && "opacity-60 cursor-not-allowed",
+              )}
+            >
+              <input
+                type="radio"
+                name={moveDestinationGroupName}
+                value=""
+                checked={moveDestination === null}
+                onChange={() => setMoveDestination(null)}
+                disabled={moving}
+                className="sr-only"
+              />
+              <span className="flex items-center gap-gutter-sm min-w-0">
+                <Icon
+                  icon={Folder}
+                  size="sm"
+                  className={moveDestination === null ? "text-primary" : undefined}
+                />
+                <span className="font-ui text-ui-md truncate">Top level</span>
+              </span>
+              {moveDestination === null ? (
+                <Icon icon={Check} size="xs" className="text-primary shrink-0" />
+              ) : null}
+            </label>
+            <ul className="m-0 p-0 list-none flex flex-col gap-0.5">
+              {renderDestinationNodes(collectionTree, 0)}
+            </ul>
+          </div>
+          {moveError ? (
+            <div
+              role="alert"
+              className="px-3 py-2 rounded-default bg-error-container/70 border border-error/30 flex items-center gap-2"
+            >
+              <Icon icon={AlertCircle} size="xs" className="text-error shrink-0" />
+              <span className="font-ui text-[12px] text-on-error-container">
+                Unable to move Collection.
+              </span>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-end gap-gutter-sm">
+            <Button variant="tertiary" onClick={closeMoveModal} disabled={moving}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={moving || moveDestination === (movingCollection.parentId ?? null)}
+              onClick={() => void handleConfirmMove()}
+            >
+              {moving ? "Moving…" : "Move"}
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
+
       {deletingCollection ? (
         <Modal
           open
@@ -779,14 +1040,21 @@ export function LibrarySidebar({
           closeOnEscape={!deleting}
           closeOnBackdropClick={!deleting}
         >
-          <div className="flex flex-col gap-gutter-xs">
-            <Text as="h3" variant="title-md">
-              Delete &ldquo;{deletingCollection.name}&rdquo;?
-            </Text>
-            <Text variant="ui-md" tone="muted">
-              This removes the Collection from your Library. Books and Annotations stay in your
-              Library.
-            </Text>
+          <div className="flex items-start gap-gutter-sm">
+            <span
+              aria-hidden="true"
+              className="w-9 h-9 rounded-full bg-error-container text-error flex items-center justify-center shrink-0"
+            >
+              <Icon icon={Trash2} size="sm" />
+            </span>
+            <div className="flex flex-col gap-gutter-xs">
+              <Text as="h3" variant="title-md">
+                Delete &ldquo;{deletingCollection.name}&rdquo;?
+              </Text>
+              <Text variant="ui-md" tone="muted">
+                {deleteBody}
+              </Text>
+            </div>
           </div>
           <div className="flex items-center justify-end gap-gutter-sm">
             <Button

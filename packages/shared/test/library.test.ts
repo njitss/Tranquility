@@ -7,11 +7,12 @@ import {
   BookmarkSchema,
   CollectionSchema,
   CreateCollectionInputSchema,
+  DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_PALETTE,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   DefinitionLookupResultSchema,
   EpubCfiSchema,
-  HIGHLIGHT_COLORS,
   HighlightColorSchema,
   HighlightSchema,
   ImportEpubResultSchema,
@@ -34,14 +35,19 @@ describe("Library domain schemas", () => {
     expect(() => EpubCfiSchema.parse("not-a-cfi")).toThrow();
     expect(() => EpubCfiSchema.parse("epubcfi()")).toThrow();
 
-    expect(HIGHLIGHT_COLORS).toEqual([
+    expect(DEFAULT_HIGHLIGHT_COLOR).toBe("botanical-sage");
+    expect(DEFAULT_HIGHLIGHT_PALETTE.map((entry) => entry.id)).toEqual([
       "botanical-sage",
       "seafoam-teal",
       "cerulean",
       "iris-plum",
       "coral-rose",
     ]);
-    expect(HighlightColorSchema.options).toEqual(HIGHLIGHT_COLORS);
+    expect(HighlightColorSchema.parse("botanical-sage")).toBe("botanical-sage");
+    expect(HighlightColorSchema.parse("hlc-123e4567-e89b-12d3-a456-426614174000")).toBe(
+      "hlc-123e4567-e89b-12d3-a456-426614174000",
+    );
+    expect(() => HighlightColorSchema.parse("Not A Color")).toThrow();
 
     const highlightAnchor = AnnotationAnchorSchema.parse({
       cfi: "epubcfi(/6/4!/4/10,/1:0,/1:14)",

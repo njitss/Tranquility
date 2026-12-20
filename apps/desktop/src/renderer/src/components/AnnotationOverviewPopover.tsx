@@ -20,13 +20,13 @@ import {
 import {
   type Bookmark,
   type Chapter,
-  HIGHLIGHT_COLORS,
+  DEFAULT_HIGHLIGHT_PALETTE_IDS,
   type Highlight,
   type HighlightColor,
   type Note,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useMemo, useState } from "react";
-import { HIGHLIGHT_COLOR_META, copyTextToClipboard } from "./TextSelectionPopover.js";
+import { copyTextToClipboard, getHighlightColorMeta } from "./TextSelectionPopover.js";
 
 export type AnnotationFilterTab = "all" | "highlights" | "bookmarks";
 
@@ -318,7 +318,7 @@ export function AnnotationOverviewPopover({
             <ul className="m-0 p-0 list-none flex flex-col gap-gutter-xs">
               {group.items.map((item) => {
                 if (item.kind === "highlight") {
-                  const meta = HIGHLIGHT_COLOR_META[item.highlight.color];
+                  const meta = getHighlightColorMeta(item.highlight.color);
                   return (
                     <li key={item.id}>
                       <button
@@ -483,8 +483,8 @@ export function AnnotationOverviewPopover({
           aria-label="Filter by highlight color"
           className="m-0 p-0 border-0 flex items-center justify-center gap-gutter-md"
         >
-          {HIGHLIGHT_COLORS.map((color) => {
-            const meta = HIGHLIGHT_COLOR_META[color];
+          {DEFAULT_HIGHLIGHT_PALETTE_IDS.map((color) => {
+            const meta = getHighlightColorMeta(color);
             const isSelected = selectedColor === color;
             return (
               <button

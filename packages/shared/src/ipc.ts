@@ -24,6 +24,12 @@ import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
+import type {
+  SyncConnectResult,
+  SyncFolderCandidate,
+  SyncFolderPickResult,
+  SyncStateSnapshot,
+} from "./sync.js";
 import type { UpdateStateSnapshot } from "./updates.js";
 import type {
   CreateCustomVoiceRequest,
@@ -153,4 +159,12 @@ export interface TranquilityBridge {
   checkForUpdates?(): Promise<UpdateStateSnapshot>;
   openUpdateRelease?(): Promise<void>;
   onUpdateStateChanged?(listener: (state: UpdateStateSnapshot) => void): () => void;
+  getSyncState?(): Promise<SyncStateSnapshot>;
+  onSyncStateChanged?(listener: (state: SyncStateSnapshot) => void): () => void;
+  detectSyncFolders?(): Promise<SyncFolderCandidate[]>;
+  pickSyncFolder?(): Promise<SyncFolderPickResult>;
+  connectSyncFolder?(path: string): Promise<SyncConnectResult>;
+  disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
+  setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
+  syncNow?(): Promise<SyncStateSnapshot>;
 }
