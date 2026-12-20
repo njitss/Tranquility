@@ -482,8 +482,11 @@ export class AppController {
     return this.tts.getActiveSessionId();
   }
 
-  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
-    await this.tts.handleReadAloudCommand(command);
+  async dispatchGenericReadAloudCommand(
+    command: ReadAloudCommand,
+    expectedSessionId?: string,
+  ): Promise<void> {
+    await this.tts.handleReadAloudCommand(command, expectedSessionId);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

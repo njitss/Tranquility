@@ -11,6 +11,7 @@ import type {
   McpServerStatus,
   PartialAppSettings,
   ReadAloudCommandMessage,
+  ReadAloudStopRequest,
   TTSAudioStreamFrame,
   TTSControlRequest,
   TTSPlaybackProgress,
@@ -64,6 +65,8 @@ const bridge: TranquilityBridge = {
     subscribeChannel(IPC_CHANNELS.LIBRARY_CHANGED, listener),
   onReadAloudCommand: (listener: (message: ReadAloudCommandMessage) => void) =>
     subscribeChannel(IPC_CHANNELS.READ_ALOUD_COMMAND, listener),
+  stopReadAloud: (request?: ReadAloudStopRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_ALOUD_STOP, request),
   onTtsAudioFrame: (listener: (frame: TTSAudioStreamFrame) => void) => {
     const unsub = subscribeChannel(IPC_CHANNELS.TTS_AUDIO_FRAME, listener);
     void ipcRenderer.invoke(IPC_CHANNELS.TTS_AUDIO_SUBSCRIBE);

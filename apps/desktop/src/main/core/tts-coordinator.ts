@@ -1178,9 +1178,19 @@ export class TTSQueueCoordinator {
     return res;
   }
 
-  handleReadAloudCommand(command: ReadAloudCommand): Promise<void> {
+  handleReadAloudCommand(command: ReadAloudCommand, expectedSessionId?: string): Promise<void> {
     const sessionId = this.activeSessionId;
     const run = async (): Promise<void> => {
+      if (expectedSessionId !== undefined && this.activeSessionId !== expectedSessionId) {
+        if (
+          command === "stop" &&
+          this.activeSessionId === null &&
+          expectedSessionId === this.lastErrorSessionId
+        ) {
+          await this.control({ action: "cancel", session_id: expectedSessionId });
+        }
+        return;
+      }
       if (!sessionId || this.activeSessionId !== sessionId) {
         return;
       }

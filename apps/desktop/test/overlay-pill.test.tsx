@@ -58,11 +58,13 @@ function createBridgeMock() {
     status: "paused" as const,
     sentence_index: 0,
   }));
+  const stopReadAloud = vi.fn(async () => {});
 
   const bridge = {
     getState,
     getSettings,
     controlSpeech,
+    stopReadAloud,
     onStateChanged: vi.fn((listener: (state: DesktopAppState) => void) => {
       stateListener = listener;
       return () => {
@@ -82,6 +84,7 @@ function createBridgeMock() {
     getState,
     getSettings,
     controlSpeech,
+    stopReadAloud,
     emitState: (state: DesktopAppState) => stateListener?.(state),
     emitSettings: (settings: AppSettings) => settingsListener?.(settings),
   };
@@ -226,7 +229,7 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.getByRole("button", { name: /Stop Read-Aloud/i })).toBeInTheDocument();
   });
 
-  it("dispatches controlSpeech pause, resume, and cancel from OverlayApp buttons", async () => {
+  it("routes Stop through owner-aware stopReadAloud while Pause/Resume dispatch controlSpeech", async () => {
     const mock = createBridgeMock();
     const speakingState = makeAppState(
       makeOverlay({
@@ -267,10 +270,10 @@ describe("OverlayPill & OverlayApp", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Stop Read-Aloud/i }));
-    expect(mock.controlSpeech).toHaveBeenLastCalledWith({
-      action: "cancel",
-      session_id: "sess-mcp",
-    });
+    expect(mock.stopReadAloud).toHaveBeenLastCalledWith({ expectedSessionId: "sess-mcp" });
+    expect(mock.controlSpeech).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "cancel" }),
+    );
   });
 
   it("does not overwrite live push updates arriving during initial OverlayApp mount fetch", async () => {

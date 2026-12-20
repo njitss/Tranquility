@@ -185,6 +185,10 @@ export class ReadingRoomReadAloudController {
     };
   }
 
+  getActiveSessionId(): string | null {
+    return this.activeSessionId;
+  }
+
   private emit(): void {
     if (!this.disposed) {
       this.onChange(this.getSnapshot());

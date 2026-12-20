@@ -66,7 +66,7 @@ export function OverlayApp() {
     };
   }, []);
 
-  const dispatchControl = (action: "pause" | "resume" | "cancel"): void => {
+  const dispatchControl = (action: "pause" | "resume"): void => {
     const bridge = window.tranquility;
     if (!bridge) {
       return;
@@ -77,12 +77,21 @@ export function OverlayApp() {
       .catch(() => {});
   };
 
+  const dispatchStop = (): void => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.stopReadAloud !== "function") {
+      return;
+    }
+    const sessionId = overlay.sessionId ?? undefined;
+    void bridge.stopReadAloud(sessionId ? { expectedSessionId: sessionId } : {}).catch(() => {});
+  };
+
   return (
     <OverlayPill
       overlay={overlay}
       onPause={() => dispatchControl("pause")}
       onResume={() => dispatchControl("resume")}
-      onStop={() => dispatchControl("cancel")}
+      onStop={dispatchStop}
     />
   );
 }

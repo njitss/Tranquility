@@ -231,7 +231,8 @@ async function bootstrapApplication(): Promise<void> {
     getActivePlayback: () => appController.getActivePlayback(),
     sendToReadingRoomWindow: (bookId, message) =>
       readerWindowManager.sendReadAloudCommand(bookId, message),
-    dispatchGeneric: (command) => appController.dispatchGenericReadAloudCommand(command),
+    dispatchGeneric: (command, options) =>
+      appController.dispatchGenericReadAloudCommand(command, options?.expectedSessionId),
   });
 
   if (runtime.headlessE2e) {
@@ -298,6 +299,10 @@ async function bootstrapApplication(): Promise<void> {
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
+      stopReadAloud: (request) =>
+        readAloudCommandDispatcher.dispatch("stop", {
+          expectedSessionId: request.expectedSessionId,
+        }),
     },
   );
   cleanupSteps.push(() => unregisterIpc());

@@ -8,7 +8,11 @@ export interface ActiveReadAloudPlayback {
 export interface ReadAloudCommandDispatcherPorts {
   getActivePlayback(): ActiveReadAloudPlayback;
   sendToReadingRoomWindow(bookId: string, message: ReadAloudCommandMessage): boolean;
-  dispatchGeneric(command: ReadAloudCommand): Promise<void>;
+  dispatchGeneric(command: ReadAloudCommand, options?: ReadAloudDispatchOptions): Promise<void>;
+}
+
+export interface ReadAloudDispatchOptions {
+  expectedSessionId?: string;
 }
 
 /**
@@ -22,8 +26,15 @@ export class ReadAloudCommandDispatcher {
     this.ports = ports;
   }
 
-  async dispatch(command: ReadAloudCommand): Promise<void> {
+  async dispatch(command: ReadAloudCommand, options: ReadAloudDispatchOptions = {}): Promise<void> {
     const { sessionId, ownerBookId } = this.ports.getActivePlayback();
+    if (
+      options.expectedSessionId !== undefined &&
+      sessionId !== null &&
+      sessionId !== options.expectedSessionId
+    ) {
+      return;
+    }
     if (sessionId && ownerBookId) {
       let delivered = false;
       try {
@@ -38,6 +49,6 @@ export class ReadAloudCommandDispatcher {
         return;
       }
     }
-    await this.ports.dispatchGeneric(command);
+    await this.ports.dispatchGeneric(command, options);
   }
 }

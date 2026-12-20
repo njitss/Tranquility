@@ -1449,6 +1449,19 @@ export function ReadingRoomView({
     );
   };
 
+  const handleReadAloudStop = () => {
+    const controller = readAloudControllerRef.current;
+    if (!controller) {
+      return;
+    }
+    const expectedSessionId = controller.getActiveSessionId();
+    if (expectedSessionId && typeof window.tranquility?.stopReadAloud === "function") {
+      void window.tranquility.stopReadAloud({ expectedSessionId }).catch(() => {});
+      return;
+    }
+    void controller.stop();
+  };
+
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
   const footerVisible = footerHovered;
   const floatingNavButtons = [
@@ -1775,7 +1788,7 @@ export function ReadingRoomView({
           isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
           onPlay={() => void readAloudControllerRef.current?.play()}
           onPause={() => void readAloudControllerRef.current?.pause()}
-          onStop={() => void readAloudControllerRef.current?.stop()}
+          onStop={handleReadAloudStop}
           onPrev={() => void readAloudControllerRef.current?.prevSentence()}
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
           onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}

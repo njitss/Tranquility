@@ -140,6 +140,20 @@ describe("preload bridge", () => {
     );
   });
 
+  it("invokes the validated Read-Aloud stop channel without a payload or with an expected session", async () => {
+    const { bridge } = electronPreloadMocks.getExposed();
+    await bridge?.stopReadAloud?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.READ_ALOUD_STOP,
+      undefined,
+    );
+
+    await bridge?.stopReadAloud?.({ expectedSessionId: "sess-1" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.READ_ALOUD_STOP, {
+      expectedSessionId: "sess-1",
+    });
+  });
+
   it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {
     const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
     expect(preloadSource).not.toMatch(/from\s+["']zod["']/);

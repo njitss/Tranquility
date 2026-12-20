@@ -9,6 +9,8 @@ import {
   LoadModelRequestSchema,
   type McpServerStatus,
   PartialAppSettingsSchema,
+  type ReadAloudStopRequest,
+  ReadAloudStopRequestSchema,
   STOPPED_MCP_SERVER_STATUS,
   TTSControlRequestSchema,
   TTSPlaybackProgressSchema,
@@ -37,6 +39,7 @@ export interface IpcHandlerOptions {
   onOpenSettings?: () => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
   mcpServer?: McpServerIpcPort;
+  stopReadAloud?: (request: ReadAloudStopRequest) => Promise<void> | void;
 }
 
 export function registerIpcHandlers(
@@ -96,6 +99,14 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TTS_CONTROL, (_event, rawRequest: unknown) => {
     const req = TTSControlRequestSchema.parse(rawRequest);
     return controller.controlSpeech(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.READ_ALOUD_STOP, (_event, rawRequest: unknown) => {
+    const req = ReadAloudStopRequestSchema.parse(rawRequest ?? {});
+    if (!options.stopReadAloud) {
+      return Promise.reject(new Error("Read-Aloud stop is unavailable."));
+    }
+    return options.stopReadAloud(req);
   });
 
   let audioHostSender: WebContents | null = null;

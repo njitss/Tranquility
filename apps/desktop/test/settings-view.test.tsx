@@ -105,6 +105,7 @@ function createBridgeMock(
       status: "paused",
       sentence_index: 0,
     }),
+    stopReadAloud: vi.fn().mockResolvedValue(undefined),
     toggleOverlay: vi.fn().mockResolvedValue(true),
     requestAccessibilityPermission: vi.fn().mockResolvedValue("granted"),
     requestInputMonitoringPermission: vi.fn().mockResolvedValue("granted"),
@@ -811,6 +812,7 @@ describe("SettingsView", () => {
       status: "cancelled",
       sentence_index: 0,
     });
+    const stopReadAloudMock = vi.fn().mockResolvedValue(undefined);
 
     const { bridge } = createBridgeMock(createTestState(), {
       loadModel: vi.fn().mockResolvedValue({
@@ -829,6 +831,7 @@ describe("SettingsView", () => {
       }),
       speak: speakMock,
       controlSpeech: controlSpeechMock,
+      stopReadAloud: stopReadAloudMock,
     });
 
     const onUpdateSettings = vi.fn();
@@ -923,10 +926,10 @@ describe("SettingsView", () => {
     await act(async () => {
       fireEvent.click(within(playbackRegion).getByRole("button", { name: /^Stop$/i }));
     });
-    expect(controlSpeechMock).toHaveBeenCalledWith({
-      action: "cancel",
-      session_id: "tts-session-9",
-    });
+    expect(stopReadAloudMock).toHaveBeenCalledWith({ expectedSessionId: "tts-session-9" });
+    expect(controlSpeechMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "cancel" }),
+    );
 
     await act(async () => {
       fireEvent.click(unloadBtn);
