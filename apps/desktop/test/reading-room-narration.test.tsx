@@ -721,7 +721,7 @@ describe("Reading Room Narration settings", () => {
       });
       expect(timerButton).toHaveTextContent("14:52");
       fireEvent.click(timerButton);
-      expect(openSettings).toHaveBeenCalledWith({ section: "read-aloud" });
+      expect(openSettings).toHaveBeenCalledWith({ section: "read-aloud", focus: "sleep-timer" });
       expect(openSettings).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
     } finally {

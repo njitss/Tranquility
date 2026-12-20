@@ -11,6 +11,7 @@ import {
   type LibraryChangeEvent,
   type LibraryRepository,
   type LibraryRpcRequest,
+  type SettingsFocusEvent,
   type SettingsSection,
   type TTSAudioStreamFrame,
   type TTSPlaybackConfig,
@@ -70,7 +71,7 @@ function installBridgeMock(overrides?: {
   stopReadAloud?: (request?: unknown) => Promise<void>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
-  onSettingsFocus?: (listener: (section: SettingsSection) => void) => () => void;
+  onSettingsFocus?: (listener: (event: SettingsSection | SettingsFocusEvent) => void) => () => void;
   openBookWindow?: (bookId: string) => Promise<void>;
   libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
   onLibraryChanged?: (listener: (event: LibraryChangeEvent) => void) => () => void;
@@ -1195,6 +1196,38 @@ describe("AppShell", () => {
       expect(within(section).getByLabelText("Speech Engine")).toBeVisible();
       // The active route stays mounted behind the modal overlay.
       expect(screen.getByText("Lanterns at Dusk")).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("expands the Sleep timer panel when bridge.onSettingsFocus carries the sleep-timer focus intent", async () => {
+    const repository = createTestLibraryRepository();
+    let focusListener: ((event: SettingsSection | SettingsFocusEvent) => void) | null = null;
+    const { restore } = installBridgeMock({
+      onSettingsFocus: vi.fn().mockImplementation((listener) => {
+        focusListener = listener;
+        return () => {};
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+
+      act(() => {
+        focusListener?.({ section: "read-aloud", focus: "sleep-timer" });
+      });
+      const section = await screen.findByTestId("read-aloud-section");
+      expect(within(section).getByRole("button", { name: "Sleep timer" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      expect(within(section).getByTestId("sleep-timer-panel")).toBeVisible();
+      expect(within(section).getByRole("button", { name: "Provider & Voice" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
     } finally {
       restore();
     }

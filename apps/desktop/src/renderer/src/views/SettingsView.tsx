@@ -39,6 +39,7 @@ import {
   type ReaderFormatting,
   ReaderFormattingSchema,
   STOPPED_MCP_SERVER_STATUS,
+  type SettingsFocus,
   type SettingsSection,
   type SyncConnectErrorReason,
   type SyncConnectResult,
@@ -51,6 +52,7 @@ import {
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useSleepTimerAnnouncement } from "../hooks/use-sleep-timer-announcement.js";
 import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
@@ -63,7 +65,7 @@ import {
   type PronunciationLexiconDraft,
   type PronunciationLexiconScope,
 } from "./settings/PronunciationLexiconCard.js";
-import { ReadAloudSection } from "./settings/ReadAloudSection.js";
+import { ReadAloudSection, SLEEP_TIMER_SEARCH_TERMS } from "./settings/ReadAloudSection.js";
 import { StorageSection } from "./settings/StorageSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
@@ -75,7 +77,7 @@ export interface SettingsViewProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onClose?: () => void;
-  focusRequest?: { section: SettingsSection; token: number } | null;
+  focusRequest?: { section: SettingsSection; focus?: SettingsFocus; token: number } | null;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
@@ -268,14 +270,7 @@ const SETTINGS_NAV_SECTIONS = [
       "Per-book",
       "Book override",
       "Preview",
-      "Sleep timer",
-      "Sleep",
-      "Timer",
-      "End of chapter",
-      "15m",
-      "30m",
-      "45m",
-      "60m",
+      ...SLEEP_TIMER_SEARCH_TERMS,
     ],
     icon: AudioLines,
   },
@@ -417,6 +412,7 @@ export function SettingsView({
   onOpenUpdateRelease,
 }: SettingsViewProps) {
   const [desktopState, setDesktopState] = useState<DesktopAppState>(DEFAULT_DESKTOP_STATE);
+  const sleepTimerAnnouncement = useSleepTimerAnnouncement(desktopState.readAloudTimer);
   const [refreshingWorker, setRefreshingWorker] = useState(false);
   const [ttsModelBusy, setTtsModelBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
@@ -1746,6 +1742,13 @@ export function SettingsView({
       aria-labelledby={titleId}
       className="h-[min(760px,calc(100vh-2rem))] w-full max-w-[980px] gap-0 overflow-hidden p-0"
     >
+      <output
+        aria-live="polite"
+        data-testid="settings-sleep-timer-announcement"
+        className="sr-only"
+      >
+        {sleepTimerAnnouncement}
+      </output>
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <aside className="flex w-full shrink-0 flex-col gap-gutter-sm border-b border-outline-variant bg-surface-container-low/60 p-gutter-md sm:w-56 sm:border-b-0 sm:border-r">
           <Text as="h2" id={titleId} variant="headline-md" className="px-0.5">
@@ -1923,6 +1926,7 @@ export function SettingsView({
                 searchQuery={searchQuery}
                 sectionMatches={titleMatchesBySection["read-aloud"]}
                 deepLinkToken={focusRequest?.section === "read-aloud" ? pendingNavFocus : null}
+                deepLinkFocus={focusRequest?.section === "read-aloud" ? focusRequest.focus : null}
                 modelBusy={ttsModelBusy}
                 cacheBusy={cacheBusy}
                 playbackBusy={playbackBusy}

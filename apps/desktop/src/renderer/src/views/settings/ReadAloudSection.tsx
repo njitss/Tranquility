@@ -41,6 +41,7 @@ import {
   type ProviderDescriptor,
   type ReadAloudSleepTimerMode,
   type ReadAloudSleepTimerSnapshot,
+  type SettingsFocus,
   formatNarrationEngineLabel,
   formatReadAloudSleepTimerRemaining,
   makeNarrationEngineKey,
@@ -65,6 +66,7 @@ export interface ReadAloudSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   deepLinkToken?: number | null;
+  deepLinkFocus?: SettingsFocus | null;
   modelBusy: boolean;
   cacheBusy: boolean;
   playbackBusy: boolean;
@@ -98,6 +100,22 @@ const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
   { mode: "45m", label: "45m", ariaLabel: "45m — 45 minutes" },
   { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
 ];
+
+export const SLEEP_TIMER_SEARCH_TERMS = [
+  "Sleep timer",
+  "Sleep",
+  "Timer",
+  "Off",
+  "End of chapter",
+  "15m",
+  "30m",
+  "45m",
+  "60m",
+  "15 minutes",
+  "30 minutes",
+  "45 minutes",
+  "60 minutes",
+] as const;
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) {
@@ -158,6 +176,7 @@ export function ReadAloudSection({
   searchQuery,
   sectionMatches,
   deepLinkToken = null,
+  deepLinkFocus = null,
   modelBusy,
   cacheBusy,
   playbackBusy,
@@ -178,10 +197,15 @@ export function ReadAloudSection({
   const [sleepTimerExpanded, setSleepTimerExpanded] = useState(false);
 
   useEffect(() => {
-    if (deepLinkToken !== null) {
+    if (deepLinkToken === null) {
+      return;
+    }
+    if (deepLinkFocus === "sleep-timer") {
+      setSleepTimerExpanded(true);
+    } else {
       setProviderExpanded(true);
     }
-  }, [deepLinkToken]);
+  }, [deepLinkToken, deepLinkFocus]);
 
   const engineOptions = providers.flatMap((provider) => {
     if (provider.models.length === 0) {
@@ -332,33 +356,9 @@ export function ReadAloudSection({
     showTestPlayback ||
     Object.keys(remainingProperties).length > 0;
   const sleepTimerTitleMatches =
-    sectionMatches ||
-    matchesSearch(
-      searchQuery,
-      SLEEP_TIMER_SUBSECTION_TITLE,
-      "Sleep timer",
-      "End of chapter",
-      "Timer",
-    );
+    sectionMatches || matchesSearch(searchQuery, ...SLEEP_TIMER_SEARCH_TERMS);
   const showSleepTimerSubsection =
-    sleepTimerTitleMatches ||
-    shouldShowRow(
-      searchQuery,
-      false,
-      "Sleep timer",
-      "Sleep",
-      "Timer",
-      "Off",
-      "End of chapter",
-      "15m",
-      "30m",
-      "45m",
-      "60m",
-      "15 minutes",
-      "30 minutes",
-      "45 minutes",
-      "60 minutes",
-    );
+    sleepTimerTitleMatches || shouldShowRow(searchQuery, false, ...SLEEP_TIMER_SEARCH_TERMS);
   const showPronunciationLexicon = shouldShowRow(
     searchQuery,
     sectionMatches,

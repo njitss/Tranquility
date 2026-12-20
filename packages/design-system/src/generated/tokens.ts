@@ -314,6 +314,9 @@ export const tokens = {
   "fab": {
     "rest-size": "46px",
     "open-width": "304px",
+    "open-width-wide": "340px",
+    "open-width-wider": "368px",
+    "open-width-widest": "404px",
     "open-height": "50px"
   },
   "voiceOrb": {

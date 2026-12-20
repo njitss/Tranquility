@@ -2,6 +2,7 @@ import {
   Button,
   Clock,
   FabPill,
+  type FabPillOpenWidth,
   Headphones,
   Icon,
   MoreHorizontal,
@@ -21,14 +22,7 @@ import {
   type ReadAloudSleepTimerSnapshot,
   formatReadAloudSleepTimerRemaining,
 } from "@tranquility/shared";
-import {
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { NARRATION_SPEED_PRESETS, formatNarrationSpeed } from "./narration-speed.js";
 import type { ReadAloudStatus } from "./read-aloud-controller.js";
 
@@ -161,14 +155,11 @@ export function ReadAloudFab({
       : sleepTimer.mode !== "off"
         ? `Sleep timer: ${timerReadout} remaining`
         : "Sleep timer off";
-  // Keep Stitch pill padding/gap while widening for the extra narration and active timer controls.
-  const pillStyle = {
-    "--tq-fab-open-width": !timerArmed
-      ? "340px"
-      : sleepTimer.mode === "end-of-chapter"
-        ? "368px"
-        : "404px",
-  } as CSSProperties;
+  const pillOpenWidth: FabPillOpenWidth = !timerArmed
+    ? "wide"
+    : sleepTimer.mode === "end-of-chapter"
+      ? "wider"
+      : "widest";
 
   const renderSpinner = (className?: string) => (
     <svg
@@ -275,9 +266,9 @@ export function ReadAloudFab({
       <FabPill
         aria-label="Read-Aloud playback controls"
         expanded={expanded}
+        openWidth={pillOpenWidth}
         rest={restIcon}
         className="border-outline-variant/85"
-        style={pillStyle}
       >
         <button
           type="button"

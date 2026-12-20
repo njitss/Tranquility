@@ -40,14 +40,12 @@ import {
   type Note,
   type PartialReaderFormatting,
   type ProviderDescriptor,
-  type ReadAloudSleepTimerMode,
   type ReadAloudSleepTimerSnapshot,
   type ReaderFormatting,
   type ReaderMargins,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
-  readAloudSleepTimerMinutes,
   resolveEffectiveNarrationSettings,
   resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
@@ -67,6 +65,7 @@ import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.j
 import { ReaderSearchPopover } from "../components/ReaderSearchPopover.js";
 import { TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
+import { useSleepTimerAnnouncement } from "../hooks/use-sleep-timer-announcement.js";
 import {
   type FoliateLocationUpdate,
   type FoliatePageCounterUpdate,
@@ -568,43 +567,7 @@ export function ReadingRoomView({
   const [readAloudTimer, setReadAloudTimer] = useState<ReadAloudSleepTimerSnapshot>(
     DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   );
-  const [sleepTimerAnnouncement, setSleepTimerAnnouncement] = useState("");
-  const previousSleepTimerRef = useRef<{
-    mode: ReadAloudSleepTimerMode;
-    available: boolean;
-  } | null>(null);
-  const sleepTimerMode = readAloudTimer.mode;
-  const sleepTimerAvailable = readAloudTimer.available;
-  const sleepTimerLastChange = readAloudTimer.lastChange;
-
-  useEffect(() => {
-    const previous = previousSleepTimerRef.current;
-    if (!previous) {
-      previousSleepTimerRef.current = {
-        mode: sleepTimerMode,
-        available: sleepTimerAvailable,
-      };
-      return;
-    }
-    if (previous.mode !== sleepTimerMode) {
-      if (sleepTimerMode === "end-of-chapter") {
-        setSleepTimerAnnouncement("Sleep timer set to end of chapter.");
-      } else {
-        const minutes = readAloudSleepTimerMinutes(sleepTimerMode);
-        if (minutes !== null) {
-          setSleepTimerAnnouncement(`Sleep timer set to ${minutes} minutes.`);
-        } else {
-          setSleepTimerAnnouncement(
-            sleepTimerLastChange === "expired" ? "Sleep timer ended." : "Sleep timer off.",
-          );
-        }
-      }
-    }
-    previousSleepTimerRef.current = {
-      mode: sleepTimerMode,
-      available: sleepTimerAvailable,
-    };
-  }, [sleepTimerMode, sleepTimerAvailable, sleepTimerLastChange]);
+  const sleepTimerAnnouncement = useSleepTimerAnnouncement(readAloudTimer);
   const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
     structuredClone(DEFAULT_APP_SETTINGS.tts),
   );
@@ -2243,6 +2206,12 @@ export function ReadingRoomView({
     void window.tranquility?.openSettings?.({ section: "read-aloud" }).catch(() => {});
   }, []);
 
+  const handleOpenSleepTimerSettings = useCallback(() => {
+    void window.tranquility
+      ?.openSettings?.({ section: "read-aloud", focus: "sleep-timer" })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (!readAloudFabVisible && narrationPopoverOpen) {
       setNarrationPopoverOpen(false);
@@ -2712,7 +2681,7 @@ export function ReadingRoomView({
           sleepTimer={readAloudTimer}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
-          onOpenSleepTimer={handleOpenReadAloudSettings}
+          onOpenSleepTimer={handleOpenSleepTimerSettings}
           narrationTriggerRef={narrationTriggerRef}
         >
           <NarrationPopover

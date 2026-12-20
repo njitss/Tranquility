@@ -26,7 +26,11 @@ export {
   CollapsibleSection,
   type CollapsibleSectionProps,
 } from "./components/CollapsibleSection.js";
-export { FabPill, type FabPillProps } from "./components/FabPill.js";
+export {
+  FabPill,
+  type FabPillOpenWidth,
+  type FabPillProps,
+} from "./components/FabPill.js";
 export {
   Checkbox,
   type CheckboxProps,

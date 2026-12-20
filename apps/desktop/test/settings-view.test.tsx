@@ -1907,17 +1907,19 @@ describe("SettingsView", () => {
     fireEvent.click(off);
     expect(setReadAloudSleepTimer).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText("Search settings"), {
-      target: { value: "sleep timer" },
-    });
-    expect(
-      within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("button", {
-        name: "Read-Aloud (TTS)",
-      }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(
-      within(screen.getByTestId("read-aloud-section")).getByTestId("sleep-timer-panel"),
-    ).toBeVisible();
+    for (const query of ["sleep timer", "15 minutes", "End of chapter"]) {
+      fireEvent.change(screen.getByLabelText("Search settings"), {
+        target: { value: query },
+      });
+      expect(
+        within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("button", {
+          name: "Read-Aloud (TTS)",
+        }),
+      ).toHaveAttribute("aria-current", "page");
+      expect(
+        within(screen.getByTestId("read-aloud-section")).getByTestId("sleep-timer-panel"),
+      ).toBeVisible();
+    }
   });
 
   it("renders active Sleep timer status in Settings and dispatches mode changes through the bridge", async () => {
@@ -1982,6 +1984,75 @@ describe("SettingsView", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Off" }));
     expect(setReadAloudSleepTimer).toHaveBeenLastCalledWith({ mode: "off" });
     await waitFor(() => expect(within(panel).queryByRole("timer")).not.toBeInTheDocument());
+  });
+
+  it("announces arm, change, off, and expiry sleep timer transitions from Settings", async () => {
+    const offAvailable: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "off",
+      available: true,
+      playback: "speaking",
+    };
+    const makeSnapshot = (
+      mode: ReadAloudSleepTimerSnapshot["mode"],
+      lastChange: ReadAloudSleepTimerSnapshot["lastChange"],
+    ): ReadAloudSleepTimerSnapshot => ({
+      ...offAvailable,
+      mode,
+      remainingMs:
+        mode === "15m"
+          ? 15 * 60 * 1000
+          : mode === "30m"
+            ? 30 * 60 * 1000
+            : mode === "45m"
+              ? 45 * 60 * 1000
+              : mode === "60m"
+                ? 60 * 60 * 1000
+                : null,
+      endOfChapter:
+        mode === "end-of-chapter" ? { chapterKey: "ch-1", isFinalChapter: false } : null,
+      lastChange,
+    });
+    const setReadAloudSleepTimer = vi.fn(async (request: { mode: string }) =>
+      makeSnapshot(request.mode as ReadAloudSleepTimerSnapshot["mode"], "changed"),
+    );
+    const { bridge, emitState } = createBridgeMock(
+      createTestState({ readAloudTimer: offAvailable }),
+      {
+        setReadAloudSleepTimer,
+      },
+    );
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const announcer = screen.getByTestId("settings-sleep-timer-announcement");
+    expect(announcer).toHaveAttribute("aria-live", "polite");
+    expect(announcer).toHaveTextContent("");
+
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    fireEvent.click(within(ttsSection).getByRole("button", { name: "Sleep timer" }));
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "15m — 15 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes."));
+    fireEvent.click(within(panel).getByRole("button", { name: "30m — 30 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 30 minutes."));
+    fireEvent.click(within(panel).getByRole("button", { name: "End of chapter" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to end of chapter."));
+    fireEvent.click(within(panel).getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer off."));
+    fireEvent.click(within(panel).getByRole("button", { name: "15m — 15 minutes" }));
+    await waitFor(() => expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes."));
+
+    act(() => {
+      emitState(createTestState({ readAloudTimer: makeSnapshot("off", "expired") }));
+    });
+    expect(announcer).toHaveTextContent("Sleep timer ended.");
   });
 
   it("omits the Updates row when update state is missing instead of fabricating a version", () => {

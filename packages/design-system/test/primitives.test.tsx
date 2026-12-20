@@ -603,5 +603,17 @@ describe("@tranquility/design-system primitives", () => {
     expect(utilitiesCss).toContain("var(--tq-fab-open-width)");
     expect(utilitiesCss).toContain("var(--tq-fab-open-height)");
     expect(utilitiesCss).toContain("cubic-bezier(0.16, 1, 0.3, 1)");
+
+    // Token-backed wider pill variants stay viewport-clamped instead of using inline magic widths.
+    cleanup();
+    render(
+      <FabPill aria-label="Wide Read-Aloud playback controls" openWidth="wider" rest={null}>
+        <button type="button">Play</button>
+      </FabPill>,
+    );
+    const wideRegion = screen.getByRole("region", { name: "Wide Read-Aloud playback controls" });
+    expect(wideRegion.style.getPropertyValue("--tq-fab-open-width")).toBe(
+      "var(--tq-fab-open-width-wider)",
+    );
   });
 });

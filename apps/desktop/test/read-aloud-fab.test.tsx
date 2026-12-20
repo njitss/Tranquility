@@ -459,6 +459,9 @@ describe("ReadAloudFab", () => {
     );
 
     const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
+    expect(region.style.getPropertyValue("--tq-fab-open-width")).toBe(
+      "var(--tq-fab-open-width-wide)",
+    );
     const expandedBar = region.querySelector(".tq-fab-expanded-bar");
     expect(expandedBar).not.toBeNull();
     expect(expandedBar).toHaveClass("gap-1");
@@ -484,6 +487,11 @@ describe("ReadAloudFab", () => {
     ]);
 
     rerender(<ReadAloudFab {...baseProps} sleepTimer={armedMinute} />);
+    expect(
+      screen
+        .getByRole("region", { name: /Read-Aloud playback controls/i })
+        .style.getPropertyValue("--tq-fab-open-width"),
+    ).toBe("var(--tq-fab-open-width-widest)");
     const timerButton = screen.getByRole("button", {
       name: "Sleep timer: 14:52 remaining",
     });
@@ -512,6 +520,11 @@ describe("ReadAloudFab", () => {
         }}
       />,
     );
+    expect(
+      screen
+        .getByRole("region", { name: /Read-Aloud playback controls/i })
+        .style.getPropertyValue("--tq-fab-open-width"),
+    ).toBe("var(--tq-fab-open-width-wider)");
     const chapterTimer = screen.getByRole("button", {
       name: "Sleep timer: stops at the end of this chapter",
     });
