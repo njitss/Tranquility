@@ -789,6 +789,73 @@ describe("PronunciationLexiconCard", () => {
     ).toHaveTextContent("Page 1 of 2");
   });
 
+  it("locks pagination during delete confirmation and in-flight deletion so inline errors and confirmation state stay visible", async () => {
+    const entries = Array.from({ length: 23 }, (_, index) =>
+      makeEntry(`Term ${index}`, `Resp ${index}`),
+    );
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ entries, onDeleteEntry })} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Term 10”" }));
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Term 10”" })).getByRole(
+        "button",
+        { name: "Cancel" },
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Term 10”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Term 10”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(entries[10]?.id);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByText("Term 10")).toBeVisible();
+    expect(screen.getByRole("group", { name: "Confirm removal of “Term 10”" })).toBeVisible();
+
+    await act(async () => {
+      releaseDelete?.(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          entries,
+          onDeleteEntry,
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    const stillOpen = screen.getByRole("group", { name: "Confirm removal of “Term 10”" });
+    expect(within(stillOpen).getByRole("alert")).toHaveTextContent(
+      PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+    );
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    fireEvent.click(within(stillOpen).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
   it(
     "disables Add pronunciation and shows the quiet limit at 2,000 paginated entries",
     { timeout: 15_000 },

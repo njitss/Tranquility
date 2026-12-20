@@ -240,7 +240,8 @@ export function PronunciationLexiconCard({
     !loadError &&
     supportsEntries &&
     confirmingId !== null &&
-    visibleEntries.some((entry) => entry.id === confirmingId);
+    pagedEntries.some((entry) => entry.id === confirmingId);
+  const paginationLocked = deleteInFlight || showDeleteConfirmation;
 
   useEffect(() => {
     const request = focusRequest;
@@ -872,7 +873,7 @@ export function PronunciationLexiconCard({
                   <Button
                     variant="utility"
                     size="sm"
-                    disabled={currentPage <= 1}
+                    disabled={paginationLocked || currentPage <= 1}
                     onClick={() => setPage(currentPage - 1)}
                   >
                     Previous
@@ -880,7 +881,7 @@ export function PronunciationLexiconCard({
                   <Button
                     variant="utility"
                     size="sm"
-                    disabled={currentPage >= totalPages}
+                    disabled={paginationLocked || currentPage >= totalPages}
                     onClick={() => setPage(currentPage + 1)}
                   >
                     Next
