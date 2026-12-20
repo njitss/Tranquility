@@ -129,6 +129,68 @@ describe("GitHubReleasesChecker", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("maps a timeout while reading the response body to timeout", async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    const fetchFn = vi.fn((_url: string, init: RequestInit) => {
+      requestSignal = init.signal ?? undefined;
+      const stream = new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    const checker = new GitHubReleasesChecker({ fetchFn: fetchFn as unknown as typeof fetch });
+
+    const pending = checker.check("0.1.0", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(requestSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(await pending).toEqual({ status: "unavailable", reason: "timeout" });
+    expect(requestSignal?.aborted).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps an external abort while reading the response body to network", async () => {
+    let requestSignal: AbortSignal | undefined;
+    const fetchFn = vi.fn((_url: string, init: RequestInit) => {
+      requestSignal = init.signal ?? undefined;
+      const stream = new ReadableStream({
+        start(controller) {
+          init.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    const checker = new GitHubReleasesChecker({ fetchFn: fetchFn as unknown as typeof fetch });
+    const controller = new AbortController();
+
+    const pending = checker.check("0.1.0", controller.signal);
+    await Promise.resolve();
+    await Promise.resolve();
+    controller.abort();
+
+    expect(await pending).toEqual({ status: "unavailable", reason: "network" });
+    expect(requestSignal?.aborted).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it("aborts the request when the supplied signal aborts", async () => {
     let requestSignal: AbortSignal | undefined;
     const fetchFn = vi.fn((_url: string, init: RequestInit) => {

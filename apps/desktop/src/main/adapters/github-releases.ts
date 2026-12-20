@@ -213,6 +213,12 @@ export class GitHubReleasesChecker implements UpdateReleaseChecker {
       try {
         payload = await response.json();
       } catch {
+        if (timedOut) {
+          return { status: "unavailable", reason: "timeout" };
+        }
+        if (signal.aborted) {
+          return { status: "unavailable", reason: "network" };
+        }
         return { status: "unavailable", reason: "malformed-response" };
       }
 
