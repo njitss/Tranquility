@@ -1354,7 +1354,7 @@ async def test_append_during_active_sentence_still_applies_sentence_pause() -> N
 
     try:
         speak = await playback.enqueue(
-            TTSSpeakRequest(text="Alpha.", sentence_pause_ms=120),
+            TTSSpeakRequest(text="Alpha.", sentence_pause_ms=500),
             tts,
         )
         await _collect_until(
@@ -1372,9 +1372,8 @@ async def test_append_during_active_sentence_still_applies_sentence_pause() -> N
             lambda e: e.type == "sentence" and e.sentence_index == 0 and e.chunk_index == 1,
             events,
         )
-
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(sub.queue.get(), timeout=0.05)
+        final_alpha_chunk = events[-1]
+        assert final_alpha_chunk.type == "sentence"
 
         await _collect_until(
             sub.queue,
@@ -1384,12 +1383,14 @@ async def test_append_during_active_sentence_still_applies_sentence_pause() -> N
         beta = next(e for e in events if e.type == "sentence" and e.sentence_index == 1)
         assert beta.type == "sentence"
         assert beta.total_sentences == 2
+        assert beta.timestamp_ms - final_alpha_chunk.timestamp_ms >= 400
     finally:
         await playback.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_mock_hold_sentences_waits_for_explicit_navigation() -> None:
+async def test_mock_hold_sentences_waits_for_explicit_navigation(monkeypatch) -> None:
+    monkeypatch.setenv("TRANQUILITY_E2E_HEADLESS", "1")
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
     playback = StreamingPlaybackQueue()
@@ -1429,6 +1430,38 @@ async def test_mock_hold_sentences_waits_for_explicit_navigation() -> None:
         )
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(sub.queue.get(), timeout=0.1)
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_mock_hold_sentences_requires_headless_e2e_mode(monkeypatch) -> None:
+    monkeypatch.delenv("TRANQUILITY_E2E_HEADLESS", raising=False)
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe(include_audio=True)
+    events: list[TTSStreamEvent] = []
+
+    try:
+        await playback.enqueue(
+            TTSSpeakRequest(
+                text="Alpha. Beta.",
+                sentence_pause_ms=0,
+                options={"hold_sentences": True},
+            ),
+            tts,
+        )
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 0,
+            events,
+        )
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 1,
+            events,
+        )
     finally:
         await playback.shutdown()
 

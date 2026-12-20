@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import time
 import uuid
@@ -606,9 +607,11 @@ class StreamingPlaybackQueue:
 
     @staticmethod
     def _holds_sentences_for_manual_advance(session: _PlaybackSession) -> bool:
-        # Test-only deterministic pacing for the mock Speech Engine; production engines ignore it.
-        return getattr(session.provider, "PROVIDER_ID", None) == "mock-tts" and bool(
-            session.params.get("hold_sentences")
+        # Headless E2E-only deterministic pacing for the mock Speech Engine; production ignores it.
+        return (
+            os.environ.get("TRANQUILITY_E2E_HEADLESS") == "1"
+            and getattr(session.provider, "PROVIDER_ID", None) == "mock-tts"
+            and bool(session.params.get("hold_sentences"))
         )
 
     async def _wait_for_manual_sentence_advance(self, session: _PlaybackSession) -> None:
