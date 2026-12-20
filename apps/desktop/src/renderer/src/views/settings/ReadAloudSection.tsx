@@ -32,6 +32,7 @@ import {
 import { ReadAloudProviderVoicePanel } from "./ReadAloudProviderVoicePanel.js";
 import { ReadAloudStatusBadge } from "./ReadAloudStatusBadge.js";
 import { ReadAloudTunePanel } from "./ReadAloudTunePanel.js";
+import { formatBytes } from "./formatBytes.js";
 import { matchesSearch, shouldShowRow } from "./search.js";
 
 export interface ReadAloudSectionProps {
@@ -76,19 +77,6 @@ export const PRONUNCIATION_LEXICON_SEARCH_TERMS = [
   "Change how the TTS reader pronounces words",
   "Add pronunciation",
 ] as const;
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) {
-    return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  }
-  if (bytes >= 1024 ** 2) {
-    return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${bytes} B`;
-}
 
 /**
  * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, and its own Pronunciation Lexicon card.

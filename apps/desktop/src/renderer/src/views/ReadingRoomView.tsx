@@ -68,7 +68,7 @@ import { NarrationPopover, type NarrationReadinessState } from "./reading-room/N
 import { PendingBookDownloadCard } from "./reading-room/PendingBookDownloadCard.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { ReaderFooter } from "./reading-room/ReaderFooter.js";
-import { ReaderHeader, type ReadingRoomPopoverState } from "./reading-room/ReaderHeader.js";
+import { ReaderHeader } from "./reading-room/ReaderHeader.js";
 import { ReaderSpreadPage } from "./reading-room/ReaderSpreadPage.js";
 import { ZenShowUiButton } from "./reading-room/ZenShowUiButton.js";
 import {
@@ -85,8 +85,9 @@ import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
 } from "./reading-room/read-aloud-controller.js";
+import type { ReadingRoomPopover } from "./reading-room/types.js";
 
-export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | "search" | null;
+export type { ReadingRoomPopover } from "./reading-room/types.js";
 
 const SEARCH_DEBOUNCE_MS = 200;
 const SEARCH_JUMP_ERROR_MESSAGE = "Couldn’t jump to this match.";
@@ -2114,7 +2115,7 @@ export function ReadingRoomView({
           headerVisible={headerVisible}
           onHeaderHoveredChange={setHeaderHovered}
           onHeaderFocusedChange={setHeaderFocused}
-          activePopover={activePopover as ReadingRoomPopoverState}
+          activePopover={activePopover}
           onTogglePopover={togglePopover}
           onTocOpenChange={(open) =>
             setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
@@ -2281,6 +2282,7 @@ export function ReadingRoomView({
       )}
 
       <FloatingPageNavigation
+        key={`nav-${formatting.zenMode}`}
         visible={!loading && book !== null && !epubPending}
         canGoPrev={canGoPrev}
         canGoNext={canGoNext}
@@ -2373,6 +2375,7 @@ export function ReadingRoomView({
       ) : null}
 
       <ReaderFooter
+        key={`footer-${formatting.zenMode}`}
         zenMode={formatting.zenMode}
         epubPending={epubPending}
         showPageNumbers={formatting.showPageNumbers}

@@ -63,6 +63,7 @@ export function DictationEnginePanel({
         panelId={panelId}
         onToggle={onToggle}
         description="Configure the local speech recognition language and dictation shortcut."
+        focusVisibleClassName="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         info={
           <InfoTooltip label="About On-Device Speech Engine">
             <span>

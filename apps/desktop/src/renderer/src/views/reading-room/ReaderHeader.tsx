@@ -21,15 +21,14 @@ import type { RefObject } from "react";
 import { AnnotationOverviewPopover } from "../../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../../components/ReaderFormattingPopover.js";
 import { TocPopover } from "./TocPopover.js";
-
-export type ReadingRoomPopoverState = "toc" | "formatting" | "annotations" | "search" | null;
+import type { ReadingRoomPopover } from "./types.js";
 
 export interface ReaderHeaderProps {
   headerVisible: boolean;
   onHeaderHoveredChange: (hovered: boolean) => void;
   onHeaderFocusedChange: (focused: boolean) => void;
-  activePopover: ReadingRoomPopoverState;
-  onTogglePopover: (target: Exclude<ReadingRoomPopoverState, null>) => void;
+  activePopover: ReadingRoomPopover;
+  onTogglePopover: (target: Exclude<ReadingRoomPopover, null>) => void;
   onTocOpenChange: (open: boolean) => void;
   onFormattingOpenChange: (open: boolean) => void;
   onAnnotationsOpenChange: (open: boolean) => void;

@@ -11,6 +11,9 @@ export interface SettingsSubsectionHeaderProps {
   info?: ReactNode;
   buttonTestId?: string;
   leading?: ReactNode;
+  rowClassName?: string;
+  hoverClassName?: string;
+  focusVisibleClassName?: string;
 }
 
 export function SettingsSubsectionHeader({
@@ -23,17 +26,24 @@ export function SettingsSubsectionHeader({
   info,
   buttonTestId,
   leading,
+  rowClassName = "flex min-w-0 items-center gap-0.5 self-start",
+  hoverClassName = "hover:bg-surface-container",
+  focusVisibleClassName = "focus-visible:outline-2 focus-visible:outline-primary",
 }: SettingsSubsectionHeaderProps) {
   return (
     <div className="flex flex-col gap-0.5">
-      <div className="flex min-w-0 items-center gap-0.5 self-start">
+      <div className={rowClassName}>
         <button
           type="button"
           data-testid={buttonTestId}
           aria-expanded={expanded}
           aria-controls={panelId}
           onClick={onToggle}
-          className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+          className={cn(
+            "group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change",
+            hoverClassName,
+            focusVisibleClassName,
+          )}
         >
           <Icon
             icon={icon}

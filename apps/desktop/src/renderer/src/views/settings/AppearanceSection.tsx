@@ -881,6 +881,8 @@ export function AppearanceSection({
                 onToggle={() => setReaderExpanded((prev) => !prev)}
                 description="Set the reading canvas theme, custom presets, and page contrast."
                 buttonTestId="reader-appearance-disclosure"
+                rowClassName="flex min-w-0 items-center gap-1 self-start"
+                hoverClassName="hover:bg-surface-container-low/70"
                 info={
                   <InfoTooltip label="About E-Reader Appearance">
                     <span>

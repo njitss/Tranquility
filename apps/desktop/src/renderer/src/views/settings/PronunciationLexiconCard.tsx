@@ -533,8 +533,18 @@ export function PronunciationLexiconCard({
     listHeadingRef,
     addButtonRef,
     cancelRef,
-    onPhraseChange: (value: string) => setDraft((prev) => ({ ...prev, phrase: value })),
-    onRespellingChange: (value: string) => setDraft((prev) => ({ ...prev, respelling: value })),
+    onPhraseChange: (value: string) => {
+      setDraft((prev) => ({ ...prev, phrase: value }));
+      if (errors.phrase) {
+        setErrors((prev) => ({ ...prev, phrase: undefined }));
+      }
+    },
+    onRespellingChange: (value: string) => {
+      setDraft((prev) => ({ ...prev, respelling: value }));
+      if (errors.respelling) {
+        setErrors((prev) => ({ ...prev, respelling: undefined }));
+      }
+    },
     onClearSaveError: () => onClearSaveError?.(),
     onClearPreviewError: () => onClearPreviewError?.(),
     onSubmit: handleSave,
