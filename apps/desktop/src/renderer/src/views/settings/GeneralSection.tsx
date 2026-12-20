@@ -1,24 +1,13 @@
 import {
   Accessibility,
-  AlertCircle,
   AppWindow,
   AudioLines,
-  Button,
   Card,
-  CircleCheck,
-  Clock,
-  Download,
-  ExternalLink,
-  Globe,
   Icon,
-  LoaderCircle,
-  type LucideIcon,
   Mic,
-  RefreshCw,
   Select,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Switch,
   Text,
   cn,
@@ -33,6 +22,15 @@ import type {
 } from "@tranquility/shared";
 import { useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
+import { PermissionActionButton } from "./PermissionActionButton.js";
+import { PermissionStatusLabel } from "./PermissionStatusLabel.js";
+import {
+  type PermissionAction,
+  type PermissionErrorState,
+  type PermissionKey,
+  ReadAloudShortcutCard,
+} from "./ReadAloudShortcutCard.js";
+import { UpdatesRow } from "./UpdatesRow.js";
 import { shouldShowRow } from "./search.js";
 
 export const GLOBE_FN_GUIDANCE =
@@ -49,9 +47,6 @@ export const ACCESSIBILITY_PASTE_HELPER_COPY =
 export const READ_ALOUD_SHORTCUT_FALLBACK_WARNING =
   "Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.";
 
-type PermissionKey = "microphone" | "speechRecognition" | "accessibility" | "inputMonitoring";
-type PermissionAction = () => unknown;
-
 export interface GeneralSectionProps {
   settings: AppSettings;
   permissions: DesktopAppState["permissions"];
@@ -66,113 +61,6 @@ export interface GeneralSectionProps {
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
-}
-
-interface UpdateStatusPresentation {
-  icon: LucideIcon;
-  label: string;
-  tone: "primary" | "muted";
-  checkTitle: string;
-  checkDisabled: boolean;
-  busy: boolean;
-  announce: "status" | "none";
-}
-
-function updateStatusPresentation(state: UpdateStateSnapshot): UpdateStatusPresentation {
-  switch (state.phase) {
-    case "update-available": {
-      const version = state.release?.version;
-      return {
-        icon: Sparkles,
-        label: version ? `· v${version} available` : "",
-        tone: "primary",
-        checkTitle: "Check for updates",
-        checkDisabled: false,
-        busy: false,
-        announce: "none",
-      };
-    }
-    case "checking":
-      return {
-        icon: RefreshCw,
-        label: "Checking…",
-        tone: "primary",
-        checkTitle: "Checking…",
-        checkDisabled: true,
-        busy: true,
-        announce: "status",
-      };
-    case "up-to-date":
-      return {
-        icon: CircleCheck,
-        label: "Up to date",
-        tone: "primary",
-        checkTitle: "Check for updates",
-        checkDisabled: false,
-        busy: false,
-        announce: "none",
-      };
-    case "unavailable": {
-      const reason = state.failure?.reason;
-      const announce = state.failure?.trigger === "manual" ? "status" : "none";
-      if (reason === "rate-limited") {
-        return {
-          icon: Clock,
-          label: "· Rate limited",
-          tone: "primary",
-          checkTitle: "Try again",
-          checkDisabled: false,
-          busy: false,
-          announce,
-        };
-      }
-      return {
-        icon: AlertCircle,
-        label: reason === "network" || reason === "timeout" ? "· Offline" : "· Check failed",
-        tone: "primary",
-        checkTitle: "Retry",
-        checkDisabled: false,
-        busy: false,
-        announce,
-      };
-    }
-    case "disabled":
-      return {
-        icon: AlertCircle,
-        label: "· Disabled",
-        tone: "muted",
-        checkTitle: "Unavailable",
-        checkDisabled: true,
-        busy: false,
-        announce: "none",
-      };
-    default:
-      return {
-        icon: RefreshCw,
-        label: "",
-        tone: "primary",
-        checkTitle: "Check for updates",
-        checkDisabled: false,
-        busy: false,
-        announce: "none",
-      };
-  }
-}
-
-function PermissionStatusIcon({ status }: { status: PermissionStatus }) {
-  if (status === "granted") {
-    return (
-      <Icon
-        icon={CircleCheck}
-        size="xs"
-        className="text-primary [&_circle]:fill-primary [&_path]:stroke-on-primary"
-      />
-    );
-  }
-  if (status === "denied") {
-    return <Icon icon={AlertCircle} size="xs" className="text-status-err" />;
-  }
-  return <Icon icon={Clock} size="xs" className="text-status-warn" />;
 }
 
 /**
@@ -194,10 +82,7 @@ export function GeneralSection({
   onOpenUpdateRelease,
 }: GeneralSectionProps) {
   const [permissionBusy, setPermissionBusy] = useState<Partial<Record<PermissionKey, boolean>>>({});
-  const [permissionError, setPermissionError] = useState<{
-    key: PermissionKey;
-    message: string;
-  } | null>(null);
+  const [permissionError, setPermissionError] = useState<PermissionErrorState | null>(null);
   const speechRecognition = permissions.speechRecognition ?? "prompt";
   const runPermissionAction = async (
     key: PermissionKey,
@@ -223,57 +108,6 @@ export function GeneralSection({
       setPermissionBusy((prev) => ({ ...prev, [key]: false }));
     }
   };
-  const renderPermissionAction = (
-    key: PermissionKey,
-    label: string,
-    status: PermissionStatus,
-    action: PermissionAction | undefined,
-    options: { forceOpen?: boolean } = {},
-  ) => {
-    if (status === "granted" && !options.forceOpen) {
-      return null;
-    }
-    if (permissionBusy[key]) {
-      return (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled
-          aria-busy="true"
-          className="gap-1 px-2 py-1 text-[11px]"
-        >
-          <Icon icon={LoaderCircle} size="xs" className="animate-spin" />
-          <span>Requesting…</span>
-        </Button>
-      );
-    }
-    const actionLabel =
-      status === "prompt" && !options.forceOpen ? `Allow ${label}` : `Open ${label} Settings`;
-    return (
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={!action}
-        onClick={() => void runPermissionAction(key, label, action)}
-        className="gap-1 px-2 py-1 text-[11px]"
-      >
-        {actionLabel}
-      </Button>
-    );
-  };
-  const renderPermissionStatus = (label: string, icon: LucideIcon, status: PermissionStatus) => (
-    <span
-      className="inline-flex items-center gap-1"
-      title={`${label}: ${status}`}
-      aria-label={`${label}: ${status}`}
-      data-permission-status={status}
-    >
-      <Icon icon={icon} size="xs" />
-      <span>{label}</span>
-      <PermissionStatusIcon status={status} />
-    </span>
-  );
-
   const showDock = shouldShowRow(
     searchQuery,
     sectionMatches,
@@ -348,9 +182,6 @@ export function GeneralSection({
     "Open Accessibility Settings",
     "About Dictation permissions",
   );
-  const updateStatus = resolvedUpdateState ? updateStatusPresentation(resolvedUpdateState) : null;
-  const updateRelease =
-    resolvedUpdateState?.phase === "update-available" ? resolvedUpdateState.release : null;
 
   const showShortcutCard = shouldShowRow(
     searchQuery,
@@ -381,92 +212,12 @@ export function GeneralSection({
         </div>
 
         <div className="flex flex-col gap-2.5">
-          {resolvedUpdateState && updateStatus && showUpdates ? (
-            <div
-              data-testid="updates-row"
-              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-            >
-              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                <Icon
-                  icon={updateStatus.icon}
-                  size="xs"
-                  className={cn(
-                    updateStatus.tone === "primary" ? "text-primary" : "text-on-surface-variant",
-                    updateStatus.busy && "animate-spin",
-                  )}
-                />
-                <span className="font-ui text-[13px] leading-snug text-on-surface">Updates</span>
-                <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
-                  v{resolvedUpdateState.currentVersion}
-                </span>
-                {updateStatus.label ? (
-                  updateStatus.announce === "status" ? (
-                    <output
-                      aria-live="polite"
-                      aria-busy={updateStatus.busy ? true : undefined}
-                      data-testid="updates-status"
-                      className="font-ui text-[12px] leading-snug text-primary"
-                    >
-                      {updateStatus.label}
-                    </output>
-                  ) : (
-                    <span
-                      data-testid="updates-status"
-                      className={cn(
-                        "font-ui text-[12px] leading-snug",
-                        updateStatus.tone === "primary"
-                          ? "text-primary"
-                          : "text-on-surface-variant",
-                      )}
-                    >
-                      {updateStatus.label}
-                    </span>
-                  )
-                ) : null}
-              </div>
-              <div className="flex items-center gap-0.5 shrink-0">
-                {updateRelease ? (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="updates-download"
-                      aria-label={`Download update v${updateRelease.version}`}
-                      title={`Download update v${updateRelease.version}`}
-                      onClick={() => void onOpenUpdateRelease?.()}
-                      className="w-7 h-7 rounded-default inline-flex items-center justify-center text-primary hover:bg-surface-container shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <Icon icon={Download} size="sm" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="updates-release-notes"
-                      aria-label="View release notes"
-                      title={`View v${updateRelease.version} release notes on GitHub`}
-                      onClick={() => void onOpenUpdateRelease?.()}
-                      className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <Icon icon={ExternalLink} size="sm" />
-                    </button>
-                  </>
-                ) : null}
-                <button
-                  type="button"
-                  data-testid="updates-check"
-                  aria-label="Check for updates"
-                  title={updateStatus.checkTitle}
-                  aria-busy={updateStatus.busy ? true : undefined}
-                  disabled={updateStatus.checkDisabled}
-                  onClick={() => void onCheckForUpdates?.()}
-                  className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <Icon
-                    icon={RefreshCw}
-                    size="sm"
-                    className={updateStatus.busy ? "animate-spin" : undefined}
-                  />
-                </button>
-              </div>
-            </div>
+          {resolvedUpdateState && showUpdates ? (
+            <UpdatesRow
+              updateState={resolvedUpdateState}
+              onCheckForUpdates={onCheckForUpdates}
+              onOpenUpdateRelease={onOpenUpdateRelease}
+            />
           ) : null}
 
           {showWindowStartup ? (
@@ -568,132 +319,18 @@ export function GeneralSection({
           ) : null}
 
           {showShortcutCard ? (
-            <div
-              data-testid="read-aloud-shortcut-card"
-              className="flex flex-col gap-2.5 border-t border-outline-variant/60 px-3 py-2"
-            >
-              <div className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
-                <Icon icon={Globe} size="xs" className="text-on-surface-variant" />
-                <span>Read-Aloud Shortcut</span>
-                <InfoTooltip label="About Read-Aloud Shortcut">
-                  <span data-testid="read-aloud-shortcut-guidance">{GLOBE_FN_GUIDANCE}</span>
-                  <span data-testid="post-event-capture-guidance">
-                    {POST_EVENT_CAPTURE_GUIDANCE}
-                  </span>
-                  {permissions.postEvent !== "granted" ? (
-                    <span data-testid="post-event-missing-guidance">
-                      PostEvent access is not granted yet. Enable Tranquility under System Settings
-                      → Privacy &amp; Security → Accessibility.
-                    </span>
-                  ) : null}
-                </InfoTooltip>
-              </div>
-
-              <div
-                data-testid="read-aloud-shortcut-status"
-                data-shortcut-active={readAloudShortcut.active}
-              >
-                {readAloudShortcut.active === "Option+Fn" ? (
-                  <output
-                    aria-label="Active Read-Aloud shortcut: Option+Fn"
-                    data-shortcut-status="option-fn"
-                    className="inline-flex items-center gap-1.5 font-ui text-ui-md text-on-surface"
-                  >
-                    <Icon
-                      icon={CircleCheck}
-                      size="xs"
-                      className="text-primary [&_circle]:fill-primary [&_path]:stroke-on-primary"
-                    />
-                    <span>Option+Fn is active.</span>
-                  </output>
-                ) : readAloudShortcut.active === "Option+S" ? (
-                  <div
-                    role="alert"
-                    data-testid="read-aloud-shortcut-fallback-warning"
-                    className="flex items-start gap-1.5"
-                  >
-                    <Icon
-                      icon={AlertCircle}
-                      size="xs"
-                      className="mt-0.5 shrink-0 text-status-warn"
-                    />
-                    <Text variant="ui-md" className="text-status-warn">
-                      {READ_ALOUD_SHORTCUT_FALLBACK_WARNING}
-                    </Text>
-                  </div>
-                ) : (
-                  <div role="alert" className="flex items-start gap-1.5">
-                    <Icon
-                      icon={AlertCircle}
-                      size="xs"
-                      className="mt-0.5 shrink-0 text-status-err"
-                    />
-                    <Text variant="ui-md" className="text-status-err">
-                      Option+Fn is unavailable. No Read-Aloud shortcut is active.
-                    </Text>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col divide-y divide-outline-variant/60 border-t border-outline-variant/60">
-                <div
-                  className="flex items-center justify-between gap-2 py-2"
-                  data-testid="accessibility-permission-row"
-                >
-                  <span
-                    className="inline-flex items-center gap-1.5 font-ui text-label-md text-on-surface-variant"
-                    title={`Accessibility: ${permissions.accessibility}`}
-                    aria-label={`Accessibility: ${permissions.accessibility}`}
-                    data-permission-status={permissions.accessibility}
-                  >
-                    <Icon icon={Accessibility} size="xs" />
-                    <span>Accessibility</span>
-                    <PermissionStatusIcon status={permissions.accessibility} />
-                  </span>
-                  {permissions.accessibility !== "granted" || permissions.postEvent !== "granted"
-                    ? renderPermissionAction(
-                        "accessibility",
-                        "Accessibility",
-                        permissions.accessibility,
-                        onRequestAccessibilityPermission,
-                        { forceOpen: permissions.accessibility === "granted" },
-                      )
-                    : null}
-                </div>
-
-                <div
-                  className="flex items-center justify-between gap-2 py-2"
-                  data-testid="input-monitoring-permission-row"
-                >
-                  <span
-                    className="inline-flex items-center gap-1.5 font-ui text-label-md text-on-surface-variant"
-                    title={`Input Monitoring: ${permissions.inputMonitoring}`}
-                    aria-label={`Input Monitoring: ${permissions.inputMonitoring}`}
-                    data-permission-status={permissions.inputMonitoring}
-                  >
-                    <Icon icon={ShieldCheck} size="xs" />
-                    <span>Input Monitoring</span>
-                    <PermissionStatusIcon status={permissions.inputMonitoring} />
-                  </span>
-                  {permissions.inputMonitoring !== "granted"
-                    ? renderPermissionAction(
-                        "inputMonitoring",
-                        "Input Monitoring",
-                        permissions.inputMonitoring,
-                        onRequestInputMonitoringPermission,
-                      )
-                    : null}
-                </div>
-                {permissionError?.key === "inputMonitoring" ? (
-                  <p
-                    role="alert"
-                    className="m-0 py-2 font-ui text-[11px] leading-snug text-status-err"
-                  >
-                    {permissionError.message}
-                  </p>
-                ) : null}
-              </div>
-            </div>
+            <ReadAloudShortcutCard
+              readAloudShortcut={readAloudShortcut}
+              permissions={permissions}
+              permissionBusy={permissionBusy}
+              permissionError={permissionError}
+              globeFnGuidance={GLOBE_FN_GUIDANCE}
+              postEventCaptureGuidance={POST_EVENT_CAPTURE_GUIDANCE}
+              fallbackWarning={READ_ALOUD_SHORTCUT_FALLBACK_WARNING}
+              onRequestPermission={runPermissionAction}
+              onRequestAccessibilityPermission={onRequestAccessibilityPermission}
+              onRequestInputMonitoringPermission={onRequestInputMonitoringPermission}
+            />
           ) : null}
 
           {showPermissions ? (
@@ -711,41 +348,70 @@ export function GeneralSection({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-ui text-label-md text-on-surface-variant">
                   <div className="inline-flex flex-wrap items-center gap-1.5">
-                    {renderPermissionStatus("Microphone", Mic, permissions.microphone)}
-                    {renderPermissionAction(
-                      "microphone",
-                      "Microphone",
-                      permissions.microphone,
-                      onRequestMicrophonePermission,
-                    )}
+                    <PermissionStatusLabel
+                      label="Microphone"
+                      icon={Mic}
+                      status={permissions.microphone}
+                    />
+                    <PermissionActionButton
+                      label="Microphone"
+                      status={permissions.microphone}
+                      busy={Boolean(permissionBusy.microphone)}
+                      disabled={!onRequestMicrophonePermission}
+                      onClick={() =>
+                        void runPermissionAction(
+                          "microphone",
+                          "Microphone",
+                          onRequestMicrophonePermission,
+                        )
+                      }
+                    />
                   </div>
                   <div className="inline-flex flex-wrap items-center gap-1.5">
-                    {renderPermissionStatus("Speech Recognition", AudioLines, speechRecognition)}
-                    {renderPermissionAction(
-                      "speechRecognition",
-                      "Speech Recognition",
-                      speechRecognition,
-                      onRequestSpeechRecognitionPermission,
-                    )}
+                    <PermissionStatusLabel
+                      label="Speech Recognition"
+                      icon={AudioLines}
+                      status={speechRecognition}
+                    />
+                    <PermissionActionButton
+                      label="Speech Recognition"
+                      status={speechRecognition}
+                      busy={Boolean(permissionBusy.speechRecognition)}
+                      disabled={!onRequestSpeechRecognitionPermission}
+                      onClick={() =>
+                        void runPermissionAction(
+                          "speechRecognition",
+                          "Speech Recognition",
+                          onRequestSpeechRecognitionPermission,
+                        )
+                      }
+                    />
                   </div>
                   {permissions.accessibility !== "granted" ||
                   permissions.postEvent !== "granted" ? (
                     <div className="inline-flex flex-wrap items-center gap-1.5">
-                      {renderPermissionStatus(
-                        "Accessibility",
-                        Accessibility,
-                        permissions.accessibility,
-                      )}
+                      <PermissionStatusLabel
+                        label="Accessibility"
+                        icon={Accessibility}
+                        status={permissions.accessibility}
+                      />
                       <InfoTooltip label="About Accessibility permission">
                         <span>{ACCESSIBILITY_PASTE_HELPER_COPY}</span>
                       </InfoTooltip>
-                      {renderPermissionAction(
-                        "accessibility",
-                        "Accessibility",
-                        permissions.accessibility,
-                        onRequestAccessibilityPermission,
-                        { forceOpen: permissions.accessibility === "granted" },
-                      )}
+                      <PermissionActionButton
+                        label="Accessibility"
+                        status={permissions.accessibility}
+                        busy={Boolean(permissionBusy.accessibility)}
+                        disabled={!onRequestAccessibilityPermission}
+                        forceOpen={permissions.accessibility === "granted"}
+                        onClick={() =>
+                          void runPermissionAction(
+                            "accessibility",
+                            "Accessibility",
+                            onRequestAccessibilityPermission,
+                          )
+                        }
+                      />
                     </div>
                   ) : null}
                 </div>

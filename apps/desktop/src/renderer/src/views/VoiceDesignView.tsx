@@ -1,28 +1,3 @@
-import {
-  AudioLines,
-  BookOpen,
-  Button,
-  ChevronDown,
-  ChevronRight,
-  FileAudio,
-  FileText,
-  Film,
-  Globe,
-  Headphones,
-  Icon,
-  Mic,
-  Pause,
-  PenLine,
-  Play,
-  ProgressBar,
-  Save,
-  Square,
-  Tag,
-  Type,
-  Upload,
-  VoiceOrb,
-  cn,
-} from "@tranquility/design-system";
 import type {
   AppSettings,
   CustomVoice,
@@ -41,15 +16,12 @@ import {
   playWavBytes,
   startMicRecording,
 } from "../lib/wav-encoder.js";
+import { CloneFromAudioCard } from "./voice-design/CloneFromAudioCard.js";
+import { PreviewSaveCard } from "./voice-design/PreviewSaveCard.js";
 import { SavedVoiceModal } from "./voice-design/SavedVoiceModal.js";
-import {
-  LanguageFlag,
-  VOICE_LANGUAGE_OPTIONS,
-  VoiceCollapsibleCard,
-  WaveformBars,
-  formatDurationClock,
-  getLanguageLabel,
-} from "./voice-design/VoiceUiHelpers.js";
+import { SavedVoicesSection } from "./voice-design/SavedVoicesSection.js";
+import { VoicePromptCard } from "./voice-design/VoicePromptCard.js";
+import type { ActiveVoiceTake } from "./voice-design/types.js";
 
 const VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
 const VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
@@ -58,39 +30,8 @@ const VOICE_DESIGN_DOWNLOAD_KEY = `${VOICE_DESIGN_PROVIDER_ID}:${VOICE_DESIGN_MO
 const QWEN3_BASE_PROVIDER_ID = "qwen3-tts-base";
 const QWEN3_BASE_DEFAULT_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
 
-const VOICE_PROMPT_PRESETS = [
-  {
-    label: "Warm Literary Baritone",
-    icon: BookOpen,
-    prompt:
-      "Calm, articulate British narrator, warm low-mid resonance, measured literary pacing, clear diction without theatricality.",
-  },
-  {
-    label: "Calm Documentary Narrator",
-    icon: Film,
-    prompt:
-      "Steady, unhurried documentary narrator with grounded neutral warmth, crisp consonants, and natural breath pauses.",
-  },
-  {
-    label: "Crisp Studio Essayist",
-    icon: PenLine,
-    prompt:
-      "Clean, intimate studio essayist voice, light mid-range clarity, poised editorial cadence for long-form nonfiction.",
-  },
-] as const;
-
 const DEFAULT_PREVIEW_SENTENCE =
   "In a quiet library, every well-turned phrase settles clearly on the ear.";
-
-interface ActiveVoiceTake {
-  source: "cloned" | "designed";
-  wavBytes: Uint8Array;
-  durationSec: number;
-  description?: string;
-  refText?: string;
-  language: string;
-  originLabel: string;
-}
 
 export interface VoiceDesignViewProps {
   bridge?: TranquilityBridge;
@@ -543,388 +484,73 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         ) : null}
       </header>
 
-      {/* Borderless SAVED VOICES grid matching Stitch Voice Design — B */}
-      <section
-        aria-label="Saved Voices"
-        data-testid="saved-voices-section"
-        className="flex flex-col gap-1.5"
-      >
-        <button
-          type="button"
-          onClick={() => setSavedOpen((prev) => !prev)}
-          aria-expanded={savedOpen}
-          aria-controls="saved-voices-grid"
-          className="w-full px-1 py-0.5 flex items-center justify-between gap-gutter-sm text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
-        >
-          <span className="font-label text-[11px] leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
-            SAVED VOICES
-          </span>
-          <Icon
-            icon={savedOpen ? ChevronDown : ChevronRight}
-            size="sm"
-            className="text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change"
-          />
-        </button>
+      <SavedVoicesSection
+        voices={voices}
+        open={savedOpen}
+        onToggle={() => setSavedOpen((prev) => !prev)}
+        isVoiceActive={isVoiceActive}
+        onSelectVoice={setSelectedVoice}
+      />
 
-        <div id="saved-voices-grid" hidden={!savedOpen}>
-          {voices.length === 0 ? (
-            <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-[12px] text-on-surface-variant">
-              No saved Custom Voices yet.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {voices.map((voice) => {
-                const active = isVoiceActive(voice);
-                return (
-                  <button
-                    key={voice.id}
-                    type="button"
-                    onClick={() => setSelectedVoice(voice)}
-                    className="tq-voice-card w-full text-left p-2 flex items-center gap-2 group cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
-                      <VoiceOrb
-                        palette={voice.orbPalette}
-                        seed={voice.orbSeed}
-                        resolution={96}
-                        animate
-                        className="w-8 h-8 block group-hover:scale-105 transition-transform duration-state-change"
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0 min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-title text-[13px] leading-snug font-semibold text-on-surface truncate">
-                          {voice.name}
-                        </span>
-                        {active ? (
-                          <span
-                            aria-label="Active in Read-Aloud"
-                            className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"
-                          />
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-1 text-on-surface-variant">
-                        <LanguageFlag language={voice.language} className="w-3 h-3" />
-                        <span className="font-ui text-[12px] leading-tight truncate">
-                          {getLanguageLabel(voice.language)}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Card 1: Clone from Audio */}
-      <VoiceCollapsibleCard
-        title="Clone from Audio"
-        icon={Mic}
+      <CloneFromAudioCard
         open={cloneOpen}
         onOpenChange={setCloneOpen}
-        testId="clone-from-audio-section"
-      >
-        <div className="flex flex-col gap-1">
-          <span className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface">
-            <Icon icon={FileAudio} size="xs" className="text-on-surface-variant" />
-            <span>Reference Audio</span>
-          </span>
-          <div
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDropAudio}
-            className={cn(
-              "rounded-control bg-transparent border border-dashed px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors duration-state-change",
-              dragActive ? "border-primary bg-primary/5" : "border-outline-variant/80",
-            )}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              {recording ? (
-                <>
-                  <span className="font-ui text-[13px] leading-snug text-on-surface">
-                    Recording sample…
-                  </span>
-                  <span className="font-mono text-[11px] leading-none tabular-nums text-primary">
-                    {formatDurationClock(recordElapsedSec)}
-                  </span>
-                </>
-              ) : activeTake?.source === "cloned" ? (
-                <>
-                  <span className="font-ui text-[13px] leading-snug text-on-surface truncate">
-                    {activeTake.originLabel}
-                  </span>
-                  <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
-                    {formatDurationClock(activeTake.durationSec)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="font-ui text-[13px] leading-snug text-on-surface-variant">
-                    Drop audio or record a sample
-                  </span>
-                  <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
-                    Max 10MB
-                  </span>
-                </>
-              )}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".wav,.mp3,.m4a,.flac,.ogg,.webm,audio/*"
-                aria-label="Upload audio clip"
-                className="hidden"
-                onChange={(event) => void handleUploadFile(event)}
-              />
-              <button
-                type="button"
-                disabled={recording}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <Icon icon={Upload} size="xs" />
-                <span>Upload</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleToggleRecording()}
-                className={cn(
-                  "inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
-                  recording ? "text-error" : "text-on-surface hover:text-primary",
-                )}
-              >
-                <Icon icon={recording ? Square : Mic} size="xs" />
-                <span>{recording ? `Stop (${recordElapsedSec} s)` : "Record"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        recording={recording}
+        recordElapsedSec={recordElapsedSec}
+        activeTake={activeTake}
+        dragActive={dragActive}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDropAudio}
+        fileInputRef={fileInputRef}
+        onUploadFile={(event) => void handleUploadFile(event)}
+        onToggleRecording={() => void handleToggleRecording()}
+        cloneTranscript={cloneTranscript}
+        onCloneTranscriptChange={setCloneTranscript}
+      />
 
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="clone-voice-transcript"
-            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
-          >
-            <Icon icon={FileText} size="xs" className="text-on-surface-variant" />
-            <span>Spoken Transcript</span>
-          </label>
-          <div className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
-            <textarea
-              id="clone-voice-transcript"
-              rows={2}
-              value={cloneTranscript}
-              placeholder="Optional: exact words spoken in the reference recording..."
-              onChange={(event) => setCloneTranscript(event.target.value)}
-              className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none resize-none"
-            />
-          </div>
-        </div>
-      </VoiceCollapsibleCard>
-
-      {/* Card 2: Voice Design */}
-      <VoiceCollapsibleCard
-        title="Voice Design"
-        icon={AudioLines}
+      <VoicePromptCard
         open={designOpen}
         onOpenChange={setDesignOpen}
-        testId="design-from-prompt-section"
-      >
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="design-voice-description"
-            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
-          >
-            <Icon icon={Mic} size="xs" className="text-on-surface-variant" />
-            <span>Voice Description</span>
-          </label>
-          <div className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 flex flex-col gap-2 transition-colors duration-state-change">
-            <textarea
-              id="design-voice-description"
-              rows={2}
-              value={designDescription}
-              placeholder="What should the voice sound like?"
-              onChange={(event) => setDesignDescription(event.target.value)}
-              className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none resize-none"
-            />
+        designDescription={designDescription}
+        onDesignDescriptionChange={setDesignDescription}
+        onApplyPreset={(preset) => {
+          setDesignDescription(preset.prompt);
+          if (!voiceName.trim()) {
+            setVoiceName(preset.label);
+          }
+        }}
+        previewSentence={previewSentence}
+        onPreviewSentenceChange={setPreviewSentence}
+        voiceLanguage={voiceLanguage}
+        onVoiceLanguageChange={setVoiceLanguage}
+      />
 
-            {designDescription.trim().length === 0 ? (
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                {VOICE_PROMPT_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setDesignDescription(preset.prompt);
-                      if (!voiceName.trim()) {
-                        setVoiceName(preset.label);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent border border-dotted border-outline-variant font-label text-[11px] leading-tight font-medium text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon icon={preset.icon} size={13} />
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-start">
-          <div className="sm:col-span-8 flex flex-col gap-1">
-            <label
-              htmlFor="design-preview-sentence"
-              className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
-            >
-              <Icon icon={Type} size="xs" className="text-on-surface-variant" />
-              <span>Preview Sentence</span>
-            </label>
-            <input
-              id="design-preview-sentence"
-              type="text"
-              value={previewSentence}
-              onChange={(event) => setPreviewSentence(event.target.value)}
-              className="w-full rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus:border-primary px-2.5 py-1.5 font-ui text-[13px] leading-snug text-on-surface focus:outline-none transition-colors duration-state-change"
-            />
-          </div>
-
-          <div className="sm:col-span-4 flex flex-col gap-1">
-            <label
-              htmlFor="design-voice-language"
-              className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
-            >
-              <Icon icon={Globe} size="xs" className="text-on-surface-variant" />
-              <span>Language</span>
-            </label>
-            <div className="relative flex items-center rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary transition-colors duration-state-change">
-              <span className="pl-2 flex items-center shrink-0 pointer-events-none">
-                <LanguageFlag language={voiceLanguage} className="w-3.5 h-3.5" />
-              </span>
-              <select
-                id="design-voice-language"
-                value={voiceLanguage}
-                onChange={(event) => setVoiceLanguage(event.target.value)}
-                className="w-full border-0 bg-transparent pl-1.5 pr-2 py-1.5 font-ui text-[13px] leading-snug text-on-surface focus:outline-none cursor-pointer"
-              >
-                {VOICE_LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-      </VoiceCollapsibleCard>
-
-      {/* Card 3: Preview & Save */}
-      <VoiceCollapsibleCard
-        title="Preview & Save"
-        icon={Headphones}
+      <PreviewSaveCard
         open={previewSaveOpen}
         onOpenChange={setPreviewSaveOpen}
-        testId="preview-save-section"
-      >
-        <div className="rounded-control bg-transparent border border-outline-variant/80 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <button
-              type="button"
-              disabled={!activeTake}
-              onClick={() => void handleToggleTakePlayback()}
-              aria-label={takePlaying ? "Pause audition take" : "Play audition take"}
-              className="w-7 h-7 bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
-            >
-              <Icon icon={takePlaying ? Pause : Play} size="sm" />
-            </button>
-
-            <WaveformBars count={12} playing={takePlaying} muted={!activeTake} />
-
-            <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant shrink-0">
-              {formatDurationClock(activeTake?.durationSec ?? 0)}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={!bridge?.previewVoiceDesign || designBusy}
-            onClick={() => void handleGeneratePreview()}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <Icon icon={AudioLines} size="xs" />
-            <span>{designBusy ? "Synthesizing…" : "Generate Preview"}</span>
-          </button>
-        </div>
-
-        {showDownloadBar ? (
-          <div className="rounded-control border border-outline-variant bg-surface-container/60 px-3 py-2 flex items-center gap-gutter-sm">
-            <ProgressBar
-              value={downloadPercent}
-              max={100}
-              aria-label="Voice Design model download progress"
-              label={
-                voiceDesignDownload?.state === "loading"
-                  ? "Loading VoiceDesign…"
-                  : `Downloading VoiceDesign… ${downloadPercent}%`
-              }
-              className="flex-1 min-w-0"
-            />
-            <Button
-              variant="utility"
-              size="sm"
-              disabled={!bridge?.cancelModelDownload}
-              onClick={() => void handleCancelVoiceDesignDownload()}
-              className="rounded-control"
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="voice-name-input"
-            className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
-          >
-            <Icon icon={Tag} size="xs" className="text-on-surface-variant" />
-            <span>Voice Name</span>
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex-1 min-w-0 rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
-              <input
-                id="voice-name-input"
-                type="text"
-                value={voiceName}
-                placeholder="What should the voice be called?"
-                onChange={(event) => setVoiceName(event.target.value)}
-                className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none"
-              />
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!canSaveVoice}
-              onClick={() => void handleSaveVoice()}
-              className="rounded-control px-3 py-2 text-[12px] leading-tight font-semibold shrink-0"
-            >
-              <Icon icon={Save} size="xs" />
-              <span>{saving ? "Saving…" : savedFlash ? "Saved" : "Save"}</span>
-            </Button>
-          </div>
-        </div>
-
-        {workspaceError ? (
-          <p role="alert" className="font-ui text-[13px] leading-snug text-error m-0">
-            {workspaceError}
-          </p>
-        ) : null}
-      </VoiceCollapsibleCard>
+        activeTake={activeTake}
+        takePlaying={takePlaying}
+        onToggleTakePlayback={() => void handleToggleTakePlayback()}
+        designBusy={designBusy}
+        canPreview={Boolean(bridge?.previewVoiceDesign)}
+        onGeneratePreview={() => void handleGeneratePreview()}
+        showDownloadBar={showDownloadBar}
+        downloadPercent={downloadPercent}
+        downloadLoading={voiceDesignDownload?.state === "loading"}
+        onCancelDownload={() => void handleCancelVoiceDesignDownload()}
+        canCancelDownload={Boolean(bridge?.cancelModelDownload)}
+        voiceName={voiceName}
+        onVoiceNameChange={setVoiceName}
+        canSaveVoice={canSaveVoice}
+        saving={saving}
+        savedFlash={savedFlash}
+        onSave={() => void handleSaveVoice()}
+        workspaceError={workspaceError}
+      />
 
       <SavedVoiceModal
         voice={selectedVoice}

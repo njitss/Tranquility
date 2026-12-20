@@ -9,7 +9,7 @@ import {
 } from "@tranquility/design-system";
 import type { McpServerStatus } from "@tranquility/shared";
 import { useState } from "react";
-import { copyTextToClipboard } from "../../components/TextSelectionPopover.js";
+import { copyTextToClipboard } from "../../lib/clipboard.js";
 
 export const MCP_TRANSPORT_GUIDANCE =
   "Built-in Streamable HTTP is the primary option for local HTTP-capable clients. For stdio-only clients such as Claude Desktop local config, use the stdio tranquility-mcp bridge instead. Configure one or the other in a client, not both. Claude Desktop and claude.ai cloud custom connectors cannot reach 127.0.0.1. The discovery file is written with mode 0600 on macOS and Linux; on Windows, protection relies on per-user ACLs for your AppData folder.";

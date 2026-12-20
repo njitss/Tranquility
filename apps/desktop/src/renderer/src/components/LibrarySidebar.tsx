@@ -1,38 +1,26 @@
 import {
-  AlertCircle,
-  ArrowRight,
   Badge,
   BookOpen,
   Button,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Folder,
-  FolderOpen,
   Icon,
-  Input,
   Library,
   Mic,
-  Modal,
   Moon,
-  MoreHorizontal,
   Palette,
-  PenLine,
   Plus,
-  Popover,
   Settings,
   Sun,
   Text,
-  Trash2,
-  X,
   cn,
 } from "@tranquility/design-system";
 import type { AppRoute, AppTheme, Book, Collection } from "@tranquility/shared";
 import {
   type DragEvent,
   type FormEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -41,13 +29,14 @@ import {
   useState,
 } from "react";
 import {
-  type CollectionTreeNode,
-  MAX_COLLECTION_DEPTH,
-  MAX_COLLECTION_INDENT_STEPS,
   buildCollectionTree,
   canCreateCollectionInside,
   canMoveCollectionToParent,
 } from "../lib/collection-tree.js";
+import { CollectionTree } from "./library/CollectionTree.js";
+import { DeleteCollectionDialog } from "./library/DeleteCollectionDialog.js";
+import { InlineCollectionComposer } from "./library/InlineCollectionComposer.js";
+import { MoveCollectionDialog } from "./library/MoveCollectionDialog.js";
 
 const THEME_LABELS: Record<AppTheme, string> = {
   system: "System",
@@ -109,111 +98,6 @@ export interface LibrarySidebarProps {
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
-}
-
-interface CollectionOptionsMenuProps {
-  collection: Collection;
-  canCreateInside: boolean;
-  onRename: (collection: Collection) => void;
-  onCreateInside: (collection: Collection) => void;
-  onMove: (collection: Collection) => void;
-  onDelete: (collection: Collection) => void;
-  registerTrigger: (collectionId: string, node: HTMLButtonElement | null) => void;
-}
-
-function CollectionOptionsMenu({
-  collection,
-  canCreateInside,
-  onRename,
-  onCreateInside,
-  onMove,
-  onDelete,
-  registerTrigger,
-}: CollectionOptionsMenuProps) {
-  const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
-
-  return (
-    <div className="relative shrink-0">
-      <button
-        ref={(node) => {
-          anchorRef.current = node;
-          registerTrigger(collection.id, node);
-        }}
-        type="button"
-        aria-label={`Collection options ${collection.name}`}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((prev) => !prev)}
-        className={cn(
-          "w-6 h-6 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
-          open ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-        )}
-      >
-        <Icon icon={MoreHorizontal} size="md" />
-      </button>
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-        anchorRef={anchorRef}
-        aria-label={`Collection options ${collection.name}`}
-        className="absolute right-0 top-8 z-30 w-48 p-gutter-sm flex flex-col gap-gutter-xs"
-      >
-        <button
-          type="button"
-          aria-label={`Rename Collection ${collection.name}`}
-          onClick={() => {
-            setOpen(false);
-            onRename(collection);
-          }}
-          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <Icon icon={PenLine} size="xs" />
-          <span>Rename Collection</span>
-        </button>
-        {canCreateInside ? (
-          <button
-            type="button"
-            aria-label={`New Collection Inside ${collection.name}`}
-            onClick={() => {
-              setOpen(false);
-              onCreateInside(collection);
-            }}
-            className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <Icon icon={Plus} size="xs" />
-            <span>New Collection Inside</span>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          aria-label={`Move Collection ${collection.name}`}
-          onClick={() => {
-            setOpen(false);
-            anchorRef.current?.focus();
-            onMove(collection);
-          }}
-          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <Icon icon={ArrowRight} size="xs" />
-          <span>Move Collection…</span>
-        </button>
-        <button
-          type="button"
-          aria-label={`Delete Collection ${collection.name}`}
-          onClick={() => {
-            setOpen(false);
-            anchorRef.current?.focus();
-            onDelete(collection);
-          }}
-          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <Icon icon={Trash2} size="xs" />
-          <span>Delete Collection</span>
-        </button>
-      </Popover>
-    </div>
-  );
 }
 
 /**
@@ -700,286 +584,6 @@ export function LibrarySidebar({
     void moveCollectionFromDrag(sourceId, null);
   };
 
-  const renderDestinationNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
-    nodes.map((node) => {
-      const { collection, children } = node;
-      if (movingCollection && collection.id === movingCollection.id) {
-        return null;
-      }
-      const selected = moveDestination === collection.id;
-      const isCurrentParent = movingCollection?.parentId === collection.id;
-      const destinationAllowed = movingCollection
-        ? isCurrentParent ||
-          canMoveCollectionToParent(collections, movingCollection.id, collection.id)
-        : true;
-      const destinationDisabled = moving || !destinationAllowed;
-      return (
-        <li key={collection.id} className="min-w-0">
-          <label
-            title={
-              destinationAllowed
-                ? undefined
-                : `Collections can be nested up to ${MAX_COLLECTION_DEPTH} levels.`
-            }
-            className={cn(
-              "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
-              selected ? "bg-primary/10 text-on-surface" : "text-on-surface-variant",
-              destinationDisabled
-                ? "opacity-60 cursor-not-allowed"
-                : "hover:bg-surface-container cursor-pointer",
-            )}
-          >
-            <input
-              type="radio"
-              name={moveDestinationGroupName}
-              value={collection.id}
-              checked={selected}
-              onChange={() => {
-                if (destinationAllowed) {
-                  setMoveDestination(collection.id);
-                }
-              }}
-              disabled={destinationDisabled}
-              className="sr-only"
-            />
-            <span className="flex items-center gap-gutter-sm min-w-0">
-              <Icon icon={Folder} size="sm" className={selected ? "text-primary" : undefined} />
-              <span className="font-ui text-ui-md truncate">{collection.name}</span>
-            </span>
-            {selected ? <Icon icon={Check} size="xs" className="text-primary shrink-0" /> : null}
-          </label>
-          {children.length > 0 ? (
-            <ul
-              className={cn(
-                "m-0 list-none flex flex-col gap-0.5",
-                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md" : "pl-0",
-              )}
-            >
-              {renderDestinationNodes(children, depth + 1)}
-            </ul>
-          ) : null}
-        </li>
-      );
-    });
-
-  const deletingChildCollections = deletingCollection
-    ? collections.filter((collection) => collection.parentId === deletingCollection.id)
-    : [];
-  const deletingParentName = deletingCollection?.parentId
-    ? collections.find((collection) => collection.id === deletingCollection.parentId)?.name
-    : undefined;
-  const deleteBody =
-    deletingChildCollections.length > 0
-      ? deletingParentName
-        ? `This removes the Collection from your Library. Its child Collections move to “${deletingParentName}”. Books and Annotations stay in your Library.`
-        : "This removes the Collection from your Library. Its child Collections move to the top level. Books and Annotations stay in your Library."
-      : "This removes the Collection from your Library. Books and Annotations stay in your Library.";
-
-  const renderCollectionNodes = (nodes: readonly CollectionTreeNode[], depth: number): ReactNode =>
-    nodes.map((node) => {
-      const { collection, children } = node;
-      const isActive = activeRoute === "library" && activeCollectionId === collection.id;
-      const isRenaming = renamingCollectionId === collection.id;
-      const isCreatingInside = creatingCollection && creatingParentId === collection.id;
-      const canCreateInside = depth < MAX_COLLECTION_DEPTH - 1;
-      const hasChildren = children.length > 0;
-      const expanded = !collapsedCollectionIds.has(collection.id);
-      const isDragging = draggingCollectionId === collection.id;
-      const dropState =
-        draggingCollectionId !== null &&
-        dragTarget?.kind === "collection" &&
-        dragTarget.collectionId === collection.id
-          ? dragTarget.valid
-            ? "valid"
-            : "invalid"
-          : null;
-      return (
-        <li key={collection.id} className="min-w-0">
-          <fieldset
-            aria-label={`Collection ${collection.name}`}
-            data-drop-target={dropState ?? undefined}
-            draggable={!isRenaming && !movingCollection && !moving && !dragMoveInFlight}
-            onDragStart={(event) => handleCollectionDragStart(event, collection.id)}
-            onDragOver={(event) =>
-              handleCollectionDragOver(event, collection.id, hasChildren, expanded)
-            }
-            onDragLeave={(event) => handleCollectionDragLeave(event, collection.id)}
-            onDrop={(event) => handleCollectionDrop(event, collection.id)}
-            onDragEnd={handleCollectionDragEnd}
-            className="flex flex-col border-0 p-0 m-0 min-w-0"
-          >
-            {isRenaming ? (
-              <form
-                onSubmit={(event) => void handleRenameSubmit(event, collection.id)}
-                className={cn(
-                  "flex flex-col gap-gutter-xs px-gutter-xs py-0.5 rounded-sm",
-                  dropState === "valid" && "ring-2 ring-primary/60 bg-primary/10",
-                  dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
-                )}
-              >
-                <Input
-                  aria-label="Collection name"
-                  placeholder="Collection name"
-                  value={renameName}
-                  onChange={(event) => setRenameName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      closeRenameForm();
-                    }
-                  }}
-                  autoFocus
-                  disabled={renaming}
-                />
-                <div className="flex items-center justify-end gap-gutter-xs">
-                  <Button
-                    type="button"
-                    variant="tertiary"
-                    size="sm"
-                    onClick={closeRenameForm}
-                    disabled={renaming}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={renaming || !renameName.trim()}
-                  >
-                    Save
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <div
-                className={cn(
-                  "group flex items-center gap-0.5 rounded-sm",
-                  isDragging && "opacity-50",
-                  dropState === "valid" && "ring-2 ring-primary/60 bg-primary/10",
-                  dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
-                )}
-              >
-                {hasChildren ? (
-                  <button
-                    type="button"
-                    aria-label={`${expanded ? "Collapse" : "Expand"} ${collection.name}`}
-                    aria-expanded={expanded}
-                    onClick={() => toggleCollectionExpanded(collection.id)}
-                    className="w-5 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon icon={expanded ? ChevronDown : ChevronRight} size="xs" />
-                  </button>
-                ) : (
-                  <span aria-hidden="true" className="w-5 h-6 shrink-0" />
-                )}
-                <button
-                  type="button"
-                  onClick={() => onSelectCollection(collection.id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
-                    isActive
-                      ? "bg-surface-container text-on-surface"
-                      : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
-                  )}
-                >
-                  <Icon
-                    icon={FolderOpen}
-                    size="sm"
-                    className={isActive ? "text-primary" : undefined}
-                  />
-                  <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                </button>
-                <CollectionOptionsMenu
-                  collection={collection}
-                  canCreateInside={canCreateInside}
-                  onRename={openRenameForm}
-                  onCreateInside={(target) => openCreationForm(target.id)}
-                  onMove={openMoveModal}
-                  onDelete={setDeletingCollection}
-                  registerTrigger={registerCollectionTrigger}
-                />
-                {canCreateInside ? (
-                  <button
-                    type="button"
-                    aria-label={`New Collection Inside ${collection.name}`}
-                    title="New Collection Inside"
-                    onClick={() => openCreationForm(collection.id)}
-                    className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    <Icon icon={Plus} size="xs" />
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </fieldset>
-          {hasChildren && expanded ? (
-            <ul
-              className={cn(
-                "m-0 list-none flex flex-col gap-0.5",
-                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md" : "pl-0",
-              )}
-            >
-              {renderCollectionNodes(children, depth + 1)}
-            </ul>
-          ) : null}
-          {isCreatingInside && canCreateInside ? (
-            <form
-              onSubmit={(event) => void handleSubmit(event)}
-              className={cn(
-                "flex items-center gap-gutter-xs pt-gutter-xs pb-gutter-xs",
-                depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md pr-gutter-xs" : "px-gutter-xs",
-              )}
-            >
-              <input
-                ref={creationInputRef}
-                aria-label="Collection name"
-                placeholder="New Collection Inside…"
-                value={collectionName}
-                onChange={(event) => setCollectionName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    closeCreationForm();
-                  }
-                }}
-                disabled={submitting}
-                className="min-w-0 flex-1 rounded-sm border border-outline-variant bg-surface-container-low px-2 py-0.5 font-ui text-ui-md text-on-surface placeholder:text-outline transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
-              />
-              <button
-                type="button"
-                aria-label="Cancel"
-                title="Cancel"
-                onClick={closeCreationForm}
-                disabled={submitting}
-                className="w-6 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <Icon icon={X} size="xs" />
-              </button>
-              <button
-                type="submit"
-                aria-label="Create"
-                title="Create"
-                disabled={submitting || !collectionName.trim()}
-                className="w-6 h-6 rounded-sm inline-flex items-center justify-center bg-primary text-on-primary shrink-0 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <Icon icon={Check} size="xs" />
-              </button>
-            </form>
-          ) : null}
-        </li>
-      );
-    });
-
-  const currentMoveParentId = movingCollection?.parentId ?? null;
-  const canMoveToTopLevel =
-    !movingCollection ||
-    currentMoveParentId === null ||
-    canMoveCollectionToParent(collections, movingCollection.id, null);
-  const selectedMoveDestinationAllowed =
-    !movingCollection ||
-    moveDestination === currentMoveParentId ||
-    canMoveCollectionToParent(collections, movingCollection.id, moveDestination);
-  const topLevelMoveDisabled = moving || !canMoveToTopLevel;
   const topLevelDropState =
     draggingCollectionId !== null && dragTarget?.kind === "top-level"
       ? dragTarget.valid
@@ -1150,47 +754,55 @@ export function LibrarySidebar({
                       aria-label="Collections"
                       className="m-0 p-0 list-none flex flex-col gap-0.5"
                     >
-                      {renderCollectionNodes(collectionTree, 0)}
+                      <CollectionTree
+                        nodes={collectionTree}
+                        activeRoute={activeRoute}
+                        activeCollectionId={activeCollectionId}
+                        renamingCollectionId={renamingCollectionId}
+                        renameName={renameName}
+                        renaming={renaming}
+                        creatingCollection={creatingCollection}
+                        creatingParentId={creatingParentId}
+                        collectionName={collectionName}
+                        submitting={submitting}
+                        collapsedCollectionIds={collapsedCollectionIds}
+                        draggingCollectionId={draggingCollectionId}
+                        dragTarget={dragTarget}
+                        movingCollection={movingCollection}
+                        moving={moving}
+                        dragMoveInFlight={dragMoveInFlight}
+                        creationInputRef={creationInputRef}
+                        onSelectCollection={onSelectCollection}
+                        onToggleCollectionExpanded={toggleCollectionExpanded}
+                        onRenameNameChange={setRenameName}
+                        onRenameSubmit={handleRenameSubmit}
+                        onCloseRenameForm={closeRenameForm}
+                        onOpenRenameForm={openRenameForm}
+                        onOpenCreationForm={openCreationForm}
+                        onCloseCreationForm={closeCreationForm}
+                        onCollectionNameChange={setCollectionName}
+                        onCreateSubmit={handleSubmit}
+                        onOpenMoveModal={openMoveModal}
+                        onDeleteCollection={setDeletingCollection}
+                        registerCollectionTrigger={registerCollectionTrigger}
+                        onCollectionDragStart={handleCollectionDragStart}
+                        onCollectionDragOver={handleCollectionDragOver}
+                        onCollectionDragLeave={handleCollectionDragLeave}
+                        onCollectionDrop={handleCollectionDrop}
+                        onCollectionDragEnd={handleCollectionDragEnd}
+                      />
                     </ul>
                   ) : null}
 
                   {creatingCollection && creatingParentId === null ? (
-                    <form
-                      onSubmit={(event) => void handleSubmit(event)}
-                      className="flex flex-col gap-gutter-xs pt-gutter-xs px-gutter-xs"
-                    >
-                      <Input
-                        aria-label="Collection name"
-                        placeholder="Collection name"
-                        value={collectionName}
-                        onChange={(event) => setCollectionName(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") {
-                            closeCreationForm();
-                          }
-                        }}
-                        autoFocus
-                        disabled={submitting}
-                      />
-                      <div className="flex items-center justify-end gap-gutter-xs">
-                        <Button
-                          variant="tertiary"
-                          size="sm"
-                          onClick={closeCreationForm}
-                          disabled={submitting}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="sm"
-                          disabled={submitting || !collectionName.trim()}
-                        >
-                          Create
-                        </Button>
-                      </div>
-                    </form>
+                    <InlineCollectionComposer
+                      variant="top-level"
+                      value={collectionName}
+                      submitting={submitting}
+                      onChange={setCollectionName}
+                      onSubmit={handleSubmit}
+                      onCancel={closeCreationForm}
+                    />
                   ) : null}
                 </div>
               </div>
@@ -1292,151 +904,26 @@ export function LibrarySidebar({
         </button>
       </div>
 
-      {movingCollection ? (
-        <Modal
-          open
-          onOpenChange={(open) => {
-            if (!open && !moving) {
-              closeMoveModal();
-            }
-          }}
-          aria-label={`Move Collection ${movingCollection.name}`}
-          closeOnEscape={!moving}
-          closeOnBackdropClick={!moving}
-        >
-          <div className="flex flex-col gap-gutter-xs">
-            <Text as="h3" variant="title-md">
-              Move Collection…
-            </Text>
-            <Text variant="ui-md" tone="muted">
-              Choose a new parent for {movingCollection.name}.
-            </Text>
-          </div>
-          <div
-            role="radiogroup"
-            aria-label="Destination collection"
-            className="tq-nested-card p-2 bg-surface-container-lowest/80 dark:bg-surface-container-low/80 flex flex-col gap-0.5"
-          >
-            <label
-              title={
-                canMoveToTopLevel
-                  ? undefined
-                  : `Collections can be nested up to ${MAX_COLLECTION_DEPTH} levels.`
-              }
-              className={cn(
-                "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
-                moveDestination === null
-                  ? "bg-primary/10 text-on-surface"
-                  : "text-on-surface-variant",
-                topLevelMoveDisabled
-                  ? "opacity-60 cursor-not-allowed"
-                  : "hover:bg-surface-container cursor-pointer",
-              )}
-            >
-              <input
-                type="radio"
-                name={moveDestinationGroupName}
-                value=""
-                checked={moveDestination === null}
-                onChange={() => {
-                  if (canMoveToTopLevel) {
-                    setMoveDestination(null);
-                  }
-                }}
-                disabled={topLevelMoveDisabled}
-                className="sr-only"
-              />
-              <span className="flex items-center gap-gutter-sm min-w-0">
-                <Icon
-                  icon={Folder}
-                  size="sm"
-                  className={moveDestination === null ? "text-primary" : undefined}
-                />
-                <span className="font-ui text-ui-md truncate">Top level</span>
-              </span>
-              {moveDestination === null ? (
-                <Icon icon={Check} size="xs" className="text-primary shrink-0" />
-              ) : null}
-            </label>
-            <ul className="m-0 p-0 list-none flex flex-col gap-0.5">
-              {renderDestinationNodes(collectionTree, 0)}
-            </ul>
-          </div>
-          {moveError ? (
-            <div
-              role="alert"
-              className="px-3 py-2 rounded-default bg-error-container/70 border border-error/30 flex items-center gap-2"
-            >
-              <Icon icon={AlertCircle} size="xs" className="text-error shrink-0" />
-              <span className="font-ui text-[12px] text-on-error-container">
-                Unable to move Collection.
-              </span>
-            </div>
-          ) : null}
-          <div className="flex items-center justify-end gap-gutter-sm">
-            <Button variant="tertiary" onClick={closeMoveModal} disabled={moving}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              disabled={
-                moving || moveDestination === currentMoveParentId || !selectedMoveDestinationAllowed
-              }
-              onClick={() => void handleConfirmMove()}
-            >
-              {moving ? "Moving…" : "Move"}
-            </Button>
-          </div>
-        </Modal>
-      ) : null}
+      <MoveCollectionDialog
+        movingCollection={movingCollection}
+        collections={collections}
+        collectionTree={collectionTree}
+        moveDestination={moveDestination}
+        moveDestinationGroupName={moveDestinationGroupName}
+        moving={moving}
+        moveError={moveError}
+        onMoveDestinationChange={setMoveDestination}
+        onCancel={closeMoveModal}
+        onConfirm={() => void handleConfirmMove()}
+      />
 
-      {deletingCollection ? (
-        <Modal
-          open
-          onOpenChange={(open) => {
-            if (!open && !deleting) {
-              setDeletingCollection(null);
-            }
-          }}
-          role="alertdialog"
-          aria-label="Delete Collection"
-          closeOnEscape={!deleting}
-          closeOnBackdropClick={!deleting}
-        >
-          <div className="flex items-start gap-gutter-sm">
-            <span
-              aria-hidden="true"
-              className="w-9 h-9 rounded-full bg-error-container text-error flex items-center justify-center shrink-0"
-            >
-              <Icon icon={Trash2} size="sm" />
-            </span>
-            <div className="flex flex-col gap-gutter-xs">
-              <Text as="h3" variant="title-md">
-                Delete &ldquo;{deletingCollection.name}&rdquo;?
-              </Text>
-              <Text variant="ui-md" tone="muted">
-                {deleteBody}
-              </Text>
-            </div>
-          </div>
-          <div className="flex items-center justify-end gap-gutter-sm">
-            <Button
-              variant="tertiary"
-              disabled={deleting}
-              onClick={() => setDeletingCollection(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              disabled={deleting}
-              onClick={() => void handleConfirmDelete()}
-            >
-              Delete
-            </Button>
-          </div>
-        </Modal>
-      ) : null}
+      <DeleteCollectionDialog
+        deletingCollection={deletingCollection}
+        collections={collections}
+        deleting={deleting}
+        onClose={() => setDeletingCollection(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </aside>
   );
 }

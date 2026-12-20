@@ -1,0 +1,260 @@
+import {
+  AppleICloudIcon,
+  Button,
+  FolderOpen,
+  GoogleDriveIcon,
+  Icon,
+  Link2Off,
+  LoaderCircle,
+  Pause,
+  Play,
+  RefreshCw,
+  cn,
+} from "@tranquility/design-system";
+import type { SyncStateSnapshot } from "@tranquility/shared";
+import type { RefObject } from "react";
+import {
+  GoogleDriveRemoteFilesPanel,
+  type RemoteFilesState,
+} from "./GoogleDriveRemoteFilesPanel.js";
+import { ICON_ACTION_CLASS } from "./storageCopy.js";
+
+export interface SyncStatusPresentation {
+  label: string;
+  detail: string | null;
+  busy: boolean;
+}
+
+export interface ConnectedSyncPanelProps {
+  syncState: SyncStateSnapshot;
+  status: SyncStatusPresentation;
+  showPending: boolean;
+  isSyncing: boolean;
+  isPaused: boolean;
+  syncNowEnabled: boolean;
+  controlsDisabled: boolean;
+  confirmingDisconnect: boolean;
+  disconnecting: boolean;
+  disconnectError: boolean;
+  connectedFolderUsesICloud: boolean;
+  disconnectTriggerRef: RefObject<HTMLButtonElement>;
+  disconnectCancelWrapRef: RefObject<HTMLSpanElement>;
+  disconnectConfirmId: string;
+  onSyncNow: () => void;
+  onPause: () => void;
+  onResume: () => void;
+  onOpenDisconnectConfirm: () => void;
+  onCancelDisconnectConfirm: () => void;
+  onConfirmDisconnect: () => void;
+  googleDriveConnected: boolean;
+  remoteFilesOpen: boolean;
+  remoteFilesPanelId: string;
+  remoteFilesState: RemoteFilesState;
+  onToggleRemoteFiles: () => void;
+  onRetryRemoteFiles: () => void;
+}
+
+export function ConnectedSyncPanel({
+  syncState,
+  status,
+  showPending,
+  isSyncing,
+  isPaused,
+  syncNowEnabled,
+  controlsDisabled,
+  confirmingDisconnect,
+  disconnecting,
+  disconnectError,
+  connectedFolderUsesICloud,
+  disconnectTriggerRef,
+  disconnectCancelWrapRef,
+  disconnectConfirmId,
+  onSyncNow,
+  onPause,
+  onResume,
+  onOpenDisconnectConfirm,
+  onCancelDisconnectConfirm,
+  onConfirmDisconnect,
+  googleDriveConnected,
+  remoteFilesOpen,
+  remoteFilesPanelId,
+  remoteFilesState,
+  onToggleRemoteFiles,
+  onRetryRemoteFiles,
+}: ConnectedSyncPanelProps) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+          {syncState.connectedProvider === "google-drive" ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <Icon icon={GoogleDriveIcon} size="xs" className="shrink-0 text-on-surface-variant" />
+              <span
+                title="Google Drive app data folder"
+                aria-label="Sync provider: Google Drive"
+                className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+              >
+                Sync provider: Google Drive
+              </span>
+            </span>
+          ) : syncState.connectedFolderPath ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <Icon
+                icon={connectedFolderUsesICloud ? AppleICloudIcon : FolderOpen}
+                size="xs"
+                className="shrink-0 text-on-surface-variant"
+              />
+              <span
+                title={syncState.connectedFolderPath}
+                aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
+                className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+              >
+                Sync folder: {syncState.connectedFolderPath}
+              </span>
+            </span>
+          ) : null}
+          <div className="flex flex-col gap-0.5">
+            <output
+              aria-live="polite"
+              aria-busy={status.busy ? true : undefined}
+              className="flex flex-col gap-0.5"
+            >
+              <span
+                className={cn(
+                  "font-ui text-label-md",
+                  syncState.phase === "error" ? "text-status-err" : "text-on-surface",
+                )}
+              >
+                {status.label}
+              </span>
+              {status.detail && syncState.phase !== "error" ? (
+                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                  {status.detail}
+                </span>
+              ) : null}
+              {showPending ? (
+                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                  {syncState.pendingCount === 1
+                    ? "1 item still downloading"
+                    : `${syncState.pendingCount} items still downloading`}
+                </span>
+              ) : null}
+            </output>
+            {status.detail && syncState.phase === "error" ? (
+              <p role="alert" className="m-0 font-ui text-[11px] leading-snug text-status-err">
+                {status.detail}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            aria-label={isSyncing ? "Syncing…" : "Sync now"}
+            title={isSyncing ? "Syncing…" : "Sync now"}
+            aria-busy={isSyncing ? true : undefined}
+            disabled={!syncNowEnabled}
+            onClick={onSyncNow}
+            className={ICON_ACTION_CLASS}
+          >
+            <Icon
+              icon={isSyncing ? LoaderCircle : RefreshCw}
+              size="sm"
+              className={isSyncing ? "animate-spin" : undefined}
+            />
+          </button>
+          {isPaused ? (
+            <button
+              type="button"
+              aria-label="Resume"
+              title="Resume"
+              disabled={controlsDisabled}
+              onClick={onResume}
+              className={ICON_ACTION_CLASS}
+            >
+              <Icon icon={Play} size="sm" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="Pause"
+              title="Pause"
+              disabled={controlsDisabled}
+              onClick={onPause}
+              className={ICON_ACTION_CLASS}
+            >
+              <Icon icon={Pause} size="sm" />
+            </button>
+          )}
+          <button
+            ref={disconnectTriggerRef}
+            type="button"
+            aria-label="Disconnect"
+            title="Disconnect"
+            aria-expanded={confirmingDisconnect}
+            aria-controls={disconnectConfirmId}
+            disabled={controlsDisabled}
+            onClick={onOpenDisconnectConfirm}
+            className={cn(ICON_ACTION_CLASS, "hover:bg-error-container/40 hover:text-error")}
+          >
+            <Icon icon={Link2Off} size="sm" />
+          </button>
+        </div>
+      </div>
+
+      {confirmingDisconnect ? (
+        <fieldset
+          id={disconnectConfirmId}
+          aria-label="Disconnect confirmation"
+          data-testid="disconnect-confirm"
+          className="m-0 min-w-0 rounded-default p-2.5 bg-error-container/40 border border-error/30 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="font-ui text-label-md text-on-surface">
+            {syncState.connectedProvider === "google-drive"
+              ? "Disconnect Google Drive? Local books stay on this Mac. Data in Google Drive won’t be deleted."
+              : "Stop syncing with this folder? Local books stay on this Mac."}
+          </span>
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <span ref={disconnectCancelWrapRef}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={disconnecting}
+                  onClick={onCancelDisconnectConfirm}
+                >
+                  Cancel
+                </Button>
+              </span>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={disconnecting}
+                aria-busy={disconnecting ? true : undefined}
+                onClick={onConfirmDisconnect}
+              >
+                Disconnect
+              </Button>
+            </div>
+            {disconnectError ? (
+              <p role="alert" className="m-0 font-ui text-[11px] text-status-err">
+                Couldn’t disconnect. Try again.
+              </p>
+            ) : null}
+          </div>
+        </fieldset>
+      ) : null}
+
+      {googleDriveConnected ? (
+        <GoogleDriveRemoteFilesPanel
+          remoteFilesOpen={remoteFilesOpen}
+          panelId={remoteFilesPanelId}
+          remoteFilesState={remoteFilesState}
+          onToggle={onToggleRemoteFiles}
+          onRetry={onRetryRemoteFiles}
+        />
+      ) : null}
+    </div>
+  );
+}

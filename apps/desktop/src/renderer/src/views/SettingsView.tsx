@@ -69,6 +69,7 @@ import {
   PRONUNCIATION_LEXICON_SEARCH_TERMS,
   ReadAloudSection,
 } from "./settings/ReadAloudSection.js";
+import { SettingsShell } from "./settings/SettingsShell.js";
 import { StorageSection } from "./settings/StorageSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
@@ -1840,291 +1841,185 @@ export function SettingsView({
   };
 
   return (
-    <Modal
+    <SettingsShell
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) {
-          handleClose();
-        }
+      onClose={handleClose}
+      titleId={titleId}
+      sections={visibleSections}
+      activeSection={effectiveSection}
+      activeLabel={activeNavEntry.label}
+      onSelectSection={setActiveSection}
+      searchQuery={searchQuery}
+      searchFocused={searchFocused}
+      searchInputRef={searchInputRef}
+      onSearchChange={handleSearchChange}
+      onSearchFocusChange={setSearchFocused}
+      registerNavButton={(section, node) => {
+        navButtonRefs.current.set(section, node);
       }}
-      aria-labelledby={titleId}
-      className="h-[min(760px,calc(100vh-2rem))] w-full max-w-[980px] gap-0 overflow-hidden p-0"
+      isWorkerConnected={isWorkerConnected}
+      canRefreshWorker={Boolean(bridge?.refreshWorker)}
+      refreshingWorker={refreshingWorker}
+      onRefreshWorker={() => void handleRefreshWorker()}
     >
-      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        <aside className="flex w-full shrink-0 flex-col gap-gutter-sm border-b border-outline-variant bg-surface-container-low/60 p-gutter-md sm:w-56 sm:border-b-0 sm:border-r">
-          <Text as="h2" id={titleId} variant="headline-md" className="px-0.5">
-            Settings
+      {!anySectionVisible ? (
+        <Card variant="shell">
+          <Text variant="ui-md" tone="muted">
+            No settings match &ldquo;{normalizedQuery}&rdquo;.
           </Text>
-          <div className="relative">
-            <Icon
-              icon={Search}
-              size="xs"
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
-            />
-            <Input
-              ref={searchInputRef}
-              aria-label="Search settings"
-              aria-keyshortcuts="/"
-              placeholder="Search settings"
-              value={searchQuery}
-              onChange={(event) => handleSearchChange(event.target.value)}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setSearchFocused(false)}
-              className="w-full py-1.5 pl-8 pr-8"
-            />
-            {!searchFocused && searchQuery.length === 0 ? (
-              <span
-                data-testid="settings-search-keycap"
-                aria-hidden="true"
-                className="pointer-events-none absolute right-1.5 top-1/2 inline-flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1 font-mono text-[11px] leading-none text-on-surface-variant"
-              >
-                /
-              </span>
-            ) : null}
-          </div>
-          <nav
-            aria-label="Settings sections"
-            className="flex min-h-0 flex-col gap-0.5 overflow-y-auto"
-          >
-            {visibleSections.map((entry) => {
-              const active = entry.section === effectiveSection;
-              const NavIcon = entry.icon;
-              return (
-                <button
-                  key={entry.section}
-                  id={`settings-nav-${entry.section}`}
-                  ref={(node) => {
-                    navButtonRefs.current.set(entry.section, node);
-                  }}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setActiveSection(entry.section)}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-default px-2.5 py-2 text-left font-label text-[13px] leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
-                    active
-                      ? "bg-surface-container font-medium text-on-surface"
-                      : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
-                  )}
-                >
-                  <Icon
-                    icon={NavIcon}
-                    size="sm"
-                    className={cn("shrink-0", active ? "text-primary" : "text-on-surface-variant")}
-                  />
-                  <span className="truncate">{entry.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </aside>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center justify-between gap-gutter-sm px-gutter-md pb-gutter-sm pt-gutter-md">
-            <Text variant="label-md" tone="muted">
-              Settings / {activeNavEntry.label}
-            </Text>
-            <button
-              type="button"
-              aria-label="Close Settings"
-              title="Close Settings"
-              onClick={handleClose}
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-default text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <Icon icon={X} size="sm" />
-            </button>
-          </div>
-
-          <div
-            data-testid="settings-content"
-            className="min-h-0 flex-1 overflow-y-auto px-gutter-md pb-gutter-md"
-          >
-            {!isWorkerConnected ? (
-              <output
-                data-testid="worker-offline-banner"
-                className="mb-gutter-sm flex items-center justify-between gap-gutter-sm rounded-control border border-outline-variant bg-surface-container-low px-3 py-2"
-              >
-                <div className="flex items-center gap-gutter-sm min-w-0">
-                  <Icon icon={AlertCircle} size="xs" className="text-status-warn" />
-                  <Text variant="ui-md" tone="muted" className="truncate">
-                    Inference worker is unreachable.
-                  </Text>
-                </div>
-                {bridge?.refreshWorker ? (
-                  <Button
-                    variant="utility"
-                    size="sm"
-                    disabled={refreshingWorker}
-                    onClick={() => void handleRefreshWorker()}
-                  >
-                    {refreshingWorker ? "Refreshing…" : "Retry"}
-                  </Button>
-                ) : null}
-              </output>
-            ) : null}
-
-            {!anySectionVisible ? (
-              <Card variant="shell">
-                <Text variant="ui-md" tone="muted">
-                  No settings match &ldquo;{normalizedQuery}&rdquo;.
-                </Text>
-              </Card>
-            ) : effectiveSection === "general" ? (
-              <GeneralSection
-                settings={settings}
-                permissions={desktopState.permissions}
-                readAloudShortcut={desktopState.readAloudShortcut}
-                searchQuery={searchQuery}
-                sectionMatches={titleMatchesBySection.general}
-                onUpdateSettings={updateSettingsFireAndForget}
-                onRequestMicrophonePermission={
-                  typeof bridge?.requestMicrophonePermission === "function"
-                    ? handleRequestMicrophonePermission
-                    : undefined
-                }
-                onRequestSpeechRecognitionPermission={
-                  typeof bridge?.requestSpeechRecognitionPermission === "function"
-                    ? handleRequestSpeechRecognitionPermission
-                    : undefined
-                }
-                onRequestAccessibilityPermission={
-                  typeof bridge?.requestAccessibilityPermission === "function"
-                    ? handleRequestAccessibilityPermission
-                    : undefined
-                }
-                onRequestInputMonitoringPermission={
-                  typeof bridge?.requestInputMonitoringPermission === "function"
-                    ? handleRequestInputMonitoringPermission
-                    : undefined
-                }
-                updateState={updateState}
-                onCheckForUpdates={onCheckForUpdates}
-                onOpenUpdateRelease={onOpenUpdateRelease}
-              />
-            ) : effectiveSection === "appearance" ? (
-              <AppearanceSection
-                settings={settings}
-                searchQuery={searchQuery}
-                sectionMatches={titleMatchesBySection.appearance}
-                onUpdateSettings={onUpdateSettings}
-                repository={highlightRepository}
-                readerFormatting={readerFormatting}
-                onUpdateReaderFormatting={handleUpdateReaderFormatting}
-              />
-            ) : effectiveSection === "storage" ? (
-              <StorageSection
-                syncState={syncState}
-                candidates={syncCandidates}
-                connecting={syncConnecting}
-                connectError={syncConnectError}
-                onClearConnectError={() => setSyncConnectError(null)}
-                onPickFolder={handlePickSyncFolder}
-                onConnectFolder={handleConnectSyncFolder}
-                googleDriveConnectPhase={googleDriveConnectPhase}
-                onConnectGoogleDrive={handleConnectGoogleDrive}
-                onCancelGoogleDriveConnect={handleCancelGoogleDriveConnect}
-                onSyncNow={handleSyncNow}
-                onPause={handlePauseSync}
-                onResume={handleResumeSync}
-                onDisconnect={handleDisconnectSync}
-                onExportBackup={handleExportLibraryBackup}
-                onPrepareRestore={handlePrepareLibraryRestore}
-                onConfirmRestore={handleConfirmLibraryRestore}
-                onCancelRestore={handleCancelLibraryRestore}
-                onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
-                searchQuery={searchQuery}
-              />
-            ) : effectiveSection === "read-aloud" ? (
-              <ReadAloudSection
-                settings={settings}
-                providers={desktopState.providers.tts}
-                activeSlot={desktopState.workerHealth?.active_tts ?? null}
-                downloadProgress={ttsDownloadProgress}
-                playbackPhase={activePlaybackPhase}
-                hasBridge={Boolean(bridge)}
-                searchQuery={searchQuery}
-                sectionMatches={titleMatchesBySection["read-aloud"]}
-                deepLinkToken={focusRequest?.section === "read-aloud" ? pendingNavFocus : null}
-                modelBusy={ttsModelBusy}
-                cacheBusy={cacheBusy}
-                playbackBusy={playbackBusy}
-                onUpdateSettings={updateSettingsFireAndForget}
-                onLoadModel={() => void handleLoadTtsModel()}
-                onUnloadModel={() => void handleUnloadTtsModel()}
-                onCancelDownload={() => void handleCancelDownload()}
-                onDeleteCache={() => void handleDeleteCache()}
-                onSpeak={(text) => void handleSpeak(text)}
-                onStop={() => void handleStopSpeech()}
-                pronunciationLexicon={{
-                  entries: pronunciationEntries,
-                  bookEntries: pronunciationBookEntries,
-                  books: pronunciationBooks,
-                  scope: pronunciationScope,
-                  selectedBookId: pronunciationSelectedBookId,
-                  onScopeChange: handlePronunciationScopeChange,
-                  onBookChange: handlePronunciationBookChange,
-                  loading:
-                    pronunciationScope === "book" ? pronunciationBookLoading : pronunciationLoading,
-                  loadError:
-                    pronunciationScope === "book"
-                      ? pronunciationBookLoadError
-                      : pronunciationLoadError,
-                  saving: pronunciationSaving,
-                  saveError: pronunciationSaveError,
-                  deleteError: pronunciationDeleteError,
-                  previewBusy: playbackBusy,
-                  previewError,
-                  previewingDraft: previewTarget?.kind === "draft",
-                  previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
-                  isMockTts: isPronunciationMockTts,
-                  disabled: !bridge || typeof bridge.libraryCall !== "function",
-                  onRetryLoad: () => {
-                    if (pronunciationScope === "book" && pronunciationSelectedBookId) {
-                      void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
-                    } else {
-                      void refreshPronunciationEntries(true);
-                    }
-                  },
-                  onSaveEntry: handleSavePronunciationEntry,
-                  onDeleteEntry: handleDeletePronunciationEntry,
-                  onPreviewDraft: (draft) => void handlePreviewDraft(draft),
-                  onPreviewEntry: (entry) => void handlePreviewEntry(entry),
-                  onStopPreview: () => void handleStopPreview(),
-                  onClearDeleteError: () => setPronunciationDeleteError(null),
-                  onClearSaveError: () => setPronunciationSaveError(null),
-                  onClearPreviewError: () => setPreviewError(null),
-                }}
-              />
-            ) : effectiveSection === "dictation" ? (
-              <DictationSection
-                settings={settings}
-                dictation={desktopState.dictation}
-                searchQuery={searchQuery}
-                sectionMatches={titleMatchesBySection.dictation}
-                onUpdateSettings={updateSettingsFireAndForget}
-                onDownloadLanguage={
-                  typeof bridge?.downloadDictationLanguage === "function"
-                    ? handleDownloadDictationLanguage
-                    : undefined
-                }
-                downloadProgress={desktopState.dictation.downloadProgress}
-                downloadError={desktopState.dictation.downloadError}
-              />
-            ) : (
-              <McpServerSection
-                settings={settings}
-                mcpServerStatus={mcpServerStatus}
-                mcpServerRetrying={mcpServerRetrying}
-                mcpServerRegenerating={mcpServerRegenerating}
-                onRetryMcpServer={() => void handleRetryMcpServer()}
-                onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
-                onUpdateSettings={updateSettingsFireAndForget}
-                searchQuery={searchQuery}
-                sectionMatches={titleMatchesBySection["mcp-server"]}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-    </Modal>
+        </Card>
+      ) : effectiveSection === "general" ? (
+        <GeneralSection
+          settings={settings}
+          permissions={desktopState.permissions}
+          readAloudShortcut={desktopState.readAloudShortcut}
+          searchQuery={searchQuery}
+          sectionMatches={titleMatchesBySection.general}
+          onUpdateSettings={updateSettingsFireAndForget}
+          onRequestMicrophonePermission={
+            typeof bridge?.requestMicrophonePermission === "function"
+              ? handleRequestMicrophonePermission
+              : undefined
+          }
+          onRequestSpeechRecognitionPermission={
+            typeof bridge?.requestSpeechRecognitionPermission === "function"
+              ? handleRequestSpeechRecognitionPermission
+              : undefined
+          }
+          onRequestAccessibilityPermission={
+            typeof bridge?.requestAccessibilityPermission === "function"
+              ? handleRequestAccessibilityPermission
+              : undefined
+          }
+          onRequestInputMonitoringPermission={
+            typeof bridge?.requestInputMonitoringPermission === "function"
+              ? handleRequestInputMonitoringPermission
+              : undefined
+          }
+          updateState={updateState}
+          onCheckForUpdates={onCheckForUpdates}
+          onOpenUpdateRelease={onOpenUpdateRelease}
+        />
+      ) : effectiveSection === "appearance" ? (
+        <AppearanceSection
+          settings={settings}
+          searchQuery={searchQuery}
+          sectionMatches={titleMatchesBySection.appearance}
+          onUpdateSettings={onUpdateSettings}
+          repository={highlightRepository}
+          readerFormatting={readerFormatting}
+          onUpdateReaderFormatting={handleUpdateReaderFormatting}
+        />
+      ) : effectiveSection === "storage" ? (
+        <StorageSection
+          syncState={syncState}
+          candidates={syncCandidates}
+          connecting={syncConnecting}
+          connectError={syncConnectError}
+          onClearConnectError={() => setSyncConnectError(null)}
+          onPickFolder={handlePickSyncFolder}
+          onConnectFolder={handleConnectSyncFolder}
+          googleDriveConnectPhase={googleDriveConnectPhase}
+          onConnectGoogleDrive={handleConnectGoogleDrive}
+          onCancelGoogleDriveConnect={handleCancelGoogleDriveConnect}
+          onSyncNow={handleSyncNow}
+          onPause={handlePauseSync}
+          onResume={handleResumeSync}
+          onDisconnect={handleDisconnectSync}
+          onExportBackup={handleExportLibraryBackup}
+          onPrepareRestore={handlePrepareLibraryRestore}
+          onConfirmRestore={handleConfirmLibraryRestore}
+          onCancelRestore={handleCancelLibraryRestore}
+          onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
+          searchQuery={searchQuery}
+        />
+      ) : effectiveSection === "read-aloud" ? (
+        <ReadAloudSection
+          settings={settings}
+          providers={desktopState.providers.tts}
+          activeSlot={desktopState.workerHealth?.active_tts ?? null}
+          downloadProgress={ttsDownloadProgress}
+          playbackPhase={activePlaybackPhase}
+          hasBridge={Boolean(bridge)}
+          searchQuery={searchQuery}
+          sectionMatches={titleMatchesBySection["read-aloud"]}
+          deepLinkToken={focusRequest?.section === "read-aloud" ? pendingNavFocus : null}
+          modelBusy={ttsModelBusy}
+          cacheBusy={cacheBusy}
+          playbackBusy={playbackBusy}
+          onUpdateSettings={updateSettingsFireAndForget}
+          onLoadModel={() => void handleLoadTtsModel()}
+          onUnloadModel={() => void handleUnloadTtsModel()}
+          onCancelDownload={() => void handleCancelDownload()}
+          onDeleteCache={() => void handleDeleteCache()}
+          onSpeak={(text) => void handleSpeak(text)}
+          onStop={() => void handleStopSpeech()}
+          pronunciationLexicon={{
+            entries: pronunciationEntries,
+            bookEntries: pronunciationBookEntries,
+            books: pronunciationBooks,
+            scope: pronunciationScope,
+            selectedBookId: pronunciationSelectedBookId,
+            onScopeChange: handlePronunciationScopeChange,
+            onBookChange: handlePronunciationBookChange,
+            loading:
+              pronunciationScope === "book" ? pronunciationBookLoading : pronunciationLoading,
+            loadError:
+              pronunciationScope === "book" ? pronunciationBookLoadError : pronunciationLoadError,
+            saving: pronunciationSaving,
+            saveError: pronunciationSaveError,
+            deleteError: pronunciationDeleteError,
+            previewBusy: playbackBusy,
+            previewError,
+            previewingDraft: previewTarget?.kind === "draft",
+            previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
+            isMockTts: isPronunciationMockTts,
+            disabled: !bridge || typeof bridge.libraryCall !== "function",
+            onRetryLoad: () => {
+              if (pronunciationScope === "book" && pronunciationSelectedBookId) {
+                void refreshPronunciationBookEntries(pronunciationSelectedBookId, true);
+              } else {
+                void refreshPronunciationEntries(true);
+              }
+            },
+            onSaveEntry: handleSavePronunciationEntry,
+            onDeleteEntry: handleDeletePronunciationEntry,
+            onPreviewDraft: (draft) => void handlePreviewDraft(draft),
+            onPreviewEntry: (entry) => void handlePreviewEntry(entry),
+            onStopPreview: () => void handleStopPreview(),
+            onClearDeleteError: () => setPronunciationDeleteError(null),
+            onClearSaveError: () => setPronunciationSaveError(null),
+            onClearPreviewError: () => setPreviewError(null),
+          }}
+        />
+      ) : effectiveSection === "dictation" ? (
+        <DictationSection
+          settings={settings}
+          dictation={desktopState.dictation}
+          searchQuery={searchQuery}
+          sectionMatches={titleMatchesBySection.dictation}
+          onUpdateSettings={updateSettingsFireAndForget}
+          onDownloadLanguage={
+            typeof bridge?.downloadDictationLanguage === "function"
+              ? handleDownloadDictationLanguage
+              : undefined
+          }
+          downloadProgress={desktopState.dictation.downloadProgress}
+          downloadError={desktopState.dictation.downloadError}
+        />
+      ) : (
+        <McpServerSection
+          settings={settings}
+          mcpServerStatus={mcpServerStatus}
+          mcpServerRetrying={mcpServerRetrying}
+          mcpServerRegenerating={mcpServerRegenerating}
+          onRetryMcpServer={() => void handleRetryMcpServer()}
+          onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
+          onUpdateSettings={updateSettingsFireAndForget}
+          searchQuery={searchQuery}
+          sectionMatches={titleMatchesBySection["mcp-server"]}
+        />
+      )}
+    </SettingsShell>
   );
 }

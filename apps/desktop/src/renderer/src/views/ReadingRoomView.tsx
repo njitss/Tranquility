@@ -1,15 +1,4 @@
 import {
-  Bookmark as BookmarkIcon,
-  Button,
-  Card,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  Highlighter,
-  Icon,
-  List,
-  LoaderCircle,
-  Search as SearchIcon,
   Text,
   type ThemePreference,
   cn,
@@ -52,25 +41,22 @@ import {
   getThemeSelectionMode,
   resolveActiveThemeSelection,
   resolveEffectiveNarrationSettings,
-  resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
 } from "@tranquility/shared";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
-import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { ReaderSearchPopover } from "../components/ReaderSearchPopover.js";
 import { TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import { useSleepTimerAnnouncement } from "../hooks/use-sleep-timer-announcement.js";
+import { FloatingPageNavigation } from "./reading-room/FloatingPageNavigation.js";
 import {
   type FoliateLocationUpdate,
   type FoliatePageCounterUpdate,
@@ -79,8 +65,12 @@ import {
   type FoliateTextSelection,
 } from "./reading-room/FoliateReaderCanvas.js";
 import { NarrationPopover, type NarrationReadinessState } from "./reading-room/NarrationPopover.js";
+import { PendingBookDownloadCard } from "./reading-room/PendingBookDownloadCard.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
-import { TocPopover } from "./reading-room/TocPopover.js";
+import { ReaderFooter } from "./reading-room/ReaderFooter.js";
+import { ReaderHeader } from "./reading-room/ReaderHeader.js";
+import { ReaderSpreadPage } from "./reading-room/ReaderSpreadPage.js";
+import { ZenShowUiButton } from "./reading-room/ZenShowUiButton.js";
 import {
   type BookSearchMatch,
   type BookSearchReaderPort,
@@ -95,8 +85,9 @@ import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
 } from "./reading-room/read-aloud-controller.js";
+import type { ReadingRoomPopover } from "./reading-room/types.js";
 
-export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | "search" | null;
+export type { ReadingRoomPopover } from "./reading-room/types.js";
 
 const SEARCH_DEBOUNCE_MS = 200;
 const SEARCH_JUMP_ERROR_MESSAGE = "Couldn’t jump to this match.";
@@ -447,12 +438,6 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
 }
 
-interface HighlightMatch {
-  start: number;
-  end: number;
-  highlight: Highlight;
-}
-
 interface ActiveSelectionState {
   highlightId: string | null;
   quote: string;
@@ -462,41 +447,6 @@ interface ActiveSelectionState {
   cfi: ChapterPage["cfi"];
   textOffset: number;
   range?: Range;
-}
-
-function findParagraphHighlights(
-  paragraph: string,
-  pageHighlights: readonly Highlight[],
-): HighlightMatch[] {
-  const candidates: HighlightMatch[] = [];
-  for (const highlight of pageHighlights) {
-    const quote = highlight.anchor.quote;
-    if (!quote) {
-      continue;
-    }
-    const offset = highlight.anchor.textOffset;
-    let start = -1;
-    if (offset !== undefined && paragraph.slice(offset, offset + quote.length) === quote) {
-      start = offset;
-    } else {
-      start = paragraph.indexOf(quote);
-    }
-    if (start !== -1) {
-      candidates.push({ start, end: start + quote.length, highlight });
-    }
-  }
-  candidates.sort((a, b) => a.start - b.start || a.end - b.end);
-
-  const nonOverlapping: HighlightMatch[] = [];
-  let cursor = 0;
-  for (const match of candidates) {
-    if (match.start < cursor) {
-      continue;
-    }
-    nonOverlapping.push(match);
-    cursor = match.end;
-  }
-  return nonOverlapping;
 }
 
 /**
@@ -522,9 +472,6 @@ export function ReadingRoomView({
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
   const [headerHovered, setHeaderHovered] = useState(false);
   const [headerFocused, setHeaderFocused] = useState(false);
-  const [footerHovered, setFooterHovered] = useState(false);
-  const [hoveredEdge, setHoveredEdge] = useState<"prev" | "next" | null>(null);
-  const [focusedEdge, setFocusedEdge] = useState<"prev" | "next" | null>(null);
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
   const [sectionNode, setSectionNode] = useState<HTMLElement | null>(null);
@@ -1656,9 +1603,6 @@ export function ReadingRoomView({
     }
     setHeaderHovered(false);
     setHeaderFocused(false);
-    setFooterHovered(false);
-    setHoveredEdge(null);
-    setFocusedEdge(null);
   }, [formatting.zenMode]);
 
   const handleClearCustomReaderTheme = useCallback(() => {
@@ -2046,121 +1990,6 @@ export function ReadingRoomView({
     });
   };
 
-  const renderParagraphContent = (
-    paragraph: string,
-    matches: readonly HighlightMatch[],
-    chapter: Chapter,
-    page: ChapterPage,
-  ): ReactNode => {
-    if (matches.length === 0) {
-      return paragraph;
-    }
-    const parts: ReactNode[] = [];
-    let cursor = 0;
-    for (const match of matches) {
-      if (match.start > cursor) {
-        parts.push(paragraph.slice(cursor, match.start));
-      }
-      const meta = resolveHighlightPaletteEntry(paletteEntries, match.highlight.color);
-      parts.push(
-        <mark
-          key={match.highlight.id}
-          data-highlight-id={match.highlight.id}
-          data-highlight-color={match.highlight.color}
-          title={meta.isFallback ? meta.label : undefined}
-          onClick={(event) => {
-            event.stopPropagation();
-            const range = document.createRange();
-            range.selectNodeContents(event.currentTarget);
-            handleOpenExistingHighlight(match.highlight, chapter, page, range);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              const range = document.createRange();
-              range.selectNodeContents(event.currentTarget);
-              handleOpenExistingHighlight(match.highlight, chapter, page, range);
-            }
-          }}
-          style={{
-            backgroundColor: meta.highlightBg,
-            borderBottom: `2px solid ${meta.highlightBorder}`,
-          }}
-          className="rounded-sm px-0.5 text-inherit cursor-pointer transition-colors duration-state-change"
-        >
-          {paragraph.slice(match.start, match.end)}
-        </mark>,
-      );
-      cursor = match.end;
-    }
-    if (cursor < paragraph.length) {
-      parts.push(paragraph.slice(cursor));
-    }
-    return parts;
-  };
-
-  const renderSpreadPage = (page: ChapterPage, slot: number) => {
-    const pageHighlights = highlights.filter((hl) => hl.anchor.pageNumber === page.pageNumber);
-    const chapter = currentSpread?.chapter;
-    return (
-      <article
-        key={`${page.pageNumber}-${slot}`}
-        data-page-number={page.pageNumber}
-        className="flex flex-col justify-between gap-gutter-lg w-full max-w-[66ch] mx-auto"
-      >
-        <div lang="en" style={proseStyle} className="flex flex-col">
-          {page.paragraphs.map((paragraph, pIndex) => {
-            const matches = findParagraphHighlights(paragraph, pageHighlights);
-            const fullMatch =
-              matches.length === 1 &&
-              matches[0]?.start === 0 &&
-              matches[0]?.end === paragraph.length
-                ? matches[0]
-                : null;
-            if (fullMatch && chapter) {
-              const meta = resolveHighlightPaletteEntry(paletteEntries, fullMatch.highlight.color);
-              return (
-                <p
-                  key={`${page.pageNumber}-${pIndex}`}
-                  data-paragraph-index={pIndex}
-                  data-highlight-id={fullMatch.highlight.id}
-                  data-highlight-color={fullMatch.highlight.color}
-                  title={meta.isFallback ? meta.label : undefined}
-                  onClick={(event) => {
-                    const range = document.createRange();
-                    range.selectNodeContents(event.currentTarget);
-                    handleOpenExistingHighlight(fullMatch.highlight, chapter, page, range);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      const range = document.createRange();
-                      range.selectNodeContents(event.currentTarget);
-                      handleOpenExistingHighlight(fullMatch.highlight, chapter, page, range);
-                    }
-                  }}
-                  style={{
-                    backgroundColor: meta.highlightBg,
-                    borderBottom: `2px solid ${meta.highlightBorder}`,
-                  }}
-                  className="m-0 rounded-sm px-1 -mx-1 cursor-pointer transition-colors duration-state-change"
-                >
-                  {paragraph}
-                </p>
-              );
-            }
-            return (
-              <p key={`${page.pageNumber}-${pIndex}`} data-paragraph-index={pIndex} className="m-0">
-                {chapter ? renderParagraphContent(paragraph, matches, chapter, page) : paragraph}
-              </p>
-            );
-          })}
-        </div>
-      </article>
-    );
-  };
-
   const readAloudFabVisible =
     !loading && isFoliateBook && (!formatting.zenMode || readAloudState.status !== "idle");
   const narrationEffective = resolveEffectiveNarrationSettings({
@@ -2263,27 +2092,6 @@ export function ReadingRoomView({
   };
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
-  const footerVisible = footerHovered;
-  const floatingNavButtons = [
-    {
-      edge: "prev" as const,
-      zoneTestId: "reader-prev-zone",
-      label: "Previous page",
-      icon: ChevronLeft,
-      enabled: canGoPrev,
-      delta: -1,
-      zoneClass: "left-0 justify-start pl-3 sm:pl-4",
-    },
-    {
-      edge: "next" as const,
-      zoneTestId: "reader-next-zone",
-      label: "Next page",
-      icon: ChevronRight,
-      enabled: canGoNext,
-      delta: 1,
-      zoneClass: "right-0 justify-end pr-3 sm:pr-4",
-    },
-  ];
 
   return (
     <section
@@ -2303,172 +2111,53 @@ export function ReadingRoomView({
         {sleepTimerAnnouncement}
       </output>
       {!formatting.zenMode ? (
-        <div
-          data-testid="reader-header-zone"
-          onMouseEnter={() => setHeaderHovered(true)}
-          onMouseLeave={() => setHeaderHovered(false)}
-          onFocus={() => setHeaderFocused(true)}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
-              setHeaderFocused(false);
-            }
-          }}
-          className="absolute top-0 right-0 w-64 h-14 z-30 [-webkit-app-region:no-drag]"
-        >
-          <header
-            id="reader-header"
-            data-visible={headerVisible ? "true" : "false"}
-            className={cn(
-              "w-full h-full px-gutter-lg flex items-center justify-end bg-transparent transition-opacity duration-state-change",
-              headerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-            )}
-          >
-            <div
-              data-testid="reader-header-actions"
-              className="flex items-center gap-gutter-xs [-webkit-app-region:no-drag]"
-            >
-              <div className="relative">
-                <span ref={tocAnchorRef} className="inline-flex">
-                  <Button
-                    variant="icon"
-                    size="icon"
-                    aria-label="TOC"
-                    aria-haspopup="dialog"
-                    aria-expanded={activePopover === "toc"}
-                    onClick={() => togglePopover("toc")}
-                  >
-                    <Icon icon={List} size="sm" />
-                  </Button>
-                </span>
-                {book ? (
-                  <TocPopover
-                    open={activePopover === "toc"}
-                    onOpenChange={(open) =>
-                      setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
-                    }
-                    anchorRef={tocAnchorRef}
-                    chapters={foliateChapters ?? book.chapters}
-                    activeChapterId={
-                      foliateLocation?.chapterId ??
-                      currentSpread?.chapter.id ??
-                      book.currentChapterId
-                    }
-                    progressPercent={book.progressPercent}
-                    onSelectChapter={handleSelectChapter}
-                    livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
-                    pageNumbersMeasuring={pageCounterIsMeasuring}
-                  />
-                ) : null}
-              </div>
-              <div className="relative">
-                <span ref={formattingAnchorRef} className="inline-flex">
-                  <Button
-                    variant="icon"
-                    size="icon"
-                    aria-label="Formatting (Aa)"
-                    aria-haspopup="dialog"
-                    aria-expanded={activePopover === "formatting"}
-                    onClick={() => togglePopover("formatting")}
-                  >
-                    <span className="font-label text-label-md">Aa</span>
-                  </Button>
-                </span>
-                <ReaderFormattingPopover
-                  open={activePopover === "formatting"}
-                  onOpenChange={(open) =>
-                    setActivePopover((prev) =>
-                      open ? "formatting" : prev === "formatting" ? null : prev,
-                    )
-                  }
-                  anchorRef={formattingAnchorRef}
-                  formatting={formatting}
-                  onUpdateFormatting={handleUpdateFormatting}
-                  onResetFormatting={handleResetFormatting}
-                  customReaderThemeName={customReaderThemeName}
-                  onClearCustomReaderTheme={handleClearCustomReaderTheme}
-                />
-              </div>
-              {isFoliateBook ? (
-                <div className="relative">
-                  <span ref={searchAnchorRef} className="inline-flex">
-                    <Button
-                      id="search-toggle-btn"
-                      variant="icon"
-                      size="icon"
-                      aria-label="Search in book"
-                      title="Search in book (⌘F)"
-                      aria-haspopup="dialog"
-                      aria-expanded={activePopover === "search"}
-                      aria-controls="search-popover"
-                      aria-keyshortcuts="Meta+F"
-                      onClick={() => togglePopover("search")}
-                      className={cn(
-                        "hover:bg-surface-container-low",
-                        activePopover === "search" && "bg-surface-container text-on-surface",
-                      )}
-                    >
-                      <Icon icon={SearchIcon} size="sm" />
-                    </Button>
-                  </span>
-                </div>
-              ) : null}
-              <div className="relative">
-                <span ref={annotationsAnchorRef} className="inline-flex">
-                  <Button
-                    variant="icon"
-                    size="icon"
-                    aria-label="Annotations"
-                    aria-haspopup="dialog"
-                    aria-expanded={activePopover === "annotations"}
-                    onClick={() => togglePopover("annotations")}
-                  >
-                    <Icon icon={Highlighter} size="sm" />
-                  </Button>
-                </span>
-                {book ? (
-                  <AnnotationOverviewPopover
-                    open={activePopover === "annotations"}
-                    onOpenChange={(open) =>
-                      setActivePopover((prev) =>
-                        open ? "annotations" : prev === "annotations" ? null : prev,
-                      )
-                    }
-                    anchorRef={annotationsAnchorRef}
-                    bookTitle={book.title}
-                    chapters={foliateChapters ?? book.chapters}
-                    highlights={highlights}
-                    notes={notes}
-                    bookmarks={bookmarks}
-                    palette={paletteEntries}
-                    livePageNumbersByCfi={liveAnnotationPageNumbers}
-                    onSelectLocation={handleSelectAnnotationLocation}
-                  />
-                ) : null}
-              </div>
-              <Button
-                variant="icon"
-                size="icon"
-                aria-label="Bookmark"
-                aria-pressed={Boolean(activeBookmark)}
-                onClick={handleToggleBookmark}
-                className={cn(
-                  activeBookmark && "bg-primary text-on-primary border-primary hover:opacity-90",
-                )}
-              >
-                <Icon icon={BookmarkIcon} size="sm" />
-              </Button>
-            </div>
-          </header>
-        </div>
+        <ReaderHeader
+          headerVisible={headerVisible}
+          onHeaderHoveredChange={setHeaderHovered}
+          onHeaderFocusedChange={setHeaderFocused}
+          activePopover={activePopover}
+          onTogglePopover={togglePopover}
+          onTocOpenChange={(open) =>
+            setActivePopover((prev) => (open ? "toc" : prev === "toc" ? null : prev))
+          }
+          onFormattingOpenChange={(open) =>
+            setActivePopover((prev) => (open ? "formatting" : prev === "formatting" ? null : prev))
+          }
+          onAnnotationsOpenChange={(open) =>
+            setActivePopover((prev) =>
+              open ? "annotations" : prev === "annotations" ? null : prev,
+            )
+          }
+          tocAnchorRef={tocAnchorRef}
+          formattingAnchorRef={formattingAnchorRef}
+          searchAnchorRef={searchAnchorRef}
+          annotationsAnchorRef={annotationsAnchorRef}
+          book={book}
+          chapters={foliateChapters ?? book?.chapters ?? []}
+          activeChapterId={
+            foliateLocation?.chapterId ?? currentSpread?.chapter.id ?? book?.currentChapterId
+          }
+          progressPercent={book?.progressPercent ?? 0}
+          onSelectChapter={handleSelectChapter}
+          livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
+          pageNumbersMeasuring={pageCounterIsMeasuring}
+          formatting={formatting}
+          onUpdateFormatting={handleUpdateFormatting}
+          onResetFormatting={handleResetFormatting}
+          customReaderThemeName={customReaderThemeName}
+          onClearCustomReaderTheme={handleClearCustomReaderTheme}
+          isFoliateBook={isFoliateBook}
+          highlights={highlights}
+          notes={notes}
+          bookmarks={bookmarks}
+          paletteEntries={paletteEntries}
+          liveAnnotationPageNumbers={liveAnnotationPageNumbers}
+          onSelectAnnotationLocation={handleSelectAnnotationLocation}
+          activeBookmark={activeBookmark}
+          onToggleBookmark={handleToggleBookmark}
+        />
       ) : (
-        <button
-          type="button"
-          onClick={() => handleUpdateFormatting({ zenMode: false })}
-          className="fixed top-4 right-6 z-30 inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-surface-container-low/80 text-on-surface-variant border border-outline-variant/70 backdrop-blur-md opacity-40 hover:opacity-100 font-label text-label-md transition-opacity duration-state-change cursor-pointer [-webkit-app-region:no-drag] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <Icon icon={Eye} size="xs" />
-          <span>Show UI</span>
-        </button>
+        <ZenShowUiButton onExitZenMode={() => handleUpdateFormatting({ zenMode: false })} />
       )}
 
       <ReaderSearchPopover
@@ -2503,43 +2192,11 @@ export function ReadingRoomView({
           </Text>
         </div>
       ) : epubPending ? (
-        /* biome-ignore lint/a11y/useSemanticElements: Stitch pending waiting state is a status region containing a block Card */
-        <section
-          role="status"
-          aria-live="polite"
-          aria-busy="true"
-          aria-label="Book downloading"
-          className="flex-1 min-w-0 px-12 py-gutter-xl flex items-center justify-center"
-        >
-          <Card className="max-w-md w-full p-gutter-lg flex flex-col items-center text-center gap-3">
-            <div className="w-11 h-11 rounded-full bg-surface-container border border-outline-variant/70 flex items-center justify-center text-primary">
-              <Icon icon={LoaderCircle} size={22} className="animate-spin" aria-hidden="true" />
-            </div>
-            <div className="flex flex-col gap-1 items-center">
-              <span className="font-label text-label-sm uppercase tracking-wider font-semibold text-primary">
-                Downloading…
-              </span>
-              <h2 className="m-0 font-headline text-title-md font-semibold text-on-surface">
-                {book.title}
-              </h2>
-              <p className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant">
-                This book hasn’t finished downloading to this Mac yet. Tranquility will open it when
-                it’s ready.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 pt-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={retryingBook}
-                aria-busy={retryingBook || undefined}
-                onClick={() => void handleTryAgainPending()}
-              >
-                {retryingBook ? "Trying…" : "Try Again"}
-              </Button>
-            </div>
-          </Card>
-        </section>
+        <PendingBookDownloadCard
+          book={book}
+          retryingBook={retryingBook}
+          onTryAgain={() => void handleTryAgainPending()}
+        />
       ) : (
         <div
           ref={setCanvasNode}
@@ -2588,9 +2245,31 @@ export function ReadingRoomView({
               style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
               className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
             >
-              {leftPage ? renderSpreadPage(leftPage, 0) : null}
+              {leftPage ? (
+                <ReaderSpreadPage
+                  page={leftPage}
+                  slot={0}
+                  pageHighlights={highlights.filter(
+                    (hl) => hl.anchor.pageNumber === leftPage.pageNumber,
+                  )}
+                  chapter={currentSpread?.chapter}
+                  paletteEntries={paletteEntries}
+                  proseStyle={proseStyle}
+                  onOpenExistingHighlight={handleOpenExistingHighlight}
+                />
+              ) : null}
               {rightPage ? (
-                renderSpreadPage(rightPage, 1)
+                <ReaderSpreadPage
+                  page={rightPage}
+                  slot={1}
+                  pageHighlights={highlights.filter(
+                    (hl) => hl.anchor.pageNumber === rightPage.pageNumber,
+                  )}
+                  chapter={currentSpread?.chapter}
+                  paletteEntries={paletteEntries}
+                  proseStyle={proseStyle}
+                  onOpenExistingHighlight={handleOpenExistingHighlight}
+                />
               ) : (
                 <div
                   aria-hidden="true"
@@ -2602,36 +2281,13 @@ export function ReadingRoomView({
         </div>
       )}
 
-      {!loading && book && !epubPending
-        ? floatingNavButtons.map(({ edge, zoneTestId, label, icon, enabled, delta, zoneClass }) => {
-            const isVisible = enabled && (hoveredEdge === edge || focusedEdge === edge);
-            return (
-              <div
-                key={edge}
-                data-testid={zoneTestId}
-                onMouseEnter={() => setHoveredEdge(edge)}
-                onMouseLeave={() => setHoveredEdge((prev) => (prev === edge ? null : prev))}
-                className={cn("absolute inset-y-14 w-16 sm:w-20 z-20 flex items-center", zoneClass)}
-              >
-                <button
-                  type="button"
-                  aria-label={label}
-                  data-visible={isVisible ? "true" : "false"}
-                  disabled={!enabled}
-                  onClick={() => navigateStep(delta as -1 | 1)}
-                  onFocus={() => setFocusedEdge(edge)}
-                  onBlur={() => setFocusedEdge((prev) => (prev === edge ? null : prev))}
-                  className={cn(
-                    "w-10 h-14 flex items-center justify-center rounded-full bg-transparent text-ink-muted hover:text-on-surface hover:bg-surface-hover/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition-opacity duration-state-change cursor-pointer disabled:opacity-0 disabled:pointer-events-none",
-                    isVisible ? "opacity-85 hover:opacity-100" : "opacity-0",
-                  )}
-                >
-                  <Icon icon={icon} size="xl" strokeWidth={1.5} />
-                </button>
-              </div>
-            );
-          })
-        : null}
+      <FloatingPageNavigation
+        key={`nav-${formatting.zenMode}`}
+        visible={!loading && book !== null && !epubPending}
+        canGoPrev={canGoPrev}
+        canGoNext={canGoNext}
+        onNavigate={navigateStep}
+      />
 
       {selectionState ? (
         <TextSelectionPopover
@@ -2718,73 +2374,18 @@ export function ReadingRoomView({
         </ReadAloudFab>
       ) : null}
 
-      {!formatting.zenMode && !epubPending ? (
-        <div
-          data-testid="reader-footer-zone"
-          onMouseEnter={() => setFooterHovered(true)}
-          onMouseLeave={() => setFooterHovered(false)}
-          className="absolute bottom-0 inset-x-0 h-14 z-20"
-        >
-          <footer
-            id="reader-footer"
-            data-visible={footerVisible ? "true" : "false"}
-            className={cn(
-              "w-full h-full px-gutter-lg flex items-center justify-center bg-transparent transition-opacity duration-state-change",
-              footerVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none",
-            )}
-          >
-            <div className="flex items-center justify-center gap-gutter-md w-full max-w-3xl">
-              {formatting.showPageNumbers && isFoliateBook ? (
-                <Text
-                  as="output"
-                  aria-live="polite"
-                  aria-atomic="true"
-                  aria-busy={pageCounterIsMeasuring}
-                  data-testid="reader-page-counter"
-                  data-measuring={pageCounterIsMeasuring ? "true" : "false"}
-                  variant="mono-md"
-                  tabularNums
-                  className={cn(
-                    "transition-opacity duration-state-change",
-                    pageCounterIsMeasuring ? "opacity-60" : "opacity-100",
-                  )}
-                >
-                  {foliatePageLabel}
-                </Text>
-              ) : formatting.showPageNumbers && spreadPageLabel ? (
-                leftPage && rightPage ? (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      className="flex-1 grid grid-cols-2 gap-gutter-xl items-center"
-                    >
-                      <div className="text-center">
-                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                          {leftPage.pageNumber}
-                        </Text>
-                      </div>
-                      <div className="text-center">
-                        <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                          {rightPage.pageNumber}
-                        </Text>
-                      </div>
-                    </div>
-                    <span className="sr-only">
-                      {`${leftPage.pageNumber} / ${rightPage.pageNumber}`}
-                    </span>
-                  </>
-                ) : leftPage ? (
-                  <div className="flex-1 flex items-center justify-center">
-                    <Text as="span" variant="mono-sm" tone="muted" tabularNums>
-                      {leftPage.pageNumber}
-                    </Text>
-                  </div>
-                ) : null
-              ) : null}
-            </div>
-          </footer>
-        </div>
-      ) : null}
+      <ReaderFooter
+        key={`footer-${formatting.zenMode}`}
+        zenMode={formatting.zenMode}
+        epubPending={epubPending}
+        showPageNumbers={formatting.showPageNumbers}
+        isFoliateBook={isFoliateBook}
+        pageCounterIsMeasuring={pageCounterIsMeasuring}
+        foliatePageLabel={foliatePageLabel}
+        spreadPageLabel={spreadPageLabel}
+        leftPageNumber={leftPage?.pageNumber ?? null}
+        rightPageNumber={rightPage?.pageNumber ?? null}
+      />
     </section>
   );
 }

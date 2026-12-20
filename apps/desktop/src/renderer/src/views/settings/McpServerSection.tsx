@@ -16,7 +16,7 @@ import {
 } from "@tranquility/shared";
 import { useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
-import { copyTextToClipboard } from "../../components/TextSelectionPopover.js";
+import { copyTextToClipboard } from "../../lib/clipboard.js";
 import { MCP_TRANSPORT_GUIDANCE, McpConnectHelp } from "./McpConnectHelp.js";
 import { shouldShowRow } from "./search.js";
 
