@@ -577,7 +577,7 @@ export class SqliteLibraryRepository
       .prepare(`
         SELECT * FROM pronunciation_entries
         WHERE book_id IS NULL
-           OR book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+           OR book_id IN (SELECT id FROM books WHERE epub_sha256 IS NOT NULL)
         ORDER BY id ASC
       `)
       .all() as PronunciationEntryRow[];
@@ -2311,38 +2311,64 @@ export class SqliteLibraryRepository
     });
   }
 
-  private activeGlobalPronunciationRows(): PronunciationEntryRow[] {
+  private activePronunciationRows(bookId: string | null): PronunciationEntryRow[] {
+    if (bookId === null) {
+      return this.db
+        .prepare(`
+          SELECT * FROM pronunciation_entries
+          WHERE book_id IS NULL AND deleted_at IS NULL
+          ORDER BY created_at ASC, id ASC
+        `)
+        .all() as PronunciationEntryRow[];
+    }
     return this.db
       .prepare(`
-        SELECT * FROM pronunciation_entries
-        WHERE book_id IS NULL AND deleted_at IS NULL
-        ORDER BY created_at ASC, id ASC
+        SELECT pe.* FROM pronunciation_entries pe
+        INNER JOIN books b ON b.id = pe.book_id AND b.deleted_at IS NULL
+        WHERE pe.book_id = ? AND pe.deleted_at IS NULL
+        ORDER BY pe.created_at ASC, pe.id ASC
       `)
-      .all() as PronunciationEntryRow[];
+      .all(bookId) as PronunciationEntryRow[];
   }
 
-  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
-    return this.activeGlobalPronunciationRows().map((row) => this.toPronunciationEntry(row));
+  private requireActiveBookForPronunciation(bookId: string | null): void {
+    if (bookId === null) {
+      return;
+    }
+    const row = this.db
+      .prepare("SELECT id FROM books WHERE id = ? AND deleted_at IS NULL")
+      .get(bookId) as { id: string } | undefined;
+    if (!row) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+  }
+
+  async listPronunciationEntries(bookId?: string | null): Promise<PronunciationEntry[]> {
+    return this.activePronunciationRows(bookId ?? null).map((row) =>
+      this.toPronunciationEntry(row),
+    );
   }
 
   async createPronunciationEntry(
     input: CreatePronunciationEntryInput,
   ): Promise<PronunciationEntry> {
     const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const bookId = parsed.bookId ?? null;
+    this.requireActiveBookForPronunciation(bookId);
     const phrase = normalizePronunciationPhrase(parsed.phrase);
     const respelling = normalizePronunciationRespelling(parsed.respelling);
     const key = normalizePronunciationKey(phrase);
-    const id = pronunciationEntryId(null, phrase);
+    const id = pronunciationEntryId(bookId, phrase);
     const now = this.nowIso();
 
     return this.db.transaction(() => {
-      const activeRows = this.activeGlobalPronunciationRows();
+      const activeRows = this.activePronunciationRows(bookId);
       if (activeRows.some((row) => normalizePronunciationKey(row.phrase) === key)) {
         throw new Error(duplicatePronunciationMessage(phrase));
       }
       const existing = this.db
-        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
-        .get(id) as PronunciationEntryRow | undefined;
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS ?")
+        .get(id, bookId) as PronunciationEntryRow | undefined;
       if (existing && existing.deleted_at === null) {
         throw new Error(duplicatePronunciationMessage(phrase));
       }
@@ -2363,9 +2389,9 @@ export class SqliteLibraryRepository
           .prepare(`
             INSERT INTO pronunciation_entries (
               id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
-            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
           `)
-          .run(id, phrase, respelling, now, now, this.deviceId);
+          .run(id, bookId, phrase, respelling, now, now, this.deviceId);
       }
       const saved = this.db
         .prepare("SELECT * FROM pronunciation_entries WHERE id = ?")
@@ -2380,16 +2406,16 @@ export class SqliteLibraryRepository
   ): Promise<PronunciationEntry> {
     const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
     const row = this.db
-      .prepare(
-        "SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL",
-      )
+      .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND deleted_at IS NULL")
       .get(entryId) as PronunciationEntryRow | undefined;
     if (!row) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
+    this.requireActiveBookForPronunciation(row.book_id);
+    const scopeBookId = row.book_id;
     const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? row.phrase);
     const nextRespelling = normalizePronunciationRespelling(parsed.respelling ?? row.respelling);
-    const nextId = pronunciationEntryId(null, nextPhrase);
+    const nextId = pronunciationEntryId(scopeBookId, nextPhrase);
     const now = this.nowIso();
 
     return this.db.transaction(() => {
@@ -2409,7 +2435,7 @@ export class SqliteLibraryRepository
       }
 
       const nextKey = normalizePronunciationKey(nextPhrase);
-      const activeRows = this.activeGlobalPronunciationRows();
+      const activeRows = this.activePronunciationRows(scopeBookId);
       if (
         activeRows.some(
           (entry) => entry.id !== row.id && normalizePronunciationKey(entry.phrase) === nextKey,
@@ -2425,8 +2451,8 @@ export class SqliteLibraryRepository
         .run(now, now, this.deviceId, row.id);
 
       const target = this.db
-        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS NULL")
-        .get(nextId) as PronunciationEntryRow | undefined;
+        .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND book_id IS ?")
+        .get(nextId, scopeBookId) as PronunciationEntryRow | undefined;
       if (target && target.deleted_at === null) {
         throw new Error(duplicatePronunciationMessage(nextPhrase));
       }
@@ -2444,9 +2470,9 @@ export class SqliteLibraryRepository
           .prepare(`
             INSERT INTO pronunciation_entries (
               id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
-            ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
           `)
-          .run(nextId, nextPhrase, nextRespelling, now, now, this.deviceId);
+          .run(nextId, scopeBookId, nextPhrase, nextRespelling, now, now, this.deviceId);
       }
       return this.toPronunciationEntry(
         this.db
@@ -2457,12 +2483,19 @@ export class SqliteLibraryRepository
   }
 
   async deletePronunciationEntry(entryId: string): Promise<void> {
+    const row = this.db
+      .prepare("SELECT * FROM pronunciation_entries WHERE id = ? AND deleted_at IS NULL")
+      .get(entryId) as PronunciationEntryRow | undefined;
+    if (!row) {
+      throw new Error(`Pronunciation entry not found: ${entryId}`);
+    }
+    this.requireActiveBookForPronunciation(row.book_id);
     const now = this.nowIso();
     const result = this.db
       .prepare(`
         UPDATE pronunciation_entries
         SET deleted_at = ?, updated_at = ?, device_id = ?
-        WHERE id = ? AND book_id IS NULL AND deleted_at IS NULL
+        WHERE id = ? AND deleted_at IS NULL
       `)
       .run(now, now, this.deviceId, entryId);
     if (result.changes === 0) {

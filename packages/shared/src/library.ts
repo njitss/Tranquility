@@ -634,7 +634,7 @@ export interface LibraryRepository {
   getSpokenPlace(bookId: string): Promise<SpokenPlace | null>;
   saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace>;
   clearSpokenPlace(bookId: string): Promise<void>;
-  listPronunciationEntries(): Promise<PronunciationEntry[]>;
+  listPronunciationEntries(bookId?: string | null): Promise<PronunciationEntry[]>;
   createPronunciationEntry(input: CreatePronunciationEntryInput): Promise<PronunciationEntry>;
   updatePronunciationEntry(
     entryId: string,
@@ -743,7 +743,10 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     input: SaveSpokenPlaceInputSchema,
   }),
   z.object({ method: z.literal("clearSpokenPlace"), bookId: NonEmptyIdSchema }),
-  z.object({ method: z.literal("listPronunciationEntries") }),
+  z.object({
+    method: z.literal("listPronunciationEntries"),
+    bookId: NonEmptyIdSchema.nullable().optional(),
+  }),
   z.object({
     method: z.literal("createPronunciationEntry"),
     input: CreatePronunciationEntryInputSchema,
@@ -1384,16 +1387,19 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     };
   }
 
-  private activeGlobalPronunciationEntries(): Array<
-    PronunciationEntry & { deletedAt: string | null; deviceId: string }
-  > {
+  private activePronunciationEntries(
+    bookId: string | null,
+  ): Array<PronunciationEntry & { deletedAt: string | null; deviceId: string }> {
+    if (bookId !== null && !this.books.some((book) => book.id === bookId)) {
+      return [];
+    }
     return this.pronunciationEntries.filter(
-      (entry) => entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.bookId === bookId && entry.deletedAt === null,
     );
   }
 
-  async listPronunciationEntries(): Promise<PronunciationEntry[]> {
-    return this.activeGlobalPronunciationEntries()
+  async listPronunciationEntries(bookId?: string | null): Promise<PronunciationEntry[]> {
+    return this.activePronunciationEntries(bookId ?? null)
       .slice()
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map((entry) => this.toPronunciationEntrySnapshot(entry));
@@ -1403,15 +1409,19 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     input: CreatePronunciationEntryInput,
   ): Promise<PronunciationEntry> {
     const parsed = CreatePronunciationEntryInputSchema.parse(input);
+    const bookId = parsed.bookId ?? null;
+    if (bookId !== null) {
+      requireById(this.books, bookId, "Book");
+    }
     const phrase = normalizePronunciationPhrase(parsed.phrase);
     const key = normalizePronunciationKey(phrase);
-    const active = this.activeGlobalPronunciationEntries();
+    const active = this.activePronunciationEntries(bookId);
     if (active.some((entry) => normalizePronunciationKey(entry.phrase) === key)) {
       throw new Error(duplicatePronunciationMessage(phrase));
     }
-    const id = pronunciationEntryId(null, phrase);
+    const id = pronunciationEntryId(bookId, phrase);
     const existingTombstone = this.pronunciationEntries.find(
-      (entry) => entry.id === id && entry.bookId === null,
+      (entry) => entry.id === id && entry.bookId === bookId,
     );
     if (existingTombstone && existingTombstone.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(phrase));
@@ -1422,7 +1432,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const now = this.nowIso();
     const entry: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
       id,
-      bookId: null,
+      bookId,
       phrase,
       respelling: normalizePronunciationRespelling(parsed.respelling),
       createdAt: now,
@@ -1444,16 +1454,20 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   ): Promise<PronunciationEntry> {
     const parsed = UpdatePronunciationEntryInputSchema.parse(patch);
     const existing = this.pronunciationEntries.find(
-      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.id === entryId && entry.deletedAt === null,
     );
-    if (!existing) {
+    if (
+      !existing ||
+      (existing.bookId !== null && !this.books.some((book) => book.id === existing.bookId))
+    ) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
+    const scopeBookId = existing.bookId;
     const nextPhrase = normalizePronunciationPhrase(parsed.phrase ?? existing.phrase);
     const nextRespelling = normalizePronunciationRespelling(
       parsed.respelling ?? existing.respelling,
     );
-    const nextId = pronunciationEntryId(null, nextPhrase);
+    const nextId = pronunciationEntryId(scopeBookId, nextPhrase);
     const now = this.nowIso();
 
     if (nextId === existing.id) {
@@ -1463,7 +1477,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       return this.toPronunciationEntrySnapshot(existing);
     }
 
-    const active = this.activeGlobalPronunciationEntries();
+    const active = this.activePronunciationEntries(scopeBookId);
     if (
       active.some(
         (entry) =>
@@ -1477,14 +1491,14 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     existing.deletedAt = now;
     existing.updatedAt = now;
     const existingTarget = this.pronunciationEntries.find(
-      (entry) => entry.id === nextId && entry.bookId === null,
+      (entry) => entry.id === nextId && entry.bookId === scopeBookId,
     );
     if (existingTarget?.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(nextPhrase));
     }
     const replacement: PronunciationEntry & { deletedAt: string | null; deviceId: string } = {
       id: nextId,
-      bookId: null,
+      bookId: scopeBookId,
       phrase: nextPhrase,
       respelling: nextRespelling,
       createdAt: now,
@@ -1502,9 +1516,12 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async deletePronunciationEntry(entryId: string): Promise<void> {
     const existing = this.pronunciationEntries.find(
-      (entry) => entry.id === entryId && entry.bookId === null && entry.deletedAt === null,
+      (entry) => entry.id === entryId && entry.deletedAt === null,
     );
-    if (!existing) {
+    if (
+      !existing ||
+      (existing.bookId !== null && !this.books.some((book) => book.id === existing.bookId))
+    ) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
     const now = this.nowIso();
