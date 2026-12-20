@@ -419,4 +419,110 @@ describe("ReaderWindowManager", () => {
     expect(manager.getFocusedBookId()).toBeNull();
     expect(onFocusedBookChange).toHaveBeenLastCalledWith(null);
   });
+
+  it("closes all open Reading Room windows for restore while allowing later books to open", async () => {
+    const libraryRepository = createTestLibraryRepository();
+    const onWindowCountChange = vi.fn();
+    const onBookWindowClosed = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onWindowCountChange,
+      onBookWindowClosed,
+    });
+
+    await manager.openBook("book-sample-1");
+    await manager.openBook("book-sample-2");
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1", "book-sample-2"]);
+
+    manager.closeAllReaderWindows();
+
+    expect(electronMocks.instances[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(electronMocks.instances[1]?.destroy).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+    expect(onWindowCountChange).toHaveBeenLastCalledWith(0);
+    expect(onBookWindowClosed).toHaveBeenCalledTimes(2);
+    expect(onBookWindowClosed).toHaveBeenNthCalledWith(1, "book-sample-1");
+    expect(onBookWindowClosed).toHaveBeenNthCalledWith(2, "book-sample-2");
+
+    await manager.openBook("book-sample-2");
+    expect(electronMocks.instances).toHaveLength(3);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-2"]);
+  });
+
+  it("invalidates an in-flight openBook awaiting getBook when closeAllReaderWindows is called", async () => {
+    const libraryRepository = createTestLibraryRepository();
+    const realBook = await libraryRepository.getBook("book-sample-1");
+    let resolveGetBook: ((book: typeof realBook) => void) | undefined;
+    const getBookSpy = vi.spyOn(libraryRepository, "getBook");
+    getBookSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGetBook = resolve;
+        }),
+    );
+
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+    });
+
+    const openPromise = manager.openBook("book-sample-1");
+    await vi.waitFor(() => {
+      expect(resolveGetBook).toBeDefined();
+    });
+
+    manager.closeAllReaderWindows();
+    resolveGetBook?.(realBook);
+
+    await expect(openPromise).rejects.toThrow(/cancelled/i);
+    expect(electronMocks.instances).toHaveLength(0);
+    expect(manager.getOpenBookIds()).toEqual([]);
+
+    const freshWindow = await manager.openBook("book-sample-1");
+    expect(electronMocks.instances).toHaveLength(1);
+    expect(freshWindow).toBe(electronMocks.instances[0]);
+    expect(manager.getOpenBookIds()).toEqual(["book-sample-1"]);
+  });
+
+  it("closes an in-flight loadFile window during closeAllReaderWindows, invokes close cleanup, and never shows it", async () => {
+    let resolveLoadFile: (() => void) | undefined;
+    electronMocks.setNextLoadFileImpl(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLoadFile = resolve;
+        }),
+    );
+
+    const libraryRepository = createTestLibraryRepository();
+    const onBookWindowClosed = vi.fn();
+    const manager = new ReaderWindowManager({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      libraryRepository,
+      onBookWindowClosed,
+    });
+
+    const openPromise = manager.openBook("book-sample-1");
+    await vi.waitFor(() => {
+      expect(electronMocks.instances).toHaveLength(1);
+    });
+    const win = electronMocks.instances[0];
+
+    manager.closeAllReaderWindows();
+
+    expect(win?.destroy).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+    expect(onBookWindowClosed).toHaveBeenCalledTimes(1);
+    expect(onBookWindowClosed).toHaveBeenCalledWith("book-sample-1");
+
+    resolveLoadFile?.();
+    await openPromise;
+
+    expect(win?.show).not.toHaveBeenCalled();
+    expect(onBookWindowClosed).toHaveBeenCalledTimes(1);
+    expect(manager.getOpenBookIds()).toEqual([]);
+  });
 });

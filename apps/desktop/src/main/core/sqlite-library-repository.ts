@@ -37,6 +37,8 @@ import {
   HighlightPaletteIdSchema,
   type ImportEpubResult,
   ImportEpubResultSchema,
+  type LibraryBackupRecords,
+  LibraryBackupRecordsSchema,
   type LibraryRepository,
   type LibrarySeedData,
   type ListBooksQuery,
@@ -103,9 +105,10 @@ import { z } from "zod";
 import type { BookBlobStore } from "./book-blob-store.js";
 import { parseEpubFile } from "./epub-parser.js";
 import type {
+  LibraryBackupRestoreStoragePort,
   LibraryBackupSource,
   LibraryBackupSourceBlob,
-  LibraryBackupStoragePort,
+  LibraryBackupStagedBlob,
 } from "./library-backup-storage-port.js";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -286,6 +289,143 @@ function assertPronunciationEntryScopeCaps(
   }
 }
 
+interface ActiveBlobKey {
+  readonly key: string;
+  readonly kind: "epub" | "cover";
+  readonly sha256: string;
+  readonly ext?: string;
+}
+
+function collectActiveBlobKeys(books: readonly SyncRecords["books"][number][]): ActiveBlobKey[] {
+  const byKey = new Map<string, ActiveBlobKey>();
+  for (const book of books) {
+    if (book.deletedAt !== null) {
+      continue;
+    }
+    const epubKey = `epub:${book.epubSha256}`;
+    if (!byKey.has(epubKey)) {
+      byKey.set(epubKey, { key: epubKey, kind: "epub", sha256: book.epubSha256 });
+    }
+    if (book.coverSha256 !== null && book.coverExt !== null) {
+      const coverKey = `cover:${book.coverSha256}:${book.coverExt}`;
+      if (!byKey.has(coverKey)) {
+        byKey.set(coverKey, {
+          key: coverKey,
+          kind: "cover",
+          sha256: book.coverSha256,
+          ext: book.coverExt,
+        });
+      }
+    }
+  }
+  return [...byKey.values()];
+}
+
+function findMaxRestoreTimestampMs(records: LibraryBackupRecords, floorMs: number): number {
+  let maxMs = floorMs;
+  const recordGroups = [
+    records.books,
+    records.collections,
+    records.bookCollections,
+    records.highlights,
+    records.notes,
+    records.bookmarks,
+  ];
+  for (const group of recordGroups) {
+    for (const record of group) {
+      const updatedAtMs = Date.parse(record.updatedAt);
+      if (Number.isFinite(updatedAtMs)) {
+        maxMs = Math.max(maxMs, updatedAtMs);
+      }
+      if (record.deletedAt !== null) {
+        const deletedAtMs = Date.parse(record.deletedAt);
+        if (Number.isFinite(deletedAtMs)) {
+          maxMs = Math.max(maxMs, deletedAtMs);
+        }
+      }
+    }
+  }
+  return maxMs;
+}
+
+interface RestorableSyncRecord {
+  readonly id: string;
+  readonly updatedAt: string;
+  readonly deletedAt: string | null;
+  readonly deviceId: string;
+}
+
+function buildRestoredEntityRecords<T extends RestorableSyncRecord>(
+  archiveRecords: readonly T[],
+  localRecords: readonly T[],
+  nextTimestamp: () => string,
+  deviceId: string,
+): T[] {
+  const archiveIds = new Set<string>();
+  const restored: T[] = [];
+  for (const record of archiveRecords) {
+    archiveIds.add(record.id);
+    const stamp = nextTimestamp();
+    restored.push({
+      ...record,
+      updatedAt: stamp,
+      deletedAt: record.deletedAt === null ? null : stamp,
+      deviceId,
+    });
+  }
+  for (const record of localRecords) {
+    if (archiveIds.has(record.id)) {
+      continue;
+    }
+    const stamp = nextTimestamp();
+    restored.push({
+      ...record,
+      updatedAt: stamp,
+      deletedAt: stamp,
+      deviceId,
+    });
+  }
+  return restored;
+}
+
+function buildRestoredSyncRecords(
+  archive: LibraryBackupRecords,
+  local: SyncRecords,
+  nextTimestamp: () => string,
+  deviceId: string,
+): SyncRecords {
+  return {
+    books: buildRestoredEntityRecords(archive.books, local.books, nextTimestamp, deviceId),
+    collections: buildRestoredEntityRecords(
+      archive.collections,
+      local.collections,
+      nextTimestamp,
+      deviceId,
+    ),
+    bookCollections: buildRestoredEntityRecords(
+      archive.bookCollections,
+      local.bookCollections,
+      nextTimestamp,
+      deviceId,
+    ),
+    highlights: buildRestoredEntityRecords(
+      archive.highlights,
+      local.highlights,
+      nextTimestamp,
+      deviceId,
+    ),
+    notes: buildRestoredEntityRecords(archive.notes, local.notes, nextTimestamp, deviceId),
+    bookmarks: buildRestoredEntityRecords(
+      archive.bookmarks,
+      local.bookmarks,
+      nextTimestamp,
+      deviceId,
+    ),
+    highlightPalette: [],
+    pronunciationEntries: [],
+  };
+}
+
 function hashFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
@@ -300,7 +440,7 @@ function hashFileSha256(filePath: string): Promise<string> {
  * SQLite-backed LibraryRepository (WAL mode) with soft-delete tombstones and sync-ready metadata.
  */
 export class SqliteLibraryRepository
-  implements LibraryRepository, SyncStoragePort, LibraryBackupStoragePort
+  implements LibraryRepository, SyncStoragePort, LibraryBackupRestoreStoragePort
 {
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
@@ -569,6 +709,59 @@ export class SqliteLibraryRepository
       return { records, blobs };
     });
     return read();
+  }
+
+  stageLibraryRestoreBlob(blob: LibraryBackupStagedBlob): void {
+    if (blob.kind === "epub") {
+      this.blobStore.putEpubFromFile(blob.path, blob.sha256);
+      return;
+    }
+    if (!blob.ext) {
+      throw new Error("Cover restore blob is missing its extension.");
+    }
+    this.blobStore.putCoverFromFile(blob.path, blob.ext, blob.sha256);
+  }
+
+  restoreLibraryBackup(input: LibraryBackupRecords): void {
+    const parsed = LibraryBackupRecordsSchema.parse(input);
+    const localRecords = this.exportSyncRecords();
+    const previousTimestampMs = this.lastTimestampMs;
+    const oldActiveBlobs = collectActiveBlobKeys(localRecords.books);
+    this.lastTimestampMs = Math.max(
+      this.lastTimestampMs,
+      findMaxRestoreTimestampMs(parsed, this.lastTimestampMs),
+    );
+
+    try {
+      const restoredRecords = buildRestoredSyncRecords(
+        parsed,
+        localRecords,
+        () => this.nowIso(),
+        this.deviceId,
+      );
+      this.writeSyncMerge(restoredRecords);
+    } catch (error) {
+      this.lastTimestampMs = previousTimestampMs;
+      throw error;
+    }
+
+    try {
+      const restoredActiveBlobKeys = new Set(
+        collectActiveBlobKeys(this.exportSyncRecords().books).map((blob) => blob.key),
+      );
+      for (const blob of oldActiveBlobs) {
+        if (restoredActiveBlobKeys.has(blob.key)) {
+          continue;
+        }
+        try {
+          this.blobStore.deleteIfUnreferenced(blob.kind, blob.sha256, false, blob.ext);
+        } catch {
+          // Best-effort cleanup of each old local blob after a committed restore.
+        }
+      }
+    } catch {
+      // Old local blob cleanup is best-effort and must never undo a committed restore.
+    }
   }
 
   writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): boolean {
