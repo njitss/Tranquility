@@ -857,6 +857,7 @@ describe("sync snapshot validation and failure isolation", () => {
       }
       expect(parsed.snapshot.formatVersion).toBe(version);
       expect("highlightPalette" in parsed.snapshot.records).toBe(false);
+      expect(parsed.snapshot.records.collections[0]?.icon).toBeNull();
       if (version < 3) {
         expect(parsed.snapshot.records.collections[0]?.parentId).toBeNull();
       }
@@ -869,6 +870,7 @@ describe("sync snapshot validation and failure isolation", () => {
       throw new Error("Expected valid frozen v4 snapshot");
     }
     expect(parsedV4.snapshot.formatVersion).toBe(4);
+    expect(parsedV4.snapshot.records.collections[0]?.icon).toBeNull();
     expect(
       parsedV4.snapshot.records.highlightPalette.map(
         ({ id, name, color, sortOrder, deletedAt }) => ({

@@ -104,28 +104,48 @@ export const SyncBookRecordSchema = z
   });
 export type SyncBookRecord = z.infer<typeof SyncBookRecordSchema>;
 
+const syncCollectionRecordBaseShape = {
+  id: z.string().min(1),
+  name: z.string().min(1),
+  createdAt: SyncTimestampSchema,
+  ...SyncRecordMetadataSchema.shape,
+};
+
 export const SyncCollectionRecordSchema = z
   .object({
-    id: z.string().min(1),
-    name: z.string().min(1),
+    ...syncCollectionRecordBaseShape,
     parentId: z.string().min(1).nullable(),
     icon: CollectionIconSchema.nullable().default(null),
-    createdAt: SyncTimestampSchema,
-    ...SyncRecordMetadataSchema.shape,
   })
   .strict();
 export type SyncCollectionRecord = z.infer<typeof SyncCollectionRecordSchema>;
 
 /**
  * Legacy v1/v2 Collection record projection: those formats predate nested
- * Collections, so a missing parentId reads as a top-level Collection.
+ * Collections and Collection icons, so a missing parentId reads as a top-level
+ * Collection and records read with an unset icon.
  */
 export const SyncCollectionRecordV1Schema = z
   .object({
-    ...SyncCollectionRecordSchema.shape,
+    ...syncCollectionRecordBaseShape,
     parentId: z.string().min(1).nullable().default(null),
+    icon: z.null().optional(),
   })
-  .strict();
+  .strict()
+  .transform((record): SyncCollectionRecord => ({ ...record, icon: null }));
+
+/**
+ * Legacy v3/v4 Collection record projection: those formats predate Collection
+ * icons, so stored records reject icon fields and read with an unset icon.
+ */
+export const SyncCollectionRecordV4Schema = z
+  .object({
+    ...syncCollectionRecordBaseShape,
+    parentId: z.string().min(1).nullable(),
+    icon: z.null().optional(),
+  })
+  .strict()
+  .transform((record): SyncCollectionRecord => ({ ...record, icon: null }));
 
 export const SyncBookCollectionRecordSchema = z
   .object({
@@ -360,7 +380,7 @@ export type SyncSnapshotRecordsV2 = z.infer<typeof SyncSnapshotRecordsV2Schema>;
 export const SyncSnapshotRecordsV3Schema = z
   .object({
     books: snapshotEntitySchemas.books,
-    collections: z.array(SyncCollectionRecordSchema),
+    collections: z.array(SyncCollectionRecordV4Schema),
     bookCollections: snapshotEntitySchemas.bookCollections,
     highlights: snapshotEntitySchemas.highlights,
     notes: snapshotEntitySchemas.notes,
@@ -388,7 +408,7 @@ export type SyncSnapshotRecordsV3 = z.infer<typeof SyncSnapshotRecordsV3Schema>;
 export const SyncSnapshotRecordsV4Schema = z
   .object({
     books: snapshotEntitySchemas.books,
-    collections: z.array(SyncCollectionRecordSchema),
+    collections: z.array(SyncCollectionRecordV4Schema),
     bookCollections: snapshotEntitySchemas.bookCollections,
     highlights: snapshotEntitySchemas.highlights,
     notes: snapshotEntitySchemas.notes,

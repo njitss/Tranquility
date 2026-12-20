@@ -523,9 +523,12 @@ describe("AppShell", () => {
       const dialog = await screen.findByRole("dialog", {
         name: "Change Collection icon Field Notes",
       });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Next icon page" }));
+      expect(within(dialog).getByText(/Page 2 of/)).toBeInTheDocument();
       fireEvent.change(within(dialog).getByRole("textbox", { name: "Search Lucide icons" }), {
         target: { value: "star" },
       });
+      expect(within(dialog).getByText(/Page 1 of 1/)).toBeInTheDocument();
       fireEvent.click(
         await within(dialog).findByRole("button", { name: "Select Lucide icon star" }),
       );

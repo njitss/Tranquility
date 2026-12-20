@@ -17,6 +17,7 @@ import {
   type PartialAppSettings,
   type SettingsSection,
   type TTSPlaybackConfig,
+  type UpdateCollectionInput,
   type UpdateStateSnapshot,
   resolveActiveThemeSelection,
 } from "@tranquility/shared";
@@ -375,27 +376,14 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleRenameCollection = async (collectionId: string, name: string) => {
+  const updateCollection = async (
+    collectionId: string,
+    patch: UpdateCollectionInput,
+    failureMessage: string,
+  ) => {
     setLibraryFeedback(null);
     try {
-      const renamed = await activeRepository.updateCollection(collectionId, { name });
-      setCollections((prev) =>
-        prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
-      );
-    } catch (error) {
-      setLibraryFeedback({
-        tone: "error",
-        badge: "Error",
-        message: "Unable to rename Collection.",
-      });
-      throw error;
-    }
-  };
-
-  const handleUpdateCollectionIcon = async (collectionId: string, icon: CollectionIcon | null) => {
-    setLibraryFeedback(null);
-    try {
-      const updated = await activeRepository.updateCollection(collectionId, { icon });
+      const updated = await activeRepository.updateCollection(collectionId, patch);
       setCollections((prev) =>
         prev.map((collection) => (collection.id === updated.id ? updated : collection)),
       );
@@ -403,11 +391,17 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       setLibraryFeedback({
         tone: "error",
         badge: "Error",
-        message: "Unable to update Collection icon.",
+        message: failureMessage,
       });
       throw error;
     }
   };
+
+  const handleRenameCollection = (collectionId: string, name: string) =>
+    updateCollection(collectionId, { name }, "Unable to rename Collection.");
+
+  const handleUpdateCollectionIcon = (collectionId: string, icon: CollectionIcon | null) =>
+    updateCollection(collectionId, { icon }, "Unable to update Collection icon.");
 
   const handleMoveCollection = async (
     collectionId: string,

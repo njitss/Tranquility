@@ -525,8 +525,9 @@ describe("Sync record contracts", () => {
   });
 
   it("defaults missing Collection parentId to null for v1/v2 snapshots while requiring it in v3", () => {
+    const { icon: _baseIcon, ...baseCollectionWithoutIcon } = baseCollection;
     const legacyCollection = {
-      ...baseCollection,
+      ...baseCollectionWithoutIcon,
       parentId: undefined,
     };
     const legacyRecords = {
@@ -546,6 +547,7 @@ describe("Sync record contracts", () => {
     });
     expect(v1.formatVersion).toBe(1);
     expect(v1.records.collections[0]?.parentId).toBeNull();
+    expect(v1.records.collections[0]?.icon).toBeNull();
 
     const v2 = SyncSnapshotSchema.parse({
       formatVersion: 2,
@@ -561,6 +563,7 @@ describe("Sync record contracts", () => {
     });
     expect(v2.formatVersion).toBe(2);
     expect(v2.records.collections[0]?.parentId).toBeNull();
+    expect(v2.records.collections[0]?.icon).toBeNull();
 
     const v3 = {
       formatVersion: 3,
@@ -569,7 +572,7 @@ describe("Sync record contracts", () => {
       exportedAt: "2026-12-20T05:00:00.000Z",
       records: {
         ...legacyRecords,
-        collections: [{ ...baseCollection, parentId: "col-parent" }],
+        collections: [{ ...baseCollectionWithoutIcon, parentId: "col-parent" }],
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
@@ -677,6 +680,7 @@ describe("Sync record contracts", () => {
   });
 
   it("validates the strict versioned device snapshot contract", () => {
+    const { icon: _baseIcon, ...legacyCollection } = baseCollection;
     const snapshot = {
       formatVersion: 1,
       writerDeviceId: "device-local",
@@ -690,7 +694,7 @@ describe("Sync record contracts", () => {
             deletedAt: "2026-12-11T09:30:00.000Z",
           },
         ],
-        collections: [baseCollection],
+        collections: [legacyCollection],
         bookCollections: [baseBookCollection],
         highlights: [baseHighlight],
         notes: [baseNote],
@@ -698,7 +702,22 @@ describe("Sync record contracts", () => {
       },
     };
 
-    expect(SyncSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(SyncSnapshotSchema.parse(snapshot)).toEqual({
+      ...snapshot,
+      records: {
+        ...snapshot.records,
+        collections: [{ ...legacyCollection, icon: null }],
+      },
+    });
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: {
+          ...snapshot.records,
+          collections: [{ ...baseCollection, icon: { kind: "lucide", name: "star", color: null } }],
+        },
+      }).success,
+    ).toBe(false);
     expect(SyncDeviceIdSchema.parse("0a1b2c3d-4e5f-6789-abcd-ef0123456789")).toBe(
       "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
     );

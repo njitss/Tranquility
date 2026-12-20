@@ -914,14 +914,9 @@ function parseRecordsBuffer(
       ...parsed.data,
       highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
     };
-  } else if (formatVersion === 4) {
-    const parsed = LibraryBackupRecordsV4Schema.safeParse(raw);
-    if (!parsed.success) {
-      throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
-    }
-    records = parsed.data;
   } else {
-    const parsed = LibraryBackupRecordsSchema.safeParse(raw);
+    const schema = formatVersion === 4 ? LibraryBackupRecordsV4Schema : LibraryBackupRecordsSchema;
+    const parsed = schema.safeParse(raw);
     if (!parsed.success) {
       throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
     }

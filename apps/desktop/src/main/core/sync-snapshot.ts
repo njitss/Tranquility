@@ -10,6 +10,7 @@ import {
   type SyncCollectionRecord,
   SyncCollectionRecordSchema,
   SyncCollectionRecordV1Schema,
+  SyncCollectionRecordV4Schema,
   SyncDeviceIdSchema,
   type SyncEntityName,
   type SyncHighlightPaletteRecord,
@@ -485,8 +486,6 @@ export function parseSyncSnapshotText(
     };
   }
 
-  const collectionSchema: RecordSchema<SyncCollectionRecord> =
-    formatVersion === 2 ? SyncCollectionRecordV1Schema : SyncCollectionRecordSchema;
   if (formatVersion === 2) {
     const envelopeResult = SyncSnapshotV2EnvelopeSchema.safeParse(raw);
     if (!envelopeResult.success) {
@@ -499,7 +498,11 @@ export function parseSyncSnapshotText(
     ) {
       return { status: "invalid", reason: "writer-mismatch" };
     }
-    const parsedRecords = parseV2PlusSnapshotRecords(envelope.records, collectionSchema, limits);
+    const parsedRecords = parseV2PlusSnapshotRecords(
+      envelope.records,
+      SyncCollectionRecordV1Schema,
+      limits,
+    );
     if (parsedRecords.status === "invalid") {
       return parsedRecords;
     }
@@ -533,7 +536,11 @@ export function parseSyncSnapshotText(
     ) {
       return { status: "invalid", reason: "writer-mismatch" };
     }
-    const parsedRecords = parseV2PlusSnapshotRecords(envelope.records, collectionSchema, limits);
+    const parsedRecords = parseV2PlusSnapshotRecords(
+      envelope.records,
+      SyncCollectionRecordV4Schema,
+      limits,
+    );
     if (parsedRecords.status === "invalid") {
       return parsedRecords;
     }
@@ -555,27 +562,31 @@ export function parseSyncSnapshotText(
     };
   }
 
+  const envelopeSchema =
+    formatVersion === 4 ? SyncSnapshotV4EnvelopeSchema : SyncSnapshotV5EnvelopeSchema;
+  const envelopeResult = envelopeSchema.safeParse(raw);
+  if (!envelopeResult.success) {
+    return { status: "invalid", reason: "invalid-schema" };
+  }
+  const envelope = envelopeResult.data;
+  if (
+    options.expectedWriterDeviceId !== undefined &&
+    envelope.writerDeviceId !== options.expectedWriterDeviceId
+  ) {
+    return { status: "invalid", reason: "writer-mismatch" };
+  }
+  const collectionSchema: RecordSchema<SyncCollectionRecord> =
+    formatVersion === 4 ? SyncCollectionRecordV4Schema : SyncCollectionRecordSchema;
+  const parsedRecords = parseV2PlusSnapshotRecords(
+    envelope.records,
+    collectionSchema,
+    limits,
+    envelope.records.highlightPalette,
+  );
+  if (parsedRecords.status === "invalid") {
+    return parsedRecords;
+  }
   if (formatVersion === 4) {
-    const envelopeResult = SyncSnapshotV4EnvelopeSchema.safeParse(raw);
-    if (!envelopeResult.success) {
-      return { status: "invalid", reason: "invalid-schema" };
-    }
-    const envelope = envelopeResult.data;
-    if (
-      options.expectedWriterDeviceId !== undefined &&
-      envelope.writerDeviceId !== options.expectedWriterDeviceId
-    ) {
-      return { status: "invalid", reason: "writer-mismatch" };
-    }
-    const parsedRecords = parseV2PlusSnapshotRecords(
-      envelope.records,
-      SyncCollectionRecordSchema,
-      limits,
-      envelope.records.highlightPalette,
-    );
-    if (parsedRecords.status === "invalid") {
-      return parsedRecords;
-    }
     const recordsResult = SyncSnapshotRecordsV4Schema.safeParse(parsedRecords.records);
     if (!recordsResult.success) {
       return { status: "invalid", reason: "record-cap" };
@@ -592,27 +603,6 @@ export function parseSyncSnapshotText(
       skippedRecordCount: parsedRecords.skippedRecordCount,
       skippedRecordsByEntity: parsedRecords.skippedRecordsByEntity,
     };
-  }
-
-  const envelopeResult = SyncSnapshotV5EnvelopeSchema.safeParse(raw);
-  if (!envelopeResult.success) {
-    return { status: "invalid", reason: "invalid-schema" };
-  }
-  const envelope = envelopeResult.data;
-  if (
-    options.expectedWriterDeviceId !== undefined &&
-    envelope.writerDeviceId !== options.expectedWriterDeviceId
-  ) {
-    return { status: "invalid", reason: "writer-mismatch" };
-  }
-  const parsedRecords = parseV2PlusSnapshotRecords(
-    envelope.records,
-    SyncCollectionRecordSchema,
-    limits,
-    envelope.records.highlightPalette,
-  );
-  if (parsedRecords.status === "invalid") {
-    return parsedRecords;
   }
   const recordsResult = SyncSnapshotRecordsV5Schema.safeParse(parsedRecords.records);
   if (!recordsResult.success) {

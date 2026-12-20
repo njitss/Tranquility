@@ -569,6 +569,7 @@ describe("Library backup archive validation and staging security", () => {
         throw new Error(`Expected valid frozen v${version} archive`);
       }
       expect(result.manifest.formatVersion).toBe(version);
+      expect(result.records.collections[0]?.icon).toBeNull();
       if (version < 3) {
         expect(result.records.collections[0]?.parentId).toBeNull();
         expect(result.records.highlightPalette).toEqual(

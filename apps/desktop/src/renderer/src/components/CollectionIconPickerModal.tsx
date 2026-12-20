@@ -3,10 +3,6 @@ import {
   CatalogIcon,
   Input,
   Modal,
-  Tab,
-  TabList,
-  TabPanel,
-  Tabs,
   Text,
   cn,
   searchLucideCatalogIconNames,
@@ -15,7 +11,7 @@ import type { CollectionIcon } from "@tranquility/shared";
 import { useMemo, useRef, useState } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "./CollectionIcon.js";
 
-const MAX_VISIBLE_LUCIDE_RESULTS = 48;
+const LUCIDE_PAGE_SIZE = 48;
 
 export interface CollectionIconPickerModalProps {
   collectionName: string;
@@ -35,11 +31,15 @@ export function CollectionIconPickerModal({
 }: CollectionIconPickerModalProps) {
   const [draft, setDraft] = useState<CollectionIcon | null>(icon);
   const [searchQuery, setSearchQuery] = useState("");
+  const [resultPage, setResultPage] = useState(0);
   const [applying, setApplying] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const matchingNames = useMemo(() => searchLucideCatalogIconNames(searchQuery), [searchQuery]);
-  const visibleNames = matchingNames.slice(0, MAX_VISIBLE_LUCIDE_RESULTS);
+  const pageCount = Math.max(1, Math.ceil(matchingNames.length / LUCIDE_PAGE_SIZE));
+  const currentPage = Math.min(resultPage, pageCount - 1);
+  const pageStart = currentPage * LUCIDE_PAGE_SIZE;
+  const visibleNames = matchingNames.slice(pageStart, pageStart + LUCIDE_PAGE_SIZE);
   const selectedLucideName = draft?.kind === "lucide" ? draft.name : null;
 
   const handleApply = async () => {
@@ -111,60 +111,86 @@ export function CollectionIconPickerModal({
         </Button>
       </div>
 
-      <Tabs defaultValue="lucide" className="gap-gutter-sm">
-        <TabList aria-label="Icon type">
-          <Tab value="lucide">Lucide</Tab>
-        </TabList>
-        <TabPanel value="lucide" className="flex flex-col gap-gutter-sm">
-          <Input
-            ref={searchInputRef}
-            aria-label="Search Lucide icons"
-            placeholder="Search icons…"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            disabled={applying}
-          />
-          <fieldset
-            aria-label="Lucide icons"
-            className="m-0 grid min-w-0 max-h-64 grid-cols-6 gap-1.5 overflow-y-auto border-0 p-1"
-          >
-            {visibleNames.map((name) => {
-              const selected = selectedLucideName === name;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={`Select Lucide icon ${name}`}
-                  aria-pressed={selected}
-                  title={name}
-                  onClick={() => setDraft({ kind: "lucide", name, color: null })}
-                  disabled={applying}
-                  className={cn(
-                    "h-10 w-full rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
-                    selected && "bg-primary/10 text-primary ring-1 ring-primary/40",
-                  )}
-                >
-                  <CatalogIcon
-                    name={name}
-                    size="sm"
-                    fallback={() => <span aria-hidden="true" className="h-4 w-4" />}
-                  />
-                </button>
-              );
-            })}
-          </fieldset>
-          {matchingNames.length === 0 ? (
-            <Text variant="ui-md" tone="muted">
-              No icons match “{searchQuery.trim()}”.
-            </Text>
-          ) : matchingNames.length > visibleNames.length ? (
+      <div className="flex flex-col gap-gutter-sm">
+        <Text as="h3" variant="label-md" tone="muted">
+          Lucide
+        </Text>
+        <Input
+          ref={searchInputRef}
+          aria-label="Search Lucide icons"
+          placeholder="Search icons…"
+          value={searchQuery}
+          onChange={(event) => {
+            setSearchQuery(event.target.value);
+            setResultPage(0);
+          }}
+          disabled={applying}
+        />
+        <fieldset
+          aria-label="Lucide icons"
+          className="m-0 grid min-w-0 max-h-64 grid-cols-6 gap-1.5 overflow-y-auto border-0 p-1"
+        >
+          {visibleNames.map((name) => {
+            const selected = selectedLucideName === name;
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-label={`Select Lucide icon ${name}`}
+                aria-pressed={selected}
+                title={name}
+                onClick={() => setDraft({ kind: "lucide", name, color: null })}
+                disabled={applying}
+                className={cn(
+                  "h-10 w-full rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
+                  selected && "bg-primary/10 text-primary ring-1 ring-primary/40",
+                )}
+              >
+                <CatalogIcon
+                  name={name}
+                  size="sm"
+                  fallback={() => <span aria-hidden="true" className="h-4 w-4" />}
+                />
+              </button>
+            );
+          })}
+        </fieldset>
+        {matchingNames.length === 0 ? (
+          <Text variant="ui-md" tone="muted">
+            No icons match “{searchQuery.trim()}”.
+          </Text>
+        ) : (
+          <div className="flex items-center justify-between gap-gutter-sm">
             <Text variant="label-md" tone="muted">
-              Showing {visibleNames.length} of {matchingNames.length} icons. Refine your search to
-              see more.
+              Page {currentPage + 1} of {pageCount} · {matchingNames.length} icons
             </Text>
-          ) : null}
-        </TabPanel>
-      </Tabs>
+            {pageCount > 1 ? (
+              <div className="flex items-center gap-gutter-xs">
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  size="sm"
+                  aria-label="Previous icon page"
+                  disabled={currentPage === 0 || applying}
+                  onClick={() => setResultPage(Math.max(0, currentPage - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  size="sm"
+                  aria-label="Next icon page"
+                  disabled={currentPage >= pageCount - 1 || applying}
+                  onClick={() => setResultPage(Math.min(pageCount - 1, currentPage + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center justify-end gap-gutter-xs">
         <Button type="button" variant="tertiary" size="sm" onClick={onClose} disabled={applying}>
