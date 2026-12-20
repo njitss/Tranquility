@@ -525,6 +525,7 @@ export function ReadingRoomView({
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
+  const [clearedReaderThemeId, setClearedReaderThemeId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -553,7 +554,6 @@ export function ReadingRoomView({
   const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
     ...DEFAULT_HIGHLIGHT_PALETTE_IDS,
   ]);
-  const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
     autoFollow: true,
@@ -936,9 +936,6 @@ export function ReadingRoomView({
         if (settings?.tts) {
           setTtsDefaults(structuredClone(settings.tts));
         }
-        if (typeof settings?.tts?.speed === "number") {
-          setReadAloudSpeed(settings.tts.speed);
-        }
         if (
           highlightColorMutationSeqRef.current === initialColorMutationSeq &&
           !settingsEventReceivedRef.current
@@ -950,9 +947,6 @@ export function ReadingRoomView({
     const unsub = bridge.onSettingsChanged((settings) => {
       if (settings?.tts) {
         setTtsDefaults(structuredClone(settings.tts));
-      }
-      if (typeof settings?.tts?.speed === "number") {
-        setReadAloudSpeed(settings.tts.speed);
       }
       settingsEventReceivedRef.current = true;
       syncLatestHighlightColor(settings);
@@ -1675,6 +1669,23 @@ export function ReadingRoomView({
     setFocusedEdge(null);
   }, [formatting.zenMode]);
 
+  const handleClearCustomReaderTheme = useCallback(() => {
+    const readerTheme = appearance?.readerTheme;
+    const activeCustomThemeId = readerTheme?.activeCustomThemeId ?? null;
+    if (!readerTheme || !activeCustomThemeId) {
+      return;
+    }
+    setClearedReaderThemeId(activeCustomThemeId);
+    const result = window.tranquility?.updateSettings?.({
+      appearance: {
+        readerTheme: { ...readerTheme, activeCustomThemeId: null },
+      },
+    });
+    if (result && typeof result.catch === "function") {
+      void result.catch(() => {});
+    }
+  }, [appearance]);
+
   const handleResetFormatting = () => {
     setFormatting(DEFAULT_READER_FORMATTING);
     const seq = ++formattingSeqRef.current;
@@ -1686,6 +1697,7 @@ export function ReadingRoomView({
         }
       })
       .catch(() => {});
+    handleClearCustomReaderTheme();
   };
 
   const handleFoliateRelocate = useCallback(
@@ -1750,6 +1762,28 @@ export function ReadingRoomView({
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
+  useEffect(() => {
+    if ((appearance?.readerTheme.activeCustomThemeId ?? null) === null) {
+      setClearedReaderThemeId(null);
+    }
+  }, [appearance?.readerTheme.activeCustomThemeId]);
+
+  const effectiveAppearance = useMemo(() => {
+    if (!appearance) {
+      return appearance;
+    }
+    if (
+      clearedReaderThemeId === null ||
+      appearance.readerTheme.activeCustomThemeId !== clearedReaderThemeId
+    ) {
+      return appearance;
+    }
+    return {
+      ...appearance,
+      readerTheme: { ...appearance.readerTheme, activeCustomThemeId: null },
+    };
+  }, [appearance, clearedReaderThemeId]);
+
   const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
     () =>
@@ -1763,11 +1797,11 @@ export function ReadingRoomView({
   const resolvedReaderTheme = useMemo(
     () =>
       resolveReaderTheme({
-        appearance,
+        appearance: effectiveAppearance,
         formatting,
         systemPrefersDark,
       }),
-    [appearance, formatting, systemPrefersDark],
+    [effectiveAppearance, formatting, systemPrefersDark],
   );
   const resolvedFoliateTheme = resolvedReaderTheme.scheme;
   const readerSurface = resolvedReaderTheme.surface;
@@ -2342,6 +2376,8 @@ export function ReadingRoomView({
                   formatting={formatting}
                   onUpdateFormatting={handleUpdateFormatting}
                   onResetFormatting={handleResetFormatting}
+                  customReaderThemeName={resolvedReaderTheme.activeCustomTheme?.name ?? null}
+                  onClearCustomReaderTheme={handleClearCustomReaderTheme}
                 />
               </div>
               {isFoliateBook ? (
@@ -2632,7 +2668,7 @@ export function ReadingRoomView({
         <ReadAloudFab
           status={readAloudState.status}
           autoFollow={readAloudState.autoFollow}
-          speed={readAloudSpeed}
+          speed={narrationEffective.speed}
           errorMessage={readAloudState.errorMessage}
           isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
           onPlay={() => void readAloudControllerRef.current?.play()}
@@ -2642,10 +2678,7 @@ export function ReadingRoomView({
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
           onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
           onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
-          onSpeedChange={(nextSpeed) => {
-            setReadAloudSpeed(nextSpeed);
-            void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
-          }}
+          onSpeedChange={(nextSpeed) => handleUpdateNarrationOverrides({ speed: nextSpeed })}
           onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
           onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
           onDismissError={() => readAloudControllerRef.current?.dismissError()}

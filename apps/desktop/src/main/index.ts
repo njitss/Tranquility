@@ -220,6 +220,7 @@ async function bootstrapApplication(): Promise<void> {
     settingsStore,
     customVoiceStore,
     narrationSettingsReader: libraryRepository,
+    previewBookReader: libraryRepository,
     workerClient,
     adapters,
     dictationEngine,
@@ -235,7 +236,7 @@ async function bootstrapApplication(): Promise<void> {
     onMcpServerEnabledChange: async (enabled) => {
       await mcpServer?.setEnabled(enabled);
     },
-    getPronunciationEntries: () => libraryRepository.listPronunciationEntries(),
+    getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
   });
   cleanupSteps.push(() => appController.dispose());
 
@@ -264,6 +265,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const broadcastLibraryChanged = (): void => {
     appController.invalidatePronunciationLexiconCache();
+    appController.refreshTtsPlaybackConfig();
     const changeEvent: LibraryChangeEvent = { kind: "library" };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {

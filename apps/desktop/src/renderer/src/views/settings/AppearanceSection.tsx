@@ -1,14 +1,30 @@
-import { Brush, Card, CollapsibleSection, Icon, Palette, Select } from "@tranquility/design-system";
+import {
+  BookOpenText,
+  Brush,
+  Card,
+  ChevronRight,
+  CollapsibleSection,
+  Icon,
+  Palette,
+  PenLine,
+  Select,
+  cn,
+} from "@tranquility/design-system";
 import {
   type AppSettings,
   type AppTheme,
   type AppThemeLibrary,
+  DEFAULT_READER_FORMATTING,
   type PartialAppSettings,
+  type PartialReaderFormatting,
+  type ReaderFormatting,
+  type ReaderThemeLibrary,
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { useEffect, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { AppThemeModal } from "./AppThemeModal.js";
+import { ReaderThemeModal } from "./ReaderThemeModal.js";
 import { shouldShowRow } from "./search.js";
 
 export interface AppearanceSectionProps {
@@ -18,6 +34,10 @@ export interface AppearanceSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  readerFormatting?: ReaderFormatting;
+  onUpdateReaderFormatting?: (
+    patch: PartialReaderFormatting,
+  ) => Promise<ReaderFormatting | undefined> | ReaderFormatting | undefined;
 }
 
 const APP_APPEARANCE_SEARCH_TERMS = [
@@ -37,6 +57,35 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "Custom",
 ] as const;
 
+const READER_APPEARANCE_SEARCH_TERMS = [
+  "E-Reader Appearance",
+  "E-Reader Themes",
+  "Reader Theme",
+  "Reader Themes",
+  "Reader Formatting",
+  "Reader",
+  "EPUB",
+  "preset",
+  "role",
+  "page background",
+  "page text",
+  "muted text",
+  "text selection",
+  "theme",
+  "color",
+  "contrast",
+  "preview",
+  "custom theme",
+  "Paper",
+  "Warm",
+  "Obsidian",
+  "Match macOS",
+  "Light",
+  "Dark",
+  "System",
+  "Custom",
+] as const;
+
 /**
  * Top-level Appearance section with the compact App Appearance mode row and App Theme editor modal.
  */
@@ -47,15 +96,35 @@ export function AppearanceSection({
   searchQuery,
   sectionMatches,
   onUpdateSettings,
+  readerFormatting = DEFAULT_READER_FORMATTING,
+  onUpdateReaderFormatting,
 }: AppearanceSectionProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [startCreating, setStartCreating] = useState(false);
+  const [readerModalOpen, setReaderModalOpen] = useState(false);
+  const [readerStartCreating, setReaderStartCreating] = useState(false);
+  const [readerExpanded, setReaderExpanded] = useState(false);
   const brushRef = useRef<HTMLButtonElement | null>(null);
+  const readerBrushRef = useRef<HTMLButtonElement | null>(null);
   const wasModalOpenRef = useRef(false);
+  const wasReaderModalOpenRef = useRef(false);
 
   const appTheme = settings.appearance.appTheme;
   const activeCustomTheme = resolveActiveCustomTheme(appTheme);
   const displayedMode = activeCustomTheme ? "custom" : settings.general.theme;
+
+  const readerTheme = settings.appearance.readerTheme;
+  const activeCustomReaderTheme = resolveActiveCustomTheme(readerTheme);
+  const displayedReaderMode = activeCustomReaderTheme
+    ? "custom"
+    : readerFormatting.matchSystemTheme
+      ? "system"
+      : readerFormatting.surfaceTheme === "obsidian"
+        ? "dark"
+        : "light";
+  const readerSubsectionExpanded = readerExpanded || searchQuery.trim().length > 0;
+  const selectedCustomReaderThemeId =
+    activeCustomReaderTheme?.id ?? readerTheme.customThemes[0]?.id ?? "";
 
   useEffect(() => {
     if (wasModalOpenRef.current && !modalOpen) {
@@ -64,10 +133,22 @@ export function AppearanceSection({
     wasModalOpenRef.current = modalOpen;
   }, [modalOpen]);
 
+  useEffect(() => {
+    if (wasReaderModalOpenRef.current && !readerModalOpen) {
+      readerBrushRef.current?.focus();
+    }
+    wasReaderModalOpenRef.current = readerModalOpen;
+  }, [readerModalOpen]);
+
   const showAppAppearance = shouldShowRow(
     searchQuery,
     sectionMatches,
     ...APP_APPEARANCE_SEARCH_TERMS,
+  );
+  const showReaderAppearance = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    ...READER_APPEARANCE_SEARCH_TERMS,
   );
 
   const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
@@ -139,6 +220,98 @@ export function AppearanceSection({
     return onUpdateSettings(patch);
   };
 
+  const updateReaderFormattingFireAndForget = (patch: PartialReaderFormatting) => {
+    try {
+      const result = onUpdateReaderFormatting?.(patch);
+      if (result && typeof (result as { then?: unknown }).then === "function") {
+        void Promise.resolve(result).catch(() => {});
+      }
+    } catch {
+      // Reader mode changes remain non-blocking; theme modal edits surface inline failures.
+    }
+  };
+
+  const handleReaderModeChange = (value: string) => {
+    if (value === "custom") {
+      if (readerTheme.customThemes.length === 0) {
+        setReaderStartCreating(true);
+        setReaderModalOpen(true);
+        return;
+      }
+      const target = activeCustomReaderTheme ?? readerTheme.customThemes[0];
+      if (!target) {
+        return;
+      }
+      if (readerTheme.activeCustomThemeId !== target.id) {
+        updateSettingsFireAndForget({
+          appearance: {
+            readerTheme: {
+              ...readerTheme,
+              activeCustomThemeId: target.id,
+            },
+          },
+        });
+      }
+      return;
+    }
+
+    if (readerTheme.activeCustomThemeId !== null) {
+      updateSettingsFireAndForget({
+        appearance: {
+          readerTheme: {
+            ...readerTheme,
+            activeCustomThemeId: null,
+          },
+        },
+      });
+    }
+    const formattingPatch: PartialReaderFormatting =
+      value === "light"
+        ? { surfaceTheme: "paper", matchSystemTheme: false }
+        : value === "dark"
+          ? { surfaceTheme: "obsidian", matchSystemTheme: false }
+          : { matchSystemTheme: true };
+    updateReaderFormattingFireAndForget(formattingPatch);
+  };
+
+  const handleSelectCustomReaderTheme = (value: string) => {
+    const target = readerTheme.customThemes.find((theme) => theme.id === value);
+    if (!target || readerTheme.activeCustomThemeId === target.id) {
+      return;
+    }
+    updateSettingsFireAndForget({
+      appearance: {
+        readerTheme: {
+          ...readerTheme,
+          activeCustomThemeId: target.id,
+        },
+      },
+    });
+  };
+
+  const openReaderThemeModal = () => {
+    setReaderStartCreating(false);
+    setReaderModalOpen(true);
+  };
+
+  const closeReaderThemeModal = () => {
+    setReaderModalOpen(false);
+    setReaderStartCreating(false);
+  };
+
+  const handleSaveReaderTheme = (nextLibrary: ReaderThemeLibrary) =>
+    onUpdateSettings({ appearance: { readerTheme: nextLibrary } });
+
+  const handleDeleteReaderTheme = async (
+    nextLibrary: ReaderThemeLibrary,
+    fallbackToPaper: boolean,
+  ) => {
+    await onUpdateSettings({ appearance: { readerTheme: nextLibrary } });
+    if (fallbackToPaper) {
+      await onUpdateReaderFormatting?.({ surfaceTheme: "paper", matchSystemTheme: false });
+    }
+  };
+
   return (
     <Card variant="shell" data-testid="appearance-section">
       <CollapsibleSection title="Appearance" icon={Palette} open={open} onOpenChange={onOpenChange}>
@@ -189,6 +362,128 @@ export function AppearanceSection({
               </div>
             </div>
           ) : null}
+          {showReaderAppearance ? (
+            <div
+              data-testid="reader-appearance-subsection"
+              className="px-2 py-1.5 flex flex-col gap-2"
+            >
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="reader-appearance-disclosure"
+                    aria-expanded={readerSubsectionExpanded}
+                    aria-controls="reader-appearance-panel"
+                    onClick={() => setReaderExpanded((prev) => !prev)}
+                    className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary group min-w-0"
+                  >
+                    <Icon
+                      icon={BookOpenText}
+                      size="xs"
+                      className="text-on-surface-variant group-hover:text-primary transition-colors duration-state-change shrink-0"
+                    />
+                    <span className="font-label text-[12px] leading-tight font-semibold text-on-surface truncate">
+                      E-Reader Appearance
+                    </span>
+                    <Icon
+                      icon={ChevronRight}
+                      size="xs"
+                      className={cn(
+                        "text-on-surface-variant transition-transform duration-state-change shrink-0",
+                        readerSubsectionExpanded && "rotate-90",
+                      )}
+                    />
+                  </button>
+                  <InfoTooltip label="About E-Reader Appearance">
+                    <span>
+                      Choose the default paper, night, or custom reading theme for EPUB chapters.
+                    </span>
+                  </InfoTooltip>
+                </div>
+                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                  Set the reading canvas theme, custom presets, and page contrast.
+                </p>
+              </div>
+
+              {readerSubsectionExpanded ? (
+                <div id="reader-appearance-panel" className="flex flex-col gap-2 pt-1">
+                  <div
+                    data-testid="reader-appearance-row"
+                    className="flex items-center justify-between gap-3"
+                  >
+                    <label
+                      htmlFor="reader-appearance-mode"
+                      className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                    >
+                      Mode
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Select
+                        id="reader-appearance-mode"
+                        data-testid="reader-appearance-mode"
+                        className="w-36 py-1 font-ui text-ui-md leading-snug"
+                        value={displayedReaderMode}
+                        onChange={(event) => handleReaderModeChange(event.target.value)}
+                      >
+                        <option value="light">Light</option>
+                        <option value="dark">Dark</option>
+                        <option value="system">System</option>
+                        <option value="custom">Custom</option>
+                      </Select>
+                      <button
+                        ref={readerBrushRef}
+                        type="button"
+                        aria-label="Manage E-Reader Themes"
+                        title="Manage E-Reader Themes"
+                        onClick={openReaderThemeModal}
+                        className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <Icon icon={Brush} size="sm" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {displayedReaderMode === "custom" ? (
+                    <div
+                      data-testid="reader-custom-preset-row"
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <label
+                        htmlFor="reader-custom-preset-select"
+                        className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                      >
+                        Custom Theme
+                      </label>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Select
+                          id="reader-custom-preset-select"
+                          data-testid="reader-custom-preset-select"
+                          className="w-44 py-1 font-ui text-[12px] leading-snug"
+                          value={selectedCustomReaderThemeId}
+                          onChange={(event) => handleSelectCustomReaderTheme(event.target.value)}
+                        >
+                          {readerTheme.customThemes.map((theme) => (
+                            <option key={theme.id} value={theme.id}>
+                              {theme.name}
+                            </option>
+                          ))}
+                        </Select>
+                        <button
+                          type="button"
+                          aria-label="Edit selected reader theme"
+                          title="Edit selected reader theme"
+                          onClick={openReaderThemeModal}
+                          className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          <Icon icon={PenLine} size="sm" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <AppThemeModal
             open={modalOpen}
             startCreating={startCreating}
@@ -197,6 +492,15 @@ export function AppearanceSection({
             onClose={closeThemeModal}
             onSaveAppTheme={handleSaveAppTheme}
             onDeleteAppTheme={handleDeleteAppTheme}
+          />
+          <ReaderThemeModal
+            open={readerModalOpen}
+            startCreating={readerStartCreating}
+            library={readerTheme}
+            readerFormatting={readerFormatting}
+            onClose={closeReaderThemeModal}
+            onSaveReaderTheme={handleSaveReaderTheme}
+            onDeleteReaderTheme={handleDeleteReaderTheme}
           />
         </div>
       </CollapsibleSection>

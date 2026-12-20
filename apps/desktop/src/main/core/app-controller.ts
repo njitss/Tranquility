@@ -35,6 +35,7 @@ import {
   type TTSAudioStreamFrame,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -64,7 +65,11 @@ import {
   type ReadAloudSleepTimerTimers,
 } from "./read-aloud-sleep-timer.js";
 import type { SettingsStore } from "./settings-store.js";
-import { type NarrationSettingsReader, TTSQueueCoordinator } from "./tts-coordinator.js";
+import {
+  type NarrationSettingsReader,
+  type PreviewBookReader,
+  TTSQueueCoordinator,
+} from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
 const KOKORO_FALLBACK_TTS = {
@@ -83,6 +88,7 @@ export interface AppControllerDeps {
   settingsStore: SettingsStore;
   customVoiceStore?: CustomVoiceStore;
   narrationSettingsReader?: NarrationSettingsReader;
+  previewBookReader?: PreviewBookReader;
   workerClient: InferenceWorkerClientPort;
   adapters: PlatformAdapterSet;
   dictationEngine?: DictationEngine;
@@ -94,9 +100,9 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
-  getPronunciationEntries?: () =>
-    | Promise<readonly PronunciationEntry[]>
-    | readonly PronunciationEntry[];
+  getPronunciationEntries?: (
+    bookId?: string | null,
+  ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
 }
 
 function deriveDictationShortcutState(
@@ -184,6 +190,9 @@ export class AppController {
 
   private readonly stateListeners = new Set<(state: DesktopAppState) => void>();
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
+  private readonly playbackConfigListeners = new Set<(config: TTSPlaybackConfig) => void>();
+  private playbackConfigSeq = 0;
+  private lastPlaybackConfigKey: string | null = null;
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
   private unsubDictationStatus: (() => void) | null = null;
@@ -251,11 +260,18 @@ export class AppController {
         this.dictation.isActive() ? this.dictation.cancelActive() : undefined,
       getPronunciationEntries: deps.getPronunciationEntries,
       narrationSettingsReader: deps.narrationSettingsReader,
+      previewBookReader: deps.previewBookReader,
       getTtsProviders: () => this.state.providers.tts,
       playbackObserver: {
         onSpeechStart: (ownerBookId) => this.sleepTimer.handleSpeechStart(ownerBookId),
         onPlaybackState: (playback) => this.sleepTimer.syncPlayback(playback),
         onPlaybackError: () => this.sleepTimer.handlePlaybackError(),
+      },
+      onActiveOwnerChanged: () => {
+        this.refreshTtsPlaybackConfig();
+      },
+      onEffectivePlaybackConfig: (config) => {
+        this.applyTtsPlaybackConfig(config);
       },
     });
     ttsCoordinator = this.tts;
@@ -337,6 +353,7 @@ export class AppController {
       for (const listener of this.settingsListeners) {
         listener(settings);
       }
+      this.refreshTtsPlaybackConfig();
     });
 
     await this.registerHotkeys();
@@ -496,6 +513,7 @@ export class AppController {
         permissions,
       });
     }
+    this.refreshTtsPlaybackConfig();
     return this.getState();
   }
 
@@ -505,6 +523,7 @@ export class AppController {
     if (seq === this.providersSeq) {
       this.setState({ providers });
     }
+    this.refreshTtsPlaybackConfig();
     return providers;
   }
 
@@ -740,7 +759,7 @@ export class AppController {
   }
 
   subscribeToTtsAudioStream(listener: (frame: TTSAudioStreamFrame) => void): () => void {
-    return this.workerClient.subscribeToTtsAudioStream?.(listener) ?? (() => {});
+    return this.tts.subscribeToTtsAudioStream(listener);
   }
 
   sendTtsAck(ack: TTSStreamAck): void {
@@ -749,6 +768,41 @@ export class AppController {
 
   setAudioHostConnected(connected: boolean): void {
     this.tts.setAudioHostConnected(connected);
+  }
+
+  async getTtsPlaybackConfig(): Promise<TTSPlaybackConfig> {
+    return this.tts.getEffectivePlaybackConfig();
+  }
+
+  private applyTtsPlaybackConfig(config: TTSPlaybackConfig): void {
+    const key = JSON.stringify(config);
+    if (key === this.lastPlaybackConfigKey) {
+      return;
+    }
+    this.lastPlaybackConfigKey = key;
+    for (const listener of this.playbackConfigListeners) {
+      listener(config);
+    }
+  }
+
+  refreshTtsPlaybackConfig(): void {
+    const seq = ++this.playbackConfigSeq;
+    void this.tts
+      .getEffectivePlaybackConfig()
+      .then((config) => {
+        if (seq !== this.playbackConfigSeq) {
+          return;
+        }
+        this.applyTtsPlaybackConfig(config);
+      })
+      .catch(() => {});
+  }
+
+  onTtsPlaybackConfigChanged(listener: (config: TTSPlaybackConfig) => void): () => void {
+    this.playbackConfigListeners.add(listener);
+    return () => {
+      this.playbackConfigListeners.delete(listener);
+    };
   }
 
   reportTtsPlaybackProgress(progress: TTSPlaybackProgress): void {
@@ -785,5 +839,6 @@ export class AppController {
     this.workerClient.close();
     this.stateListeners.clear();
     this.settingsListeners.clear();
+    this.playbackConfigListeners.clear();
   }
 }

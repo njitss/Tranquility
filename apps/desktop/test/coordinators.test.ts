@@ -15,6 +15,7 @@ import {
   type LoadModelRequest,
   type ModelEvent,
   type ModelStateResponse,
+  type NarrationSettings,
   type ProvidersResponse,
   type STTTranscribeRequest,
   type STTTranscribeResponse,
@@ -34,6 +35,7 @@ import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import {
+  type NarrationSettingsReader,
   TRANSIENT_OVERLAY_ERROR_MS,
   TTS_MODEL_DOWNLOADING_MESSAGE,
 } from "../src/main/core/tts-coordinator.js";
@@ -225,11 +227,13 @@ describe("AppController & Coordinators", () => {
           preloadReadAloudModel?: boolean;
           configureWorker?: (workerClient: FakeWorkerClient) => void;
           dictationEngine?: DictationEngine;
+          narrationSettingsReader?: NarrationSettingsReader;
         },
     options?: {
       preloadReadAloudModel?: boolean;
       configureWorker?: (workerClient: FakeWorkerClient) => void;
       dictationEngine?: DictationEngine;
+      narrationSettingsReader?: NarrationSettingsReader;
     },
   ) => {
     const configureAdapters =
@@ -261,6 +265,7 @@ describe("AppController & Coordinators", () => {
       onOverlayVisibilityChange: overlayVisibilitySpy,
       onThemeChange: themeChangeSpy,
       onMcpServerEnabledChange: resolvedOptions.onMcpServerEnabledChange,
+      narrationSettingsReader: resolvedOptions.narrationSettingsReader,
     });
     await controller.initialize();
     return {
@@ -426,6 +431,90 @@ describe("AppController & Coordinators", () => {
     await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("speaking"));
     expect(controller.getState().overlay.subtitle).toBe("Second selection.");
 
+    await controller.dispose();
+  });
+
+  it("broadcasts effective playback config on owner changes and global Settings edits while preserving per-book overrides", async () => {
+    const overrides: Record<string, NarrationSettings> = {
+      "book-a": {
+        id: "book-a",
+        bookId: "book-a",
+        providerId: null,
+        modelId: null,
+        voiceId: null,
+        speed: 2.0,
+        expressiveness: null,
+      },
+    };
+    const { controller } = await createHarness({
+      narrationSettingsReader: {
+        getNarrationSettings: async (bookId) => overrides[bookId] ?? null,
+      },
+    });
+    const configs: Array<{
+      speed: number;
+      volume: number;
+      nativeSpeed: boolean;
+      ownerBookId: string | null;
+    }> = [];
+    const unsubscribe = controller.onTtsPlaybackConfigChanged((config) => configs.push(config));
+
+    await expect(controller.getTtsPlaybackConfig()).resolves.toEqual({
+      speed: 1,
+      volume: 1,
+      nativeSpeed: true,
+      ownerBookId: null,
+    });
+
+    await controller.speak({ text: "Book speech." }, "book-a");
+    await vi.waitFor(() =>
+      expect(configs).toContainEqual({
+        speed: 2,
+        volume: 1,
+        nativeSpeed: true,
+        ownerBookId: "book-a",
+      }),
+    );
+    await expect(controller.getTtsPlaybackConfig()).resolves.toEqual({
+      speed: 2,
+      volume: 1,
+      nativeSpeed: true,
+      ownerBookId: "book-a",
+    });
+
+    const emittedBeforeSettings = configs.length;
+    await controller.updateSettings({ tts: { speed: 1.5, volume: 0.7 } });
+    await vi.waitFor(() =>
+      expect(configs.at(-1)).toEqual({
+        speed: 2,
+        volume: 0.7,
+        nativeSpeed: true,
+        ownerBookId: "book-a",
+      }),
+    );
+    expect(configs.length).toBe(emittedBeforeSettings + 1);
+
+    await controller.controlSpeech({ action: "cancel" });
+    await vi.waitFor(() =>
+      expect(configs.at(-1)).toEqual({
+        speed: 1.5,
+        volume: 0.7,
+        nativeSpeed: true,
+        ownerBookId: null,
+      }),
+    );
+
+    await controller.updateSettings({ tts: { speed: 1.75 } });
+    await vi.waitFor(() =>
+      expect(configs.at(-1)).toEqual({
+        speed: 1.75,
+        volume: 0.7,
+        nativeSpeed: true,
+        ownerBookId: null,
+      }),
+    );
+
+    unsubscribe();
     await controller.dispose();
   });
 

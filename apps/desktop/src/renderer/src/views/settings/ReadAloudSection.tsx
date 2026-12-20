@@ -257,6 +257,8 @@ export function ReadAloudSection({
     "Respelling",
     "Phonetic",
     "Word or phrase",
+    "Per-book",
+    "Book override",
     "Preview",
   );
 

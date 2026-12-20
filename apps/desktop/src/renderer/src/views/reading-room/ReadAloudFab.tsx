@@ -22,14 +22,10 @@ import {
   formatReadAloudSleepTimerRemaining,
 } from "@tranquility/shared";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { NARRATION_SPEED_PRESETS, formatNarrationSpeed } from "./narration-speed.js";
 import type { ReadAloudStatus } from "./read-aloud-controller.js";
 
-export const READ_ALOUD_SPEEDS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
-
-function formatSpeed(speed: number): string {
-  const formatted = Number.isInteger(speed) ? speed.toFixed(1) : String(speed);
-  return `${formatted}×`;
-}
+export const READ_ALOUD_SPEEDS = NARRATION_SPEED_PRESETS;
 
 function nextSpeed(current: number): number {
   let closestIdx = 0;
@@ -359,7 +355,7 @@ export function ReadAloudFab({
           onClick={() => onSpeedChange(nextSpeed(speed))}
           className="px-1.5 py-0.5 rounded-full font-mono text-mono-sm font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          {formatSpeed(speed)}
+          {formatNarrationSpeed(speed)}
         </button>
 
         {timerArmed ? (

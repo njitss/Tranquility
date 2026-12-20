@@ -1,6 +1,7 @@
 import type {
   TTSAudioStreamFrame,
   TTSControlRequest,
+  TTSPlaybackConfig,
   TTSPlaybackProgress,
   TTSStreamAck,
 } from "@tranquility/shared";
@@ -50,6 +51,7 @@ export interface WebAudioPlaybackConfig {
   speed: number;
   volume: number;
   nativeSpeed: boolean;
+  ownerBookId?: string | null;
 }
 
 export interface WebAudioHostOptions {
@@ -224,6 +226,7 @@ export class WebAudioPlaybackHost {
   private segmentStartContextTime = 0;
   private activeEffectiveSpeed = 1.0;
   private sessionSynthesizedSpeed: number | null = null;
+  private sessionNativeSpeed: boolean | null = null;
   private config: WebAudioPlaybackConfig = {
     speed: 1.0,
     volume: 1.0,
@@ -257,6 +260,11 @@ export class WebAudioPlaybackHost {
       speed: clampSpeed(next.speed),
       volume: Math.max(0, Math.min(1.5, next.volume)),
       nativeSpeed: next.nativeSpeed,
+      ...(next.ownerBookId !== undefined
+        ? { ownerBookId: next.ownerBookId }
+        : this.config.ownerBookId !== undefined
+          ? { ownerBookId: this.config.ownerBookId }
+          : {}),
     };
 
     if (this.gainNode) {
@@ -277,18 +285,40 @@ export class WebAudioPlaybackHost {
     }
   }
 
+  private applySessionPlaybackMetadata(config: TTSPlaybackConfig): void {
+    if (this.config.ownerBookId === config.ownerBookId) {
+      return;
+    }
+    this.config = {
+      speed: clampSpeed(config.speed),
+      volume: Math.max(0, Math.min(1.5, config.volume)),
+      nativeSpeed: config.nativeSpeed,
+      ownerBookId: config.ownerBookId,
+    };
+    if (this.gainNode) {
+      this.gainNode.gain.value = this.config.volume;
+    }
+  }
+
   handleFrame(frame: TTSAudioStreamFrame): void {
     if (this.disposed) {
       return;
     }
-    const { event, pcmBytes } = frame;
+    const { event, pcmBytes, playbackConfig } = frame;
+    if (playbackConfig) {
+      this.applySessionPlaybackMetadata(playbackConfig);
+    }
 
     switch (event.type) {
       case "started":
         if (this.activeSessionId !== event.session_id) {
           this.resetPlayback();
           this.activeSessionId = event.session_id;
-          this.sessionSynthesizedSpeed = this.config.speed;
+          this.sessionSynthesizedSpeed = playbackConfig?.speed ?? this.config.speed;
+          this.sessionNativeSpeed = playbackConfig?.nativeSpeed ?? this.config.nativeSpeed;
+        } else if (playbackConfig) {
+          this.sessionSynthesizedSpeed = playbackConfig.speed;
+          this.sessionNativeSpeed = playbackConfig.nativeSpeed;
         }
         if (event.total_sentences > 0) {
           this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
@@ -301,7 +331,10 @@ export class WebAudioPlaybackHost {
         }
         this.activeSessionId = event.session_id;
         if (this.sessionSynthesizedSpeed === null) {
-          this.sessionSynthesizedSpeed = this.config.speed;
+          this.sessionSynthesizedSpeed = playbackConfig?.speed ?? this.config.speed;
+        }
+        if (this.sessionNativeSpeed === null) {
+          this.sessionNativeSpeed = playbackConfig?.nativeSpeed ?? this.config.nativeSpeed;
         }
         this.lastTotalSentences = Math.max(this.lastTotalSentences ?? 0, event.total_sentences);
 
@@ -340,7 +373,7 @@ export class WebAudioPlaybackHost {
           samples,
           durationSec: samples.length / event.sample_rate,
           synthesizedSpeed: this.sessionSynthesizedSpeed,
-          nativeSpeed: this.config.nativeSpeed,
+          nativeSpeed: this.sessionNativeSpeed ?? this.config.nativeSpeed,
           chunkIndex,
           isFinalChunk: event.is_final_chunk ?? true,
         };
@@ -418,7 +451,7 @@ export class WebAudioPlaybackHost {
   }
 
   private computeEffectiveSpeed(sentence: QueuedSentence): number {
-    if (sentence.nativeSpeed && this.config.nativeSpeed) {
+    if (sentence.nativeSpeed) {
       return clampSpeed(this.config.speed / sentence.synthesizedSpeed);
     }
     return clampSpeed(this.config.speed);
@@ -596,6 +629,7 @@ export class WebAudioPlaybackHost {
     this.activeSessionId = null;
     this.lastTotalSentences = null;
     this.sessionSynthesizedSpeed = null;
+    this.sessionNativeSpeed = null;
     this.setPlaybackState("idle");
   }
 

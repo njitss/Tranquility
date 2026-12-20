@@ -125,6 +125,24 @@ export function registerIpcHandlers(
       typeof event?.sender?.id === "number"
         ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
         : undefined;
+    if (req.preview_book_id !== undefined) {
+      if (ownerBookId !== undefined) {
+        throw new Error(
+          "Preview book scope cannot be combined with an owned Reading Room request.",
+        );
+      }
+      if (req.policy === "append") {
+        throw new Error("Preview book scope cannot be used with append speech.");
+      }
+      return Promise.resolve()
+        .then(() => libraryRepository.getBook(req.preview_book_id as string))
+        .then((book) => {
+          if (!book) {
+            throw new Error(`Preview book not found: ${req.preview_book_id}`);
+          }
+          return controller.speak(req);
+        });
+    }
     return ownerBookId !== undefined ? controller.speak(req, ownerBookId) : controller.speak(req);
   });
 
@@ -216,6 +234,8 @@ export function registerIpcHandlers(
     controller.sendTtsAck(ack);
   });
 
+  ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET, () => controller.getTtsPlaybackConfig());
+
   ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, (_event, rawProgress: unknown) => {
     const progress = TTSPlaybackProgressSchema.parse(rawProgress);
     controller.reportTtsPlaybackProgress(progress);
@@ -230,6 +250,9 @@ export function registerIpcHandlers(
     dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
       if (changeEvent.kind === "pronunciation" || changeEvent.kind === "library") {
         controller.invalidatePronunciationLexiconCache?.();
+      }
+      if (changeEvent.kind === "narration") {
+        controller.refreshTtsPlaybackConfig?.();
       }
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
       if (changeEvent.kind !== "formatting") {
@@ -378,6 +401,11 @@ export function registerIpcHandlers(
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
 
+  const unsubPlaybackConfig =
+    controller.onTtsPlaybackConfigChanged?.((config) => {
+      broadcast(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED, config);
+    }) ?? (() => {});
+
   const unsubState = controller.onStateChanged((state) => {
     broadcast(IPC_CHANNELS.STATE_CHANGED, state);
   });
@@ -403,6 +431,7 @@ export function registerIpcHandlers(
   return () => {
     detachAudioHost();
     unsubSettings();
+    unsubPlaybackConfig();
     unsubState();
     unsubMcpStatus();
     unsubUpdateState();

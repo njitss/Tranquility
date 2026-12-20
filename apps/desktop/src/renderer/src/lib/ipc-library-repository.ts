@@ -104,8 +104,11 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
       call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
     deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
-    listPronunciationEntries: () =>
-      call<PronunciationEntry[]>({ method: "listPronunciationEntries" }),
+    listPronunciationEntries: (bookId?: string | null) =>
+      call<PronunciationEntry[]>({
+        method: "listPronunciationEntries",
+        ...(bookId !== undefined ? { bookId } : {}),
+      }),
     createPronunciationEntry: (input: CreatePronunciationEntryInput) =>
       call<PronunciationEntry>({ method: "createPronunciationEntry", input }),
     updatePronunciationEntry: (entryId: string, patch: UpdatePronunciationEntryInput) =>

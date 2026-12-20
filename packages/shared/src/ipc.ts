@@ -12,6 +12,7 @@ import {
   type ReadAloudStopRequest,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -136,6 +137,7 @@ export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 export interface TTSAudioStreamFrame {
   event: TTSStreamEvent;
   pcmBytes?: Uint8Array;
+  playbackConfig?: TTSPlaybackConfig;
 }
 
 export interface TranquilityBridge {
@@ -170,6 +172,8 @@ export interface TranquilityBridge {
   ): Promise<ReadAloudChapterBoundaryResult>;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
+  getTtsPlaybackConfig?(): Promise<TTSPlaybackConfig>;
+  onTtsPlaybackConfigChanged?(listener: (config: TTSPlaybackConfig) => void): () => void;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;
   listCustomVoices?(): Promise<CustomVoice[]>;
   createCustomVoice?(request: CreateCustomVoiceRequest): Promise<CustomVoice>;
