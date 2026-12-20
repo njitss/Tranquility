@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import type { FoliateTocItem } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
@@ -420,6 +420,128 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
     });
     // Colors are excluded from the layout signature, so no new hidden pagination measurement runs.
     expect(calls).toHaveLength(1);
+  });
+
+  it("updates EPUB iframe reader colors live when a custom Reader Theme light/dark pair follows OS appearance", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const { measurer, calls } = createFakeMeasurer();
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    const appearance = {
+      appTheme: { activeCustomThemeId: null, customThemes: [] },
+      readerTheme: {
+        activeCustomThemeId: null,
+        selectionMode: "pair" as const,
+        lightCustomThemeId: "reader-day",
+        darkCustomThemeId: "reader-night",
+        customThemes: [
+          {
+            id: "reader-day",
+            name: "Paper Day",
+            baseMode: "light" as const,
+            colors: {
+              pageBackground: "#fefefc",
+              pageText: "#1d1d1f",
+              mutedText: "#555555",
+              selection: "#d0c5ad",
+            },
+          },
+          {
+            id: "reader-night",
+            name: "Ink Night",
+            baseMode: "dark" as const,
+            colors: {
+              pageBackground: "#101112",
+              pageText: "#eeeeee",
+              mutedText: "#aaaaaa",
+              selection: "#334455",
+            },
+          },
+        ],
+      },
+    };
+
+    try {
+      const { unmount } = render(
+        <ReadingRoomView
+          repository={repository}
+          bookId={epubBook.id}
+          appearance={appearance}
+          pageMeasurer={measurer}
+        />,
+      );
+      const foliateHost = await screen.findByTestId("foliate-host");
+      const foliateView = await waitFor(() => {
+        const el = foliateHost.querySelector("foliate-view");
+        expect(el).not.toBeNull();
+        return el as FakeFoliateView;
+      });
+      await waitForMeasureCall(calls, 1);
+      await waitFor(() => {
+        expect(
+          foliateView.styles.some((css) => css.includes("background: #fefefc !important;")),
+        ).toBe(true);
+      });
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      await waitFor(() => {
+        expect(
+          foliateView.styles.some((css) => css.includes("background: #101112 !important;")),
+        ).toBe(true);
+        expect(foliateView.styles.some((css) => css.includes("color: #eeeeee !important;"))).toBe(
+          true,
+        );
+      });
+      expect(calls).toHaveLength(1);
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      await waitFor(() => {
+        expect(
+          foliateView.styles.some((css) => css.includes("background: #fefefc !important;")),
+        ).toBe(true);
+      });
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it("falls back to finite page totals when measurement rejects and persists exact relocate metrics", async () => {

@@ -262,6 +262,118 @@ describe("shared appearance schemas", () => {
     ).toBe("system");
   });
 
+  it("parses optional light/dark pair fields compatibly and resolves pairs from OS appearance", () => {
+    const light = {
+      id: "theme-light",
+      name: "Day",
+      baseMode: "light" as const,
+      colors: {},
+    };
+    const dark = {
+      id: "theme-dark",
+      name: "Night",
+      baseMode: "dark" as const,
+      colors: {},
+    };
+    const pairLibrary = AppThemeLibrarySchema.parse({
+      selectionMode: "pair",
+      lightCustomThemeId: "theme-light",
+      darkCustomThemeId: "theme-dark",
+      customThemes: [light, dark],
+    });
+    expect(resolveActiveCustomTheme(pairLibrary, { systemPrefersDark: false })).toEqual(light);
+    expect(resolveActiveCustomTheme(pairLibrary, { systemPrefersDark: true })).toEqual(dark);
+    expect(AppThemeLibrarySchema.parse({ customThemes: [light] })).toEqual({
+      activeCustomThemeId: null,
+      customThemes: [light],
+    });
+    expect(
+      resolveActiveCustomTheme(
+        {
+          selectionMode: "pair",
+          lightCustomThemeId: "missing",
+          darkCustomThemeId: "theme-dark",
+          customThemes: [light, dark],
+        },
+        { systemPrefersDark: false },
+      ),
+    ).toEqual(light);
+    expect(
+      resolveActiveCustomTheme(
+        {
+          selectionMode: "pair",
+          lightCustomThemeId: "missing",
+          darkCustomThemeId: "missing-dark",
+          customThemes: [light],
+        },
+        { systemPrefersDark: true },
+      ),
+    ).toEqual(light);
+    expect(
+      resolveActiveCustomTheme(
+        {
+          selectionMode: "pair",
+          lightCustomThemeId: null,
+          darkCustomThemeId: null,
+          customThemes: [light, dark],
+        },
+        { systemPrefersDark: true },
+      ),
+    ).toBeNull();
+  });
+
+  it("derives native theme system source for active light/dark pairs and ignores inactive pair metadata", () => {
+    const light = { id: "theme-light", name: "Day", baseMode: "light" as const, colors: {} };
+    const dark = { id: "theme-dark", name: "Night", baseMode: "dark" as const, colors: {} };
+    expect(
+      resolveNativeThemeSource({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: light.id,
+            darkCustomThemeId: dark.id,
+            customThemes: [light, dark],
+          },
+          readerTheme: { activeCustomThemeId: null, customThemes: [] },
+        },
+      }),
+    ).toBe("system");
+    expect(
+      resolveNativeThemeSource({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: { activeCustomThemeId: null, customThemes: [] },
+          readerTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: light.id,
+            darkCustomThemeId: dark.id,
+            customThemes: [light, dark],
+          },
+        },
+      }),
+    ).toBe("system");
+    expect(
+      resolveNativeThemeSource({
+        general: { theme: "dark" },
+        appearance: {
+          appTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: null,
+            darkCustomThemeId: null,
+            customThemes: [light, dark],
+          },
+          readerTheme: {
+            selectionMode: "pair",
+            lightCustomThemeId: null,
+            darkCustomThemeId: null,
+            customThemes: [light, dark],
+          },
+        },
+      }),
+    ).toBe("dark");
+  });
+
   it("requires complete library objects in partial appearance updates", () => {
     expect(
       PartialAppearanceSettingsSchema.safeParse({
@@ -319,6 +431,29 @@ describe("shared appearance schemas", () => {
     expect(dangling.repaired).toBe(true);
     expect(dangling.appearance.appTheme.activeCustomThemeId).toBeNull();
     expect(dangling.appearance.appTheme.customThemes).toHaveLength(1);
+
+    const danglingPair = repairAppearanceSettings({
+      appTheme: {
+        selectionMode: "pair",
+        lightCustomThemeId: "missing-light",
+        darkCustomThemeId: "missing-dark",
+        customThemes: [
+          { id: "day", name: "Day", baseMode: "light", colors: {} },
+          { id: "night", name: "Night", baseMode: "dark", colors: {} },
+        ],
+      },
+      readerTheme: DEFAULT_APPEARANCE_SETTINGS.readerTheme,
+    });
+    expect(danglingPair.repaired).toBe(true);
+    expect(danglingPair.appearance.appTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "day",
+      darkCustomThemeId: "night",
+      customThemes: [
+        { id: "day", name: "Day", baseMode: "light", colors: {} },
+        { id: "night", name: "Night", baseMode: "dark", colors: {} },
+      ],
+    });
 
     const missing = repairAppearanceSettings(undefined);
     expect(missing.repaired).toBe(false);

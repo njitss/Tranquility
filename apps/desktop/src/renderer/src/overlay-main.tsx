@@ -1,4 +1,9 @@
-import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
+import {
+  resolveAppTheme,
+  useSyncTheme,
+  useSystemPrefersDark,
+  useThemeOverrides,
+} from "@tranquility/design-system";
 import type { AppSettings, OverlayViewState } from "@tranquility/shared";
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,9 +25,15 @@ export function OverlayApp() {
   const [overlay, setOverlay] = useState<OverlayViewState>(INITIAL_OVERLAY);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const currentTheme = settings?.general.theme ?? "system";
+  const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
-    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
-    [currentTheme, settings?.appearance],
+    () =>
+      resolveAppTheme({
+        preset: currentTheme,
+        appearance: settings?.appearance,
+        systemPrefersDark,
+      }),
+    [currentTheme, settings?.appearance, systemPrefersDark],
   );
 
   useSyncTheme(resolvedAppTheme.dataTheme);

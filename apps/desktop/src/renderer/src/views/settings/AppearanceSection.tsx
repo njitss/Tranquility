@@ -8,19 +8,25 @@ import {
   Icon,
   Palette,
   PenLine,
+  SegmentedControl,
   Select,
   cn,
+  useSystemPrefersDark,
 } from "@tranquility/design-system";
 import {
   type AppSettings,
   type AppTheme,
   type AppThemeLibrary,
+  type CustomAppTheme,
+  type CustomReaderTheme,
   DEFAULT_READER_FORMATTING,
   InMemoryLibraryRepository,
   type PartialAppSettings,
   type PartialReaderFormatting,
   type ReaderFormatting,
   type ReaderThemeLibrary,
+  type ThemeBaseMode,
+  type ThemeSelectionMode,
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -56,6 +62,12 @@ const APP_APPEARANCE_SEARCH_TERMS = [
   "palette",
   "swatch",
   "custom theme",
+  "theme pair",
+  "pair",
+  "Light Theme",
+  "Dark Theme",
+  "Single Theme",
+  "Light & Dark",
   "Light",
   "Dark",
   "System",
@@ -81,6 +93,12 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "contrast",
   "preview",
   "custom theme",
+  "theme pair",
+  "pair",
+  "Light Theme",
+  "Dark Theme",
+  "Single Theme",
+  "Light & Dark",
   "Paper",
   "Warm",
   "Obsidian",
@@ -119,6 +137,136 @@ const APPEARANCE_MODE_LABELS: Record<string, string> = {
   custom: "Custom",
 };
 
+const CUSTOM_THEME_MODE_OPTIONS: ReadonlyArray<{
+  value: ThemeSelectionMode;
+  label: string;
+}> = [
+  { value: "single", label: "Single Theme" },
+  { value: "pair", label: "Light & Dark" },
+];
+
+function defaultThemeIdForSlot<T extends { id: string; baseMode?: ThemeBaseMode }>(
+  themes: readonly T[],
+  slot: "light" | "dark",
+): string | null {
+  if (slot === "dark") {
+    return (themes.find((theme) => theme.baseMode === "dark") ?? themes[0])?.id ?? null;
+  }
+  return (
+    (
+      themes.find((theme) => theme.baseMode === "light") ??
+      themes.find((theme) => theme.baseMode === "standard") ??
+      themes[0]
+    )?.id ?? null
+  );
+}
+
+function resolvePairSelection<T extends { id: string; baseMode?: ThemeBaseMode }>(
+  themes: readonly T[],
+  current: { lightCustomThemeId?: string | null; darkCustomThemeId?: string | null },
+  seedId?: string | null,
+): { lightCustomThemeId: string | null; darkCustomThemeId: string | null } {
+  const hasTheme = (id: string | null | undefined): id is string =>
+    Boolean(id && themes.some((theme) => theme.id === id));
+  const seedTheme = seedId ? themes.find((theme) => theme.id === seedId) : undefined;
+  const lightCustomThemeId = hasTheme(current.lightCustomThemeId)
+    ? current.lightCustomThemeId
+    : seedTheme && seedTheme.baseMode !== "dark"
+      ? seedTheme.id
+      : defaultThemeIdForSlot(themes, "light");
+  const darkCustomThemeId = hasTheme(current.darkCustomThemeId)
+    ? current.darkCustomThemeId
+    : seedTheme && seedTheme.baseMode === "dark"
+      ? seedTheme.id
+      : defaultThemeIdForSlot(themes, "dark");
+  return { lightCustomThemeId, darkCustomThemeId };
+}
+
+function clearAppThemeSelection(library: AppThemeLibrary): AppThemeLibrary {
+  const cleared: AppThemeLibrary = { ...library, activeCustomThemeId: null };
+  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
+    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
+  }
+  return cleared;
+}
+
+function clearReaderThemeSelection(library: ReaderThemeLibrary): ReaderThemeLibrary {
+  const cleared: ReaderThemeLibrary = { ...library, activeCustomThemeId: null };
+  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
+    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
+  }
+  return cleared;
+}
+
+function hasThemeSelection(library: {
+  activeCustomThemeId: string | null;
+  lightCustomThemeId?: string | null;
+  darkCustomThemeId?: string | null;
+}): boolean {
+  return Boolean(
+    library.activeCustomThemeId || library.lightCustomThemeId || library.darkCustomThemeId,
+  );
+}
+
+function singleThemeIdForLibrary<T extends { id: string }>(
+  themes: readonly T[],
+  library: {
+    activeCustomThemeId: string | null;
+    lightCustomThemeId?: string | null;
+    darkCustomThemeId?: string | null;
+  },
+): string | null {
+  const has = (id: string | null | undefined): id is string =>
+    Boolean(id && themes.some((theme) => theme.id === id));
+  return (
+    (has(library.activeCustomThemeId) ? library.activeCustomThemeId : null) ??
+    (has(library.lightCustomThemeId) ? library.lightCustomThemeId : null) ??
+    (has(library.darkCustomThemeId) ? library.darkCustomThemeId : null) ??
+    themes[0]?.id ??
+    null
+  );
+}
+
+function toPairAppThemeLibrary(library: AppThemeLibrary): AppThemeLibrary {
+  const pair = resolvePairSelection(library.customThemes, library, library.activeCustomThemeId);
+  return {
+    ...library,
+    selectionMode: "pair",
+    activeCustomThemeId: null,
+    ...pair,
+  };
+}
+
+function toSingleAppThemeLibrary(library: AppThemeLibrary): AppThemeLibrary {
+  return {
+    ...library,
+    selectionMode: "single",
+    activeCustomThemeId: singleThemeIdForLibrary(library.customThemes, library),
+    lightCustomThemeId: null,
+    darkCustomThemeId: null,
+  };
+}
+
+function toPairReaderThemeLibrary(library: ReaderThemeLibrary): ReaderThemeLibrary {
+  const pair = resolvePairSelection(library.customThemes, library, library.activeCustomThemeId);
+  return {
+    ...library,
+    selectionMode: "pair",
+    activeCustomThemeId: null,
+    ...pair,
+  };
+}
+
+function toSingleReaderThemeLibrary(library: ReaderThemeLibrary): ReaderThemeLibrary {
+  return {
+    ...library,
+    selectionMode: "single",
+    activeCustomThemeId: singleThemeIdForLibrary(library.customThemes, library),
+    lightCustomThemeId: null,
+    darkCustomThemeId: null,
+  };
+}
+
 /**
  * Flat Appearance Settings section with collapsed App Appearance, E-Reader Appearance, and Highlight Colors subsections.
  */
@@ -146,12 +294,15 @@ export function AppearanceSection({
   );
   const wasReaderModalOpenRef = useRef(false);
 
+  const systemPrefersDark = useSystemPrefersDark();
   const appTheme = settings.appearance.appTheme;
-  const activeCustomTheme = resolveActiveCustomTheme(appTheme);
+  const appSelectionMode = appTheme.selectionMode ?? "single";
+  const activeCustomTheme = resolveActiveCustomTheme(appTheme, { systemPrefersDark });
   const displayedMode = activeCustomTheme ? "custom" : settings.general.theme;
 
   const readerTheme = settings.appearance.readerTheme;
-  const activeCustomReaderTheme = resolveActiveCustomTheme(readerTheme);
+  const readerSelectionMode = readerTheme.selectionMode ?? "single";
+  const activeCustomReaderTheme = resolveActiveCustomTheme(readerTheme, { systemPrefersDark });
   const displayedReaderMode = activeCustomReaderTheme
     ? "custom"
     : readerFormatting.matchSystemTheme
@@ -160,8 +311,34 @@ export function AppearanceSection({
         ? "dark"
         : "light";
   const isSearching = searchQuery.trim().length > 0;
+  const selectedCustomAppThemeId =
+    (appSelectionMode === "single" ? activeCustomTheme?.id : null) ??
+    singleThemeIdForLibrary(appTheme.customThemes, appTheme) ??
+    "";
+  const selectedAppLightThemeId =
+    (appTheme.lightCustomThemeId &&
+    appTheme.customThemes.some((theme) => theme.id === appTheme.lightCustomThemeId)
+      ? appTheme.lightCustomThemeId
+      : defaultThemeIdForSlot(appTheme.customThemes, "light")) ?? "";
+  const selectedAppDarkThemeId =
+    (appTheme.darkCustomThemeId &&
+    appTheme.customThemes.some((theme) => theme.id === appTheme.darkCustomThemeId)
+      ? appTheme.darkCustomThemeId
+      : defaultThemeIdForSlot(appTheme.customThemes, "dark")) ?? "";
   const selectedCustomReaderThemeId =
-    activeCustomReaderTheme?.id ?? readerTheme.customThemes[0]?.id ?? "";
+    (readerSelectionMode === "single" ? activeCustomReaderTheme?.id : null) ??
+    singleThemeIdForLibrary(readerTheme.customThemes, readerTheme) ??
+    "";
+  const selectedReaderLightThemeId =
+    (readerTheme.lightCustomThemeId &&
+    readerTheme.customThemes.some((theme) => theme.id === readerTheme.lightCustomThemeId)
+      ? readerTheme.lightCustomThemeId
+      : defaultThemeIdForSlot(readerTheme.customThemes, "light")) ?? "";
+  const selectedReaderDarkThemeId =
+    (readerTheme.darkCustomThemeId &&
+    readerTheme.customThemes.some((theme) => theme.id === readerTheme.darkCustomThemeId)
+      ? readerTheme.darkCustomThemeId
+      : defaultThemeIdForSlot(readerTheme.customThemes, "dark")) ?? "";
 
   useEffect(() => {
     if (wasModalOpenRef.current && !modalOpen) {
@@ -213,6 +390,17 @@ export function AppearanceSection({
         setModalOpen(true);
         return;
       }
+      if (appSelectionMode === "pair") {
+        const nextLibrary = toPairAppThemeLibrary(appTheme);
+        if (
+          appTheme.activeCustomThemeId !== null ||
+          appTheme.lightCustomThemeId !== nextLibrary.lightCustomThemeId ||
+          appTheme.darkCustomThemeId !== nextLibrary.darkCustomThemeId
+        ) {
+          updateSettingsFireAndForget({ appearance: { appTheme: nextLibrary } });
+        }
+        return;
+      }
       const target = activeCustomTheme ?? appTheme.customThemes[0];
       if (!target) {
         return;
@@ -232,15 +420,56 @@ export function AppearanceSection({
 
     const preset = value as AppTheme;
     const patch: PartialAppSettings = { general: { theme: preset } };
-    if (appTheme.activeCustomThemeId !== null) {
+    if (hasThemeSelection(appTheme)) {
       patch.appearance = {
-        appTheme: {
-          ...appTheme,
-          activeCustomThemeId: null,
-        },
+        appTheme: clearAppThemeSelection(appTheme),
       };
     }
     updateSettingsFireAndForget(patch);
+  };
+
+  const handleAppSelectionModeChange = (mode: ThemeSelectionMode) => {
+    const nextLibrary =
+      mode === "pair" ? toPairAppThemeLibrary(appTheme) : toSingleAppThemeLibrary(appTheme);
+    updateSettingsFireAndForget({ appearance: { appTheme: nextLibrary } });
+  };
+
+  const handleSelectCustomAppTheme = (value: string) => {
+    const target: CustomAppTheme | undefined = appTheme.customThemes.find(
+      (theme) => theme.id === value,
+    );
+    if (!target || appTheme.activeCustomThemeId === target.id) {
+      return;
+    }
+    updateSettingsFireAndForget({
+      appearance: {
+        appTheme: {
+          ...appTheme,
+          activeCustomThemeId: target.id,
+        },
+      },
+    });
+  };
+
+  const handleSelectAppPairTheme = (slot: "light" | "dark", value: string) => {
+    const target = appTheme.customThemes.find((theme) => theme.id === value);
+    if (!target) {
+      return;
+    }
+    const key = slot === "light" ? "lightCustomThemeId" : "darkCustomThemeId";
+    if (appTheme[key] === target.id) {
+      return;
+    }
+    updateSettingsFireAndForget({
+      appearance: {
+        appTheme: {
+          ...appTheme,
+          selectionMode: "pair",
+          activeCustomThemeId: null,
+          [key]: target.id,
+        },
+      },
+    });
   };
 
   const openThemeModal = () => {
@@ -282,6 +511,17 @@ export function AppearanceSection({
         setReaderModalOpen(true);
         return;
       }
+      if (readerSelectionMode === "pair") {
+        const nextLibrary = toPairReaderThemeLibrary(readerTheme);
+        if (
+          readerTheme.activeCustomThemeId !== null ||
+          readerTheme.lightCustomThemeId !== nextLibrary.lightCustomThemeId ||
+          readerTheme.darkCustomThemeId !== nextLibrary.darkCustomThemeId
+        ) {
+          updateSettingsFireAndForget({ appearance: { readerTheme: nextLibrary } });
+        }
+        return;
+      }
       const target = activeCustomReaderTheme ?? readerTheme.customThemes[0];
       if (!target) {
         return;
@@ -299,13 +539,10 @@ export function AppearanceSection({
       return;
     }
 
-    if (readerTheme.activeCustomThemeId !== null) {
+    if (hasThemeSelection(readerTheme)) {
       updateSettingsFireAndForget({
         appearance: {
-          readerTheme: {
-            ...readerTheme,
-            activeCustomThemeId: null,
-          },
+          readerTheme: clearReaderThemeSelection(readerTheme),
         },
       });
     }
@@ -318,8 +555,18 @@ export function AppearanceSection({
     updateReaderFormattingFireAndForget(formattingPatch);
   };
 
+  const handleReaderSelectionModeChange = (mode: ThemeSelectionMode) => {
+    const nextLibrary =
+      mode === "pair"
+        ? toPairReaderThemeLibrary(readerTheme)
+        : toSingleReaderThemeLibrary(readerTheme);
+    updateSettingsFireAndForget({ appearance: { readerTheme: nextLibrary } });
+  };
+
   const handleSelectCustomReaderTheme = (value: string) => {
-    const target = readerTheme.customThemes.find((theme) => theme.id === value);
+    const target: CustomReaderTheme | undefined = readerTheme.customThemes.find(
+      (theme) => theme.id === value,
+    );
     if (!target || readerTheme.activeCustomThemeId === target.id) {
       return;
     }
@@ -328,6 +575,27 @@ export function AppearanceSection({
         readerTheme: {
           ...readerTheme,
           activeCustomThemeId: target.id,
+        },
+      },
+    });
+  };
+
+  const handleSelectReaderPairTheme = (slot: "light" | "dark", value: string) => {
+    const target = readerTheme.customThemes.find((theme) => theme.id === value);
+    if (!target) {
+      return;
+    }
+    const key = slot === "light" ? "lightCustomThemeId" : "darkCustomThemeId";
+    if (readerTheme[key] === target.id) {
+      return;
+    }
+    updateSettingsFireAndForget({
+      appearance: {
+        readerTheme: {
+          ...readerTheme,
+          selectionMode: "pair",
+          activeCustomThemeId: null,
+          [key]: target.id,
         },
       },
     });
@@ -463,6 +731,120 @@ export function AppearanceSection({
                     </button>
                   </div>
                 </div>
+
+                {displayedMode === "custom" ? (
+                  <div data-testid="app-custom-theme-controls" className="flex flex-col gap-2">
+                    <div
+                      data-testid="app-custom-theme-mode-row"
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span className="font-label text-label-md font-medium text-on-surface-variant">
+                        Theme Mode
+                      </span>
+                      <SegmentedControl
+                        aria-label="Custom App Theme Mode"
+                        size="sm"
+                        options={CUSTOM_THEME_MODE_OPTIONS}
+                        value={appSelectionMode}
+                        onChange={handleAppSelectionModeChange}
+                        className="rounded-default"
+                      />
+                    </div>
+
+                    {appSelectionMode === "pair" ? (
+                      <>
+                        <div
+                          data-testid="app-custom-light-theme-row"
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <label
+                            htmlFor="app-custom-light-theme-select"
+                            className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                          >
+                            Light Theme
+                          </label>
+                          <Select
+                            id="app-custom-light-theme-select"
+                            data-testid="app-custom-light-theme-select"
+                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            value={selectedAppLightThemeId}
+                            onChange={(event) =>
+                              handleSelectAppPairTheme("light", event.target.value)
+                            }
+                          >
+                            {appTheme.customThemes.map((theme) => (
+                              <option key={theme.id} value={theme.id}>
+                                {theme.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div
+                          data-testid="app-custom-dark-theme-row"
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <label
+                            htmlFor="app-custom-dark-theme-select"
+                            className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                          >
+                            Dark Theme
+                          </label>
+                          <Select
+                            id="app-custom-dark-theme-select"
+                            data-testid="app-custom-dark-theme-select"
+                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            value={selectedAppDarkThemeId}
+                            onChange={(event) =>
+                              handleSelectAppPairTheme("dark", event.target.value)
+                            }
+                          >
+                            {appTheme.customThemes.map((theme) => (
+                              <option key={theme.id} value={theme.id}>
+                                {theme.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </>
+                    ) : (
+                      <div
+                        data-testid="app-custom-preset-row"
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <label
+                          htmlFor="app-custom-preset-select"
+                          className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                        >
+                          Custom Theme
+                        </label>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Select
+                            id="app-custom-preset-select"
+                            data-testid="app-custom-preset-select"
+                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            value={selectedCustomAppThemeId}
+                            onChange={(event) => handleSelectCustomAppTheme(event.target.value)}
+                          >
+                            {appTheme.customThemes.map((theme) => (
+                              <option key={theme.id} value={theme.id}>
+                                {theme.name}
+                              </option>
+                            ))}
+                          </Select>
+                          <button
+                            type="button"
+                            aria-label="Edit selected app theme"
+                            title="Edit selected app theme"
+                            onClick={openThemeModal}
+                            className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            <Icon icon={PenLine} size="sm" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -549,41 +931,118 @@ export function AppearanceSection({
                   </div>
 
                   {displayedReaderMode === "custom" ? (
-                    <div
-                      data-testid="reader-custom-preset-row"
-                      className="flex items-center justify-between gap-3"
-                    >
-                      <label
-                        htmlFor="reader-custom-preset-select"
-                        className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                    <>
+                      <div
+                        data-testid="reader-custom-theme-mode-row"
+                        className="flex flex-wrap items-center justify-between gap-2"
                       >
-                        Custom Theme
-                      </label>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Select
-                          id="reader-custom-preset-select"
-                          data-testid="reader-custom-preset-select"
-                          className="w-44 py-1 font-ui text-[12px] leading-snug"
-                          value={selectedCustomReaderThemeId}
-                          onChange={(event) => handleSelectCustomReaderTheme(event.target.value)}
-                        >
-                          {readerTheme.customThemes.map((theme) => (
-                            <option key={theme.id} value={theme.id}>
-                              {theme.name}
-                            </option>
-                          ))}
-                        </Select>
-                        <button
-                          type="button"
-                          aria-label="Edit selected reader theme"
-                          title="Edit selected reader theme"
-                          onClick={openReaderThemeModal}
-                          className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                        >
-                          <Icon icon={PenLine} size="sm" />
-                        </button>
+                        <span className="font-label text-label-md font-medium text-on-surface-variant">
+                          Theme Mode
+                        </span>
+                        <SegmentedControl
+                          aria-label="Custom Reader Theme Mode"
+                          size="sm"
+                          options={CUSTOM_THEME_MODE_OPTIONS}
+                          value={readerSelectionMode}
+                          onChange={handleReaderSelectionModeChange}
+                          className="rounded-default"
+                        />
                       </div>
-                    </div>
+                      {readerSelectionMode === "pair" ? (
+                        <>
+                          <div
+                            data-testid="reader-custom-light-theme-row"
+                            className="flex items-center justify-between gap-3"
+                          >
+                            <label
+                              htmlFor="reader-custom-light-theme-select"
+                              className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                            >
+                              Light Theme
+                            </label>
+                            <Select
+                              id="reader-custom-light-theme-select"
+                              data-testid="reader-custom-light-theme-select"
+                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              value={selectedReaderLightThemeId}
+                              onChange={(event) =>
+                                handleSelectReaderPairTheme("light", event.target.value)
+                              }
+                            >
+                              {readerTheme.customThemes.map((theme) => (
+                                <option key={theme.id} value={theme.id}>
+                                  {theme.name}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                          <div
+                            data-testid="reader-custom-dark-theme-row"
+                            className="flex items-center justify-between gap-3"
+                          >
+                            <label
+                              htmlFor="reader-custom-dark-theme-select"
+                              className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                            >
+                              Dark Theme
+                            </label>
+                            <Select
+                              id="reader-custom-dark-theme-select"
+                              data-testid="reader-custom-dark-theme-select"
+                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              value={selectedReaderDarkThemeId}
+                              onChange={(event) =>
+                                handleSelectReaderPairTheme("dark", event.target.value)
+                              }
+                            >
+                              {readerTheme.customThemes.map((theme) => (
+                                <option key={theme.id} value={theme.id}>
+                                  {theme.name}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                        </>
+                      ) : (
+                        <div
+                          data-testid="reader-custom-preset-row"
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <label
+                            htmlFor="reader-custom-preset-select"
+                            className="font-label text-label-md font-medium text-on-surface-variant shrink-0"
+                          >
+                            Custom Theme
+                          </label>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Select
+                              id="reader-custom-preset-select"
+                              data-testid="reader-custom-preset-select"
+                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              value={selectedCustomReaderThemeId}
+                              onChange={(event) =>
+                                handleSelectCustomReaderTheme(event.target.value)
+                              }
+                            >
+                              {readerTheme.customThemes.map((theme) => (
+                                <option key={theme.id} value={theme.id}>
+                                  {theme.name}
+                                </option>
+                              ))}
+                            </Select>
+                            <button
+                              type="button"
+                              aria-label="Edit selected reader theme"
+                              title="Edit selected reader theme"
+                              onClick={openReaderThemeModal}
+                              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                            >
+                              <Icon icon={PenLine} size="sm" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   ) : null}
                 </div>
               ) : null}

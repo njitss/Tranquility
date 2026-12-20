@@ -472,4 +472,93 @@ describe("OverlayPill & OverlayApp", () => {
     expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
     expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
   });
+
+  it("switches custom App Theme light/dark pair overrides live on the overlay when OS appearance changes", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+
+    const mock = createBridgeMock();
+    const pairSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    pairSettings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "overlay-day",
+      darkCustomThemeId: "overlay-night",
+      customThemes: [
+        {
+          id: "overlay-day",
+          name: "Overlay Day",
+          baseMode: "light",
+          colors: { accent: "#123456", background: "#f0f0f0" },
+        },
+        {
+          id: "overlay-night",
+          name: "Overlay Night",
+          baseMode: "dark",
+          colors: { accent: "#abcdef", background: "#101010" },
+        },
+      ],
+    };
+    mock.getState.mockResolvedValue(makeAppState(makeOverlay({ phase: "idle" })));
+    mock.getSettings.mockResolvedValue(pairSettings);
+    window.tranquility = mock.bridge;
+
+    try {
+      const { unmount } = render(<OverlayApp />);
+      await vi.waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("light");
+        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      });
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#abcdef");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#101010");
+
+      act(() => {
+        prefersDark = false;
+        for (const listener of changeListeners) {
+          listener({ matches: false } as MediaQueryListEvent);
+        }
+      });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+
+      unmount();
+      expect(changeListeners.size).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });

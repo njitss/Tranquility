@@ -199,6 +199,86 @@ describe("theme resolvers", () => {
     expect(resolved.overrides).not.toHaveProperty("--tq-error");
   });
 
+  it("resolves light/dark custom App and Reader Theme pairs from system appearance", () => {
+    const day = appTheme({
+      id: "app-day",
+      name: "Day",
+      baseMode: "light",
+      colors: { accent: "#123456" },
+    });
+    const night = appTheme({
+      id: "app-night",
+      name: "Night",
+      baseMode: "dark",
+      colors: { accent: "#abcdef" },
+    });
+    const pairAppearance: AppearanceSettings = {
+      appTheme: {
+        ...appearanceWith({
+          customThemes: [day, night],
+        }).appTheme,
+        selectionMode: "pair",
+        lightCustomThemeId: day.id,
+        darkCustomThemeId: night.id,
+      },
+      readerTheme: {
+        ...appearanceWith(undefined, {
+          customThemes: [
+            readerTheme({
+              id: "reader-day",
+              name: "Paper Day",
+              baseMode: "light",
+              colors: { pageBackground: "#fefefc" },
+            }),
+            readerTheme({
+              id: "reader-night",
+              name: "Ink Night",
+              baseMode: "dark",
+              colors: { pageBackground: "#101112" },
+            }),
+          ],
+        }).readerTheme,
+        selectionMode: "pair",
+        lightCustomThemeId: "reader-day",
+        darkCustomThemeId: "reader-night",
+      },
+    };
+
+    const appLight = resolveAppTheme({
+      preset: "system",
+      appearance: pairAppearance,
+      systemPrefersDark: false,
+    });
+    expect(appLight.activeCustomTheme?.id).toBe(day.id);
+    expect(appLight.scheme).toBe("light");
+    expect(appLight.overrides["--tq-primary"]).toBe("#123456");
+
+    const appDark = resolveAppTheme({
+      preset: "system",
+      appearance: pairAppearance,
+      systemPrefersDark: true,
+    });
+    expect(appDark.activeCustomTheme?.id).toBe(night.id);
+    expect(appDark.scheme).toBe("dark");
+    expect(appDark.overrides["--tq-primary"]).toBe("#abcdef");
+
+    const readerLight = resolveReaderTheme({
+      appearance: pairAppearance,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(readerLight.activeCustomTheme?.id).toBe("reader-day");
+    expect(readerLight.colors.pageBackground).toBe("#fefefc");
+
+    const readerDark = resolveReaderTheme({
+      appearance: pairAppearance,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: true,
+    });
+    expect(readerDark.activeCustomTheme?.id).toBe("reader-night");
+    expect(readerDark.colors.pageBackground).toBe("#101112");
+  });
+
   it("falls back to the preset when activeCustomThemeId dangles", () => {
     const resolved = resolveAppTheme({
       preset: "light",

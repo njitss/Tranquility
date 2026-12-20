@@ -3,6 +3,7 @@ import {
   AppearanceSettingsSchema,
   type PartialAppearanceSettings,
   PartialAppearanceSettingsSchema,
+  getThemeSelectionMode,
   resolveActiveCustomTheme,
 } from "./appearance.js";
 import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
@@ -124,13 +125,24 @@ export function repairLastHighlightColorSetting(value: unknown): LastHighlightCo
 export type NativeThemeSource = "system" | "light" | "dark";
 
 /**
- * Derives Electron nativeTheme.themeSource from the resolved App Theme base. Custom themes map
- * Standard/Light to light and Dark to dark; raw custom/standard values never reach Electron.
+ * Derives Electron nativeTheme.themeSource from the resolved App Theme base. Single custom App
+ * Themes map Standard/Light to light and Dark to dark; active App or Reader Theme light/dark pairs
+ * return "system" so `prefers-color-scheme` follows the OS appearance. Raw custom/standard values
+ * never reach Electron.
  */
 export function resolveNativeThemeSource(
   settings: Pick<AppSettings, "general" | "appearance">,
 ): NativeThemeSource {
-  const activeCustomTheme = resolveActiveCustomTheme(settings.appearance.appTheme);
+  const appTheme = settings.appearance.appTheme;
+  const readerTheme = settings.appearance.readerTheme;
+  const activeCustomTheme = resolveActiveCustomTheme(appTheme);
+  const activeReaderCustomTheme = resolveActiveCustomTheme(readerTheme);
+  if (
+    (activeCustomTheme && getThemeSelectionMode(appTheme) === "pair") ||
+    (activeReaderCustomTheme && getThemeSelectionMode(readerTheme) === "pair")
+  ) {
+    return "system";
+  }
   if (activeCustomTheme) {
     return activeCustomTheme.baseMode === "dark" ? "dark" : "light";
   }

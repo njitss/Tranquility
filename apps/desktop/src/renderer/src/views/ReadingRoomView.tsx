@@ -16,6 +16,7 @@ import {
   resolveAppTheme,
   resolveReaderTheme,
   tokens,
+  useSystemPrefersDark,
   useThemeOverrides,
 } from "@tranquility/design-system";
 import {
@@ -44,9 +45,11 @@ import {
   type ReadAloudSleepTimerSnapshot,
   type ReaderFormatting,
   type ReaderMargins,
+  type ReaderThemeLibrary,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
+  getThemeSelectionMode,
   resolveEffectiveNarrationSettings,
   resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
@@ -178,36 +181,22 @@ const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = sortActivePaletteEntries(
   createDefaultHighlightPaletteEntries(),
 );
 
-const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
-
-function readSystemPrefersDark(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
+function clearReaderThemeSelection(library: ReaderThemeLibrary): ReaderThemeLibrary {
+  const cleared: ReaderThemeLibrary = { ...library, activeCustomThemeId: null };
+  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
+    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
   }
-  return window.matchMedia(SYSTEM_DARK_QUERY).matches;
+  return cleared;
 }
 
-function useSystemPrefersDark(): boolean {
-  const [prefersDark, setPrefersDark] = useState(readSystemPrefersDark);
+function hasCustomReaderThemeSelection(library: ReaderThemeLibrary): boolean {
+  return getThemeSelectionMode(library) === "pair"
+    ? Boolean(library.lightCustomThemeId || library.darkCustomThemeId)
+    : Boolean(library.activeCustomThemeId);
+}
 
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const mediaQuery = window.matchMedia(SYSTEM_DARK_QUERY);
-    setPrefersDark(mediaQuery.matches);
-    const handleChange = (event: MediaQueryListEvent) => {
-      setPrefersDark(event.matches);
-    };
-    if (typeof mediaQuery.addEventListener === "function") {
-      mediaQuery.addEventListener("change", handleChange);
-      return () => mediaQuery.removeEventListener("change", handleChange);
-    }
-    mediaQuery.addListener(handleChange);
-    return () => mediaQuery.removeListener(handleChange);
-  }, []);
-
-  return prefersDark;
+function readerThemeSelectionKey(library: ReaderThemeLibrary): string {
+  return `${library.activeCustomThemeId ?? ""}|${library.lightCustomThemeId ?? ""}|${library.darkCustomThemeId ?? ""}`;
 }
 
 function resolveNarrationReadiness(
@@ -526,7 +515,7 @@ export function ReadingRoomView({
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
-  const [clearedReaderThemeId, setClearedReaderThemeId] = useState<string | null>(null);
+  const [clearedReaderThemeKey, setClearedReaderThemeKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -1673,14 +1662,13 @@ export function ReadingRoomView({
 
   const handleClearCustomReaderTheme = useCallback(() => {
     const readerTheme = appearance?.readerTheme;
-    const activeCustomThemeId = readerTheme?.activeCustomThemeId ?? null;
-    if (!readerTheme || !activeCustomThemeId) {
+    if (!readerTheme || !hasCustomReaderThemeSelection(readerTheme)) {
       return;
     }
-    setClearedReaderThemeId(activeCustomThemeId);
+    setClearedReaderThemeKey(readerThemeSelectionKey(readerTheme));
     const result = window.tranquility?.updateSettings?.({
       appearance: {
-        readerTheme: { ...readerTheme, activeCustomThemeId: null },
+        readerTheme: clearReaderThemeSelection(readerTheme),
       },
     });
     if (result && typeof result.catch === "function") {
@@ -1764,27 +1752,26 @@ export function ReadingRoomView({
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
+  const currentReaderThemeKey = appearance ? readerThemeSelectionKey(appearance.readerTheme) : "";
+
   useEffect(() => {
-    if ((appearance?.readerTheme.activeCustomThemeId ?? null) === null) {
-      setClearedReaderThemeId(null);
+    if (clearedReaderThemeKey === null || currentReaderThemeKey !== clearedReaderThemeKey) {
+      setClearedReaderThemeKey(null);
     }
-  }, [appearance?.readerTheme.activeCustomThemeId]);
+  }, [clearedReaderThemeKey, currentReaderThemeKey]);
 
   const effectiveAppearance = useMemo(() => {
     if (!appearance) {
       return appearance;
     }
-    if (
-      clearedReaderThemeId === null ||
-      appearance.readerTheme.activeCustomThemeId !== clearedReaderThemeId
-    ) {
+    if (clearedReaderThemeKey === null || currentReaderThemeKey !== clearedReaderThemeKey) {
       return appearance;
     }
     return {
       ...appearance,
-      readerTheme: { ...appearance.readerTheme, activeCustomThemeId: null },
+      readerTheme: clearReaderThemeSelection(appearance.readerTheme),
     };
-  }, [appearance, clearedReaderThemeId]);
+  }, [appearance, clearedReaderThemeKey, currentReaderThemeKey]);
 
   const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(

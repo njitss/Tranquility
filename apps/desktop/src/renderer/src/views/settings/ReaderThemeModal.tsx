@@ -10,6 +10,7 @@ import {
   cn,
   resolveReaderTheme,
   tokens,
+  useSystemPrefersDark,
 } from "@tranquility/design-system";
 import {
   type AppearanceSettings,
@@ -22,9 +23,11 @@ import {
   type ReaderThemeLibrary,
   type ReaderThemeRole,
   type ThemeBaseMode,
+  type ThemeSelectionMode,
   contrastRatio,
   generateCustomThemeId,
   normalizeHexColor,
+  resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -233,16 +236,27 @@ function ReaderThemeModalContent({
   const previewFontFamily = previewFormatting.publisherFont
     ? tokens.fontFamily.serif
     : PREVIEW_FONT_FAMILIES[previewFormatting.fontFamily];
+  const systemPrefersDark = useSystemPrefersDark();
   const initialThemes = library.customThemes;
+  const selectionMode: ThemeSelectionMode = library.selectionMode ?? "single";
+  const initialLightId = library.lightCustomThemeId ?? null;
+  const initialDarkId = library.darkCustomThemeId ?? null;
   const initialActiveId = initialThemes.some((theme) => theme.id === library.activeCustomThemeId)
     ? library.activeCustomThemeId
     : null;
-  const initialSelectedId = initialActiveId ?? initialThemes[0]?.id ?? null;
+  const initialResolvedActive = resolveActiveCustomTheme(library, { systemPrefersDark });
+  const initialSelectedId =
+    (selectionMode === "pair" ? initialResolvedActive?.id : initialActiveId) ??
+    initialResolvedActive?.id ??
+    initialThemes[0]?.id ??
+    null;
   const initialSelectedTheme =
     initialThemes.find((theme) => theme.id === initialSelectedId) ?? null;
 
   const [themes, setThemes] = useState<CustomReaderTheme[]>(initialThemes);
   const [activeId, setActiveId] = useState<string | null>(initialActiveId);
+  const [lightId, setLightId] = useState<string | null>(initialLightId);
+  const [darkId, setDarkId] = useState<string | null>(initialDarkId);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [creating, setCreating] = useState(Boolean(startCreating));
   const [createName, setCreateName] = useState("");
@@ -266,6 +280,7 @@ function ReaderThemeModalContent({
   const saveSeqRef = useRef(0);
   const skipConfirmReturnRef = useRef(false);
   const previousConfirmRef = useRef<ConfirmMode>(null);
+  const manuallySelectedRef = useRef(false);
 
   const createNameRef = useRef<HTMLInputElement | null>(null);
   const editNameRef = useRef<HTMLInputElement | null>(null);
@@ -286,6 +301,78 @@ function ReaderThemeModalContent({
     () => (selectedTheme ? resolveColorsForTheme(selectedTheme) : null),
     [selectedTheme],
   );
+
+  useEffect(() => {
+    if (
+      selectionMode !== "pair" ||
+      manuallySelectedRef.current ||
+      creating ||
+      confirmMode !== null
+    ) {
+      return;
+    }
+    const active = resolveActiveCustomTheme(
+      {
+        activeCustomThemeId: null,
+        customThemes: themes,
+        selectionMode: "pair",
+        lightCustomThemeId: lightId,
+        darkCustomThemeId: darkId,
+      },
+      { systemPrefersDark },
+    );
+    if (!active || active.id === selectedId) {
+      return;
+    }
+    setSelectedId(active.id);
+    setNameDraft(active.name);
+    setNameError(null);
+    setHexDrafts(makeHexDrafts(active));
+    setHexErrors({});
+    setSaveError(null);
+  }, [
+    selectionMode,
+    systemPrefersDark,
+    lightId,
+    darkId,
+    themes,
+    selectedId,
+    creating,
+    confirmMode,
+  ]);
+  const isThemeActive = (theme: CustomReaderTheme): boolean =>
+    selectionMode === "pair" ? lightId === theme.id || darkId === theme.id : activeId === theme.id;
+  const buildLibrary = (
+    nextThemes: CustomReaderTheme[],
+    nextActiveId: string | null = activeId,
+    nextLightId: string | null = lightId,
+    nextDarkId: string | null = darkId,
+  ): ReaderThemeLibrary => {
+    if (selectionMode === "pair") {
+      return {
+        ...library,
+        selectionMode: "pair",
+        activeCustomThemeId: null,
+        lightCustomThemeId: nextLightId,
+        darkCustomThemeId: nextDarkId,
+        customThemes: nextThemes,
+      };
+    }
+    const next: ReaderThemeLibrary = {
+      ...library,
+      activeCustomThemeId: nextActiveId,
+      customThemes: nextThemes,
+    };
+    if (library.selectionMode !== undefined || "lightCustomThemeId" in library) {
+      return {
+        ...next,
+        selectionMode: "single",
+        lightCustomThemeId: null,
+        darkCustomThemeId: null,
+      };
+    }
+    return next;
+  };
 
   const contrastWarnings = useMemo(() => {
     const warnings: Partial<Record<ReaderThemeRole, string[]>> = {};
@@ -349,6 +436,7 @@ function ReaderThemeModalContent({
   };
 
   const openNewThemeForm = () => {
+    manuallySelectedRef.current = true;
     setCreating(true);
     setCreateName("");
     setCreateBase("standard");
@@ -386,9 +474,26 @@ function ReaderThemeModalContent({
       colors: {},
     };
     const nextThemes = [...themes, newTheme];
+    let nextActiveId = activeId;
+    let nextLightId = lightId;
+    let nextDarkId = darkId;
+    if (selectionMode === "pair") {
+      nextActiveId = null;
+      if (createBase === "dark") {
+        nextLightId =
+          lightId ?? nextThemes.find((theme) => theme.baseMode !== "dark")?.id ?? newTheme.id;
+        nextDarkId = newTheme.id;
+      } else {
+        nextLightId = newTheme.id;
+        nextDarkId =
+          darkId ?? nextThemes.find((theme) => theme.baseMode === "dark")?.id ?? newTheme.id;
+      }
+    } else {
+      nextActiveId = newTheme.id;
+    }
     setCreateError(null);
     setCreateBusy(true);
-    const saved = await runSave({ activeCustomThemeId: newTheme.id, customThemes: nextThemes });
+    const saved = await runSave(buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId));
     if (!mountedRef.current) {
       return;
     }
@@ -396,8 +501,11 @@ function ReaderThemeModalContent({
     if (!saved) {
       return;
     }
+    manuallySelectedRef.current = true;
     setThemes(nextThemes);
-    setActiveId(newTheme.id);
+    setActiveId(nextActiveId);
+    setLightId(nextLightId);
+    setDarkId(nextDarkId);
     setSelectedId(newTheme.id);
     setNameDraft(trimmedName);
     setNameError(null);
@@ -411,15 +519,34 @@ function ReaderThemeModalContent({
   };
 
   const handleSelectTheme = (theme: CustomReaderTheme) => {
+    manuallySelectedRef.current = true;
     setSelectedId(theme.id);
     setNameDraft(theme.name);
     setNameError(null);
     setHexDrafts(makeHexDrafts(theme));
     setHexErrors({});
     setSaveError(null);
+    if (selectionMode === "pair") {
+      if (lightId === theme.id || darkId === theme.id) {
+        return;
+      }
+      const nextLightId =
+        theme.baseMode === "dark"
+          ? (lightId ?? themes.find((item) => item.baseMode !== "dark")?.id ?? theme.id)
+          : theme.id;
+      const nextDarkId =
+        theme.baseMode === "dark"
+          ? theme.id
+          : (darkId ?? themes.find((item) => item.baseMode === "dark")?.id ?? theme.id);
+      setLightId(nextLightId);
+      setDarkId(nextDarkId);
+      setActiveId(null);
+      void runSave(buildLibrary(themes, null, nextLightId, nextDarkId));
+      return;
+    }
     if (activeId !== theme.id) {
       setActiveId(theme.id);
-      void runSave({ activeCustomThemeId: theme.id, customThemes: themes });
+      void runSave(buildLibrary(themes, theme.id));
     }
   };
 
@@ -427,6 +554,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const validationError = validateThemeName(nameDraft, themes, selectedTheme.id);
     if (validationError) {
       setNameError(validationError);
@@ -441,25 +569,27 @@ function ReaderThemeModalContent({
     const nextTheme: CustomReaderTheme = { ...selectedTheme, name: trimmedName };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handleBaseChange = (baseMode: ThemeBaseMode) => {
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const nextTheme: CustomReaderTheme = { ...selectedTheme, baseMode };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
     setHexDrafts(makeHexDrafts(nextTheme));
     setHexErrors({});
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handleRoleColorChange = (role: ReaderThemeRole, rawValue: string) => {
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setHexDrafts((prev) => ({ ...prev, [role]: rawValue }));
     const normalized = normalizeHexColor(rawValue);
     if (!normalized) {
@@ -480,7 +610,7 @@ function ReaderThemeModalContent({
     };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
-    void runSave({ activeCustomThemeId: activeId, customThemes: nextThemes });
+    void runSave(buildLibrary(nextThemes));
   };
 
   const handlePickerColorChange = (role: ReaderThemeRole, value: string) => {
@@ -491,6 +621,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme || !hasColorOverrides(selectedTheme)) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("reset");
@@ -506,7 +637,7 @@ function ReaderThemeModalContent({
     setResetting(true);
     setSaveError(null);
     try {
-      await onSaveReaderTheme({ activeCustomThemeId: activeId, customThemes: nextThemes });
+      await onSaveReaderTheme(buildLibrary(nextThemes));
       if (!mountedRef.current) {
         return;
       }
@@ -532,6 +663,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("delete");
@@ -543,17 +675,28 @@ function ReaderThemeModalContent({
     }
     const deletedId = selectedTheme.id;
     const deletedIndex = themes.findIndex((theme) => theme.id === deletedId);
-    const deletedWasActive = deletedId === activeId;
+    const deletedWasActive = isThemeActive(selectedTheme);
     const fallbackToPaper = deletedWasActive && themes.length === 1;
     const nextThemes = themes.filter((theme) => theme.id !== deletedId);
-    const nextActiveId = deletedWasActive ? null : activeId;
+    let nextActiveId = activeId;
+    let nextLightId = lightId === deletedId ? null : lightId;
+    let nextDarkId = darkId === deletedId ? null : darkId;
+    if (selectionMode === "pair") {
+      if (deletedWasActive) {
+        nextActiveId = null;
+        nextLightId = null;
+        nextDarkId = null;
+      }
+    } else if (deletedWasActive) {
+      nextActiveId = null;
+    }
     const nextSelectedIndex = Math.min(deletedIndex, nextThemes.length - 1);
     const nextSelectedTheme = nextSelectedIndex >= 0 ? nextThemes[nextSelectedIndex] : null;
     setDeleting(true);
     setDeleteError(null);
     try {
       await onDeleteReaderTheme(
-        { activeCustomThemeId: nextActiveId, customThemes: nextThemes },
+        buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId),
         fallbackToPaper,
       );
       if (!mountedRef.current) {
@@ -562,6 +705,8 @@ function ReaderThemeModalContent({
       saveSeqRef.current += 1;
       setThemes(nextThemes);
       setActiveId(nextActiveId);
+      setLightId(nextLightId);
+      setDarkId(nextDarkId);
       setSelectedId(nextSelectedTheme?.id ?? null);
       setNameDraft(nextSelectedTheme?.name ?? "");
       setNameError(null);
@@ -622,9 +767,11 @@ function ReaderThemeModalContent({
     : "max-w-lg rounded-card gap-gutter-sm";
 
   const deletePresetLabel =
-    selectedTheme && selectedTheme.id === activeId && themes.length === 1
+    selectedTheme && isThemeActive(selectedTheme) && themes.length === 1
       ? "Paper"
       : readerFormattingPresetLabel(previewFormatting);
+  const pairLightThemeName = themes.find((theme) => theme.id === lightId)?.name ?? "None";
+  const pairDarkThemeName = themes.find((theme) => theme.id === darkId)?.name ?? "None";
 
   return (
     <Modal
@@ -729,6 +876,15 @@ function ReaderThemeModalContent({
             </button>
           </div>
 
+          {selectionMode === "pair" ? (
+            <p
+              data-testid="reader-theme-pair-summary"
+              className="m-0 font-ui text-label-md text-on-surface-variant"
+            >
+              {`Light: ${pairLightThemeName} · Dark: ${pairDarkThemeName}`}
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <fieldset
               data-testid="reader-theme-library"
@@ -741,7 +897,7 @@ function ReaderThemeModalContent({
                 </span>
               ) : (
                 themes.map((theme) => {
-                  const isActive = theme.id === activeId;
+                  const isActive = isThemeActive(theme);
                   const pageBackground = resolveColorsForTheme(theme).pageBackground;
                   return (
                     <button
@@ -901,6 +1057,7 @@ function ReaderThemeModalContent({
                     aria-invalid={nameError ? true : undefined}
                     aria-describedby={nameError ? nameErrorId : undefined}
                     onChange={(event) => {
+                      manuallySelectedRef.current = true;
                       setNameDraft(event.target.value);
                       if (nameError) {
                         setNameError(null);
