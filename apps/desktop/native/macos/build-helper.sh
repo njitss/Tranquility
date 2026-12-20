@@ -42,23 +42,23 @@ swiftc \
   -Xlinker "$MODERN_DYLIB" \
   -o "$OUTPUT_BINARY"
 
-if ! lipo -archs "$OUTPUT_BINARY" | grep -qw "arm64"; then
+if ! lipo -archs "$OUTPUT_BINARY" | grep -w "arm64" >/dev/null; then
   echo "Helper build verification failed: expected arm64 binary" >&2
   exit 1
 fi
-if ! otool -l "$OUTPUT_BINARY" | grep -A3 "LC_BUILD_VERSION" | grep -q "minos 11.0"; then
+if ! otool -l "$OUTPUT_BINARY" | grep -A3 "LC_BUILD_VERSION" | grep "minos 11.0" >/dev/null; then
   echo "Helper build verification failed: expected minos 11.0" >&2
   exit 1
 fi
-if otool -L "$OUTPUT_BINARY" | grep -q "libswift_Concurrency"; then
+if otool -L "$OUTPUT_BINARY" | grep "libswift_Concurrency" >/dev/null; then
   echo "Helper build verification failed: main helper must not link libswift_Concurrency" >&2
   exit 1
 fi
-if nm -u "$OUTPUT_BINARY" | grep -Eq 'swift_task_|swift_async_|\$sSc|\$sSci'; then
+if nm -u "$OUTPUT_BINARY" | grep -E 'swift_task_|swift_async_|\$sSc|\$sSci' >/dev/null; then
   echo "Helper build verification failed: main helper must not reference Swift concurrency symbols" >&2
   exit 1
 fi
-if ! otool -l "$OUTPUT_BINARY" | grep -q "__modern_dict"; then
+if ! otool -l "$OUTPUT_BINARY" | grep "__modern_dict" >/dev/null; then
   echo "Helper build verification failed: embedded modern dictation module missing" >&2
   exit 1
 fi
