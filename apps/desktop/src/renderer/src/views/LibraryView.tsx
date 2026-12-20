@@ -197,6 +197,11 @@ export function LibraryView({
     setFeedback(null);
     try {
       const created = await repository.createCollection({ name });
+      if (!collectionsProp) {
+        setLoadedCollections((prev) =>
+          prev.some((collection) => collection.id === created.id) ? prev : [...prev, created],
+        );
+      }
       await onLibraryMutated?.();
       return created;
     } catch (error) {

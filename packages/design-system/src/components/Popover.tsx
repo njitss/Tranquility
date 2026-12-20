@@ -32,6 +32,8 @@ export function Popover({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const pointerDownInsideRef = useRef(false);
   const dismissedOnPointerDownRef = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   useEffect(() => {
     pointerDownInsideRef.current = false;
@@ -59,7 +61,7 @@ export function Popover({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (closeOnEscape && event.key === "Escape") {
         event.stopPropagation();
-        onOpenChange(false);
+        onOpenChangeRef.current(false);
       }
     };
 
@@ -73,7 +75,17 @@ export function Popover({
       } else {
         pointerDownInsideRef.current = false;
         dismissedOnPointerDownRef.current = true;
-        onOpenChange(false);
+        onOpenChangeRef.current(false);
+      }
+    };
+
+    const handleClickCapture = (event: MouseEvent) => {
+      if (!closeOnOutsideClick) {
+        return;
+      }
+      if (isInside(event.target)) {
+        pointerDownInsideRef.current = true;
+        dismissedOnPointerDownRef.current = false;
       }
     };
 
@@ -88,11 +100,12 @@ export function Popover({
       if (wasInside || alreadyDismissed || isInside(event.target)) {
         return;
       }
-      onOpenChange(false);
+      onOpenChangeRef.current(false);
     };
 
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("click", handleClickCapture, true);
     document.addEventListener("click", handleClick);
 
     return () => {
@@ -100,9 +113,10 @@ export function Popover({
       dismissedOnPointerDownRef.current = false;
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("click", handleClickCapture, true);
       document.removeEventListener("click", handleClick);
     };
-  }, [open, onOpenChange, anchorRef, extraInsideRef, closeOnEscape, closeOnOutsideClick]);
+  }, [open, anchorRef, extraInsideRef, closeOnEscape, closeOnOutsideClick]);
 
   if (!open) {
     return null;
