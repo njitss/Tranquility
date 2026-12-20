@@ -40,6 +40,19 @@ class FakeChildProcess extends EventEmitter {
   }
 }
 
+class PendingStdoutChildProcess extends FakeChildProcess {
+  public stdout = Object.assign(new EventEmitter(), { readableEnded: false });
+
+  finishStdout(): void {
+    this.stdout.readableEnded = true;
+    this.emit("close", 0, null);
+  }
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 function capabilitiesEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     type: "capabilities",
@@ -309,9 +322,15 @@ describe("AppleDictationEngine capabilities", () => {
     await expect(noisyStatus).resolves.toMatchObject({ state: "ready" });
   });
 
-  it("times out a silent dictation-check as helper-unavailable and kills the child", async () => {
+  it("times out a silent dictation-check as helper-unavailable and escalates hung children to SIGKILL", async () => {
     vi.useFakeTimers();
     const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
     const { engine } = createEngine(() => child as unknown as ChildProcess, {
       checkTimeoutMs: 100,
     });
@@ -322,14 +341,24 @@ describe("AppleDictationEngine capabilities", () => {
       reason: "helper-unavailable",
     });
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    vi.useRealTimers();
+  });
+
+  it("drains capabilities stdout before mapping a simultaneous exit to helper-crashed", async () => {
+    const child = new PendingStdoutChildProcess();
+    const { engine } = createEngine(() => child as unknown as ChildProcess);
+    const statusPromise = engine.getStatus();
+    child.emit("exit", 0, null);
+    child.emitStdout(`${JSON.stringify(capabilitiesEvent())}\n`);
+    child.finishStdout();
+    await expect(statusPromise).resolves.toMatchObject({ state: "ready", resolvedLocale: "en-US" });
   });
 });
 
 describe("AppleDictationEngine sessions", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("spawns a fresh per-session helper, validates NDJSON, ignores partial/malformed/oversized/stderr noise, and resolves final", async () => {
     const { engine, child, spawnFn } = await readySession();
     expect(spawnFn).toHaveBeenCalledTimes(1);
@@ -523,6 +552,101 @@ describe("AppleDictationEngine sessions", () => {
       { type: "start", protocolVersion: 1, sessionId: "s-modern", locale: "auto" },
     ]);
     await modernEngine.dispose();
+  });
+
+  it("preserves helper crash/error failures after ready so the next stop rejects and discards transcript", async () => {
+    const exitedChild = new FakeChildProcess();
+    const exitedEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => exitedChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const exitedListener = vi.fn();
+    exitedEngine.subscribeToStatus(exitedListener);
+    const exitedStart = exitedEngine.start({ sessionId: "s-exit-after-ready", language: "auto" });
+    exitedChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-exit-after-ready",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await exitedStart;
+    exitedChild.emit("exit", 1, null);
+    await expect(exitedEngine.stop()).rejects.toMatchObject({
+      name: "DictationEngineError",
+      code: "helper-crash",
+    });
+    expect(exitedListener).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "unavailable", reason: "helper-crashed" }),
+    );
+    expect(exitedChild.kill).not.toHaveBeenCalled();
+
+    const erroredChild = new FakeChildProcess();
+    const erroredEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => erroredChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const erroredListener = vi.fn();
+    erroredEngine.subscribeToStatus(erroredListener);
+    const erroredStart = erroredEngine.start({
+      sessionId: "s-error-after-ready",
+      language: "auto",
+    });
+    erroredChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-error-after-ready",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await erroredStart;
+    erroredChild.emit("error", Object.assign(new Error("helper pipe failed"), { code: "EPIPE" }));
+    await expect(erroredEngine.stop()).rejects.toMatchObject({
+      name: "DictationEngineError",
+      code: "helper-unavailable",
+    });
+    expect(erroredListener).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "unavailable", reason: "helper-unavailable" }),
+    );
+  });
+
+  it("drains final stdout before mapping a simultaneous exit to helper-crash", async () => {
+    const child = new PendingStdoutChildProcess();
+    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
+    const engine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+    const startPromise = engine.start({ sessionId: "s-drain", language: "auto" });
+    child.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-drain",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await startPromise;
+    const stopPromise = engine.stop();
+    child.emit("exit", 0, null);
+    child.emitStdout(
+      `${JSON.stringify({
+        type: "final",
+        protocolVersion: 1,
+        sessionId: "s-drain",
+        text: "Drained transcript",
+      })}\n`,
+    );
+    child.finishStdout();
+    await expect(stopPromise).resolves.toEqual({ text: "Drained transcript" });
   });
 
   it("maps spawn errors to helper-unavailable and early exit/crash to helper-crash, updating status subscription", async () => {
@@ -726,10 +850,52 @@ describe("DarwinTextInjectorAdapter", () => {
     const { injector } = createInjector(() => child as unknown as ChildProcess, {
       timeoutMs: 100,
     });
-    const promise = injector.injectText("Secret transcript");
-    await vi.advanceTimersByTimeAsync(100);
-    await expect(promise).resolves.toEqual({ status: "failed", reason: "timeout" });
-    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
-    vi.useRealTimers();
+    const consoleSpies = [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "info").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+      vi.spyOn(console, "debug").mockImplementation(() => {}),
+    ];
+    const stdoutSpy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((() => true) as unknown as typeof process.stdout.write);
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as unknown as typeof process.stderr.write);
+    try {
+      const promise = injector.injectText("Secret transcript");
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(promise).resolves.toEqual({ status: "failed", reason: "timeout" });
+      expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+      const logged = [
+        ...consoleSpies.flatMap((spy) => spy.mock.calls),
+        ...stdoutSpy.mock.calls,
+        ...stderrSpy.mock.calls,
+      ]
+        .flat()
+        .map(String)
+        .join(" ");
+      expect(logged).not.toContain("Secret transcript");
+    } finally {
+      for (const spy of consoleSpies) {
+        spy.mockRestore();
+      }
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("drains injection result stdout before mapping a simultaneous exit to helper-crash", async () => {
+    const child = new PendingStdoutChildProcess();
+    const { injector } = createInjector(() => child as unknown as ChildProcess);
+    const promise = injector.injectText("Drained");
+    child.emit("exit", 0, null);
+    child.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "injected" })}\n`,
+    );
+    child.finishStdout();
+    await expect(promise).resolves.toEqual({ status: "injected" });
   });
 });

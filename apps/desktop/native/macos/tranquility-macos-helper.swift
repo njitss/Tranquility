@@ -36,13 +36,6 @@ func emitJSON(_ object: [String: Any]) {
     FileHandle.standardOutput.write(line)
 }
 
-func logDiagnostic(_ message: String) {
-    let bounded = String(message.prefix(500))
-    if let data = "tranquility-helper: \(bounded)\n".data(using: .utf8) {
-        FileHandle.standardError.write(data)
-    }
-}
-
 func emitHotkeyError(_ reason: String) -> Never {
     emitJSON(["type": "error", "reason": reason])
     exit(1)
@@ -1575,7 +1568,6 @@ final class DictationSessionController: @unchecked Sendable {
 
     private var phase: Phase = .idle
     private var sessionId: String?
-    private var requestedLocaleRaw = "auto"
     private var pendingStop = false
     private var terminalEmitted = false
     private var capture: AudioInputCapture?
@@ -1860,7 +1852,6 @@ final class DictationSessionController: @unchecked Sendable {
             return
         }
         sessionId = sid
-        requestedLocaleRaw = locale
         phase = .starting
         Task { [weak self] in
             let resolution = await resolveSessionEngine(requestedRaw: locale)

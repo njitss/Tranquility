@@ -1026,6 +1026,11 @@ function endHelperStdin(child: ChildProcess): void {
   }
 }
 
+function isChildStdoutStillOpen(child: ChildProcess): boolean {
+  const stdout = child.stdout as (NodeJS.ReadableStream & { readableEnded?: boolean }) | null;
+  return stdout !== null && typeof stdout.readableEnded === "boolean" && !stdout.readableEnded;
+}
+
 function killHelperBounded(child: ChildProcess, exited: () => boolean): void {
   if (exited()) {
     return;
@@ -1109,7 +1114,6 @@ export class AppleDictationEngine implements DictationEngine {
   private readonly fallbackAutoFinalizeMs: number;
   private readonly checkTimeoutMs: number;
   private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
-  private currentStatus: DictationEngineStatus | null = null;
   private lastApi: "speech-analyzer" | "sf-speech" | null = null;
   private session: AppleDictationSession | null = null;
   private disposed = false;
@@ -1128,7 +1132,6 @@ export class AppleDictationEngine implements DictationEngine {
   }
 
   private publishStatus(status: DictationEngineStatus): void {
-    this.currentStatus = status;
     for (const listener of this.statusListeners) {
       listener(status);
     }
@@ -1170,6 +1173,7 @@ export class AppleDictationEngine implements DictationEngine {
 
       endHelperStdin(child);
       let settled = false;
+      let exited = false;
       let timer: NodeJS.Timeout | null = null;
       const finish = (status: DictationEngineStatus, options: { kill?: boolean } = {}): void => {
         if (settled) {
@@ -1182,11 +1186,7 @@ export class AppleDictationEngine implements DictationEngine {
         }
         endHelperStdin(child);
         if (options.kill) {
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            // Ignore already-exited helpers.
-          }
+          killHelperBounded(child, () => exited);
         }
         if (status.api === "speech-analyzer" || status.api === "sf-speech") {
           this.lastApi = status.api;
@@ -1244,9 +1244,18 @@ export class AppleDictationEngine implements DictationEngine {
         // Diagnostics are never surfaced or stored.
       });
       child.once("error", () => {
+        exited = true;
         finish(this.buildUnavailableStatus("helper-unavailable"));
       });
+      child.once("close", () => {
+        exited = true;
+        finish(this.buildUnavailableStatus("helper-crashed"));
+      });
       child.once("exit", () => {
+        exited = true;
+        if (isChildStdoutStillOpen(child)) {
+          return;
+        }
         finish(this.buildUnavailableStatus("helper-crashed"));
       });
     });
@@ -1309,16 +1318,26 @@ export class AppleDictationEngine implements DictationEngine {
   private abortSession(
     session: AppleDictationSession,
     error: Error,
-    options: { statusReason?: DictationUnavailableReason } = {},
+    options: { statusReason?: DictationUnavailableReason; preserveTerminal?: boolean } = {},
   ): void {
-    if (this.session === session) {
+    const preserveTerminal =
+      options.preserveTerminal ??
+      (session.readySettled && !session.stoppingPromise && !session.terminal);
+    if (preserveTerminal && !session.terminal) {
+      session.terminal = {
+        kind: "error",
+        code: error instanceof DictationEngineError ? error.code : "helper-crash",
+      };
+    }
+    if (!preserveTerminal && this.session === session) {
       this.session = null;
     }
     session.intentionalClose = true;
     this.clearSessionTimers(session);
-    const errorForPending = error;
-    this.rejectReady(session, errorForPending);
-    this.rejectStop(session, errorForPending);
+    this.rejectReady(session, error);
+    if (!preserveTerminal || session.stoppingPromise) {
+      this.rejectStop(session, error);
+    }
     this.cleanupChild(session);
     if (options.statusReason) {
       this.markUnavailable(options.statusReason);
@@ -1458,6 +1477,14 @@ export class AppleDictationEngine implements DictationEngine {
     session.child.stderr?.on("data", () => {
       // Diagnostics are never surfaced or stored.
     });
+    const finalizeUnexpectedExit = (): void => {
+      if (session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+    };
     session.child.once("error", () => {
       session.exited = true;
       if (session.intentionalClose) {
@@ -1467,18 +1494,24 @@ export class AppleDictationEngine implements DictationEngine {
         statusReason: "helper-unavailable",
       });
     });
+    session.child.once("close", () => {
+      session.exited = true;
+      if (session.timers.forceKill) {
+        clearTimeout(session.timers.forceKill);
+        session.timers.forceKill = null;
+      }
+      finalizeUnexpectedExit();
+    });
     session.child.once("exit", () => {
       session.exited = true;
       if (session.timers.forceKill) {
         clearTimeout(session.timers.forceKill);
         session.timers.forceKill = null;
       }
-      if (session.intentionalClose) {
+      if (isChildStdoutStillOpen(session.child)) {
         return;
       }
-      this.abortSession(session, new DictationEngineError("helper-crash"), {
-        statusReason: "helper-crashed",
-      });
+      finalizeUnexpectedExit();
     });
   }
 
@@ -1625,7 +1658,9 @@ export class AppleDictationEngine implements DictationEngine {
         sessionId: session.sessionId,
       });
     }
-    this.abortSession(session, new DictationEngineError("canceled"));
+    this.abortSession(session, new DictationEngineError("canceled"), {
+      preserveTerminal: false,
+    });
   }
 
   async dispose(): Promise<void> {
@@ -1732,10 +1767,18 @@ export class DarwinTextInjectorAdapter {
         // Diagnostics are never surfaced or stored.
       });
       child.once("error", () => {
+        exited = true;
         finish({ status: "failed", reason: "helper-unavailable" });
+      });
+      child.once("close", () => {
+        exited = true;
+        finish({ status: "failed", reason: "helper-crash" });
       });
       child.once("exit", () => {
         exited = true;
+        if (isChildStdoutStillOpen(child)) {
+          return;
+        }
         finish({ status: "failed", reason: "helper-crash" });
       });
 
