@@ -62,7 +62,6 @@ function renderStorage(
     candidates: [],
     connecting: false,
     connectError: null,
-    googleDriveAvailable: true,
     onClearConnectError: vi.fn(),
     onPickFolder: vi.fn(async () => ({ status: "cancelled" as const })),
     onConnectFolder: vi.fn(async () => ({ status: "connected" as const })),
@@ -206,22 +205,22 @@ describe("StorageSection", () => {
     ).toBeVisible();
   });
 
-  it("shows honest Google Drive unavailable copy and disables connect when OAuth is not configured", () => {
+  it("enables Connect Google Drive out of the box and invokes connect with no not-configured UI path", async () => {
     const onConnectGoogleDrive = vi.fn(async () => ({ status: "connected" as const }));
-    renderStorage({ googleDriveAvailable: false, onConnectGoogleDrive });
+    renderStorage({ onConnectGoogleDrive });
     const card = screen.getByTestId("sync-backup-card");
     const googleOption = within(card).getByRole("region", {
       name: "Google Drive sync option",
     });
-    expect(
-      within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
-    ).toBeDisabled();
-    expect(within(googleOption).getByRole("alert")).toHaveTextContent(
-      "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
-    );
-    expect(within(googleOption).queryByText(/Choose a sync folder/)).not.toBeInTheDocument();
-    fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
-    expect(onConnectGoogleDrive).not.toHaveBeenCalled();
+    const connectButton = within(googleOption).getByRole("button", {
+      name: "Connect Google Drive…",
+    });
+    expect(connectButton).toBeEnabled();
+    expect(googleOption).not.toHaveTextContent(/isn’t available in this build|not-configured/i);
+    expect(within(googleOption).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(connectButton);
+    await waitFor(() => expect(onConnectGoogleDrive).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(connectButton).toBeEnabled());
   });
 
   it("connects iCloud Drive inline with busy states, guards concurrent actions, and shows no modal", async () => {
@@ -1312,7 +1311,9 @@ function createSyncBridgeMock(overrides?: Partial<TranquilityBridge>) {
     pickSyncFolder: vi.fn().mockResolvedValue({ status: "cancelled" as const }),
     connectSyncFolder: vi.fn().mockResolvedValue({ status: "connected" as const }),
     getGoogleDriveAvailability: vi.fn().mockResolvedValue(true),
-    connectGoogleDrive: vi.fn().mockResolvedValue({ status: "error", reason: "not-configured" }),
+    connectGoogleDrive: vi
+      .fn()
+      .mockResolvedValue({ status: "error", reason: "authorization-failed" }),
     disconnectSyncFolder: vi.fn().mockResolvedValue(NOT_CONNECTED),
     setSyncPaused: vi.fn().mockResolvedValue(NOT_CONNECTED),
     syncNow: vi.fn().mockResolvedValue(NOT_CONNECTED),
@@ -1840,10 +1841,10 @@ describe("SettingsView Storage integration", () => {
     expect(unsubPhase).toHaveBeenCalledTimes(1);
   });
 
-  it("disables Google Drive connect when the bridge reports OAuth is unavailable", async () => {
+  it("enables Google Drive out of the box and starts OAuth connect without a not-configured path", async () => {
     const { bridge } = createSyncBridgeMock({
       getGoogleDriveAvailability: vi.fn().mockResolvedValue(false),
-      connectGoogleDrive: vi.fn(),
+      connectGoogleDrive: vi.fn().mockResolvedValue({ status: "connected" as const }),
     });
     render(
       <SettingsView
@@ -1855,16 +1856,15 @@ describe("SettingsView Storage integration", () => {
     openStorageSettings();
     const card = screen.getByTestId("sync-backup-card");
     const googleOption = within(card).getByRole("region", { name: "Google Drive sync option" });
-    await waitFor(() => {
-      expect(
-        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
-      ).toBeDisabled();
+    const connectButton = within(googleOption).getByRole("button", {
+      name: "Connect Google Drive…",
     });
-    expect(within(googleOption).getByRole("alert")).toHaveTextContent(
-      "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
-    );
-    fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
-    expect(bridge.connectGoogleDrive).not.toHaveBeenCalled();
+    expect(connectButton).toBeEnabled();
+    expect(googleOption).not.toHaveTextContent(/isn’t available in this build|not-configured/i);
+    expect(within(googleOption).queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(connectButton);
+    await waitFor(() => expect(bridge.connectGoogleDrive).toHaveBeenCalledTimes(1));
+    expect(bridge.getGoogleDriveAvailability).not.toHaveBeenCalled();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 });

@@ -517,7 +517,6 @@ export function SettingsView({
   const titleId = useId();
   const [googleDriveConnectPhase, setGoogleDriveConnectPhase] =
     useState<GoogleDriveConnectPhase | null>(null);
-  const [googleDriveAvailable, setGoogleDriveAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -734,35 +733,6 @@ export function SettingsView({
         }
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [bridge]);
-
-  useEffect(() => {
-    if (!bridge) {
-      setGoogleDriveAvailable(false);
-      return;
-    }
-    let active = true;
-    if (typeof bridge.getGoogleDriveAvailability === "function") {
-      void bridge
-        .getGoogleDriveAvailability()
-        .then((available) => {
-          if (active) {
-            setGoogleDriveAvailable(Boolean(available));
-          }
-        })
-        .catch(() => {
-          if (active) {
-            setGoogleDriveAvailable(false);
-          }
-        });
-      return () => {
-        active = false;
-      };
-    }
-    setGoogleDriveAvailable(typeof bridge.connectGoogleDrive === "function");
     return () => {
       active = false;
     };
@@ -2034,7 +2004,6 @@ export function SettingsView({
                 onClearConnectError={() => setSyncConnectError(null)}
                 onPickFolder={handlePickSyncFolder}
                 onConnectFolder={handleConnectSyncFolder}
-                googleDriveAvailable={googleDriveAvailable ?? Boolean(bridge?.connectGoogleDrive)}
                 googleDriveConnectPhase={googleDriveConnectPhase}
                 onConnectGoogleDrive={handleConnectGoogleDrive}
                 onCancelGoogleDriveConnect={handleCancelGoogleDriveConnect}

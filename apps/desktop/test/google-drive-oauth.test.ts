@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type OAuthLoopbackCallback,
@@ -11,9 +12,11 @@ import {
 } from "../src/main/core/google-drive-oauth-loopback.js";
 import {
   DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
+  DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
   DEFAULT_GOOGLE_REVOKE_ENDPOINT,
   DEFAULT_GOOGLE_TOKEN_ENDPOINT,
   GOOGLE_DRIVE_APPDATA_SCOPE,
+  GOOGLE_DRIVE_OAUTH_ENV,
   GoogleDriveAccessTokenError,
   GoogleDriveOAuthClient,
   type GoogleDriveOAuthConfig,
@@ -93,20 +96,32 @@ function parseFormBody(init: RequestInit | undefined): URLSearchParams {
 }
 
 describe("Google Drive OAuth configuration", () => {
-  it("resolves client ID and endpoints from env and stays disabled without a client ID", () => {
-    expect(resolveGoogleDriveOAuthConfig({})).toBeNull();
-    expect(resolveGoogleDriveOAuthConfig({ TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID: "   " })).toBeNull();
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+
+  it("resolves the bundled public client ID and default endpoints when env is unset, with optional env overrides", () => {
+    expect(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID).toBe(
+      "267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com",
+    );
+
+    const defaults = {
+      clientId: DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
+      authorizationEndpoint: DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
+      tokenEndpoint: DEFAULT_GOOGLE_TOKEN_ENDPOINT,
+      revokeEndpoint: DEFAULT_GOOGLE_REVOKE_ENDPOINT,
+      scope: GOOGLE_DRIVE_APPDATA_SCOPE,
+    };
+    expect(resolveGoogleDriveOAuthConfig({})).toEqual(defaults);
+    expect(resolveGoogleDriveOAuthConfig({ TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID: "   " })).toEqual(
+      defaults,
+    );
 
     expect(
       resolveGoogleDriveOAuthConfig({
         TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID: "client-id",
       }),
     ).toEqual({
+      ...defaults,
       clientId: "client-id",
-      authorizationEndpoint: DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
-      tokenEndpoint: DEFAULT_GOOGLE_TOKEN_ENDPOINT,
-      revokeEndpoint: DEFAULT_GOOGLE_REVOKE_ENDPOINT,
-      scope: GOOGLE_DRIVE_APPDATA_SCOPE,
     });
 
     expect(
@@ -124,6 +139,35 @@ describe("Google Drive OAuth configuration", () => {
       revokeEndpoint: "https://revoke.test/revoke",
       scope: "scope-custom",
     });
+  });
+
+  it("keeps the bundled public client ID as the only Google credential and never configures a client secret", () => {
+    const defaults = resolveGoogleDriveOAuthConfig({});
+    expect(Object.keys(defaults).sort()).toEqual([
+      "authorizationEndpoint",
+      "clientId",
+      "revokeEndpoint",
+      "scope",
+      "tokenEndpoint",
+    ]);
+    expect(Object.keys(GOOGLE_DRIVE_OAUTH_ENV).sort()).toEqual([
+      "authorizationEndpoint",
+      "clientId",
+      "revokeEndpoint",
+      "scope",
+      "tokenEndpoint",
+    ]);
+    expect(Object.values(defaults).join("\n")).not.toMatch(/GOCSPX-|client_secret/i);
+
+    const oauthSource = readFileSync(
+      join(__dirname, "../src/main/core/google-drive-oauth.ts"),
+      "utf-8",
+    );
+    const mainSource = readFileSync(join(__dirname, "../src/main/index.ts"), "utf-8");
+    for (const source of [oauthSource, mainSource]) {
+      expect(source).not.toMatch(/client_secret|GOOGLE_OAUTH_CLIENT_SECRET/);
+      expect(source).not.toMatch(/GOCSPX-/);
+    }
   });
 });
 
@@ -330,17 +374,38 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     }).authorize();
     expect(offline).toEqual({ status: "error", reason: "offline" });
     await expect(tokenStore.loadTokens()).resolves.toBeNull();
+  });
 
-    const missingConfigSession = createFakeSession();
-    const notConfigured = await new GoogleDriveOAuthClient({
-      config: null,
+  it("starts the bundled default OAuth client flow without environment configuration", async () => {
+    const tokenStore = makeStore();
+    const fakeSession = createFakeSession();
+    let authorizationUrl = "";
+    const result = await new GoogleDriveOAuthClient({
+      config: resolveGoogleDriveOAuthConfig({}),
       tokenStore,
-      startLoopback: missingConfigSession.startLoopback,
-      openExternal: vi.fn(),
-      fetch: vi.fn(),
+      startLoopback: fakeSession.startLoopback,
+      openExternal: async (url) => {
+        authorizationUrl = url;
+        const parsed = new URL(url);
+        fakeSession.resolveCallback({
+          code: "auth-code-default",
+          state: parsed.searchParams.get("state"),
+          error: null,
+          errorDescription: null,
+        });
+      },
+      fetch: vi.fn(async (_input: string | URL, init?: RequestInit) => {
+        expect(parseFormBody(init).get("client_id")).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+        return tokenResponse();
+      }),
     }).authorize();
-    expect(notConfigured).toEqual({ status: "error", reason: "not-configured" });
-    expect(missingConfigSession.startLoopback).not.toHaveBeenCalled();
+
+    expect(result).toEqual({ status: "authorized" });
+    const authUrl = new URL(authorizationUrl);
+    expect(`${authUrl.origin}${authUrl.pathname}`).toBe(DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT);
+    expect(authUrl.searchParams.get("client_id")).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+    expect(authUrl.searchParams.get("scope")).toBe(GOOGLE_DRIVE_APPDATA_SCOPE);
+    expect(authUrl.search).not.toContain("client_secret");
   });
 
   it("reports token-storage failure after a successful exchange without falling back to plaintext", async () => {
