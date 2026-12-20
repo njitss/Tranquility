@@ -403,6 +403,26 @@ async function fetchPronunciationEntriesFromBridge(
   return Array.isArray(result) ? (result as PronunciationEntry[]) : [];
 }
 
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target.closest("input, textarea, select")) {
+    return true;
+  }
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
+function hasOtherOpenDialog(settingsDialog: Element): boolean {
+  for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
+    if (dialog !== settingsDialog) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Settings modal with a left navigation rail, cross-section search, and a flat card for the selected section.
  */
@@ -466,6 +486,8 @@ export function SettingsView({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const highlightRepository = useMemo<LibraryRepository>(() => {
     if (repository) {
       return repository;
@@ -496,6 +518,7 @@ export function SettingsView({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
+      setSearchFocused(false);
       return;
     }
     const opening = !wasOpenRef.current;
@@ -520,6 +543,40 @@ export function SettingsView({
     navButtonRefs.current.get(activeSection)?.focus();
     setPendingNavFocus(null);
   }, [pendingNavFocus, open, activeSection]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== "/" ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const searchInput = searchInputRef.current;
+      if (!searchInput) {
+        return;
+      }
+      const settingsDialog = searchInput.closest('[role="dialog"], [role="alertdialog"]');
+      if (!settingsDialog || hasOtherOpenDialog(settingsDialog)) {
+        return;
+      }
+      if (isEditableElement(document.activeElement) || isEditableElement(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      searchInput.focus();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
 
   useEffect(() => {
     if (!bridge) {
@@ -1822,12 +1879,25 @@ export function SettingsView({
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant"
             />
             <Input
+              ref={searchInputRef}
               aria-label="Search settings"
+              aria-keyshortcuts="/"
               placeholder="Search settings"
               value={searchQuery}
               onChange={(event) => handleSearchChange(event.target.value)}
-              className="w-full py-1.5 pl-8"
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              className="w-full py-1.5 pl-8 pr-8"
             />
+            {!searchFocused && searchQuery.length === 0 ? (
+              <span
+                data-testid="settings-search-keycap"
+                aria-hidden="true"
+                className="pointer-events-none absolute right-1.5 top-1/2 inline-flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1 font-mono text-[11px] leading-none text-on-surface-variant"
+              >
+                /
+              </span>
+            ) : null}
           </div>
           <nav
             aria-label="Settings sections"
