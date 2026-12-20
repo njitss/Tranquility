@@ -232,6 +232,22 @@ function selectWinningRecords<T extends SyncRecordMergeMetadata>(
   });
 }
 
+function assertPronunciationEntryScopeCaps(
+  entries: readonly Pick<SyncRecords["pronunciationEntries"][number], "bookId" | "deletedAt">[],
+): void {
+  const activeByScope = new Map<string | null, number>();
+  for (const entry of entries) {
+    if (entry.deletedAt !== null) {
+      continue;
+    }
+    const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+    if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+      throw new Error(PRONUNCIATION_ERROR_COPY.limit);
+    }
+    activeByScope.set(entry.bookId, count);
+  }
+}
+
 function hashFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
@@ -680,6 +696,13 @@ export class SqliteLibraryRepository
         records.pronunciationEntries,
         localRecords.pronunciationEntries,
       );
+      const effectivePronunciationEntries = new Map(
+        localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
+      );
+      for (const entry of winningPronunciationEntries) {
+        effectivePronunciationEntries.set(entry.id, entry);
+      }
+      assertPronunciationEntryScopeCaps([...effectivePronunciationEntries.values()]);
 
       for (const book of winningBooks) {
         upsertBook.run(

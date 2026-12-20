@@ -96,6 +96,7 @@ describe("Pronunciation Lexicon shared contracts and validation", () => {
       "Siobhán",
       "a b",
       "o'neary",
+      "o’neary",
     ]) {
       expect(validatePronunciationRespelling(respelling), respelling).toBeNull();
     }
@@ -107,6 +108,9 @@ describe("Pronunciation Lexicon shared contracts and validation", () => {
       "<phoneme>shiv</phoneme>",
       'shiv"awn',
       "shiv “awn”",
+      "o‘neary",
+      "shiv‐awn",
+      "shiv‑awn",
       "shiv/awn",
       "shiv: awn",
       "shiv; awn",
@@ -332,6 +336,25 @@ describe("Pure pronunciation lexicon compiler, matcher, and rewriter", () => {
     expect(compilePronunciationLexicon([tieA, tieB]).rewrite("Term")).toBe(
       compilePronunciationLexicon([tieB, tieA]).rewrite("Term"),
     );
+  });
+
+  it("breaks legacy duplicate ties by parsed instants rather than timestamp text", () => {
+    const earlier = {
+      id: "earlier",
+      phrase: "Term",
+      respelling: "Earlier-Respelling",
+      createdAt: "2026-12-01T10:30:00+01:00",
+      updatedAt: "2026-12-01T10:30:00+01:00",
+    };
+    const later = {
+      id: "later",
+      phrase: "term",
+      respelling: "Later-Respelling",
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+    };
+    expect(compilePronunciationLexicon([earlier, later]).rewrite("Term")).toBe("Later-Respelling");
+    expect(compilePronunciationLexicon([later, earlier]).rewrite("Term")).toBe("Later-Respelling");
   });
 
   it("provides deterministic cache/version inputs that change only with effective output", () => {

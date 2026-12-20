@@ -234,6 +234,7 @@ async function bootstrapApplication(): Promise<void> {
   cleanupSteps.push(() => unsubOverlayState());
 
   const broadcastLibraryChanged = (): void => {
+    appController.invalidatePronunciationLexiconCache();
     const changeEvent: LibraryChangeEvent = { kind: "library" };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {

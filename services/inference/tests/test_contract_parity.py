@@ -142,6 +142,12 @@ def test_pronunciation_overlay_validation_matches_shared_rules() -> None:
     assert overlay.phrase == "Café Don’t"
     assert overlay.respelling == "Ka-fay  Dohnt"
     assert (
+        PronunciationOverlay.model_validate(
+            {"phrase": "Siobhan", "respelling": "o’neary"}
+        ).respelling
+        == "o’neary"
+    )
+    assert (
         PronunciationOverlay.model_validate({"phrase": "é" * 100, "respelling": "a" * 120}).phrase
         == "é" * 100
     )
@@ -172,6 +178,9 @@ def test_pronunciation_overlay_validation_matches_shared_rules() -> None:
         "<phoneme>shiv</phoneme>",
         'shiv"awn',
         "shiv “awn”",
+        "o‘neary",
+        "shiv‐awn",
+        "shiv‑awn",
         "shiv/awn",
         "shiv: awn",
         "shiv; awn",

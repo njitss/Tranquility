@@ -120,6 +120,34 @@ def test_tts_speak_rejects_invalid_pronunciation_overlay() -> None:
             assert response.status_code == 422
 
 
+def test_tts_speak_rejects_mismatched_display_text_sentence_count() -> None:
+    token = "display-text-mismatch-token"
+    app = create_app(_make_config(token))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(app) as client:
+        load = client.post(
+            "/v1/models/load",
+            headers=headers,
+            json={
+                "kind": "tts",
+                "provider_id": "mock-tts",
+                "model_id": "mock-tts-qwen-warm",
+                "config": {},
+            },
+        )
+        assert load.status_code == 200
+        response = client.post(
+            "/v1/tts/speak",
+            headers=headers,
+            json={
+                "text": "Shiv-awn reads. Oneiric follows.",
+                "display_text": "Siobhan reads.",
+            },
+        )
+        assert response.status_code == 422
+
+
 def test_websocket_streams_json_sentence_metadata_then_f32le_audio() -> None:
     token = "ws-frames-token"
     app = create_app(_make_config(token))

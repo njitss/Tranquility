@@ -1,5 +1,6 @@
 import {
   type ActiveSlotStatus,
+  type CompiledPronunciationLexicon,
   type ModelEvent,
   type OverlayViewState,
   type PronunciationDraft,
@@ -49,6 +50,12 @@ interface ModelLoadOperation {
   cancelled: boolean;
   readonly cancelListeners: Set<() => void>;
   promise: Promise<void>;
+}
+
+interface PronunciationLexiconCacheEntry {
+  readonly revision: number;
+  readonly entries: readonly PronunciationEntry[];
+  readonly lexicon: CompiledPronunciationLexicon;
 }
 
 function createCancelledSpeakResponse(): TTSSpeakResponse {
@@ -131,6 +138,13 @@ export class TTSQueueCoordinator {
     string,
     { totalSentences: number; texts: Map<number, string> }
   >();
+  private pronunciationLexiconRevision = 0;
+  private pronunciationLexiconCache: PronunciationLexiconCacheEntry | null = null;
+  private pronunciationLexiconPromise: {
+    readonly revision: number;
+    readonly promise: Promise<PronunciationLexiconCacheEntry>;
+  } | null = null;
+  private readonly pronunciationOverlayLexicons = new Map<string, CompiledPronunciationLexicon>();
 
   constructor(deps: TTSQueueCoordinatorDeps) {
     this.deps = deps;
@@ -860,31 +874,81 @@ export class TTSQueueCoordinator {
     return this.speakTextRequest(request, ownerBookId ?? null, selectionToken ?? null);
   }
 
+  invalidatePronunciationLexiconCache(): void {
+    this.pronunciationLexiconRevision += 1;
+    this.pronunciationLexiconCache = null;
+    this.pronunciationLexiconPromise = null;
+    this.pronunciationOverlayLexicons.clear();
+  }
+
+  private async loadPronunciationLexiconBase(): Promise<PronunciationLexiconCacheEntry> {
+    const revision = this.pronunciationLexiconRevision;
+    if (this.pronunciationLexiconCache?.revision === revision) {
+      return this.pronunciationLexiconCache;
+    }
+    if (this.pronunciationLexiconPromise?.revision === revision) {
+      return this.pronunciationLexiconPromise.promise;
+    }
+    const promise = Promise.resolve()
+      .then(() => this.deps.getPronunciationEntries?.() ?? [])
+      .then((entries) => {
+        const effectiveEntries = entries.filter((entry) => entry.bookId === null);
+        const cacheEntry: PronunciationLexiconCacheEntry = Object.freeze({
+          revision,
+          entries: effectiveEntries,
+          lexicon: compilePronunciationLexicon(effectiveEntries),
+        });
+        if (this.pronunciationLexiconRevision === revision) {
+          this.pronunciationLexiconCache = cacheEntry;
+        }
+        if (this.pronunciationLexiconPromise?.revision === revision) {
+          this.pronunciationLexiconPromise = null;
+        }
+        return cacheEntry;
+      })
+      .catch((error: unknown) => {
+        if (this.pronunciationLexiconPromise?.revision === revision) {
+          this.pronunciationLexiconPromise = null;
+        }
+        throw error;
+      });
+    this.pronunciationLexiconPromise = { revision, promise };
+    return promise;
+  }
+
   private async resolvePronunciationLexicon(
     overlayInput?: PronunciationDraft,
-  ): Promise<ReturnType<typeof compilePronunciationLexicon>> {
-    const entries = (await this.deps.getPronunciationEntries?.()) ?? [];
-    let effectiveEntries: readonly PronunciationEntry[] = entries.filter(
-      (entry) => entry.bookId === null,
-    );
-    if (overlayInput !== undefined) {
-      const overlay = PronunciationDraftSchema.parse(overlayInput);
-      const overlayKey = normalizePronunciationKey(overlay.phrase);
-      effectiveEntries = [
-        ...effectiveEntries.filter(
-          (entry) => normalizePronunciationKey(entry.phrase) !== overlayKey,
-        ),
-        {
-          id: `pronunciation::overlay::${overlayKey}`,
-          bookId: null,
-          phrase: overlay.phrase,
-          respelling: overlay.respelling,
-          createdAt: "",
-          updatedAt: "",
-        },
-      ];
+  ): Promise<CompiledPronunciationLexicon> {
+    const base = await this.loadPronunciationLexiconBase();
+    if (overlayInput === undefined) {
+      return base.lexicon;
     }
-    return compilePronunciationLexicon(effectiveEntries);
+    const overlay = PronunciationDraftSchema.parse(overlayInput);
+    const overlayKey = normalizePronunciationKey(overlay.phrase);
+    const cacheKey = `${base.revision}:${base.lexicon.version}:${overlayKey}:${overlay.respelling}`;
+    const cached = this.pronunciationOverlayLexicons.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const effectiveEntries = [
+      ...base.entries.filter((entry) => normalizePronunciationKey(entry.phrase) !== overlayKey),
+      {
+        id: `pronunciation::overlay::${overlayKey}`,
+        bookId: null,
+        phrase: overlay.phrase,
+        respelling: overlay.respelling,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ];
+    const lexicon = compilePronunciationLexicon(effectiveEntries);
+    if (this.pronunciationLexiconRevision === base.revision) {
+      if (this.pronunciationOverlayLexicons.size >= 16) {
+        this.pronunciationOverlayLexicons.clear();
+      }
+      this.pronunciationOverlayLexicons.set(cacheKey, lexicon);
+    }
+    return lexicon;
   }
 
   private speakTextRequest(

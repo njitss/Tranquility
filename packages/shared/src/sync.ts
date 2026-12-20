@@ -15,6 +15,8 @@ import {
   EpubCfiSchema,
 } from "./library.js";
 import {
+  MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
+  PRONUNCIATION_ERROR_COPY,
   PronunciationPhraseSchema,
   PronunciationRespellingSchema,
   pronunciationEntryId,
@@ -203,7 +205,25 @@ export const SyncRecordsSchema = z
       .default([]),
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const activeByScope = new Map<string | null, number>();
+    for (const entry of value.pronunciationEntries) {
+      if (entry.deletedAt !== null) {
+        continue;
+      }
+      const count = (activeByScope.get(entry.bookId) ?? 0) + 1;
+      if (count > MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: PRONUNCIATION_ERROR_COPY.limit,
+          path: ["pronunciationEntries"],
+        });
+        return;
+      }
+      activeByScope.set(entry.bookId, count);
+    }
+  });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
 export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;

@@ -48,7 +48,7 @@ const HYPHENS = "[-‐‑]";
 const WORD_CHAR = "[\\p{L}\\p{M}\\p{N}]";
 const TOKEN_SOURCE = `${WORD_CHAR}+(?:(?:${APOSTROPHES}|${HYPHENS})${WORD_CHAR}+)*`;
 const PHRASE_PATTERN = new RegExp(`^${TOKEN_SOURCE}(?: ${TOKEN_SOURCE})*$`, "u");
-const RESPELLING_PATTERN = /^[\p{L}\p{M} '’‘\-‐‑]+$/u;
+const RESPELLING_PATTERN = /^[\p{L}\p{M} '’-]+$/u;
 const HAS_LETTER_PATTERN = /\p{L}/u;
 
 export function validatePronunciationPhrase(raw: string): string | null {
@@ -263,10 +263,27 @@ function compareStrings(a: string, b: string): number {
   return 0;
 }
 
+function compareTimestamps(a: string, b: string): number {
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid) {
+    if (aMs !== bMs) {
+      return aMs > bMs ? 1 : -1;
+    }
+    return 0;
+  }
+  if (aValid !== bValid) {
+    return aValid ? 1 : -1;
+  }
+  return compareStrings(a, b);
+}
+
 function comparePatternCandidates(a: CompiledPattern, b: CompiledPattern): number {
   return (
-    compareStrings(a.updatedAt, b.updatedAt) ||
-    compareStrings(a.createdAt, b.createdAt) ||
+    compareTimestamps(a.updatedAt, b.updatedAt) ||
+    compareTimestamps(a.createdAt, b.createdAt) ||
     compareStrings(a.id, b.id) ||
     compareStrings(a.respelling, b.respelling)
   );

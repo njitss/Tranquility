@@ -192,6 +192,9 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.LIBRARY_CALL, (_event, rawRequest: unknown) =>
     dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
+      if (changeEvent.kind === "pronunciation" || changeEvent.kind === "library") {
+        controller.invalidatePronunciationLexiconCache?.();
+      }
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
       if (changeEvent.kind !== "formatting") {
         options.onLibraryMutated?.(changeEvent);

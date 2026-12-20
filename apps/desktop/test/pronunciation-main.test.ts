@@ -157,11 +157,12 @@ describe("Main speech seam pronunciation rewrite", () => {
     workerClient.ready = options.ready ?? true;
     const adapters = createMockAdapters();
     const entries = [...initialEntries];
+    const getPronunciationEntries = vi.fn(() => entries);
     const controller = new AppController({
       settingsStore,
       workerClient,
       adapters,
-      getPronunciationEntries: () => entries,
+      getPronunciationEntries,
     });
     await controller.initialize();
     return {
@@ -169,8 +170,10 @@ describe("Main speech seam pronunciation rewrite", () => {
       workerClient,
       adapters,
       entries,
+      getPronunciationEntries,
       setEntries: (next: readonly PronunciationEntry[]) => {
         entries.splice(0, entries.length, ...next);
+        controller.invalidatePronunciationLexiconCache();
       },
     };
   };
@@ -257,6 +260,35 @@ describe("Main speech seam pronunciation rewrite", () => {
     });
     expect(controller.getState().overlay.phase).toBe("speaking");
     expect(controller.getState().overlay.subtitle).toBe("Siobhan reads.");
+    await controller.dispose();
+  });
+
+  it("caches the compiled global lexicon across speak/append requests and invalidates on lexicon and settings changes", async () => {
+    const { controller, workerClient, entries, getPronunciationEntries, setEntries } =
+      await createHarness([makeEntry("Siobhan", "Shiv-awn")]);
+    const started = await controller.speak({ text: "Siobhan opens." });
+    await controller.speak({
+      text: "Siobhan continues.",
+      policy: "append",
+      session_id: started.session_id,
+    });
+    expect(getPronunciationEntries).toHaveBeenCalledTimes(1);
+    expect(workerClient.speakCalls.map((call) => call.text)).toEqual([
+      "Shiv-awn opens.",
+      "Shiv-awn continues.",
+    ]);
+
+    setEntries([makeEntry("Siobhan", "Shy-vawn")]);
+    await controller.speak({ text: "Siobhan edited." });
+    expect(getPronunciationEntries).toHaveBeenCalledTimes(2);
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shy-vawn edited.");
+
+    entries.splice(0, entries.length, makeEntry("Siobhan", "Shiv-ahn"));
+    await controller.updateSettings({ tts: { speed: 1.25 } });
+    await controller.speak({ text: "Siobhan tuned." });
+    expect(getPronunciationEntries).toHaveBeenCalledTimes(3);
+    expect(workerClient.speakCalls.at(-1)?.text).toBe("Shiv-ahn tuned.");
+
     await controller.dispose();
   });
 

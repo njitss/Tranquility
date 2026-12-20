@@ -60,6 +60,28 @@ async def test_worker_synthesizes_rewritten_spoken_text_while_events_carry_displ
 
 
 @pytest.mark.asyncio
+async def test_rejects_mismatched_display_text_count_without_leaking_spoken_text() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+
+    try:
+        with pytest.raises(ValueError, match="Display text sentence count"):
+            await playback.enqueue(
+                TTSSpeakRequest(
+                    text="Shiv-awn reads. Oneiric follows.",
+                    display_text="Siobhan reads.",
+                    sentence_pause_ms=0,
+                ),
+                tts,
+            )
+        assert playback.status == "idle"
+        assert tts.synthesized_texts == []
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_appended_pronunciation_rewrite_keeps_display_text_per_session_sentence() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")

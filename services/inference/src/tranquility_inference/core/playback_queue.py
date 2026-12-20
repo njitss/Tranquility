@@ -91,12 +91,12 @@ class _SentenceStream:
 
 
 def _split_display_sentences(spoken: list[str], display_text: str | None) -> list[str]:
-    if not display_text:
+    if display_text is None:
         return list(spoken)
     display = split_sentences(display_text)
-    if len(display) == len(spoken):
-        return display
-    return list(spoken)
+    if len(display) != len(spoken):
+        raise ValueError("Display text sentence count must match spoken text sentence count.")
+    return display
 
 
 @dataclass

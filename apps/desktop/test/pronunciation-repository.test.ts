@@ -1,7 +1,12 @@
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SYNC_ENTITY_NAMES, SyncRecordsSchema, pronunciationEntryId } from "@tranquility/shared";
+import {
+  PRONUNCIATION_ERROR_COPY,
+  SYNC_ENTITY_NAMES,
+  SyncRecordsSchema,
+  pronunciationEntryId,
+} from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
@@ -561,6 +566,83 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
       afterMerge.pronunciationEntries.find((entry) => entry.id === created.id)?.deletedAt,
     ).not.toBeNull();
     expect(JSON.stringify(afterMerge)).not.toContain("Seed");
+  });
+
+  it("rejects sync merges with over-cap active global entries instead of silently truncating", async () => {
+    const { repo, userDataDir } = await openRepo();
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      const insert = rawDb.prepare(`
+        INSERT INTO pronunciation_entries (
+          id, book_id, phrase, respelling, created_at, updated_at, deleted_at, device_id
+        ) VALUES (?, NULL, ?, ?, ?, ?, NULL, ?)
+      `);
+      const insertAll = rawDb.transaction(() => {
+        for (let index = 0; index < 2000; index += 1) {
+          const phrase = `Term ${index}`;
+          insert.run(
+            pronunciationEntryId(null, phrase),
+            phrase,
+            "Resp-a",
+            "2026-12-10T09:30:00.000Z",
+            "2026-12-10T09:30:00.000Z",
+            "seed-device",
+          );
+        }
+      });
+      insertAll();
+    } finally {
+      rawDb.close();
+    }
+
+    const makeRemoteEntry = (phrase: string) => ({
+      id: pronunciationEntryId(null, phrase),
+      bookId: null,
+      phrase,
+      respelling: "Resp-b",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+      deletedAt: null,
+      deviceId: "remote-device",
+    });
+    const overCapIncoming = SyncRecordsSchema.safeParse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      pronunciationEntries: Array.from({ length: 2001 }, (_, index) =>
+        makeRemoteEntry(`Incoming ${index}`),
+      ),
+    });
+    expect(overCapIncoming.success).toBe(false);
+
+    let committed = false;
+    expect(() =>
+      repo.writeSyncMerge(
+        SyncRecordsSchema.parse({
+          books: [],
+          collections: [],
+          bookCollections: [],
+          highlights: [],
+          notes: [],
+          bookmarks: [],
+          pronunciationEntries: [makeRemoteEntry("Overflow")],
+        }),
+        {
+          onCommitted: () => {
+            committed = true;
+          },
+        },
+      ),
+    ).toThrow(PRONUNCIATION_ERROR_COPY.limit);
+    expect(committed).toBe(false);
+    const afterMerge = SyncRecordsSchema.parse(repo.exportSyncRecords());
+    expect(afterMerge.pronunciationEntries).toHaveLength(2000);
+    expect(afterMerge.pronunciationEntries.some((entry) => entry.phrase === "Overflow")).toBe(
+      false,
+    );
   });
 
   it("deduplicates conflicting remote pronunciation entries deterministically during sync merge", async () => {

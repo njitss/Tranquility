@@ -349,6 +349,7 @@ export class AppController {
   async updateSettings(patch: PartialAppSettings): Promise<AppSettings> {
     const previous = this.settingsStore.get();
     const updated = this.settingsStore.update(patch);
+    this.tts.invalidatePronunciationLexiconCache();
 
     if (previous.general.launchAtLogin !== updated.general.launchAtLogin) {
       await this.adapters.autostart.setEnabled(updated.general.launchAtLogin);
@@ -565,6 +566,10 @@ export class AppController {
 
   async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {
     return this.tts.speakText(request, ownerBookId);
+  }
+
+  invalidatePronunciationLexiconCache(): void {
+    this.tts.invalidatePronunciationLexiconCache();
   }
 
   async speakAndWait(

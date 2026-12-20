@@ -84,6 +84,7 @@ function createFakeController() {
       duration_sec: 3.5,
       req,
     })),
+    invalidatePronunciationLexiconCache: vi.fn(),
     requestMicrophonePermission: vi.fn(async () => "granted"),
     requestAccessibilityPermission: vi.fn(async () => "granted"),
     requestInputMonitoringPermission: vi.fn(async () => "prompt"),
@@ -494,6 +495,7 @@ describe("registerIpcHandlers", () => {
     });
     expect("deviceId" in createdPronunciation).toBe(false);
     expect("deletedAt" in createdPronunciation).toBe(false);
+    expect(controller.invalidatePronunciationLexiconCache).toHaveBeenCalled();
     expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
       kind: "pronunciation",
     });
