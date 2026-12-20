@@ -8,7 +8,9 @@ import {
   CloudCheck,
   CloudSync,
   CollapsibleSection,
+  Download,
   FolderOpen,
+  History,
   Icon,
   Link2Off,
   LoaderCircle,
@@ -21,6 +23,10 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type {
+  LibraryBackupExportResult,
+  LibraryBackupPreview,
+  LibraryBackupRestoreConfirmResult,
+  LibraryBackupRestorePrepareResult,
   SyncConnectErrorReason,
   SyncConnectResult,
   SyncFolderCandidate,
@@ -37,6 +43,21 @@ export const STORAGE_NOT_CONNECTED_DESCRIPTION =
   "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder. Tranquility creates the folder for you.";
 
 export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
+
+export const LIBRARY_BACKUP_DESCRIPTION =
+  "Save a portable copy of your Library, or restore a backup file. Restoring replaces your current Library.";
+
+export const RESTORE_LIBRARY_BACKUP_WARNING =
+  "This replaces your current Library on this Mac and cannot be undone. Open Reading Room windows will close. If sync is active, the restored Library will sync afterward.";
+
+const BACKUP_EXPORT_PENDING_COPY =
+  "Some book files are still downloading. Finish downloading them before backing up.";
+const BACKUP_EXPORT_FAILED_COPY = "Couldn’t save the Library backup. Try again.";
+const BACKUP_SAVED_COPY = "Library backup saved.";
+const RESTORE_NEWER_BACKUP_COPY =
+  "This backup was made by a newer version of Tranquility. Update Tranquility to restore it.";
+const RESTORE_FAILED_COPY = "Couldn’t restore this backup. It may be damaged or incomplete.";
+const LIBRARY_RESTORED_COPY = "Library restored.";
 
 export const CHOOSE_SYNC_FOLDER_DESCRIPTION =
   "Select a synced folder on your Mac (such as iCloud Drive or Dropbox). Tranquility stores your Library directly inside it.";
@@ -78,6 +99,14 @@ function formatLastSynced(value: string): string {
   }).format(new Date(value));
 }
 
+function formatBackupCount(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatBackupCounts(summary: LibraryBackupPreview): string {
+  return `${formatBackupCount(summary.books, "book", "books")} · ${formatBackupCount(summary.collections, "collection", "collections")} · ${formatBackupCount(summary.annotations, "annotation", "annotations")}`;
+}
+
 export interface StorageSectionProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -92,6 +121,11 @@ export interface StorageSectionProps {
   onPause: () => unknown;
   onResume: () => unknown;
   onDisconnect: () => unknown;
+  onExportBackup: () => Promise<LibraryBackupExportResult>;
+  onPrepareRestore: () => Promise<LibraryBackupRestorePrepareResult>;
+  onConfirmRestore: (restoreToken: string) => Promise<LibraryBackupRestoreConfirmResult>;
+  onCancelRestore: (restoreToken: string) => Promise<void>;
+  searchQuery?: string;
 }
 
 interface StatusPresentation {
@@ -148,6 +182,11 @@ export function StorageSection({
   onPause,
   onResume,
   onDisconnect,
+  onExportBackup,
+  onPrepareRestore,
+  onConfirmRestore,
+  onCancelRestore,
+  searchQuery = "",
 }: StorageSectionProps) {
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -157,10 +196,25 @@ export function StorageSection({
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(true);
+  const [libraryBackupOpen, setLibraryBackupOpen] = useState(true);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [preparingRestore, setPreparingRestore] = useState(false);
+  const [confirmingRestore, setConfirmingRestore] = useState(false);
+  const [restoreSession, setRestoreSession] = useState<{
+    token: string;
+    summary: LibraryBackupPreview;
+  } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const restoreTitleId = useId();
+  const restoreDescriptionId = useId();
   const disconnectConfirmId = useId();
   const syncBackupPanelId = useId();
+  const libraryBackupPanelId = useId();
   const connectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const connectTriggerWrapRef = useRef<HTMLSpanElement | null>(null);
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -335,6 +389,104 @@ export function StorageSection({
     }
   };
 
+  const restoringBackup = preparingRestore || confirmingRestore;
+  const backupBusy = exportingBackup || restoringBackup;
+  const forceNestedOpen = searchQuery.trim().length > 0;
+  const syncBackupExpanded = syncBackupOpen || forceNestedOpen;
+  const libraryBackupExpanded = libraryBackupOpen || forceNestedOpen;
+
+  const handleExportBackup = async () => {
+    if (backupBusy) {
+      return;
+    }
+    setExportingBackup(true);
+    setBackupFeedback(null);
+    try {
+      const result = await onExportBackup();
+      if (result.status === "exported") {
+        setBackupFeedback({ tone: "success", message: BACKUP_SAVED_COPY });
+      } else if (result.status === "cancelled") {
+        setBackupFeedback(null);
+      } else {
+        setBackupFeedback({
+          tone: "error",
+          message:
+            result.reason === "pending-blobs"
+              ? BACKUP_EXPORT_PENDING_COPY
+              : BACKUP_EXPORT_FAILED_COPY,
+        });
+      }
+    } catch {
+      setBackupFeedback({ tone: "error", message: BACKUP_EXPORT_FAILED_COPY });
+    } finally {
+      setExportingBackup(false);
+    }
+  };
+
+  const handlePrepareRestore = async () => {
+    if (backupBusy) {
+      return;
+    }
+    setPreparingRestore(true);
+    setBackupFeedback(null);
+    try {
+      const result = await onPrepareRestore();
+      if (result.status === "ready") {
+        setRestoreSession({ token: result.restoreToken, summary: result.summary });
+      } else if (result.status === "cancelled") {
+        setBackupFeedback(null);
+      } else {
+        setBackupFeedback({
+          tone: "error",
+          message:
+            result.reason === "newer-format" ? RESTORE_NEWER_BACKUP_COPY : RESTORE_FAILED_COPY,
+        });
+      }
+    } catch {
+      setBackupFeedback({ tone: "error", message: RESTORE_FAILED_COPY });
+    } finally {
+      setPreparingRestore(false);
+    }
+  };
+
+  const dismissRestoreModal = () => {
+    if (confirmingRestore) {
+      return;
+    }
+    const session = restoreSession;
+    setRestoreSession(null);
+    if (session) {
+      try {
+        void Promise.resolve(onCancelRestore(session.token)).catch(() => {});
+      } catch {
+        // Cancelling a dismissed restore is best-effort; staged files never change the Library.
+      }
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    const session = restoreSession;
+    if (!session || confirmingRestore) {
+      return;
+    }
+    setConfirmingRestore(true);
+    setBackupFeedback(null);
+    try {
+      const result = await onConfirmRestore(session.token);
+      setRestoreSession(null);
+      if (result.status === "restored") {
+        setBackupFeedback({ tone: "success", message: LIBRARY_RESTORED_COPY });
+      } else {
+        setBackupFeedback({ tone: "error", message: RESTORE_FAILED_COPY });
+      }
+    } catch {
+      setRestoreSession(null);
+      setBackupFeedback({ tone: "error", message: RESTORE_FAILED_COPY });
+    } finally {
+      setConfirmingRestore(false);
+    }
+  };
+
   return (
     <Card variant="shell" data-testid="storage-section">
       <CollapsibleSection
@@ -371,7 +523,7 @@ export function StorageSection({
                 <div className="inline-flex items-center gap-1.5 min-w-0">
                   <button
                     type="button"
-                    aria-expanded={syncBackupOpen}
+                    aria-expanded={syncBackupExpanded}
                     aria-controls={syncBackupPanelId}
                     onClick={() => setSyncBackupOpen((current) => !current)}
                     className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
@@ -381,7 +533,7 @@ export function StorageSection({
                       Sync &amp; Backup
                     </h3>
                     <Icon
-                      icon={syncBackupOpen ? ChevronDown : ChevronRight}
+                      icon={syncBackupExpanded ? ChevronDown : ChevronRight}
                       size="xs"
                       className="text-on-surface-variant"
                     />
@@ -411,7 +563,7 @@ export function StorageSection({
             <div
               id={syncBackupPanelId}
               data-testid="sync-backup-panel"
-              hidden={!syncBackupOpen}
+              hidden={!syncBackupExpanded}
               className="flex flex-col gap-2"
             >
               {!isConnected ? (
@@ -592,6 +744,80 @@ export function StorageSection({
               {STORAGE_PRIVACY_NOTE}
             </p>
           </Card>
+
+          <Card
+            as="div"
+            variant="nested"
+            data-testid="library-backup-card"
+            aria-busy={backupBusy ? true : undefined}
+            className="flex flex-col gap-2.5"
+          >
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={libraryBackupExpanded}
+                    aria-controls={libraryBackupPanelId}
+                    onClick={() => setLibraryBackupOpen((current) => !current)}
+                    className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon icon={Download} size="xs" className="text-on-surface-variant" />
+                    <h3 className="truncate font-label text-label-md text-on-surface">
+                      Library Backup
+                    </h3>
+                    <Icon
+                      icon={libraryBackupExpanded ? ChevronDown : ChevronRight}
+                      size="xs"
+                      className="text-on-surface-variant"
+                    />
+                  </button>
+                </div>
+              </div>
+              <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+                {LIBRARY_BACKUP_DESCRIPTION}
+              </p>
+            </div>
+
+            <div
+              id={libraryBackupPanelId}
+              data-testid="library-backup-panel"
+              hidden={!libraryBackupExpanded}
+              className="flex flex-col gap-2"
+            >
+              {backupFeedback?.tone === "success" ? (
+                <output className="font-ui text-label-md text-primary">
+                  {backupFeedback.message}
+                </output>
+              ) : backupFeedback?.tone === "error" ? (
+                <p role="alert" className="m-0 font-ui text-label-md text-status-err">
+                  {backupFeedback.message}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  aria-busy={exportingBackup ? true : undefined}
+                  onClick={() => void handleExportBackup()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-default px-2 py-1 font-label text-label-md font-medium text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <Icon icon={Download} size="xs" />
+                  <span>{exportingBackup ? "Backing up…" : "Back Up Now…"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  aria-busy={restoringBackup ? true : undefined}
+                  onClick={() => void handlePrepareRestore()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-default px-2 py-1 font-label text-label-md font-medium text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <Icon icon={History} size="xs" />
+                  <span>{restoringBackup ? "Restoring…" : "Restore…"}</span>
+                </button>
+              </div>
+            </div>
+          </Card>
         </div>
 
         <Modal
@@ -712,6 +938,86 @@ export function StorageSection({
               {effectiveConnecting ? "Connecting…" : "Use Folder"}
             </Button>
           </div>
+        </Modal>
+
+        <Modal
+          open={restoreSession !== null}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              dismissRestoreModal();
+            }
+          }}
+          aria-labelledby={restoreTitleId}
+          aria-describedby={restoreDescriptionId}
+          aria-busy={confirmingRestore ? true : undefined}
+          closeOnEscape={!confirmingRestore}
+          closeOnBackdropClick={!confirmingRestore}
+          className="max-w-[440px]"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/60">
+            <div className="flex items-center gap-2">
+              <Icon icon={History} size="sm" className="text-primary" />
+              <h2
+                id={restoreTitleId}
+                className="m-0 font-label text-label-md font-semibold text-on-surface"
+              >
+                Restore Library Backup?
+              </h2>
+            </div>
+            <button
+              type="button"
+              aria-label="Close Restore Library Backup"
+              title="Close Restore Library Backup"
+              disabled={confirmingRestore}
+              onClick={dismissRestoreModal}
+              className={ICON_ACTION_CLASS}
+            >
+              <Icon icon={X} size="sm" />
+            </button>
+          </div>
+
+          {restoreSession ? (
+            <>
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-label-md font-medium text-on-surface-variant">
+                  Snapshot
+                </span>
+                <div className="flex flex-col gap-0.5 rounded-default border border-outline-variant bg-surface-container-low px-2.5 py-1.5">
+                  <p className="m-0 font-ui text-ui-md text-on-surface">
+                    Backup from {formatLastSynced(restoreSession.summary.createdAt)}
+                  </p>
+                  <p className="m-0 font-mono text-[11px] text-on-surface-variant">
+                    {formatBackupCounts(restoreSession.summary)}
+                  </p>
+                </div>
+              </div>
+              <p
+                id={restoreDescriptionId}
+                className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant"
+              >
+                {RESTORE_LIBRARY_BACKUP_WARNING}
+              </p>
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={confirmingRestore}
+                  onClick={dismissRestoreModal}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={confirmingRestore}
+                  aria-busy={confirmingRestore ? true : undefined}
+                  onClick={() => void handleConfirmRestore()}
+                >
+                  {confirmingRestore ? "Restoring…" : "Restore Backup"}
+                </Button>
+              </div>
+            </>
+          ) : null}
         </Modal>
       </CollapsibleSection>
     </Card>

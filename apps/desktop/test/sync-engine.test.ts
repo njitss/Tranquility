@@ -1746,6 +1746,61 @@ describe("SyncEngine lifecycle", () => {
   });
 });
 
+describe("SyncEngine export hold", () => {
+  it("waits for in-flight sync, holds new runs without changing pause, and syncs dirty changes after release", async () => {
+    const gate = deferred<void>();
+    let validateCalls = 0;
+    const harness = createHarness();
+    harness.world.hooks.onValidate = async () => {
+      validateCalls += 1;
+      if (validateCalls === 1) {
+        await gate.promise;
+      }
+    };
+    harness.engine.start();
+    expect(validateCalls).toBe(1);
+
+    let taskStarted = false;
+    let releaseTask!: () => void;
+    const taskGate = new Promise<void>((resolve) => {
+      releaseTask = resolve;
+    });
+    const holdPromise = harness.engine.withExportHold(async () => {
+      taskStarted = true;
+      await taskGate;
+      return "exported";
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(taskStarted).toBe(false);
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(taskStarted).toBe(true);
+    expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    const bindingsDuringHold = harness.world.bindings.length;
+    await harness.engine.syncNow();
+    harness.engine.notifyLibraryChanged();
+    harness.engine.notifyAppFocused();
+    harness.timers.fireAll();
+    expect(harness.world.bindings).toHaveLength(bindingsDuringHold);
+    expect(
+      harness.settings.updates.filter((update) => update.storage?.syncPaused !== undefined),
+    ).toEqual([]);
+
+    releaseTask();
+    await expect(holdPromise).resolves.toBe("exported");
+    await waitForState(harness.engine, (state) => state.phase === "syncing");
+    await waitForState(
+      harness.engine,
+      (state) => state.phase === "synced" && state.lastSyncedAt === FIXED_NOW,
+    );
+    expect(harness.world.ops("validate").length).toBeGreaterThanOrEqual(2);
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+  });
+});
+
 describe("SyncEngine restore hold", () => {
   it("cancels and awaits in-flight sync, blocks new runs without changing persisted pause, and resumes with a run after success", async () => {
     const gate = deferred<void>();

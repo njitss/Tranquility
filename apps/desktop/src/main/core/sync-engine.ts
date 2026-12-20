@@ -261,6 +261,7 @@ export class SyncEngine {
   private disposed = false;
   private connectionEpoch = 0;
   private restoreHold: RestoreHoldState | null = null;
+  private exportHoldDepth = 0;
 
   constructor(options: SyncEngineOptions) {
     this.options = options;
@@ -299,6 +300,10 @@ export class SyncEngine {
     if (this.disposed || this.restoreHold) {
       return;
     }
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
+      return;
+    }
     const storage = this.options.settingsStore.get().storage;
     if (storage.syncFolderPath === null) {
       this.updateState({
@@ -326,6 +331,10 @@ export class SyncEngine {
     if (this.disposed || this.connectOperation || this.restoreHold) {
       return;
     }
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
+      return;
+    }
     const storage = this.options.settingsStore.get().storage;
     if (storage.syncFolderPath === null || storage.syncPaused) {
       return;
@@ -339,6 +348,10 @@ export class SyncEngine {
       return;
     }
     if (this.restoreHold) {
+      return;
+    }
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
       return;
     }
     if (this.connectOperation) {
@@ -364,8 +377,45 @@ export class SyncEngine {
     if (storage.syncFolderPath === null || storage.syncPaused) {
       return Promise.resolve(this.getSyncState());
     }
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
+      return Promise.resolve(this.getSyncState());
+    }
     this.clearDebounceTimer();
     return this.startCycle();
+  }
+
+  /**
+   * Serializes an export against sync runs: waits for in-flight work, blocks
+   * new runs without touching persisted pause, and flushes dirty changes after.
+   */
+  async withExportHold<T>(task: () => Promise<T>): Promise<T> {
+    if (this.disposed) {
+      return task();
+    }
+    this.exportHoldDepth += 1;
+    this.clearDebounceTimer();
+    try {
+      const cycle = this.cycle;
+      if (cycle) {
+        await cycle.promise.catch(() => this.getSyncState());
+      }
+      const connectOperation = this.connectOperation;
+      if (connectOperation) {
+        await connectOperation.done.catch(() => undefined);
+      }
+      return await task();
+    } finally {
+      this.exportHoldDepth = Math.max(0, this.exportHoldDepth - 1);
+      if (this.exportHoldDepth === 0 && !this.disposed && !this.restoreHold) {
+        const shouldRun = this.dirty;
+        this.dirty = false;
+        const storage = this.options.settingsStore.get().storage;
+        if (shouldRun && storage.syncFolderPath !== null && !storage.syncPaused) {
+          void this.startCycle();
+        }
+      }
+    }
   }
 
   async beginRestoreHold(): Promise<LibraryRestoreSyncHold> {
@@ -530,11 +580,15 @@ export class SyncEngine {
       return this.getSyncState();
     }
     this.options.settingsStore.update({ storage: { syncPaused: false } });
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
+      return this.getSyncState();
+    }
     return this.startCycle();
   }
 
   async connectSyncFolder(folderPath: string): Promise<SyncConnectResult> {
-    if (this.disposed || this.restoreHold) {
+    if (this.disposed || this.restoreHold || this.exportHoldDepth > 0) {
       return { status: "error", reason: "folder-unavailable" };
     }
     this.abortCurrentWork();
@@ -801,6 +855,10 @@ export class SyncEngine {
 
   private startCycle(): Promise<SyncStateSnapshot> {
     if (this.disposed || this.connectOperation || this.restoreHold) {
+      return Promise.resolve(this.getSyncState());
+    }
+    if (this.exportHoldDepth > 0) {
+      this.dirty = true;
       return Promise.resolve(this.getSyncState());
     }
     if (this.cycle) {

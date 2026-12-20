@@ -484,10 +484,23 @@ describe("Settings Pronunciation Lexicon integration", () => {
   });
 
   it("shows load/save/delete errors with the exact copy and supports load Try again", async () => {
-    const libraryCall = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("load failed"))
-      .mockResolvedValueOnce([]);
+    let listAttempts = 0;
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "listPronunciationEntries") {
+        listAttempts += 1;
+        if (listAttempts === 1) {
+          throw new Error("load failed");
+        }
+        return [];
+      }
+      if (request.method === "getReaderFormatting") {
+        return null;
+      }
+      if (request.method === "updateReaderFormatting") {
+        return null;
+      }
+      return undefined;
+    });
     const { bridge } = createBridge({ libraryCall });
     const { unmount } = render(
       <SettingsView
