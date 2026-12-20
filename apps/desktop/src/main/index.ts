@@ -242,9 +242,16 @@ async function bootstrapApplication(): Promise<void> {
 
   const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
     getActivePlayback: () => appController.getActivePlayback(),
+    getLastOwnerPlayback: () => appController.getLastOwnerPlayback(),
+    getTerminalErrorPlayback: () => appController.getTerminalErrorPlayback(),
     sendToReadingRoomWindow: (bookId, message) =>
       readerWindowManager.sendReadAloudCommand(bookId, message),
-    dispatchGeneric: (command) => appController.dispatchGenericReadAloudCommand(command),
+    dispatchGeneric: (command, options) =>
+      appController.dispatchGenericReadAloudCommand(
+        command,
+        options?.expectedSessionId,
+        options?.requesterBookId,
+      ),
   });
 
   if (runtime.headlessE2e) {
@@ -332,6 +339,11 @@ async function bootstrapApplication(): Promise<void> {
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
+      stopReadAloud: (request, requesterBookId) =>
+        readAloudCommandDispatcher.dispatch("stop", {
+          expectedSessionId: request.expectedSessionId,
+          requesterBookId,
+        }),
       updateService,
     },
   );

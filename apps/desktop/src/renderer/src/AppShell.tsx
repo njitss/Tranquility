@@ -149,6 +149,11 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       onControl: (req) => {
         void bridge.controlSpeech?.(req)?.catch(() => {});
       },
+      onStop: (expectedSessionId) => {
+        void bridge
+          .stopReadAloud?.(expectedSessionId ? { expectedSessionId } : {})
+          ?.catch(() => {});
+      },
       onSentenceStart: (progress) => {
         void bridge.reportTtsPlaybackProgress?.(progress)?.catch(() => {});
       },

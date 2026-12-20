@@ -139,6 +139,9 @@ export class ReadingRoomReadAloudController {
   private isUnsupportedLanguage = false;
 
   private activeSessionId: string | null = null;
+  private errorSessionId: string | null = null;
+  private completedSessionId: string | null = null;
+  private canceledLoadingSessionId: string | null = null;
   private currentSectionIndex = 0;
   private currentSectionLanguage: string | undefined;
   private sectionSentences: ReadAloudSentence[] = [];
@@ -185,6 +188,14 @@ export class ReadingRoomReadAloudController {
     };
   }
 
+  getActiveSessionId(): string | null {
+    return this.activeSessionId;
+  }
+
+  getErrorSessionId(): string | null {
+    return this.status === "error" ? this.errorSessionId : null;
+  }
+
   private emit(): void {
     if (!this.disposed) {
       this.onChange(this.getSnapshot());
@@ -197,6 +208,44 @@ export class ReadingRoomReadAloudController {
       this.activeSessionId !== null &&
       this.activeSessionId === expectedSessionId
     );
+  }
+
+  private matchesErrorOwnedSession(expectedSessionId: string): boolean {
+    return this.status === "error" && this.errorSessionId === expectedSessionId;
+  }
+
+  private matchesCompletedOwnedSession(expectedSessionId: string): boolean {
+    return (
+      (this.status === "playing" || this.status === "paused") &&
+      this.activeSessionId === null &&
+      this.completedSessionId === expectedSessionId
+    );
+  }
+
+  private matchesLoadingOwnedSession(expectedSessionId: string): boolean {
+    if (this.status !== "loading") {
+      return false;
+    }
+    const pending = this.pendingOverlayDuringLoad;
+    if (!pending) {
+      return true;
+    }
+    return pending.sessionId === expectedSessionId && pending.ownerBookId === this.bookId;
+  }
+
+  private pendingOwnedLoadingSessionId(): string | null {
+    if (this.status !== "loading") {
+      return null;
+    }
+    const pending = this.pendingOverlayDuringLoad;
+    if (
+      !pending ||
+      pending.ownerBookId !== this.bookId ||
+      (pending.phase !== "speaking" && pending.phase !== "paused")
+    ) {
+      return null;
+    }
+    return pending.sessionId;
   }
 
   async handleReadAloudCommand(message: ReadAloudCommandMessage): Promise<void> {
@@ -250,6 +299,9 @@ export class ReadingRoomReadAloudController {
     }
     this.scrollGeneration += 1;
     this.activeSessionId = null;
+    this.errorSessionId = null;
+    this.completedSessionId = null;
+    this.canceledLoadingSessionId = null;
     this.activeSessionHasObservedPlayback = false;
     this.pausedJumpPending = false;
     this.pendingOverlayDuringLoad = null;
@@ -407,6 +459,9 @@ export class ReadingRoomReadAloudController {
     this.activeWorkerSentenceIdx = 0;
     this.latestWorkerSentenceIdx = 0;
     this.activeSessionId = null;
+    this.errorSessionId = null;
+    this.completedSessionId = null;
+    this.canceledLoadingSessionId = null;
     this.activeSessionHasObservedPlayback = false;
     this.pendingOverlayDuringLoad = null;
     this.errorMessage = null;
@@ -422,9 +477,12 @@ export class ReadingRoomReadAloudController {
         ...(language ? { language } : {}),
       });
       if (this.disposed || this.runToken !== token) {
-        void this.tts
-          .controlSpeech({ action: "cancel", session_id: response.session_id })
-          .catch(() => {});
+        if (response.session_id !== this.canceledLoadingSessionId) {
+          void this.tts
+            .controlSpeech({ action: "cancel", session_id: response.session_id })
+            .catch(() => {});
+        }
+        this.canceledLoadingSessionId = null;
         return;
       }
       if (response.session_id === "cancelled") {
@@ -785,11 +843,27 @@ export class ReadingRoomReadAloudController {
   }
 
   async stop(expectedSessionId?: string): Promise<void> {
-    if (expectedSessionId !== undefined && !this.matchesActiveOwnedSession(expectedSessionId)) {
+    const matchesLoading =
+      expectedSessionId !== undefined && this.matchesLoadingOwnedSession(expectedSessionId);
+    if (
+      expectedSessionId !== undefined &&
+      !this.matchesActiveOwnedSession(expectedSessionId) &&
+      !this.matchesErrorOwnedSession(expectedSessionId) &&
+      !this.matchesCompletedOwnedSession(expectedSessionId) &&
+      !matchesLoading
+    ) {
       return;
     }
-    const sessionId = this.activeSessionId;
+    const loadingSessionId = matchesLoading
+      ? expectedSessionId
+      : expectedSessionId === undefined
+        ? this.pendingOwnedLoadingSessionId()
+        : null;
+    const sessionId = this.activeSessionId ?? loadingSessionId;
     this.resetToIdle(true);
+    if (loadingSessionId) {
+      this.canceledLoadingSessionId = loadingSessionId;
+    }
     if (sessionId) {
       try {
         await this.tts.controlSpeech({ action: "cancel", session_id: sessionId });
@@ -1102,6 +1176,8 @@ export class ReadingRoomReadAloudController {
   dismissError(): void {
     if (this.status === "error") {
       this.status = "idle";
+      this.errorSessionId = null;
+      this.completedSessionId = null;
       this.errorMessage = null;
       this.isUnsupportedLanguage = false;
       this.emit();
@@ -1146,6 +1222,9 @@ export class ReadingRoomReadAloudController {
   private advanceAfterCompletedSession(token: number): void {
     if (this.disposed || this.runToken !== token) {
       return;
+    }
+    if (this.activeSessionId) {
+      this.completedSessionId = this.activeSessionId;
     }
     this.activeSessionId = null;
     this.activeSessionHasObservedPlayback = false;
@@ -1229,6 +1308,8 @@ export class ReadingRoomReadAloudController {
 
       if (overlay.phase === "error") {
         this.clearChapterTimer();
+        this.errorSessionId = overlay.sessionId;
+        this.completedSessionId = null;
         this.activeSessionId = null;
         this.activeSessionHasObservedPlayback = false;
         this.reader.clearTransientHighlight();
@@ -1263,6 +1344,9 @@ export class ReadingRoomReadAloudController {
     this.runToken += 1;
     this.scrollGeneration += 1;
     this.activeSessionId = null;
+    this.errorSessionId = null;
+    this.completedSessionId = null;
+    this.canceledLoadingSessionId = null;
     this.pausedJumpPending = false;
   }
 }

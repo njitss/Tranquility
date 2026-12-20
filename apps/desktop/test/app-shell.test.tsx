@@ -45,6 +45,7 @@ function installBridgeMock(overrides?: {
   onStateChanged?: (listener: (state: DesktopAppState) => void) => () => void;
   speak?: (request: unknown) => Promise<unknown>;
   controlSpeech?: (request: unknown) => Promise<unknown>;
+  stopReadAloud?: (request?: unknown) => Promise<void>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
   openBookWindow?: (bookId: string) => Promise<void>;
@@ -65,6 +66,7 @@ function installBridgeMock(overrides?: {
     ...(overrides?.onStateChanged ? { onStateChanged: overrides.onStateChanged } : {}),
     ...(overrides?.speak ? { speak: overrides.speak } : {}),
     ...(overrides?.controlSpeech ? { controlSpeech: overrides.controlSpeech } : {}),
+    ...(overrides?.stopReadAloud ? { stopReadAloud: overrides.stopReadAloud } : {}),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
     onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
     openBookWindow: overrides?.openBookWindow ?? vi.fn().mockResolvedValue(undefined),
@@ -1184,6 +1186,112 @@ describe("AppShell", () => {
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
       expect(await screen.findByTestId("general-section")).toBeInTheDocument();
     } finally {
+      restore();
+    }
+  });
+
+  it("routes media-session Stop through the owner-aware stopReadAloud bridge contract", async () => {
+    const repository = createTestLibraryRepository();
+    let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
+    const mediaHandlers = new Map<string, (() => void) | null>();
+
+    const originalAudioContext = window.AudioContext;
+    class MockAudioContext {
+      currentTime = 0;
+      state = "running";
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { length: len, sampleRate: sr, duration: len / sr, copyToChannel: vi.fn() };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: MockAudioContext,
+    });
+    const originalMediaSession = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: {
+        metadata: null,
+        playbackState: "none",
+        setActionHandler: (action: string, handler: (() => void) | null) => {
+          mediaHandlers.set(action, handler);
+        },
+      },
+    });
+
+    const stopReadAloud = vi.fn().mockResolvedValue(undefined);
+    const controlSpeech = vi.fn().mockResolvedValue({
+      session_id: "sess-media",
+      status: "paused",
+      sentence_index: 0,
+    });
+    const { restore } = installBridgeMock({
+      controlSpeech,
+      stopReadAloud,
+      onTtsAudioFrame: vi.fn().mockImplementation((listener) => {
+        audioListener = listener;
+        return () => {
+          audioListener = null;
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      const pcm = new Uint8Array(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer);
+      act(() => {
+        audioListener?.({
+          event: {
+            type: "sentence",
+            session_id: "sess-media",
+            sentence_index: 0,
+            total_sentences: 1,
+            text: "Media session sentence.",
+            sample_rate: 24000,
+            channels: 1,
+            sample_format: "f32le",
+            byte_length: pcm.byteLength,
+            timestamp_ms: 100,
+          },
+          pcmBytes: pcm,
+        });
+      });
+
+      act(() => {
+        mediaHandlers.get("stop")?.();
+      });
+
+      expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-media" });
+      expect(controlSpeech).not.toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        value: originalAudioContext,
+      });
+      if (originalMediaSession) {
+        Object.defineProperty(navigator, "mediaSession", originalMediaSession);
+      } else {
+        Reflect.deleteProperty(navigator, "mediaSession");
+      }
       restore();
     }
   });

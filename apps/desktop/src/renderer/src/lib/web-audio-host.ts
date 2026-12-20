@@ -56,6 +56,7 @@ export interface WebAudioHostOptions {
   createAudioContext?: () => AudioContextLike;
   onAck: (ack: TTSStreamAck) => void;
   onControl: (request: TTSControlRequest) => void;
+  onStop?: (expectedSessionId?: string) => void;
   onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   mediaSession?: MediaSessionLike | null;
   createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
@@ -203,6 +204,7 @@ export class WebAudioPlaybackHost {
   private readonly createAudioContext: () => AudioContextLike;
   private readonly onAck: (ack: TTSStreamAck) => void;
   private readonly onControl: (request: TTSControlRequest) => void;
+  private readonly onStop?: (expectedSessionId?: string) => void;
   private readonly onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   private readonly mediaSession: MediaSessionLike | null;
   private readonly createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
@@ -233,6 +235,7 @@ export class WebAudioPlaybackHost {
     this.createAudioContext = options.createAudioContext ?? defaultCreateAudioContext;
     this.onAck = options.onAck;
     this.onControl = options.onControl;
+    this.onStop = options.onStop;
     this.onSentenceStart = options.onSentenceStart;
     this.mediaSession =
       options.mediaSession !== undefined ? options.mediaSession : defaultMediaSession();
@@ -655,7 +658,13 @@ export class WebAudioPlaybackHost {
     }
     this.mediaSession.setActionHandler("play", () => this.dispatchControl("resume"));
     this.mediaSession.setActionHandler("pause", () => this.dispatchControl("pause"));
-    this.mediaSession.setActionHandler("stop", () => this.dispatchControl("cancel"));
+    this.mediaSession.setActionHandler("stop", () => {
+      if (this.onStop) {
+        this.onStop(this.activeSessionId ?? undefined);
+        return;
+      }
+      this.dispatchControl("cancel");
+    });
     this.mediaSession.setActionHandler("nexttrack", () => this.dispatchControl("skip_next"));
     this.mediaSession.setActionHandler("previoustrack", () =>
       this.dispatchControl("seek_sentence"),
