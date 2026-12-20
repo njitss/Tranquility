@@ -4,6 +4,9 @@ import {
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
+  type LibraryBackupExportResult,
+  type LibraryBackupRestoreConfirmResult,
+  type LibraryBackupRestorePrepareResult,
   type McpServerStatus,
   type ModelStateResponse,
   type OverlayPhase,
@@ -1017,6 +1020,48 @@ export function SettingsView({
     }
   };
 
+  const handleExportLibraryBackup = (): Promise<LibraryBackupExportResult> => {
+    if (!bridge || typeof bridge.exportLibraryBackup !== "function") {
+      return Promise.resolve({
+        status: "error",
+        reason: "failed",
+        message: "Library backup is unavailable.",
+      });
+    }
+    return bridge.exportLibraryBackup();
+  };
+
+  const handlePrepareLibraryRestore = (): Promise<LibraryBackupRestorePrepareResult> => {
+    if (!bridge || typeof bridge.prepareLibraryRestore !== "function") {
+      return Promise.resolve({
+        status: "error",
+        reason: "unavailable",
+        message: "Library restore is unavailable.",
+      });
+    }
+    return bridge.prepareLibraryRestore();
+  };
+
+  const handleConfirmLibraryRestore = (
+    restoreToken: string,
+  ): Promise<LibraryBackupRestoreConfirmResult> => {
+    if (!bridge || typeof bridge.confirmLibraryRestore !== "function") {
+      return Promise.resolve({
+        status: "error",
+        reason: "failed",
+        message: "Library restore is unavailable.",
+      });
+    }
+    return bridge.confirmLibraryRestore(restoreToken);
+  };
+
+  const handleCancelLibraryRestore = (restoreToken: string): Promise<void> => {
+    if (!bridge || typeof bridge.cancelLibraryRestore !== "function") {
+      return Promise.resolve();
+    }
+    return bridge.cancelLibraryRestore(restoreToken);
+  };
+
   return (
     <section
       aria-label="Settings"
@@ -1131,6 +1176,11 @@ export function SettingsView({
           onPause={handlePauseSync}
           onResume={handleResumeSync}
           onDisconnect={handleDisconnectSync}
+          onExportBackup={handleExportLibraryBackup}
+          onPrepareRestore={handlePrepareLibraryRestore}
+          onConfirmRestore={handleConfirmLibraryRestore}
+          onCancelRestore={handleCancelLibraryRestore}
+          searchQuery={searchQuery}
         />
       ) : null}
 

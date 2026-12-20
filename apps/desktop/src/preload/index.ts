@@ -129,6 +129,12 @@ const bridge: TranquilityBridge = {
   disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
   setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
   syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),
+  exportLibraryBackup: () => ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_BACKUP_EXPORT),
+  prepareLibraryRestore: () => ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE),
+  confirmLibraryRestore: (restoreToken: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, restoreToken),
+  cancelLibraryRestore: (restoreToken: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL, restoreToken),
 };
 
 contextBridge.exposeInMainWorld("tranquility", bridge);

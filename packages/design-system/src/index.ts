@@ -75,6 +75,7 @@ export {
   Globe,
   Headphones,
   Highlighter,
+  History,
   Icon,
   Info,
   Languages,
