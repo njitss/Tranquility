@@ -720,7 +720,7 @@ describe("Reading Room annotations popovers", () => {
 
     // Switch to Highlights & Notes tab and filter by Cerulean color chip
     fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights & Notes$/i }));
-    const ceruleanChip = within(dialog).getByRole("button", { name: /Cerulean/i });
+    const ceruleanChip = within(dialog).getByRole("button", { name: /Cerulean color filter/i });
     fireEvent.click(ceruleanChip);
     expect(ceruleanChip).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).getByText(/Two steady pages side by side/i)).toBeInTheDocument();
@@ -732,7 +732,9 @@ describe("Reading Room annotations popovers", () => {
     fireEvent.click(within(dialog).getByRole("tab", { name: /^Highlights & Notes$/i }));
 
     // Clear color chip and search by note text & page number
-    const selectedCeruleanChip = within(dialog).getByRole("button", { name: /Cerulean/i });
+    const selectedCeruleanChip = within(dialog).getByRole("button", {
+      name: /Cerulean color filter/i,
+    });
     expect(selectedCeruleanChip).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(selectedCeruleanChip);
     expect(selectedCeruleanChip).toHaveAttribute("aria-pressed", "false");
