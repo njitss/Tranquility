@@ -1,4 +1,10 @@
-import { Card, Text, useSyncTheme } from "@tranquility/design-system";
+import {
+  Card,
+  Text,
+  resolveAppTheme,
+  useSyncTheme,
+  useThemeOverrides,
+} from "@tranquility/design-system";
 import {
   type AppRoute,
   type AppSettings,
@@ -56,7 +62,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
-  useSyncTheme(currentTheme);
+  const resolvedAppTheme = useMemo(
+    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
+    [currentTheme, settings?.appearance],
+  );
+  useSyncTheme(resolvedAppTheme.dataTheme);
+  useThemeOverrides(resolvedAppTheme.overrides);
 
   useEffect(() => {
     const bridge = window.tranquility;

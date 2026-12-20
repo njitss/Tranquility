@@ -91,6 +91,7 @@ describe("AppShell", () => {
   afterEach(() => {
     cleanup();
     delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
   });
 
   it("renders Library route by default and filters books by Collection and All Books", async () => {
@@ -273,6 +274,75 @@ describe("AppShell", () => {
         settingsListener?.(initial);
       });
       expect(document.documentElement.dataset.theme).toBe("system");
+    } finally {
+      restore();
+    }
+  });
+
+  it("applies active custom App Theme overrides on the document root, updates live, and clears on preset switch", async () => {
+    const repository = createTestLibraryRepository();
+    const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    customSettings.appearance.appTheme = {
+      activeCustomThemeId: "theme-app-1",
+      customThemes: [
+        {
+          id: "theme-app-1",
+          name: "Cozy Evening",
+          baseMode: "standard",
+          colors: {
+            accent: "#123456",
+            background: "#f0f0f0",
+            cardSurface: "#ffffff",
+            primaryText: "#101010",
+            mutedText: "#555555",
+            selection: "#eeeeee",
+          },
+        },
+      ],
+    };
+    const presetSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    presetSettings.general.theme = "dark";
+
+    let settingsListener: ((next: AppSettings) => void) | null = null;
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(customSettings),
+      onSettingsChanged: vi.fn((listener) => {
+        settingsListener = listener;
+        return () => {};
+      }),
+    });
+
+    try {
+      const { unmount } = render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("light");
+        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-on-primary")).toBe("#ffffff");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+      expect(document.documentElement.style.getPropertyValue("--tq-surface-card")).toBe("#ffffff");
+      expect(document.documentElement.style.getPropertyValue("--tq-glass-bg")).toBe(
+        "rgba(255, 255, 255, 0.86)",
+      );
+      expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#101010");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("#eeeeee");
+
+      await act(async () => {
+        settingsListener?.(presetSettings);
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
+
+      await act(async () => {
+        settingsListener?.(customSettings);
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
     } finally {
       restore();
     }

@@ -124,6 +124,12 @@ describe("ReaderFormattingPopover", () => {
     expect(paperSwatch).toHaveAttribute("aria-pressed", "true");
     expect(region).toHaveAttribute("data-reader-surface", "paper");
     expect(region).toHaveAttribute("data-theme", "light");
+    expect(paperSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
+    expect(paperSwatch.style.getPropertyValue("--tq-swatch-bg")).toMatch(/^#[0-9a-fA-F]{6}$/);
+    expect(warmSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
+    expect(warmSwatch.style.getPropertyValue("--tq-swatch-bg")).toBe("#EFEAD6");
+    expect(obsidianSwatch.style.backgroundColor).toBe("var(--tq-swatch-bg)");
+    expect(obsidianSwatch.style.getPropertyValue("--tq-swatch-bg")).toBe("#181918");
 
     fireEvent.click(warmSwatch);
     expect(warmSwatch).toHaveAttribute("aria-pressed", "true");
