@@ -497,7 +497,8 @@ describe("ReadAloudFab", () => {
     });
     expect(timerButton).toHaveAttribute("title", "Sleep timer: 14:52 remaining");
     expect(timerButton).toHaveTextContent("14:52");
-    expect(timerButton).not.toHaveAttribute("aria-haspopup");
+    expect(timerButton).toHaveAttribute("aria-haspopup", "dialog");
+    expect(timerButton).toHaveAttribute("aria-expanded", "false");
     expect(timerButton).toHaveClass("shrink-0");
     expect(timerButton.querySelector("svg")).toBeInTheDocument();
     const narrationButton = screen.getByRole("button", { name: "Narration settings" });
@@ -509,6 +510,12 @@ describe("ReadAloudFab", () => {
     ).toBeTruthy();
     fireEvent.click(timerButton);
     expect(onOpenSleepTimer).toHaveBeenCalledTimes(1);
+
+    rerender(<ReadAloudFab {...baseProps} sleepTimer={armedMinute} narrationSettingsOpen />);
+    expect(screen.getByRole("button", { name: "Sleep timer: 14:52 remaining" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
 
     rerender(
       <ReadAloudFab

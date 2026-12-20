@@ -14,7 +14,6 @@ import {
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
-  type SettingsFocus,
   type SettingsSection,
   type TTSPlaybackConfig,
   type UpdateStateSnapshot,
@@ -69,7 +68,6 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
     section: SettingsSection;
-    focus?: SettingsFocus;
     token: number;
   } | null>(null);
   const settingsFocusSeqRef = useRef(0);
@@ -120,15 +118,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       setSettingsFocusRequest(null);
       setRoute(nextRoute);
     });
-    const unsubSettingsFocus = bridge.onSettingsFocus?.((event) => {
-      const section = typeof event === "string" ? event : event.section;
-      const focus = typeof event === "string" ? undefined : event.focus;
+    const unsubSettingsFocus = bridge.onSettingsFocus?.((section) => {
       setLibraryFeedback(null);
       settingsFocusSeqRef.current += 1;
       setSettingsOpen(true);
       setSettingsFocusRequest({
         section,
-        ...(focus ? { focus } : {}),
         token: settingsFocusSeqRef.current,
       });
     });

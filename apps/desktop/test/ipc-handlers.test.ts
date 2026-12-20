@@ -854,15 +854,10 @@ describe("registerIpcHandlers", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "read-aloud" });
     expect(onOpenSettings).toHaveBeenLastCalledWith({ section: "read-aloud" });
-    await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, {
-      section: "read-aloud",
-      focus: "sleep-timer",
-    });
-    expect(onOpenSettings).toHaveBeenLastCalledWith({
-      section: "read-aloud",
-      focus: "sleep-timer",
-    });
     expect(() => invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "pitch" })).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "read-aloud", focus: "sleep-timer" }),
+    ).toThrow();
     expect(() =>
       invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS, { section: "read-aloud", focus: "pitch" }),
     ).toThrow();

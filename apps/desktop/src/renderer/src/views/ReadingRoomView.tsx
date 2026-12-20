@@ -2194,10 +2194,8 @@ export function ReadingRoomView({
     void window.tranquility?.openSettings?.({ section: "read-aloud" }).catch(() => {});
   }, []);
 
-  const handleOpenSleepTimerSettings = useCallback(() => {
-    void window.tranquility
-      ?.openSettings?.({ section: "read-aloud", focus: "sleep-timer" })
-      .catch(() => {});
+  const handleOpenSleepTimer = useCallback(() => {
+    setNarrationPopoverOpen(true);
   }, []);
 
   const handleSelectSleepTimer = useCallback((mode: ReadAloudSleepTimerMode) => {
@@ -2684,7 +2682,7 @@ export function ReadingRoomView({
           sleepTimer={readAloudTimer}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
-          onOpenSleepTimer={handleOpenSleepTimerSettings}
+          onOpenSleepTimer={handleOpenSleepTimer}
           narrationTriggerRef={narrationTriggerRef}
         >
           <NarrationPopover

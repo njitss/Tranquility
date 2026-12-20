@@ -372,6 +372,8 @@ export function ReadAloudFab({
             type="button"
             aria-label={timerLabel}
             title={timerLabel}
+            aria-haspopup="dialog"
+            aria-expanded={narrationSettingsOpen}
             onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
             className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-primary/10 px-2 font-mono text-[11px] font-medium tabular-nums text-on-surface transition-colors duration-state-change hover:bg-primary/18 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >

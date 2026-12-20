@@ -37,11 +37,9 @@ import {
   type PartialAppSettings,
   type PartialReaderFormatting,
   type PronunciationEntry,
-  type ReadAloudSleepTimerMode,
   type ReaderFormatting,
   ReaderFormattingSchema,
   STOPPED_MCP_SERVER_STATUS,
-  type SettingsFocus,
   type SettingsSection,
   type SyncConnectErrorReason,
   type SyncConnectResult,
@@ -54,7 +52,6 @@ import {
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useSleepTimerAnnouncement } from "../hooks/use-sleep-timer-announcement.js";
 import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
@@ -70,7 +67,6 @@ import {
 import {
   PRONUNCIATION_LEXICON_SEARCH_TERMS,
   ReadAloudSection,
-  SLEEP_TIMER_SEARCH_TERMS,
 } from "./settings/ReadAloudSection.js";
 import { StorageSection } from "./settings/StorageSection.js";
 import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
@@ -83,7 +79,7 @@ export interface SettingsViewProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onClose?: () => void;
-  focusRequest?: { section: SettingsSection; focus?: SettingsFocus; token: number } | null;
+  focusRequest?: { section: SettingsSection; token: number } | null;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
@@ -282,7 +278,6 @@ const SETTINGS_NAV_SECTIONS = [
       "Play",
       "Stop",
       ...PRONUNCIATION_LEXICON_SEARCH_TERMS,
-      ...SLEEP_TIMER_SEARCH_TERMS,
     ],
     icon: AudioLines,
   },
@@ -446,10 +441,6 @@ export function SettingsView({
   onOpenUpdateRelease,
 }: SettingsViewProps) {
   const [desktopState, setDesktopState] = useState<DesktopAppState>(DEFAULT_DESKTOP_STATE);
-  const [desktopStateHydrated, setDesktopStateHydrated] = useState(!bridge);
-  const sleepTimerAnnouncement = useSleepTimerAnnouncement(desktopState.readAloudTimer, {
-    enabled: desktopStateHydrated,
-  });
   const [refreshingWorker, setRefreshingWorker] = useState(false);
   const [ttsModelBusy, setTtsModelBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
@@ -587,7 +578,6 @@ export function SettingsView({
 
   useEffect(() => {
     if (!bridge) {
-      setDesktopStateHydrated(true);
       return;
     }
 
@@ -596,20 +586,11 @@ export function SettingsView({
       void bridge
         .getState()
         .then((nextState) => {
-          if (active) {
-            if (nextState) {
-              setDesktopState(normalizeDesktopState(nextState));
-            }
-            setDesktopStateHydrated(true);
+          if (active && nextState) {
+            setDesktopState(normalizeDesktopState(nextState));
           }
         })
-        .catch(() => {
-          if (active) {
-            setDesktopStateHydrated(true);
-          }
-        });
-    } else {
-      setDesktopStateHydrated(true);
+        .catch(() => {});
     }
 
     const unsubscribe =
@@ -618,7 +599,6 @@ export function SettingsView({
             if (active && nextState) {
               setDesktopState(normalizeDesktopState(nextState));
               setLocalPlayback(null);
-              setDesktopStateHydrated(true);
             }
           })
         : undefined;
@@ -1605,23 +1585,6 @@ export function SettingsView({
     }
   };
 
-  const handleSelectSleepTimer = useCallback(
-    (mode: ReadAloudSleepTimerMode) => {
-      if (!bridge || typeof bridge.setReadAloudSleepTimer !== "function") {
-        return;
-      }
-      void bridge
-        .setReadAloudSleepTimer({ mode })
-        .then((snapshot) => {
-          if (snapshot) {
-            setDesktopState((prev) => ({ ...prev, readAloudTimer: snapshot }));
-          }
-        })
-        .catch(() => {});
-    },
-    [bridge],
-  );
-
   const handleRequestMicrophonePermission = async () => {
     if (!bridge || typeof bridge.requestMicrophonePermission !== "function") {
       return;
@@ -1896,13 +1859,6 @@ export function SettingsView({
       aria-labelledby={titleId}
       className="h-[min(760px,calc(100vh-2rem))] w-full max-w-[980px] gap-0 overflow-hidden p-0"
     >
-      <output
-        aria-live="polite"
-        data-testid="settings-sleep-timer-announcement"
-        className="sr-only"
-      >
-        {sleepTimerAnnouncement}
-      </output>
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <aside className="flex w-full shrink-0 flex-col gap-gutter-sm border-b border-outline-variant bg-surface-container-low/60 p-gutter-md sm:w-56 sm:border-b-0 sm:border-r">
           <Text as="h2" id={titleId} variant="headline-md" className="px-0.5">
@@ -2097,7 +2053,6 @@ export function SettingsView({
                 searchQuery={searchQuery}
                 sectionMatches={titleMatchesBySection["read-aloud"]}
                 deepLinkToken={focusRequest?.section === "read-aloud" ? pendingNavFocus : null}
-                deepLinkFocus={focusRequest?.section === "read-aloud" ? focusRequest.focus : null}
                 modelBusy={ttsModelBusy}
                 cacheBusy={cacheBusy}
                 playbackBusy={playbackBusy}
@@ -2108,8 +2063,6 @@ export function SettingsView({
                 onDeleteCache={() => void handleDeleteCache()}
                 onSpeak={(text) => void handleSpeak(text)}
                 onStop={() => void handleStopSpeech()}
-                sleepTimer={desktopState.readAloudTimer}
-                onSelectSleepTimer={handleSelectSleepTimer}
                 pronunciationLexicon={{
                   entries: pronunciationEntries,
                   bookEntries: pronunciationBookEntries,
