@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { type LibraryRpcRequest, LibraryRpcRequestSchema } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { dispatchLibraryRpc } from "../src/main/core/library-ipc.js";
@@ -131,6 +132,40 @@ describe("createIpcLibraryRepository", () => {
 
     expect(libraryCall).toHaveBeenCalledTimes(32);
     expect(emittedEvents.length).toBe(21);
+  });
+
+  it("replaces a Book cover with the reported 758 KB attached JPEG fixture through IPC", async () => {
+    const fixture = readFileSync(new URL("./fixtures/holy-bible-cover-758kb.jpg", import.meta.url));
+    expect(fixture.length).toBe(758_680);
+    const hostRepo = createTestLibraryRepository();
+    const [book] = await hostRepo.listBooks();
+    if (!book) {
+      throw new Error("Expected a seeded book");
+    }
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const updated = await repo.updateBook(book.id, {
+      title: "  Reported JPEG Cover  ",
+      author: book.author,
+      category: book.category,
+      cover: { bytesBase64: fixture.toString("base64"), ext: "jpg" },
+    });
+
+    expect(updated).toMatchObject({
+      id: book.id,
+      title: "Reported JPEG Cover",
+      author: book.author,
+      category: book.category,
+      coverSha256: "a22dc173b129e0fe225dd9c80e31ce07a2337aa6adeadc1a676405a4496990fd",
+      coverExt: "jpg",
+    });
+    expect(emittedEvents).toEqual([{ kind: "library", bookId: book.id }]);
   });
 
   it("forwards a large-ish JPEG cover replacement through the IPC schema and emits a library event", async () => {

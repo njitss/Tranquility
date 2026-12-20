@@ -1461,7 +1461,7 @@ describe("LibraryView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("submits a large-ish JPEG cover replacement with metadata edits preserved", async () => {
+  it("serializes a large-ish JPEG cover draft in Book Details and preserves metadata edits", async () => {
     const { repository, spies } = createFakeRepository();
     const book = await repository.getBook("book-sample-1");
     if (!book) {

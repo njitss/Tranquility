@@ -713,8 +713,20 @@ describe("Library domain schemas", () => {
       createHash("sha256").update(bytes).digest("hex"),
     );
     expect(
-      UpdateBookCoverInputSchema.safeParse({ bytesBase64: `${bytesBase64}!`, ext: "jpg" }),
+      UpdateBookCoverInputSchema.safeParse({
+        bytesBase64: `${bytesBase64.slice(0, -1)}!`,
+        ext: "jpg",
+      }),
     ).toMatchObject({ success: false });
+  });
+
+  it("rejects malformed base64 characters and padding edges", () => {
+    for (const bytesBase64 of ["AAAA", "AAA=", "AA=="]) {
+      expect(UpdateBookCoverInputSchema.safeParse({ bytesBase64, ext: "jpg" }).success).toBe(true);
+    }
+    for (const bytesBase64 of ["AAA!", "not-base64!", "A", "A===", "AAAA====", "AA=A"]) {
+      expect(UpdateBookCoverInputSchema.safeParse({ bytesBase64, ext: "jpg" }).success).toBe(false);
+    }
   });
 
   it("updates reading progress, recalculates percentage, and promotes book in recent sort", async () => {
