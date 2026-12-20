@@ -757,11 +757,17 @@ describe("macOS dictation helper documentation", () => {
     expect(nativeReadme).toContain("plutil");
     expect(nativeReadme).toContain("codesign -d --entitlements");
     expect(nativeReadme).toMatch(/no separate helper bundle ID|separate helper bundle ID/i);
+    expect(nativeReadme).toContain("dist/mac-arm64/Tranquility.app");
+    expect(nativeReadme).toContain("APP=/Applications/Tranquility.app");
+    expect(nativeReadme).toMatch(/before installing/i);
   });
 
   it("documents the physical-macOS-only manual verification checklist without falsely automating it", () => {
     expect(nativeReadme).toMatch(/physical macOS/i);
     expect(nativeReadme).toMatch(/not automated|cannot be automated/i);
+    expect(nativeReadme).toMatch(/OPEN.*release-blocking|release-blocking.*OPEN/i);
+    expect(nativeReadme).toMatch(/not yet been verified/i);
+    expect(nativeReadme).toMatch(/release is blocked until/i);
     for (const topic of [
       /dev.*packaged TCC|TCC attribution/i,
       /re-?prompt/i,
