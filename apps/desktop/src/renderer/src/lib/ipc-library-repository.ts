@@ -8,6 +8,7 @@ import type {
   CreateHighlightInput,
   CreateHighlightPaletteEntryInput,
   CreateNoteInput,
+  CreatePronunciationEntryInput,
   DefinitionLookupResult,
   DeleteHighlightPaletteEntryOptions,
   Highlight,
@@ -20,6 +21,7 @@ import type {
   MoveCollectionInput,
   Note,
   PartialReaderFormatting,
+  PronunciationEntry,
   ReaderFormatting,
   TranquilityBridge,
   UpdateBookInput,
@@ -28,6 +30,7 @@ import type {
   UpdateHighlightInput,
   UpdateHighlightPaletteEntryInput,
   UpdateNoteInput,
+  UpdatePronunciationEntryInput,
   UpdateReadingProgressInput,
 } from "@tranquility/shared";
 
@@ -96,6 +99,14 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBookmark: (bookmarkId: string, patch: UpdateBookmarkInput) =>
       call<Bookmark>({ method: "updateBookmark", bookmarkId, patch }),
     deleteBookmark: (bookmarkId: string) => call<void>({ method: "deleteBookmark", bookmarkId }),
+    listPronunciationEntries: () =>
+      call<PronunciationEntry[]>({ method: "listPronunciationEntries" }),
+    createPronunciationEntry: (input: CreatePronunciationEntryInput) =>
+      call<PronunciationEntry>({ method: "createPronunciationEntry", input }),
+    updatePronunciationEntry: (entryId: string, patch: UpdatePronunciationEntryInput) =>
+      call<PronunciationEntry>({ method: "updatePronunciationEntry", entryId, patch }),
+    deletePronunciationEntry: (entryId: string) =>
+      call<void>({ method: "deletePronunciationEntry", entryId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),

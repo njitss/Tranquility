@@ -152,6 +152,39 @@ describe("@tranquility/design-system tokens", () => {
     }
   });
 
+  it("removes fixed highlight-* semantic tokens and generated Tailwind utilities", () => {
+    const removedKeys = [
+      "highlight-sage",
+      "highlight-teal",
+      "highlight-cerulean",
+      "highlight-iris",
+      "highlight-coral",
+    ] as const;
+    for (const key of removedKeys) {
+      expect(tokens.light).not.toHaveProperty(key);
+      expect(tokens.dark).not.toHaveProperty(key);
+    }
+    const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    const tailwindCss = readFileSync(
+      resolve(pkgRoot, "src/styles/generated/tailwind-theme.css"),
+      "utf-8",
+    );
+    for (const key of removedKeys) {
+      expect(themesCss).not.toContain(`--tq-${key}`);
+      expect(tailwindCss).not.toContain(`--color-${key}`);
+    }
+    const lightJson = readJson<{ semantic: { light: Record<string, unknown> } }>(
+      resolve(pkgRoot, "tokens/semantic.light.tokens.json"),
+    );
+    const darkJson = readJson<{ semantic: { dark: Record<string, unknown> } }>(
+      resolve(pkgRoot, "tokens/semantic.dark.tokens.json"),
+    );
+    for (const key of removedKeys) {
+      expect(lightJson.semantic.light).not.toHaveProperty(key);
+      expect(darkJson.semantic.dark).not.toHaveProperty(key);
+    }
+  });
+
   it("has zero drift between W3C DTCG JSON tokens and generated files", () => {
     expect(() =>
       execFileSync(process.execPath, [resolve(pkgRoot, "scripts/build-tokens.mjs"), "--check"], {

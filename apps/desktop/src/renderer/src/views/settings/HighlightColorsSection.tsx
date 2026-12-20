@@ -183,6 +183,7 @@ export function HighlightColorsSection({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest>(null);
   const mountedRef = useRef(true);
+  const loadedRepositoryRef = useRef<HighlightColorsRepository | null>(null);
   const lastHighlightColorRef = useRef(lastHighlightColor);
   lastHighlightColorRef.current = lastHighlightColor;
   const addNameRef = useRef<HTMLInputElement | null>(null);
@@ -242,6 +243,7 @@ export function HighlightColorsSection({
   const isExpanded = expanded || searchActive;
 
   const loadPalette = () => {
+    loadedRepositoryRef.current = repository;
     setLoadState("loading");
     void repository
       .listHighlightPalette()
@@ -262,6 +264,10 @@ export function HighlightColorsSection({
   };
 
   useEffect(() => {
+    if (!isExpanded || loadedRepositoryRef.current === repository) {
+      return;
+    }
+    loadedRepositoryRef.current = repository;
     let active = true;
     setEntries([]);
     setLoadState("loading");
@@ -284,7 +290,7 @@ export function HighlightColorsSection({
     return () => {
       active = false;
     };
-  }, [repository]);
+  }, [isExpanded, repository]);
 
   const handleAdd = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

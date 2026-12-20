@@ -1,5 +1,13 @@
 import { type ResolvedReaderRoleColors, tokens } from "@tranquility/design-system";
-import type { Bookmark, Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
+import {
+  type Bookmark,
+  type Chapter,
+  type EpubCfi,
+  type Highlight,
+  type HighlightPaletteEntry,
+  type ReaderFormatting,
+  createDefaultHighlightPaletteEntries,
+} from "@tranquility/shared";
 import {
   forwardRef,
   useCallback,
@@ -37,6 +45,8 @@ import type { CurrentSectionInfo } from "./read-aloud-controller.js";
 import { normalizeLanguageCode } from "./read-aloud-sentences.js";
 
 const PAGE_MEASURE_DEBOUNCE_MS = 150;
+
+const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = createDefaultHighlightPaletteEntries();
 
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 export const TRANSIENT_SEARCH_MATCH_KEY = "tranquility-search-match";
@@ -139,6 +149,7 @@ export interface FoliateReaderCanvasProps {
   viewportWidth: number;
   highlights: readonly Highlight[];
   bookmarks?: readonly Bookmark[];
+  palette?: readonly HighlightPaletteEntry[];
   onTocLoaded: (chapters: Chapter[], hrefByChapterId: ReadonlyMap<string, string>) => void;
   onRelocate: (location: FoliateLocationUpdate) => void;
   onTextSelected: (selection: FoliateTextSelection) => void;
@@ -272,6 +283,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       viewportWidth,
       highlights,
       bookmarks = [],
+      palette,
       onTocLoaded,
       onRelocate,
       onTextSelected,
@@ -329,11 +341,16 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       chapterTitle: bookTitle,
       pageNumber: 1,
     });
+    const activePalette = useMemo(() => palette ?? DEFAULT_HIGHLIGHT_PALETTE_ENTRIES, [palette]);
+    const highlightPaletteRef = useRef<readonly HighlightPaletteEntry[]>(activePalette);
+    highlightPaletteRef.current = activePalette;
     const highlightsRef = useRef<readonly Highlight[]>(highlights);
     highlightsRef.current = highlights;
     const bookmarksRef = useRef<readonly Bookmark[]>(bookmarks);
     bookmarksRef.current = bookmarks;
-    const syncedCfisRef = useRef<Map<string, string>>(new Map());
+    const syncedCfisRef = useRef<
+      Map<string, { id: string; colorId: string; resolvedColor: string }>
+    >(new Map());
 
     const callbacksRef = useRef({
       onTocLoaded,
@@ -1081,7 +1098,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
               return;
             }
             detail.draw(OverlayerClass.highlight, {
-              color: getHighlightColorCss(detail.annotation.color ?? "botanical-sage"),
+              color: getHighlightColorCss(
+                detail.annotation.color ?? "botanical-sage",
+                highlightPaletteRef.current,
+              ),
             });
           });
 
@@ -1312,19 +1332,36 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       if (!ready || !view) {
         return;
       }
-      const nextByCfi = new Map(highlights.map((hl) => [hl.anchor.cfi, hl.color]));
+      const nextByCfi = new Map<string, { id: string; colorId: string; resolvedColor: string }>();
+      for (const hl of highlights) {
+        nextByCfi.set(hl.anchor.cfi, {
+          id: hl.id,
+          colorId: hl.color,
+          resolvedColor: getHighlightColorCss(hl.color, activePalette),
+        });
+      }
       for (const [prevCfi] of syncedCfisRef.current) {
         if (!nextByCfi.has(prevCfi)) {
           void view.deleteAnnotation({ value: prevCfi });
         }
       }
       for (const hl of highlights) {
-        if (syncedCfisRef.current.get(hl.anchor.cfi) !== hl.color) {
+        const next = nextByCfi.get(hl.anchor.cfi);
+        if (!next) {
+          continue;
+        }
+        const previous = syncedCfisRef.current.get(hl.anchor.cfi);
+        if (
+          !previous ||
+          previous.id !== next.id ||
+          previous.colorId !== next.colorId ||
+          previous.resolvedColor !== next.resolvedColor
+        ) {
           void view.addAnnotation({ value: hl.anchor.cfi, color: hl.color, id: hl.id });
         }
       }
       syncedCfisRef.current = nextByCfi;
-    }, [ready, highlights]);
+    }, [ready, highlights, activePalette]);
 
     return (
       <div className="relative w-full flex-1 min-h-0 overflow-hidden flex flex-col">

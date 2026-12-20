@@ -1,0 +1,498 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type PronunciationEntry, pronunciationEntryId } from "@tranquility/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+  PRONUNCIATION_LEXICON_DESCRIPTION,
+  PRONUNCIATION_LEXICON_EMPTY_COPY,
+  PRONUNCIATION_LEXICON_HONESTY_LINE,
+  PRONUNCIATION_LEXICON_INFO_COPY,
+  PRONUNCIATION_LEXICON_LIMIT_COPY,
+  PRONUNCIATION_LEXICON_LOADING_COPY,
+  PRONUNCIATION_LEXICON_LOAD_ERROR_COPY,
+  PRONUNCIATION_LEXICON_MATCHING_HELPER,
+  PRONUNCIATION_LEXICON_MOCK_NOTE,
+  PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+  PronunciationLexiconCard,
+  type PronunciationLexiconCardProps,
+} from "../src/renderer/src/views/settings/PronunciationLexiconCard.js";
+
+function makeEntry(phrase: string, respelling: string): PronunciationEntry {
+  return {
+    id: pronunciationEntryId(null, phrase),
+    bookId: null,
+    phrase,
+    respelling,
+    createdAt: "2026-12-10T09:30:00.000Z",
+    updatedAt: "2026-12-10T09:30:00.000Z",
+  };
+}
+
+const SAVED = [makeEntry("Siobhan", "Shiv-awn"), makeEntry("oneiric", "oh-nye-rik")];
+
+function makeProps(
+  overrides: Partial<PronunciationLexiconCardProps> = {},
+): PronunciationLexiconCardProps {
+  return {
+    entries: SAVED,
+    loading: false,
+    loadError: false,
+    saving: false,
+    saveError: null,
+    deleteError: null,
+    previewBusy: false,
+    previewError: null,
+    previewingDraft: false,
+    previewingEntryId: null,
+    isMockTts: false,
+    onRetryLoad: vi.fn(),
+    onSaveEntry: vi.fn().mockResolvedValue(true),
+    onDeleteEntry: vi.fn().mockResolvedValue(true),
+    onPreviewDraft: vi.fn(),
+    onPreviewEntry: vi.fn(),
+    onStopPreview: vi.fn(),
+    onClearDeleteError: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("PronunciationLexiconCard", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows compact progressive-disclosure default card content and rows with phrase-named actions", () => {
+    const props = makeProps();
+    render(<PronunciationLexiconCard {...props} />);
+
+    const card = screen.getByTestId("pronunciation-lexicon-card");
+    expect(within(card).getByText("Pronunciation Lexicon")).toBeVisible();
+    expect(within(card).getByText(PRONUNCIATION_LEXICON_DESCRIPTION)).toBeVisible();
+    expect(within(card).getByText(PRONUNCIATION_LEXICON_HONESTY_LINE)).toBeVisible();
+    expect(
+      within(card).getByRole("button", { name: "About pronunciation respellings" }),
+    ).toBeVisible();
+    expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled();
+
+    const list = within(card).getByRole("list", { name: "Global pronunciation entries" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getByText("Siobhan")).toBeVisible();
+    expect(within(list).getAllByText("→")).toHaveLength(2);
+    expect(within(list).getByText("Shiv-awn")).toBeVisible();
+
+    // Progressive disclosure: no form helper, validation, delete confirm, limit, or Mock notes initially.
+    expect(within(card).queryByText(PRONUNCIATION_LEXICON_MATCHING_HELPER)).not.toBeInTheDocument();
+    expect(within(card).queryByText(PRONUNCIATION_LEXICON_LIMIT_COPY)).not.toBeInTheDocument();
+    expect(within(card).queryByText(PRONUNCIATION_LEXICON_MOCK_NOTE)).not.toBeInTheDocument();
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("form")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/Remove “Siobhan”/)).not.toBeInTheDocument();
+
+    const previewButton = within(card).getByRole("button", { name: "Preview “Siobhan”" });
+    const editButton = within(card).getByRole("button", { name: "Edit “Siobhan”" });
+    const deleteButton = within(card).getByRole("button", { name: "Delete “Siobhan”" });
+    expect(previewButton).toHaveAttribute("title", "Preview “Siobhan”");
+    expect(editButton).toHaveAttribute("title", "Edit “Siobhan”");
+    expect(deleteButton).toHaveAttribute("title", "Delete “Siobhan”");
+
+    fireEvent.click(previewButton);
+    expect(props.onPreviewEntry).toHaveBeenCalledWith(SAVED[0]);
+
+    // Collapsible header keyboard/ARIA state.
+    const headerToggle = within(card).getByRole("button", { name: /Pronunciation Lexicon/ });
+    expect(headerToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(headerToggle);
+    expect(headerToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).queryByRole("list")).not.toBeInTheDocument();
+    fireEvent.click(headerToggle);
+    expect(within(card).getByRole("list")).toBeVisible();
+  });
+
+  it("folds detailed respelling guidance into a keyboard-accessible info tooltip", () => {
+    render(<PronunciationLexiconCard {...makeProps()} />);
+    const infoButton = screen.getByRole("button", { name: "About pronunciation respellings" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.click(infoButton);
+    const tooltip = screen.getByRole("tooltip");
+    expect(infoButton).toHaveAttribute("aria-describedby");
+    expect(infoButton.getAttribute("aria-describedby")).toBe(tooltip.id);
+    for (const copy of PRONUNCIATION_LEXICON_INFO_COPY) {
+      expect(within(tooltip).getByText(copy)).toBeInTheDocument();
+    }
+    expect(tooltip).toHaveTextContent(/Speech Engine, Voice, and language/i);
+    expect(tooltip).toHaveTextContent(/SSML|IPA/);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    act(() => infoButton.focus());
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+  });
+
+  it("renders loading, load-error with Try again, and calm empty states", () => {
+    const onRetryLoad = vi.fn();
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ loading: true, entries: [] })} />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(PRONUNCIATION_LEXICON_LOADING_COPY);
+    expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();
+
+    rerender(
+      <PronunciationLexiconCard {...makeProps({ loadError: true, entries: [], onRetryLoad })} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(PRONUNCIATION_LEXICON_LOAD_ERROR_COPY);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryLoad).toHaveBeenCalledTimes(1);
+
+    rerender(<PronunciationLexiconCard {...makeProps({ entries: [] })} />);
+    expect(screen.getByText(PRONUNCIATION_LEXICON_EMPTY_COPY)).toBeVisible();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("opens an inline add form with labels, placeholders, matching helper only in form, validation/duplicate errors, and busy save", async () => {
+    const onSaveEntry = vi.fn().mockResolvedValue(true);
+    const { rerender } = render(<PronunciationLexiconCard {...makeProps({ onSaveEntry })} />);
+    fireEvent.click(
+      within(screen.getByTestId("pronunciation-lexicon-card")).getByRole("button", {
+        name: /Add entry/,
+      }),
+    );
+    const form = screen.getByRole("form", { name: "Add pronunciation entry" });
+    expect(within(form).getByLabelText("Word or phrase")).toHaveFocus();
+    expect(within(form).getByLabelText("Word or phrase")).toHaveAttribute(
+      "placeholder",
+      "e.g. Siobhan",
+    );
+    expect(within(form).getByLabelText("Phonetic respelling")).toHaveAttribute(
+      "placeholder",
+      "e.g. Shiv-awn",
+    );
+    expect(within(form).getByText(PRONUNCIATION_LEXICON_MATCHING_HELPER)).toBeVisible();
+    expect(within(form).getByRole("button", { name: "Preview" })).toBeVisible();
+    expect(within(form).getByRole("button", { name: "Cancel" })).toBeVisible();
+
+    // Empty submit shows per-field validation errors linked with aria-describedby and role=alert.
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(onSaveEntry).not.toHaveBeenCalled();
+    const phraseInput = within(form).getByLabelText("Word or phrase");
+    const respellingInput = within(form).getByLabelText("Phonetic respelling");
+    expect(phraseInput).toHaveAttribute("aria-invalid", "true");
+    expect(respellingInput).toHaveAttribute("aria-invalid", "true");
+    const phraseError = within(form).getByText("Enter a word or phrase.");
+    const respellingError = within(form).getByText("Enter a phonetic respelling.");
+    expect(phraseError).toHaveAttribute("role", "alert");
+    expect(respellingError).toHaveAttribute("role", "alert");
+    expect(phraseInput.getAttribute("aria-describedby")).toContain(phraseError.id);
+    expect(respellingInput.getAttribute("aria-describedby")).toContain(respellingError.id);
+
+    fireEvent.change(phraseInput, { target: { value: "SIOBHAN" } });
+    fireEvent.change(respellingInput, { target: { value: "Shiv-awn" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent(
+      "“SIOBHAN” already has a respelling here. Edit the existing entry instead.",
+    );
+    expect(onSaveEntry).not.toHaveBeenCalled();
+
+    fireEvent.change(phraseInput, { target: { value: "Bachelard" } });
+    fireEvent.change(respellingInput, { target: { value: "Bah-shuh-lar" } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    });
+    expect(onSaveEntry).toHaveBeenCalledWith(null, {
+      phrase: "Bachelard",
+      respelling: "Bah-shuh-lar",
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("form", { name: "Add pronunciation entry" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus();
+
+    // Busy save exposes aria-busy and Saving… copy.
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({ saving: true, saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY })}
+      />,
+    );
+    const busyForm = screen.getByRole("form", { name: "Add pronunciation entry" });
+    expect(busyForm).toHaveAttribute("aria-busy", "true");
+    expect(within(busyForm).getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(within(busyForm).getByRole("alert")).toHaveTextContent(
+      PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+    );
+  });
+
+  it("edits an entry inline with prefilled values, calls update callback, and supports Cancel", async () => {
+    const onSaveEntry = vi.fn().mockResolvedValue(true);
+    render(<PronunciationLexiconCard {...makeProps({ onSaveEntry })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit “oneiric”" }));
+    const form = screen.getByRole("form", { name: "Edit pronunciation entry" });
+    const phraseInput = within(form).getByLabelText("Word or phrase");
+    const respellingInput = within(form).getByLabelText("Phonetic respelling");
+    expect(phraseInput).toHaveFocus();
+    expect(phraseInput).toHaveValue("oneiric");
+    expect(respellingInput).toHaveValue("oh-nye-rik");
+
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit “oneiric”" }));
+    const reopened = screen.getByRole("form", { name: "Edit pronunciation entry" });
+    fireEvent.change(within(reopened).getByLabelText("Phonetic respelling"), {
+      target: { value: "oh-nye-rick" },
+    });
+    await act(async () => {
+      fireEvent.click(within(reopened).getByRole("button", { name: "Save" }));
+    });
+    expect(onSaveEntry).toHaveBeenCalledWith(SAVED[1]?.id, {
+      phrase: "oneiric",
+      respelling: "oh-nye-rick",
+    });
+  });
+
+  it("previews drafts through callback, exposes Stop/busy/error/Mock note only when relevant, and validates invalid drafts", async () => {
+    const onPreviewDraft = vi.fn();
+    const onStopPreview = vi.fn();
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ onPreviewDraft, onStopPreview })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    let form = screen.getByRole("form");
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "  Siobhan " },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Shiv-4wn" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Preview" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent(
+      "Use only letters, spaces, hyphens, and apostrophes.",
+    );
+    expect(onPreviewDraft).not.toHaveBeenCalled();
+
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: " Shiv-awn " },
+    });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Preview" }));
+    });
+    expect(onPreviewDraft).toHaveBeenCalledWith({
+      phrase: "Siobhan",
+      respelling: "Shiv-awn",
+    });
+
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          onPreviewDraft,
+          onStopPreview,
+          previewingDraft: true,
+          isMockTts: true,
+          previewError: "Read-Aloud Model is downloading.",
+          previewBusy: false,
+        })}
+      />,
+    );
+    form = screen.getByRole("form");
+    expect(within(form).getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(within(form).getByText(PRONUNCIATION_LEXICON_MOCK_NOTE)).toBeVisible();
+    expect(within(form).getByRole("alert")).toHaveTextContent("Read-Aloud Model is downloading.");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Stop" }));
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops draft previews and clears stale errors on Cancel, card close, and save success", async () => {
+    const onStopPreview = vi.fn();
+    const onSaveEntry = vi.fn().mockResolvedValue(true);
+    const onClearSaveError = vi.fn();
+    const onClearPreviewError = vi.fn();
+    const base = {
+      onStopPreview,
+      onSaveEntry,
+      onClearSaveError,
+      onClearPreviewError,
+    };
+    const { rerender } = render(<PronunciationLexiconCard {...makeProps(base)} />);
+    const card = screen.getByTestId("pronunciation-lexicon-card");
+
+    // Cancel without an active preview still clears stale error state.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    let form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    });
+    expect(onStopPreview).not.toHaveBeenCalled();
+    expect(onClearSaveError).toHaveBeenCalled();
+    expect(onClearPreviewError).toHaveBeenCalled();
+
+    // Cancelling an active draft preview stops playback and closes the form.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          ...base,
+          previewingDraft: true,
+          previewError: "Preview failed.",
+          saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+        })}
+      />,
+    );
+    form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+
+    // Collapsing the card while a draft preview is active stops preview and clears errors.
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          ...base,
+          previewingDraft: true,
+          previewError: "Preview failed.",
+          saveError: PRONUNCIATION_LEXICON_SAVE_ERROR_COPY,
+        })}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(2);
+    expect(within(card).getByRole("button", { name: /Pronunciation Lexicon/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: /Pronunciation Lexicon/ }));
+    });
+    form = screen.getByRole("form");
+
+    // Saving while previewing a draft stops preview before the form closes.
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "Bachelard" },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Bah-shuh-lar" },
+    });
+    rerender(<PronunciationLexiconCard {...makeProps({ ...base, previewingDraft: true })} />);
+    form = screen.getByRole("form");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    });
+    expect(onSaveEntry).toHaveBeenCalledWith(null, {
+      phrase: "Bachelard",
+      respelling: "Bah-shuh-lar",
+    });
+    expect(onStopPreview).toHaveBeenCalledTimes(3);
+    expect(onClearSaveError).toHaveBeenCalled();
+    expect(onClearPreviewError).toHaveBeenCalled();
+  });
+
+  it("supports saved-entry Preview/Stop, busy state, and inline preview errors", () => {
+    const onPreviewEntry = vi.fn();
+    const onStopPreview = vi.fn();
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ onPreviewEntry, onStopPreview })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview “Siobhan”" }));
+    expect(onPreviewEntry).toHaveBeenCalledWith(SAVED[0]);
+
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          onPreviewEntry,
+          onStopPreview,
+          previewingEntryId: SAVED[0]?.id ?? null,
+          isMockTts: true,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Stop “Siobhan”" })).toBeEnabled();
+    expect(screen.getByTestId("mock-tts-note")).toHaveTextContent(PRONUNCIATION_LEXICON_MOCK_NOTE);
+    fireEvent.click(screen.getByRole("button", { name: "Stop “Siobhan”" }));
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          previewingEntryId: SAVED[0]?.id ?? null,
+          previewBusy: true,
+          previewError: "Model download failed.",
+          isMockTts: false,
+        })}
+      />,
+    );
+    const stopButton = screen.getByRole("button", { name: "Stop “Siobhan”" });
+    expect(stopButton).toBeDisabled();
+    expect(stopButton).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("Model download failed.");
+    expect(screen.queryByTestId("mock-tts-note")).not.toBeInTheDocument();
+  });
+
+  it("uses inline global delete confirmation with focus management, delete error, and sensible focus return", async () => {
+    const onDeleteEntry = vi.fn().mockResolvedValue(true);
+    const onClearDeleteError = vi.fn();
+    const { rerender } = render(
+      <PronunciationLexiconCard {...makeProps({ onDeleteEntry, onClearDeleteError })} />,
+    );
+    const deleteButton = screen.getByRole("button", { name: "Delete “Siobhan”" });
+    fireEvent.click(deleteButton);
+    const confirmation = screen.getByRole("group", {
+      name: "Confirm removal of “Siobhan”",
+    });
+    expect(confirmation).toHaveTextContent(
+      "Remove “Siobhan” from the global Pronunciation Lexicon? Per-book overrides for this phrase will stay.",
+    );
+    expect(within(confirmation).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(onClearDeleteError).toHaveBeenCalled();
+
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Delete “Siobhan”" })).toHaveFocus(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("group")).getByRole("button", { name: "Remove" }));
+    });
+    expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus());
+
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          onDeleteEntry: vi.fn().mockResolvedValue(false),
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    expect(within(screen.getByRole("group")).getByRole("alert")).toHaveTextContent(
+      PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+    );
+    expect(within(screen.getByRole("group")).getByRole("button", { name: "Remove" })).toBeVisible();
+  });
+
+  it("disables Add entry and shows the quiet limit only at 2,000 entries without truncating rows", () => {
+    const entries = Array.from({ length: 2000 }, (_, index) => ({
+      id: pronunciationEntryId(null, `Term ${index}`),
+      bookId: null,
+      phrase: `Term ${index}`,
+      respelling: "Resp-a",
+      createdAt: "2026-12-10T09:30:00.000Z",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+    }));
+    render(<PronunciationLexiconCard {...makeProps({ entries })} />);
+    expect(screen.getByText(PRONUNCIATION_LEXICON_LIMIT_COPY)).toBeVisible();
+    const addButton = screen.getByText("Add entry").closest("button");
+    expect(addButton).toBeDisabled();
+    expect(screen.getByText("Term 1999")).toBeInTheDocument();
+  });
+});

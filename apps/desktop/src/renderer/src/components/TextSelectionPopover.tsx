@@ -14,15 +14,15 @@ import {
   Volume2,
   X,
   cn,
-  tokens,
 } from "@tranquility/design-system";
 import {
-  DEFAULT_HIGHLIGHT_COLOR,
-  DEFAULT_HIGHLIGHT_PALETTE_IDS,
   type DefinitionLookupResult,
+  HIGHLIGHT_PALETTE_FALLBACK_LABEL,
   type Highlight,
   type HighlightColor,
+  type HighlightPaletteEntry,
   type Note,
+  createDefaultHighlightPaletteEntries,
   resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
 import {
@@ -44,73 +44,27 @@ import {
   toAnnotationPopoverRect,
 } from "./annotationPopoverPosition.js";
 
-export interface HighlightColorMeta {
-  label: string;
-  swatchColor: string;
-  highlightBg: string;
-  highlightBorder: string;
+const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = createDefaultHighlightPaletteEntries();
+
+function isActivePaletteEntry(entry: HighlightPaletteEntry): boolean {
+  return (entry as { deletedAt?: string | null }).deletedAt == null;
 }
 
-function withAlpha(hexColor: string, alpha: number): string {
-  const normalized = hexColor.replace("#", "");
-  const r = Number.parseInt(normalized.slice(0, 2), 16);
-  const g = Number.parseInt(normalized.slice(2, 4), 16);
-  const b = Number.parseInt(normalized.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
-}
-
-const SAGE_SWATCH = tokens.palette.greens["sage-green"];
-const TEAL_SWATCH = tokens.palette.greens.eucalyptus;
-const CERULEAN_SWATCH = tokens.palette.blues["cerulean-blue"];
-const IRIS_SWATCH = tokens.palette.purples["muted-lavender"];
-const IRIS_BORDER = tokens.palette.purples["dusty-plum"];
-const CORAL_SWATCH = tokens.palette.pinks["rose-pink"];
-
-export const HIGHLIGHT_COLOR_META: Record<string, HighlightColorMeta> = {
-  "botanical-sage": {
-    label: "Botanical Sage",
-    swatchColor: SAGE_SWATCH,
-    highlightBg: withAlpha(SAGE_SWATCH, 0.24),
-    highlightBorder: withAlpha(SAGE_SWATCH, 0.65),
-  },
-  "seafoam-teal": {
-    label: "Seafoam Teal",
-    swatchColor: TEAL_SWATCH,
-    highlightBg: withAlpha(TEAL_SWATCH, 0.26),
-    highlightBorder: withAlpha(TEAL_SWATCH, 0.65),
-  },
-  cerulean: {
-    label: "Cerulean",
-    swatchColor: CERULEAN_SWATCH,
-    highlightBg: withAlpha(CERULEAN_SWATCH, 0.26),
-    highlightBorder: withAlpha(CERULEAN_SWATCH, 0.65),
-  },
-  "iris-plum": {
-    label: "Iris Plum",
-    swatchColor: IRIS_SWATCH,
-    highlightBg: withAlpha(IRIS_SWATCH, 0.3),
-    highlightBorder: withAlpha(IRIS_BORDER, 0.55),
-  },
-  "coral-rose": {
-    label: "Coral Rose",
-    swatchColor: CORAL_SWATCH,
-    highlightBg: withAlpha(CORAL_SWATCH, 0.24),
-    highlightBorder: withAlpha(CORAL_SWATCH, 0.65),
-  },
-};
-
-const FALLBACK_HIGHLIGHT_COLOR_META = (() => {
-  const resolved = resolveHighlightPaletteEntry([], "unavailable");
-  return {
-    label: resolved.label,
-    swatchColor: resolved.swatchColor,
-    highlightBg: resolved.highlightBg,
-    highlightBorder: resolved.highlightBorder,
-  };
-})();
-
-export function getHighlightColorMeta(color: string): HighlightColorMeta {
-  return HIGHLIGHT_COLOR_META[color] ?? FALLBACK_HIGHLIGHT_COLOR_META;
+function resolvePopupPaletteEntries(
+  palette: readonly HighlightPaletteEntry[] | undefined,
+  colorOrder: readonly HighlightColor[] | undefined,
+): readonly HighlightPaletteEntry[] {
+  if (palette) {
+    return palette.filter(isActivePaletteEntry);
+  }
+  if (colorOrder && colorOrder.length > 0) {
+    const byId = new Map(DEFAULT_HIGHLIGHT_PALETTE_ENTRIES.map((entry) => [entry.id, entry]));
+    return colorOrder.flatMap((id) => {
+      const entry = byId.get(id);
+      return entry ? [entry] : [];
+    });
+  }
+  return DEFAULT_HIGHLIGHT_PALETTE_ENTRIES;
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -150,6 +104,7 @@ export interface TextSelectionPopoverProps {
   note: Note | null;
   anchorRange?: Range | null;
   boundaryElement?: HTMLElement | null;
+  palette?: readonly HighlightPaletteEntry[];
   colorOrder?: readonly HighlightColor[];
   onSelectColor: (color: HighlightColor) => Promise<void> | void;
   onSaveNote: (body: string) => Promise<void> | void;
@@ -201,6 +156,7 @@ export function TextSelectionPopover({
   note,
   anchorRange = null,
   boundaryElement = null,
+  palette,
   colorOrder,
   onSelectColor,
   onSaveNote,
@@ -208,13 +164,26 @@ export function TextSelectionPopover({
   onReadAloudFromHere,
   onLookupDefinition,
 }: TextSelectionPopoverProps) {
-  const activeColor = highlight?.color ?? null;
-  const resolvedColorOrder =
-    colorOrder && colorOrder.length > 0 ? colorOrder : DEFAULT_HIGHLIGHT_PALETTE_IDS;
-  const latestColor = resolvedColorOrder[0] ?? DEFAULT_HIGHLIGHT_COLOR;
-  const displayedColor = activeColor ?? latestColor;
-  const displayedColorMeta = getHighlightColorMeta(displayedColor);
-  const paletteColors = resolvedColorOrder.filter((color) => color !== displayedColor);
+  const activePaletteEntries = resolvePopupPaletteEntries(palette, colorOrder);
+  const activePaletteById = new Map(
+    activePaletteEntries.map((entry) => [entry.id, entry] as const),
+  );
+  const requestedHighlightColor =
+    highlight && activePaletteById.has(highlight.color) ? highlight.color : null;
+  const targetColor: HighlightColor | null =
+    requestedHighlightColor ?? activePaletteEntries[0]?.id ?? null;
+  const displayedColorMeta = targetColor
+    ? resolveHighlightPaletteEntry(activePaletteEntries, targetColor)
+    : resolveHighlightPaletteEntry([], "unavailable");
+  const displayedColorLabel = targetColor
+    ? displayedColorMeta.label
+    : HIGHLIGHT_PALETTE_FALLBACK_LABEL;
+  const paletteSwatches = activePaletteEntries
+    .filter((entry) => entry.id !== targetColor)
+    .map((entry) => ({
+      id: entry.id,
+      resolved: resolveHighlightPaletteEntry(activePaletteEntries, entry.id),
+    }));
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note?.body ?? "");
   const [savingNote, setSavingNote] = useState(false);
@@ -222,8 +191,10 @@ export function TextSelectionPopover({
   const [definitionLookup, setDefinitionLookup] = useState<DefinitionLookupState | null>(null);
   const [popoverPosition, setPopoverPosition] = useState<AnnotationPopoverPosition | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [activeSwatchIndex, setActiveSwatchIndex] = useState(0);
   const [palettePlacement, setPalettePlacement] = useState<"above" | "below">("above");
   const [paletteAnchorLeft, setPaletteAnchorLeft] = useState<number | null>(null);
+  const rovingSwatchIndex = Math.min(activeSwatchIndex, Math.max(paletteSwatches.length - 1, 0));
   const [hoverTooltip, setHoverTooltip] = useState<{
     label: string;
     left: number;
@@ -257,6 +228,7 @@ export function TextSelectionPopover({
 
   const openPalette = () => {
     cancelPaletteClose();
+    setActiveSwatchIndex(0);
     setPaletteOpen(true);
   };
 
@@ -437,6 +409,7 @@ export function TextSelectionPopover({
 
   const handleSelectColor = async (color: HighlightColor) => {
     cancelPaletteClose();
+    setActiveSwatchIndex(0);
     setPaletteOpen(false);
     hideTooltip();
     try {
@@ -552,9 +525,10 @@ export function TextSelectionPopover({
             <button
               ref={annotateButtonRef}
               type="button"
-              aria-label={`Annotate with ${displayedColorMeta.label} highlight`}
+              aria-label={`Annotate with ${displayedColorLabel} highlight`}
+              disabled={!targetColor}
               aria-expanded={paletteOpen}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none"
               onMouseEnter={(event) => {
                 openPalette();
                 showTooltip(event.currentTarget, "Annotate", "below");
@@ -589,13 +563,17 @@ export function TextSelectionPopover({
                   }
                 }
               }}
-              onClick={() => void handleSelectColor(displayedColor)}
+              onClick={() => {
+                if (targetColor) {
+                  void handleSelectColor(targetColor);
+                }
+              }}
             >
               <Icon icon={PenLine} size="xs" />
               <span
                 aria-hidden="true"
                 data-testid="annotate-latest-color"
-                data-color={displayedColor}
+                data-color={targetColor ?? "unavailable"}
                 className="h-2.5 w-2.5 rounded-full border border-white/70 shrink-0"
                 style={{ backgroundColor: displayedColorMeta.swatchColor }}
               />
@@ -753,8 +731,15 @@ export function TextSelectionPopover({
           ref={paletteRef}
           aria-label="Highlight colors"
           data-placement={palettePlacement}
-          style={paletteAnchorLeft !== null ? { left: paletteAnchorLeft } : undefined}
-          className="tq-annotation-color-palette tq-glass m-0 min-w-0 rounded-pill border border-outline-variant/80 px-3 py-2 flex items-center gap-gutter-sm"
+          style={{
+            ...(paletteAnchorLeft !== null ? { left: paletteAnchorLeft } : {}),
+            gridTemplateColumns: `repeat(${Math.min(Math.max(paletteSwatches.length, 1), 5)}, 1.75rem)`,
+            maxHeight: "min(10rem, 30vh)",
+          }}
+          className={cn(
+            "tq-annotation-color-palette tq-glass m-0 min-w-0 border border-outline-variant/80 px-3 py-2 grid gap-gutter-sm overflow-y-auto",
+            paletteSwatches.length > 5 ? "rounded-lg" : "rounded-pill",
+          )}
           onMouseEnter={cancelPaletteClose}
           onMouseLeave={schedulePaletteClose}
           onFocus={cancelPaletteClose}
@@ -767,45 +752,59 @@ export function TextSelectionPopover({
             }
           }}
         >
-          {paletteColors.map((color, index) => {
-            const meta = getHighlightColorMeta(color);
-            return (
-              <button
-                key={color}
-                ref={(node) => {
-                  paletteSwatchRefs.current[index] = node;
-                }}
-                type="button"
-                aria-label={`${meta.label} highlight`}
-                onClick={() => void handleSelectColor(color)}
-                style={{ backgroundColor: meta.swatchColor }}
-                className={cn(
-                  "h-7 w-7 rounded-full border-2 border-white/70 flex items-center justify-center cursor-pointer",
-                  "transition-transform duration-state-change ease-state-change hover:scale-110",
-                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                )}
-                onKeyDown={(event) => {
-                  const count = paletteColors.length;
-                  if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-                    event.preventDefault();
-                    paletteSwatchRefs.current[(index + 1) % count]?.focus();
-                  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-                    event.preventDefault();
-                    paletteSwatchRefs.current[(index - 1 + count) % count]?.focus();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    cancelPaletteClose();
-                    setPaletteOpen(false);
-                    hideTooltip();
-                    suppressAnnotateFocusOpenRef.current = true;
-                    annotateButtonRef.current?.focus();
-                  }
-                }}
-                {...tooltipHandlers(meta.label, palettePlacement === "above" ? "above" : "below")}
-              />
-            );
-          })}
+          {paletteSwatches.map((swatch, index) => (
+            <button
+              key={swatch.id}
+              ref={(node) => {
+                paletteSwatchRefs.current[index] = node;
+              }}
+              type="button"
+              aria-label={`${swatch.resolved.label} highlight`}
+              tabIndex={index === rovingSwatchIndex ? 0 : -1}
+              onClick={() => void handleSelectColor(swatch.id)}
+              {...tooltipHandlers(
+                swatch.resolved.label,
+                palettePlacement === "above" ? "above" : "below",
+              )}
+              onFocus={(event) => {
+                setActiveSwatchIndex(index);
+                showTooltip(
+                  event.currentTarget,
+                  swatch.resolved.label,
+                  palettePlacement === "above" ? "above" : "below",
+                );
+              }}
+              style={{ backgroundColor: swatch.resolved.swatchColor }}
+              className={cn(
+                "h-7 w-7 rounded-full border-2 border-white/70 flex items-center justify-center cursor-pointer",
+                "transition-transform duration-state-change ease-state-change hover:scale-110",
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+              )}
+              onKeyDown={(event) => {
+                const count = paletteSwatches.length;
+                if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  const nextIndex = (index + 1) % count;
+                  setActiveSwatchIndex(nextIndex);
+                  paletteSwatchRefs.current[nextIndex]?.focus();
+                } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const nextIndex = (index - 1 + count) % count;
+                  setActiveSwatchIndex(nextIndex);
+                  paletteSwatchRefs.current[nextIndex]?.focus();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelPaletteClose();
+                  setActiveSwatchIndex(0);
+                  setPaletteOpen(false);
+                  hideTooltip();
+                  suppressAnnotateFocusOpenRef.current = true;
+                  annotateButtonRef.current?.focus();
+                }
+              }}
+            />
+          ))}
         </fieldset>
       ) : null}
 
