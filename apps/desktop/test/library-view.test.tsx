@@ -1356,6 +1356,7 @@ describe("LibraryView", () => {
 
     expect(await screen.findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Sort books/i)).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Library view mode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Import EPUB/i })).toBeInTheDocument();
@@ -1388,6 +1389,11 @@ describe("LibraryView", () => {
       phenomenologyHeading.compareDocumentPosition(criticismHeading) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    const criticismSection = screen.getByRole("region", { name: /^Criticism/ });
+    expect(
+      within(criticismSection).getByText("No books added directly to this Collection yet."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("No books added directly to this Collection yet.")).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: /^Spatiality/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Grandchild Only")).not.toBeInTheDocument();
     expect(screen.queryByText("Unrelated Poetry")).not.toBeInTheDocument();
@@ -1448,12 +1454,11 @@ describe("LibraryView", () => {
     ).toEqual(["Direct Essays", "Direct Letters"]);
   });
 
-  it("renders honest empty states for a parent Collection with no direct books and for an empty Collection", async () => {
+  it("suppresses the parent Collection empty banner when a child Collection has books and preserves child sections", async () => {
     const collections: Collection[] = [
       testCollection("col-parent", "Parent Shelf", null, "2026-11-01T10:00:00.000Z"),
       testCollection("col-filled", "Filled Child", "col-parent", "2026-11-02T10:00:00.000Z"),
       testCollection("col-child-empty", "Empty Child", "col-parent", "2026-11-03T10:00:00.000Z"),
-      testCollection("col-empty", "Empty Shelf", null, "2026-11-04T10:00:00.000Z"),
     ];
     const books: Book[] = [
       makeTestBook("book-filled", "Child Book", ["col-filled"], {
@@ -1461,18 +1466,14 @@ describe("LibraryView", () => {
       }),
     ];
     const { repository } = createFakeRepository({ collections, books });
-    const { rerender } = render(
+    render(
       <LibraryView repository={repository} activeCollectionId="col-parent" onOpenBook={vi.fn()} />,
     );
 
     expect(await screen.findByRole("heading", { name: "Parent Shelf" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
-    const directEmptyMessages = await screen.findAllByText(
-      "No books added directly to this Collection yet.",
-    );
-    expect(directEmptyMessages).toHaveLength(2);
 
-    const filledSection = screen.getByRole("region", { name: /^Filled Child/ });
+    const filledSection = await screen.findByRole("region", { name: /^Filled Child/ });
     expect(within(filledSection).getByText("Child Book")).toBeInTheDocument();
     expect(
       within(filledSection).queryByText("No books added directly to this Collection yet."),
@@ -1482,15 +1483,58 @@ describe("LibraryView", () => {
     expect(
       within(emptySection).getByText("No books added directly to this Collection yet."),
     ).toBeInTheDocument();
+    const directEmptyMessages = screen.getAllByText(
+      "No books added directly to this Collection yet.",
+    );
+    expect(directEmptyMessages).toHaveLength(1);
+    expect(directEmptyMessages[0]).toBe(
+      within(emptySection).getByText("No books added directly to this Collection yet."),
+    );
+    expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
+  });
+
+  it("shows the parent Collection empty banner when all child Collections are empty", async () => {
+    const collections: Collection[] = [
+      testCollection("col-parent", "Parent Shelf", null, "2026-11-01T10:00:00.000Z"),
+      testCollection(
+        "col-empty-child",
+        "Only Empty Child",
+        "col-parent",
+        "2026-11-02T10:00:00.000Z",
+      ),
+    ];
+    const { repository } = createFakeRepository({ collections, books: [] });
+    render(
+      <LibraryView repository={repository} activeCollectionId="col-parent" onOpenBook={vi.fn()} />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Parent Shelf" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
+    const emptyChildSection = await screen.findByRole("region", { name: /^Only Empty Child/ });
     expect(
-      directEmptyMessages[0]?.compareDocumentPosition(filledSection) &
+      within(emptyChildSection).getByText("No books added directly to this Collection yet."),
+    ).toBeInTheDocument();
+    const directEmptyMessages = screen.getAllByText(
+      "No books added directly to this Collection yet.",
+    );
+    expect(directEmptyMessages).toHaveLength(2);
+    expect(
+      directEmptyMessages[0]?.compareDocumentPosition(emptyChildSection) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(emptyChildSection.contains(directEmptyMessages[0] ?? null)).toBe(false);
     expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
+  });
 
-    rerender(
+  it("renders the truly empty Collection copy for a Collection with no direct books or child Collections", async () => {
+    const collections: Collection[] = [
+      testCollection("col-empty", "Empty Shelf", null, "2026-11-04T10:00:00.000Z"),
+    ];
+    const { repository } = createFakeRepository({ collections, books: [] });
+    render(
       <LibraryView repository={repository} activeCollectionId="col-empty" onOpenBook={vi.fn()} />,
     );
+
     expect(await screen.findByRole("heading", { name: "Empty Shelf" })).toBeInTheDocument();
     expect(await screen.findByText("No books in this Collection yet.")).toBeInTheDocument();
     expect(
