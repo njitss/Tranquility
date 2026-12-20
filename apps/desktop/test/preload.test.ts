@@ -360,6 +360,11 @@ describe("preload bridge", () => {
     await bridge?.syncNow?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_NOW);
 
+    await bridge?.listGoogleDriveRemoteFiles?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES,
+    );
+
     const listener = vi.fn();
     const unsubscribe = bridge?.onSyncStateChanged?.(listener);
     expect(unsubscribe).toBeTypeOf("function");

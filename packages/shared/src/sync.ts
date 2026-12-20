@@ -559,3 +559,39 @@ export const GoogleDriveConnectResultSchema = z.discriminatedUnion("status", [
     .strict(),
 ]);
 export type GoogleDriveConnectResult = z.infer<typeof GoogleDriveConnectResultSchema>;
+
+export const GoogleDriveRemoteFileSchema = z
+  .object({
+    path: z.string().min(1),
+  })
+  .strict();
+export type GoogleDriveRemoteFile = z.infer<typeof GoogleDriveRemoteFileSchema>;
+
+export const GoogleDriveRemoteFilesErrorReasonSchema = z.enum([
+  "disconnected",
+  "cancelled",
+  "auth",
+  "permission",
+  "offline",
+  "timeout",
+  "error",
+]);
+export type GoogleDriveRemoteFilesErrorReason = z.infer<
+  typeof GoogleDriveRemoteFilesErrorReasonSchema
+>;
+
+export const GoogleDriveRemoteFilesResultSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("listed"),
+      files: z.array(GoogleDriveRemoteFileSchema),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("error"),
+      reason: GoogleDriveRemoteFilesErrorReasonSchema,
+    })
+    .strict(),
+]);
+export type GoogleDriveRemoteFilesResult = z.infer<typeof GoogleDriveRemoteFilesResultSchema>;

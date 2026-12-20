@@ -98,6 +98,10 @@ function createFakeSyncPort() {
     disconnectSyncFolder: vi.fn(async () => notConnectedState),
     setSyncPaused: vi.fn(async (paused: boolean) => (paused ? pausedState : syncedState)),
     syncNow: vi.fn(async () => syncedState),
+    listGoogleDriveRemoteFiles: vi.fn(async () => ({
+      status: "listed" as const,
+      files: [{ path: "Tranquility/devices/device-a.json" }],
+    })),
   };
   return {
     port,
@@ -172,6 +176,12 @@ describe("sync IPC handlers", () => {
     await expect(invoke(IPC_CHANNELS.SYNC_NOW)).resolves.toEqual(fake.syncedState);
     expect(port.syncNow).toHaveBeenCalledTimes(1);
 
+    await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES)).resolves.toEqual({
+      status: "listed",
+      files: [{ path: "Tranquility/devices/device-a.json" }],
+    });
+    expect(port.listGoogleDriveRemoteFiles).toHaveBeenCalledTimes(1);
+
     expect(() => invoke(IPC_CHANNELS.SYNC_CONNECT, "")).toThrow();
     expect(port.connectSyncFolder).toHaveBeenCalledTimes(1);
     expect(() => invoke(IPC_CHANNELS.SYNC_SET_PAUSED, "yes")).toThrow();
@@ -195,6 +205,7 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DISCONNECT, []],
       [IPC_CHANNELS.SYNC_SET_PAUSED, [false]],
       [IPC_CHANNELS.SYNC_NOW, []],
+      [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES, []],
     ] as const) {
       await expect(Promise.resolve(invoke(channel, ...args))).rejects.toThrow(
         "Sync service is unavailable.",
@@ -248,6 +259,7 @@ describe("sync IPC handlers", () => {
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES,
       IPC_CHANNELS.SYNC_DISCONNECT,
       IPC_CHANNELS.SYNC_SET_PAUSED,
       IPC_CHANNELS.SYNC_NOW,

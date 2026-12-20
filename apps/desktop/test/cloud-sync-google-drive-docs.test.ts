@@ -132,6 +132,11 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/resumable/i);
     expect(doc).toMatch(/revoke/i);
     expect(doc).toMatch(/never deletes remote Tranquility data/i);
+    expect(doc).toMatch(/Read-only remote files view/i);
+    expect(doc).toMatch(/Remote files/);
+    expect(doc).toMatch(/read-only/i);
+    expect(readme).toMatch(/Remote files/);
+    expect(readme).toMatch(/read-only/i);
   });
 
   it("records the manual live-account verification gate alongside deterministic CI seams", () => {

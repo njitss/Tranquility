@@ -9,6 +9,7 @@ import {
   CloudCheck,
   CloudSync,
   Download,
+  Eye,
   FolderOpen,
   GoogleDriveIcon,
   History,
@@ -26,6 +27,9 @@ import type {
   GoogleDriveConnectErrorReason,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
+  GoogleDriveRemoteFile,
+  GoogleDriveRemoteFilesErrorReason,
+  GoogleDriveRemoteFilesResult,
   LibraryBackupExportResult,
   LibraryBackupPreview,
   LibraryBackupRestoreConfirmResult,
@@ -67,6 +71,84 @@ export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
 
 export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
   "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
+
+export const GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION =
+  "Read-only list of Library snapshots and book files Tranquility saved in Google Drive’s hidden app data folder.";
+export const GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY = "Loading remote files…";
+export const GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY =
+  "No remote files yet. After Tranquility syncs, your Library snapshots and book files appear here from Google Drive’s hidden app data folder.";
+export const GOOGLE_DRIVE_REMOTE_FILES_ERROR_COPY: Record<
+  GoogleDriveRemoteFilesErrorReason,
+  string
+> = {
+  disconnected: "Google Drive isn’t connected. Connect Google Drive to view remote files.",
+  cancelled: "Loading remote files was cancelled. Try again.",
+  auth: "Google Drive sign-in is no longer valid. Disconnect and reconnect Google Drive, then try again.",
+  permission:
+    "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
+  offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
+  timeout: "Google Drive took too long to respond. Try again.",
+  error: "Couldn’t load remote files from Google Drive. Try again.",
+};
+
+type RemoteFilesState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "listed"; files: GoogleDriveRemoteFile[] }
+  | { status: "error"; reason: GoogleDriveRemoteFilesErrorReason };
+
+interface RemoteFileGroup {
+  folder: string;
+  label: string;
+  count: number;
+  files: string[];
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function formatRemoteFileCount(count: number): string {
+  return count === 1 ? "1 file" : `${count} files`;
+}
+
+function remoteFilesFolderLabel(folder: string): string {
+  switch (folder) {
+    case "Tranquility/devices":
+      return "Snapshots";
+    case "Tranquility/blobs/epubs":
+      return "EPUB blobs";
+    case "Tranquility/blobs/covers":
+      return "Cover blobs";
+    default:
+      return folder.length > 0 ? folder : "Files";
+  }
+}
+
+function groupRemoteFiles(files: readonly GoogleDriveRemoteFile[]): RemoteFileGroup[] {
+  const grouped = new Map<string, string[]>();
+  for (const file of files) {
+    const slash = file.path.lastIndexOf("/");
+    const folder = slash >= 0 ? file.path.slice(0, slash) : "";
+    const name = slash >= 0 ? file.path.slice(slash + 1) : file.path;
+    const names = grouped.get(folder);
+    if (names) {
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+    } else {
+      grouped.set(folder, [name]);
+    }
+  }
+  return [...grouped.entries()]
+    .sort(([a], [b]) => compareText(a, b))
+    .map(([folder, names]) => ({
+      folder,
+      label: remoteFilesFolderLabel(folder),
+      count: names.length,
+      files: [...names].sort(compareText),
+    }));
+}
 
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
   "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
@@ -169,6 +251,7 @@ export interface StorageSectionProps {
   onPrepareRestore: () => Promise<LibraryBackupRestorePrepareResult>;
   onConfirmRestore: (restoreToken: string) => Promise<LibraryBackupRestoreConfirmResult>;
   onCancelRestore: (restoreToken: string) => Promise<void>;
+  onListGoogleDriveRemoteFiles?: () => Promise<GoogleDriveRemoteFilesResult>;
   searchQuery?: string;
 }
 
@@ -233,6 +316,7 @@ export function StorageSection({
   onPrepareRestore,
   onConfirmRestore,
   onCancelRestore,
+  onListGoogleDriveRemoteFiles,
   searchQuery = "",
 }: StorageSectionProps) {
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -247,6 +331,9 @@ export function StorageSection({
   const [disconnectError, setDisconnectError] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(false);
   const [libraryBackupOpen, setLibraryBackupOpen] = useState(false);
+  const [remoteFilesOpen, setRemoteFilesOpen] = useState(false);
+  const [remoteFilesState, setRemoteFilesState] = useState<RemoteFilesState>({ status: "idle" });
+  const remoteFilesRequestSeq = useRef(0);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [preparingRestore, setPreparingRestore] = useState(false);
   const [confirmingRestore, setConfirmingRestore] = useState(false);
@@ -263,6 +350,7 @@ export function StorageSection({
   const disconnectConfirmId = useId();
   const syncBackupPanelId = useId();
   const libraryBackupPanelId = useId();
+  const remoteFilesPanelId = useId();
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const disconnectCancelWrapRef = useRef<HTMLSpanElement | null>(null);
 
@@ -274,6 +362,7 @@ export function StorageSection({
     : null;
   const effectiveConnectError = connectError ?? localConnectError;
   const isConnected = syncState.phase !== "not-connected";
+  const googleDriveConnected = isConnected && syncState.connectedProvider === "google-drive";
   const status = resolveStatus(syncState, effectiveConnecting || googleDriveBusy);
   const iCloudCandidate =
     candidates.find((candidate) => candidate.label.trim().toLowerCase() === "icloud drive") ?? null;
@@ -305,6 +394,53 @@ export function StorageSection({
       setGoogleDriveOutcome(null);
     }
   }, [isConnected]);
+
+  useEffect(() => {
+    if (!googleDriveConnected) {
+      remoteFilesRequestSeq.current += 1;
+      setRemoteFilesOpen(false);
+      setRemoteFilesState({ status: "idle" });
+    }
+  }, [googleDriveConnected]);
+
+  useEffect(
+    () => () => {
+      remoteFilesRequestSeq.current += 1;
+    },
+    [],
+  );
+
+  const loadRemoteFiles = async () => {
+    const requestId = remoteFilesRequestSeq.current + 1;
+    remoteFilesRequestSeq.current = requestId;
+    setRemoteFilesState({ status: "loading" });
+    let result: GoogleDriveRemoteFilesResult;
+    try {
+      result = onListGoogleDriveRemoteFiles
+        ? await onListGoogleDriveRemoteFiles()
+        : { status: "error", reason: "error" };
+    } catch {
+      result = { status: "error", reason: "error" };
+    }
+    if (requestId !== remoteFilesRequestSeq.current) {
+      return;
+    }
+    if (result.status === "listed") {
+      setRemoteFilesState({ status: "listed", files: result.files });
+    } else {
+      setRemoteFilesState({ status: "error", reason: result.reason });
+    }
+  };
+
+  const handleToggleRemoteFiles = () => {
+    if (remoteFilesOpen) {
+      remoteFilesRequestSeq.current += 1;
+      setRemoteFilesOpen(false);
+      return;
+    }
+    setRemoteFilesOpen(true);
+    void loadRemoteFiles();
+  };
 
   useEffect(() => {
     if (!confirmingDisconnect) {
@@ -962,6 +1098,129 @@ export function StorageSection({
                         ) : null}
                       </div>
                     </fieldset>
+                  ) : null}
+
+                  {googleDriveConnected ? (
+                    <div
+                      data-testid="google-drive-remote-files"
+                      className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2"
+                    >
+                      <div className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          aria-expanded={remoteFilesOpen}
+                          aria-controls={remoteFilesPanelId}
+                          aria-label={remoteFilesOpen ? "Hide remote files" : "View remote files"}
+                          onClick={handleToggleRemoteFiles}
+                          className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          <Icon icon={Eye} size="xs" className="text-on-surface-variant" />
+                          <span className="font-label text-label-md text-on-surface">
+                            Remote files
+                          </span>
+                          <Icon
+                            icon={remoteFilesOpen ? ChevronDown : ChevronRight}
+                            size="xs"
+                            className="text-on-surface-variant"
+                          />
+                        </button>
+                        <p className="m-0 pl-4 font-ui text-[11px] leading-snug text-on-surface-variant">
+                          {GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION}
+                        </p>
+                      </div>
+                      <div
+                        id={remoteFilesPanelId}
+                        data-testid="google-drive-remote-files-panel"
+                        hidden={!remoteFilesOpen}
+                        className="flex flex-col gap-2"
+                      >
+                        {remoteFilesOpen &&
+                        (remoteFilesState.status === "idle" ||
+                          remoteFilesState.status === "loading") ? (
+                          <output
+                            aria-live="polite"
+                            aria-busy="true"
+                            className="flex items-center gap-1.5 font-ui text-[11px] leading-snug text-on-surface-variant"
+                          >
+                            <Icon icon={LoaderCircle} size="sm" className="animate-spin" />
+                            <span>{GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY}</span>
+                          </output>
+                        ) : remoteFilesOpen &&
+                          remoteFilesState.status === "listed" &&
+                          remoteFilesState.files.length === 0 ? (
+                          <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+                            {GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY}
+                          </p>
+                        ) : remoteFilesOpen && remoteFilesState.status === "listed" ? (
+                          <div className="flex flex-col gap-1.5">
+                            <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+                              {`${formatRemoteFileCount(remoteFilesState.files.length)} in Google Drive’s hidden app data folder.`}
+                            </p>
+                            {groupRemoteFiles(remoteFilesState.files).map((group) => (
+                              <section
+                                key={group.folder}
+                                aria-label={`${group.label}: ${group.folder}`}
+                                data-testid="google-drive-remote-files-group"
+                                className="flex flex-col gap-1 rounded-default border border-outline-variant bg-surface-container-low px-2.5 py-2"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <h4 className="m-0 font-label text-label-md font-semibold text-on-surface">
+                                    {group.label}
+                                  </h4>
+                                  <span className="font-mono text-[11px] leading-snug text-on-surface-variant">
+                                    {formatRemoteFileCount(group.count)}
+                                  </span>
+                                </div>
+                                {group.folder ? (
+                                  <span className="font-mono text-[11px] leading-snug text-on-surface-variant">
+                                    {group.folder}
+                                  </span>
+                                ) : null}
+                                <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                                  {group.files.map((name) => (
+                                    <li
+                                      key={name}
+                                      className="break-all font-mono text-[11px] leading-snug text-on-surface"
+                                    >
+                                      {name}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </section>
+                            ))}
+                          </div>
+                        ) : remoteFilesOpen && remoteFilesState.status === "error" ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p
+                              role={
+                                remoteFilesState.reason === "cancelled" ||
+                                remoteFilesState.reason === "disconnected"
+                                  ? "status"
+                                  : "alert"
+                              }
+                              className={cn(
+                                "m-0 font-ui text-[11px] leading-snug",
+                                remoteFilesState.reason === "cancelled" ||
+                                  remoteFilesState.reason === "disconnected"
+                                  ? "text-on-surface-variant"
+                                  : "text-status-err",
+                              )}
+                            >
+                              {GOOGLE_DRIVE_REMOTE_FILES_ERROR_COPY[remoteFilesState.reason]}
+                            </p>
+                            {remoteFilesState.reason !== "disconnected" ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void loadRemoteFiles()}
+                              >
+                                Retry
+                              </Button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               )}

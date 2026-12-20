@@ -33,10 +33,12 @@ import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
+import { GoogleDriveApiClient } from "./core/google-drive-api.js";
 import {
   GoogleDriveOAuthClient,
   resolveGoogleDriveOAuthConfig,
 } from "./core/google-drive-oauth.js";
+import { GoogleDriveRemoteFilesLister } from "./core/google-drive-remote-files.js";
 import {
   GoogleDriveConnectionService,
   createGoogleDriveSyncTransportFactory,
@@ -462,6 +464,12 @@ async function bootstrapApplication(): Promise<void> {
     const storage = settingsStore.get().storage;
     return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
   };
+  const googleDriveRemoteFiles = new GoogleDriveRemoteFilesLister({
+    client: new GoogleDriveApiClient({
+      getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
+    }),
+    isConnected: isGoogleDriveConnectedInSettings,
+  });
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
@@ -485,6 +493,7 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
+    listGoogleDriveRemoteFiles: () => googleDriveRemoteFiles.listFiles(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();
