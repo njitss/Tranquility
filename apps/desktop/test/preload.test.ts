@@ -323,6 +323,35 @@ describe("preload bridge", () => {
     });
   });
 
+  it("invokes the validated Read-Aloud sleep timer and chapter signal channels", async () => {
+    const { bridge } = electronPreloadMocks.getExposed();
+    await bridge?.setReadAloudSleepTimer?.({ mode: "15m" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.READ_ALOUD_TIMER_SET,
+      { mode: "15m" },
+    );
+
+    await bridge?.reportReadAloudActiveChapter?.({
+      chapterKey: "ch-1",
+      sectionIndex: 0,
+      isFinalChapter: false,
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.READ_ALOUD_ACTIVE_CHAPTER,
+      { chapterKey: "ch-1", sectionIndex: 0, isFinalChapter: false },
+    );
+
+    await bridge?.reportReadAloudChapterBoundary?.({
+      chapterKey: "ch-1",
+      sectionIndex: 0,
+      isBookEnd: false,
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.READ_ALOUD_CHAPTER_BOUNDARY,
+      { chapterKey: "ch-1", sectionIndex: 0, isBookEnd: false },
+    );
+  });
+
   it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {
     const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
     expect(preloadSource).not.toMatch(/from\s+["']zod["']/);

@@ -3,6 +3,7 @@ import {
   type AppSettings,
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
   type McpServerStatus,
   type ModelStateResponse,
@@ -108,6 +109,7 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   },
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
   dictation: { ...DEFAULT_DICTATION_STATUS },
+  readAloudTimer: { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT },
 };
 
 async function fetchPronunciationEntriesFromBridge(

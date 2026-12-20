@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { OverlayViewState, ReadAloudCommand } from "@tranquility/shared";
+import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  type OverlayViewState,
+  type ReadAloudCommand,
+  type ReadAloudSleepTimerSnapshot,
+} from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type TemplateItem = {
@@ -433,6 +438,88 @@ describe("TrayController", () => {
 
     const trayInstance = electronMocks.instances[0];
     expect(trayInstance?.setContextMenu).toHaveBeenCalledTimes(5);
+  });
+
+  it("shows a disabled non-interactive sleep timer status line while armed and updates ticking copy", () => {
+    const actions = createActions();
+    let timer: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    let timerListener: ((snapshot: ReadAloudSleepTimerSnapshot) => void) | null = null;
+    const unsubscribeTimer = vi.fn();
+    const controller = new TrayController(actions, {
+      platform: "darwin",
+      stateStream: {
+        getOverlay: () => playingOwnerOverlay(),
+        subscribe: () => () => {},
+        getReadAloudTimer: () => timer,
+        subscribeReadAloudTimer: (listener) => {
+          timerListener = listener;
+          return () => unsubscribeTimer();
+        },
+      },
+    });
+    controller.create();
+
+    let template = lastTemplate();
+    expect(labelsAndSeparators(template)).toEqual([
+      "Pause Read-Aloud",
+      "Previous Paragraph",
+      "Next Paragraph",
+      "Previous Sentence",
+      "Next Sentence",
+      "Stop Read-Aloud",
+      "Sleep timer: 14:52 remaining",
+      "---",
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Quit Tranquility",
+    ]);
+    const statusItem = template.find((item) => item.label === "Sleep timer: 14:52 remaining");
+    expect(statusItem?.enabled).toBe(false);
+    expect(statusItem?.click).toBeUndefined();
+
+    const buildsBeforeTick = electronMocks.buildFromTemplate.mock.calls.length;
+    timer = { ...timer, remainingMs: 14 * 60 * 1000 + 51 * 1000 };
+    timerListener?.(timer);
+    expect(electronMocks.buildFromTemplate.mock.calls.length).toBe(buildsBeforeTick + 1);
+    expect(labelsAndSeparators(lastTemplate())).toContain("Sleep timer: 14:51 remaining");
+
+    timer = {
+      ...timer,
+      mode: "end-of-chapter",
+      remainingMs: null,
+      endOfChapter: { chapterKey: "ch-2", isFinalChapter: false },
+    };
+    timerListener?.(timer);
+    expect(labelsAndSeparators(lastTemplate())).toContain("Sleep timer: ends with this chapter");
+
+    timer = { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT };
+    timerListener?.(timer);
+    template = lastTemplate();
+    expect(labelsAndSeparators(template)).toEqual([
+      "Pause Read-Aloud",
+      "Previous Paragraph",
+      "Next Paragraph",
+      "Previous Sentence",
+      "Next Sentence",
+      "Stop Read-Aloud",
+      "---",
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Quit Tranquility",
+    ]);
+    controller.destroy();
+    expect(unsubscribeTimer).toHaveBeenCalledTimes(1);
   });
 
   it("hides the whole playback block and its separator for loading, preparing, error, and Dictation states", () => {

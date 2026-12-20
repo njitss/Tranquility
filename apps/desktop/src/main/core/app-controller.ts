@@ -7,6 +7,7 @@ import {
   DEFAULT_DICTATION_ENGINE_STATUS,
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DeleteModelCacheRequest,
   type DeleteModelCacheResponse,
   type DesktopAppState,
@@ -24,8 +25,13 @@ import {
   type PermissionStatus,
   type PronunciationEntry,
   type ProvidersResponse,
+  type ReadAloudActiveChapterRequest,
+  type ReadAloudChapterBoundaryRequest,
+  type ReadAloudChapterBoundaryResult,
   type ReadAloudCommand,
   type ReadAloudShortcutState,
+  type ReadAloudSleepTimerSnapshot,
+  type SetReadAloudSleepTimerRequest,
   type TTSAudioStreamFrame,
   type TTSControlRequest,
   type TTSControlResponse,
@@ -51,6 +57,12 @@ import {
   type DictationTimers,
 } from "./dictation-coordinator.js";
 import { MockDictationEngine } from "./dictation-engine.js";
+import {
+  type ReadAloudSleepTimerClock,
+  ReadAloudSleepTimerCoordinator,
+  type ReadAloudSleepTimerStopRequest,
+  type ReadAloudSleepTimerTimers,
+} from "./read-aloud-sleep-timer.js";
 import type { SettingsStore } from "./settings-store.js";
 import { type NarrationSettingsReader, TTSQueueCoordinator } from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
@@ -76,6 +88,8 @@ export interface AppControllerDeps {
   dictationEngine?: DictationEngine;
   dictationTimers?: DictationTimers;
   dictationClock?: DictationClock;
+  sleepTimerTimers?: ReadAloudSleepTimerTimers;
+  sleepTimerClock?: ReadAloudSleepTimerClock;
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
@@ -145,6 +159,10 @@ export class AppController {
   private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
+  public readonly sleepTimer: ReadAloudSleepTimerCoordinator;
+  private sleepTimerStopHandler:
+    | ((request: ReadAloudSleepTimerStopRequest) => Promise<void> | void)
+    | null = null;
 
   private state: DesktopAppState = {
     workerConnected: false,
@@ -161,6 +179,7 @@ export class AppController {
     readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
     dictation: { ...DEFAULT_DICTATION_STATUS },
     modelDownloads: {},
+    readAloudTimer: { ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT },
   };
 
   private readonly stateListeners = new Set<(state: DesktopAppState) => void>();
@@ -212,6 +231,16 @@ export class AppController {
       isReadAloudActive: () => this.tts?.isActivelySpeakingOrPaused() ?? false,
     });
 
+    this.sleepTimer = new ReadAloudSleepTimerCoordinator({
+      clock: deps.sleepTimerClock,
+      timers: deps.sleepTimerTimers,
+      getPlaybackState: () => this.tts.getSleepTimerPlaybackState(),
+      onSnapshotChange: (snapshot) => {
+        this.setState({ readAloudTimer: snapshot });
+      },
+      onStopPlayback: (request) => this.sleepTimerStopHandler?.(request),
+    });
+
     this.tts = new TTSQueueCoordinator({
       settingsStore: this.settingsStore,
       workerClient: this.workerClient,
@@ -223,8 +252,14 @@ export class AppController {
       getPronunciationEntries: deps.getPronunciationEntries,
       narrationSettingsReader: deps.narrationSettingsReader,
       getTtsProviders: () => this.state.providers.tts,
+      playbackObserver: {
+        onSpeechStart: (ownerBookId) => this.sleepTimer.handleSpeechStart(ownerBookId),
+        onPlaybackState: (playback) => this.sleepTimer.syncPlayback(playback),
+        onPlaybackError: () => this.sleepTimer.handlePlaybackError(),
+      },
     });
     ttsCoordinator = this.tts;
+    this.state.readAloudTimer = this.sleepTimer.getSnapshot();
   }
 
   private getDictationShortcutState(): DictationShortcutState {
@@ -641,15 +676,62 @@ export class AppController {
     return this.tts.getActiveSessionId();
   }
 
+  setReadAloudSleepTimerStopHandler(
+    handler: (request: ReadAloudSleepTimerStopRequest) => Promise<void> | void,
+  ): void {
+    this.sleepTimerStopHandler = handler;
+  }
+
+  getReadAloudSleepTimer(): ReadAloudSleepTimerSnapshot {
+    return this.sleepTimer.getSnapshot();
+  }
+
+  setReadAloudSleepTimer(
+    request: SetReadAloudSleepTimerRequest,
+    requesterBookId?: string | null,
+  ): ReadAloudSleepTimerSnapshot {
+    return this.sleepTimer.setMode(request.mode, requesterBookId ?? null);
+  }
+
+  reportReadAloudActiveChapter(
+    request: ReadAloudActiveChapterRequest,
+    requesterBookId?: string | null,
+  ): void {
+    this.sleepTimer.reportActiveChapter(requesterBookId ?? null, request);
+  }
+
+  async reportReadAloudChapterBoundary(
+    request: ReadAloudChapterBoundaryRequest,
+    requesterBookId?: string | null,
+  ): Promise<ReadAloudChapterBoundaryResult> {
+    const result = await this.sleepTimer.handleChapterBoundary(requesterBookId ?? null, request);
+    if ((request.isBookEnd || result.stopRequested) && requesterBookId) {
+      this.tts.clearCompletedOwnerPlayback(requesterBookId);
+    }
+    return result;
+  }
+
+  clearReadAloudSleepTimer(): void {
+    this.sleepTimer.clear("cancelled");
+  }
+
+  handleSystemWake(): void {
+    this.sleepTimer.handleSystemWake();
+  }
+
   async dispatchGenericReadAloudCommand(
     command: ReadAloudCommand,
     expectedSessionId?: string,
     requesterBookId?: string,
   ): Promise<void> {
+    if (command === "stop") {
+      this.sleepTimer.clear("cancelled");
+    }
     await this.tts.handleReadAloudCommand(command, expectedSessionId, requesterBookId);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {
+    this.sleepTimer.clearForOwner(bookId);
     await this.tts.stopIfOwnedByBook(bookId);
   }
 
@@ -689,6 +771,7 @@ export class AppController {
 
   async dispose(): Promise<void> {
     this.dictation.dispose();
+    this.sleepTimer.dispose();
     this.tts.dispose();
     this.unsubSettingsStore?.();
     this.unsubSettingsStore = null;

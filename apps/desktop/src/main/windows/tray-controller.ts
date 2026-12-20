@@ -1,4 +1,10 @@
-import type { OverlayViewState, ReadAloudCommand } from "@tranquility/shared";
+import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  type OverlayViewState,
+  type ReadAloudCommand,
+  type ReadAloudSleepTimerSnapshot,
+  formatReadAloudSleepTimerRemaining,
+} from "@tranquility/shared";
 import { Menu, type MenuItemConstructorOptions, Tray } from "electron";
 import {
   type TrayIconFactory,
@@ -32,9 +38,23 @@ function hasReadingRoomOwner(overlay: OverlayViewState | null | undefined): bool
   return typeof overlay?.ownerBookId === "string" && overlay.ownerBookId.trim().length > 0;
 }
 
+export function formatTraySleepTimerStatus(
+  snapshot: ReadAloudSleepTimerSnapshot | null | undefined,
+): string | null {
+  if (!snapshot || snapshot.mode === "off") {
+    return null;
+  }
+  if (snapshot.mode === "end-of-chapter") {
+    return "Sleep timer: ends with this chapter";
+  }
+  return `Sleep timer: ${formatReadAloudSleepTimerRemaining(snapshot.remainingMs)} remaining`;
+}
+
 export interface TrayStateStream {
   getOverlay(): OverlayViewState;
   subscribe(listener: (overlay: OverlayViewState) => void): () => void;
+  getReadAloudTimer?(): ReadAloudSleepTimerSnapshot;
+  subscribeReadAloudTimer?(listener: (snapshot: ReadAloudSleepTimerSnapshot) => void): () => void;
 }
 
 export interface TrayControllerActions {
@@ -59,8 +79,10 @@ export class TrayController {
   private readonly stateStream?: TrayStateStream;
   private readonly templateIcons = new Map<TrayTemplateIconName, Electron.NativeImage>();
   private unsubscribeState: (() => void) | null = null;
+  private unsubscribeTimer: (() => void) | null = null;
   private clickHandler: (() => void) | null = null;
   private currentOverlay: OverlayViewState | null = null;
+  private currentTimer: ReadAloudSleepTimerSnapshot = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT;
   private appliedMenuKey: string | null = null;
 
   constructor(actions: TrayControllerActions, options: TrayControllerOptions = {}) {
@@ -87,6 +109,12 @@ export class TrayController {
       this.unsubscribeState = this.stateStream.subscribe((overlay) => {
         this.setOverlayState(overlay);
       });
+      this.currentTimer =
+        this.stateStream.getReadAloudTimer?.() ?? DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT;
+      this.unsubscribeTimer =
+        this.stateStream.subscribeReadAloudTimer?.((snapshot) => {
+          this.setReadAloudTimerState(snapshot);
+        }) ?? null;
     }
 
     this.syncContextMenu();
@@ -97,9 +125,16 @@ export class TrayController {
     this.syncContextMenu();
   }
 
+  setReadAloudTimerState(snapshot: ReadAloudSleepTimerSnapshot): void {
+    this.currentTimer = snapshot;
+    this.syncContextMenu();
+  }
+
   destroy(): void {
     this.unsubscribeState?.();
     this.unsubscribeState = null;
+    this.unsubscribeTimer?.();
+    this.unsubscribeTimer = null;
 
     const tray = this.tray;
     this.tray = null;
@@ -122,22 +157,24 @@ export class TrayController {
 
     const playbackState = deriveTrayPlaybackDisplayState(this.currentOverlay);
     const includeParagraphs = hasReadingRoomOwner(this.currentOverlay);
+    const timerStatus = formatTraySleepTimerStatus(this.currentTimer);
     const menuKey =
       playbackState === "hidden"
-        ? "hidden"
-        : `${playbackState}:${includeParagraphs ? "paragraphs" : "sentences"}`;
+        ? `hidden:${timerStatus ?? "off"}`
+        : `${playbackState}:${includeParagraphs ? "paragraphs" : "sentences"}:${timerStatus ?? "off"}`;
     if (menuKey === this.appliedMenuKey) {
       return;
     }
     this.appliedMenuKey = menuKey;
 
-    const template = this.buildMenuTemplate(playbackState, includeParagraphs);
+    const template = this.buildMenuTemplate(playbackState, includeParagraphs, timerStatus);
     this.tray.setContextMenu(Menu.buildFromTemplate(template));
   }
 
   private buildMenuTemplate(
     playbackState: TrayPlaybackDisplayState,
     includeParagraphs: boolean,
+    timerStatus: string | null,
   ): MenuItemConstructorOptions[] {
     const template: MenuItemConstructorOptions[] = [];
 
@@ -160,8 +197,13 @@ export class TrayController {
         this.playbackItem("Previous Sentence", "previous_sentence", "sentencePrevious"),
         this.playbackItem("Next Sentence", "next_sentence", "sentenceNext"),
         this.playbackItem("Stop Read-Aloud", "stop", "stop"),
-        { type: "separator" },
       );
+      if (timerStatus) {
+        template.push({ label: timerStatus, enabled: false });
+      }
+      template.push({ type: "separator" });
+    } else if (timerStatus) {
+      template.push({ label: timerStatus, enabled: false }, { type: "separator" });
     }
 
     template.push(

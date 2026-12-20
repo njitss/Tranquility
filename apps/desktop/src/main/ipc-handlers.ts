@@ -12,9 +12,12 @@ import {
   type OpenSettingsRequest,
   OpenSettingsRequestSchema,
   PartialAppSettingsSchema,
+  ReadAloudActiveChapterRequestSchema,
+  ReadAloudChapterBoundaryRequestSchema,
   type ReadAloudStopRequest,
   ReadAloudStopRequestSchema,
   STOPPED_MCP_SERVER_STATUS,
+  SetReadAloudSleepTimerRequestSchema,
   type SyncConnectResult,
   type SyncFolderCandidate,
   type SyncFolderPickResult,
@@ -142,6 +145,37 @@ export function registerIpcHandlers(
     return requesterBookId !== undefined
       ? options.stopReadAloud(req, requesterBookId)
       : options.stopReadAloud(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.READ_ALOUD_TIMER_SET, (event, rawRequest: unknown) => {
+    const req = SetReadAloudSleepTimerRequestSchema.parse(rawRequest);
+    const requesterBookId =
+      typeof event?.sender?.id === "number"
+        ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
+        : undefined;
+    return requesterBookId !== undefined
+      ? controller.setReadAloudSleepTimer(req, requesterBookId)
+      : controller.setReadAloudSleepTimer(req);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.READ_ALOUD_ACTIVE_CHAPTER, (event, rawRequest: unknown) => {
+    const req = ReadAloudActiveChapterRequestSchema.parse(rawRequest);
+    const requesterBookId =
+      typeof event?.sender?.id === "number"
+        ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
+        : undefined;
+    controller.reportReadAloudActiveChapter(req, requesterBookId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.READ_ALOUD_CHAPTER_BOUNDARY, (event, rawRequest: unknown) => {
+    const req = ReadAloudChapterBoundaryRequestSchema.parse(rawRequest);
+    const requesterBookId =
+      typeof event?.sender?.id === "number"
+        ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
+        : undefined;
+    return requesterBookId !== undefined
+      ? controller.reportReadAloudChapterBoundary(req, requesterBookId)
+      : controller.reportReadAloudChapterBoundary(req);
   });
 
   let audioHostSender: WebContents | null = null;

@@ -20,6 +20,7 @@ import {
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
+import type { ReadAloudSleepTimerPlayback } from "./read-aloud-sleep-timer.js";
 import type { SettingsStore } from "./settings-store.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
@@ -109,6 +110,12 @@ export interface NarrationSettingsReader {
   getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
 }
 
+export interface ReadAloudPlaybackObserver {
+  onSpeechStart(ownerBookId: string | null): void;
+  onPlaybackState(playback: ReadAloudSleepTimerPlayback): void;
+  onPlaybackError(): void;
+}
+
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
   workerClient: InferenceWorkerClientPort;
@@ -121,6 +128,7 @@ export interface TTSQueueCoordinatorDeps {
     | readonly PronunciationEntry[];
   narrationSettingsReader?: NarrationSettingsReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
+  playbackObserver?: ReadAloudPlaybackObserver;
 }
 
 interface EffectiveSpeechSettings {
@@ -211,6 +219,43 @@ export class TTSQueueCoordinator {
       };
     }
     return null;
+  }
+
+  getSleepTimerPlaybackState(): ReadAloudSleepTimerPlayback {
+    if (this.activeSessionId !== null) {
+      return {
+        status: this.isPaused ? "paused" : "speaking",
+        sessionId: this.activeSessionId,
+        ownerBookId: this.activeOwnerBookId,
+      };
+    }
+    if (this.lastOwnerPlayback) {
+      return {
+        status: "paused",
+        sessionId: this.lastOwnerPlayback.sessionId,
+        ownerBookId: this.lastOwnerPlayback.ownerBookId,
+      };
+    }
+    return { status: "idle", sessionId: null, ownerBookId: null };
+  }
+
+  private notifyPlaybackState(): void {
+    this.deps.playbackObserver?.onPlaybackState(this.getSleepTimerPlaybackState());
+  }
+
+  private notifyPlaybackError(): void {
+    this.deps.playbackObserver?.onPlaybackError();
+  }
+
+  clearCompletedOwnerPlayback(bookId?: string | null): void {
+    if (!this.lastOwnerPlayback) {
+      return;
+    }
+    if (bookId && this.lastOwnerPlayback.ownerBookId !== bookId) {
+      return;
+    }
+    this.lastOwnerPlayback = null;
+    this.notifyPlaybackState();
   }
 
   private rememberCompletedOwnerForLateStop(): void {
@@ -330,6 +375,7 @@ export class TTSQueueCoordinator {
       return;
     }
     this.deps.onOverlayUpdate(overlay);
+    this.notifyPlaybackState();
   }
 
   private showTransientError(message: string): void {
@@ -356,6 +402,7 @@ export class TTSQueueCoordinator {
     this.clearSessionCache();
     this.lastErrorSessionId = sessionId;
     this.lastErrorOwnerBookId = ownerBookId;
+    this.notifyPlaybackError();
     this.updateOverlay({
       phase: "error",
       subtitle: null,
@@ -543,6 +590,7 @@ export class TTSQueueCoordinator {
         this.clearSessionCache();
         this.lastErrorSessionId = event.session_id;
         this.lastErrorOwnerBookId = ownerBookId;
+        this.notifyPlaybackError();
         this.updateOverlay({
           phase: "error",
           subtitle: null,
@@ -1073,6 +1121,7 @@ export class TTSQueueCoordinator {
     const isAppend = request.policy === "append";
     const seq = isAppend ? this.speakSeq : ++this.speakSeq;
     if (!isAppend) {
+      this.deps.playbackObserver?.onSpeechStart(ownerBookId);
       const hadPreviousOverlayState =
         this.activeSessionId !== null ||
         this.lastErrorSessionId !== null ||
@@ -1183,6 +1232,7 @@ export class TTSQueueCoordinator {
       if (this.disposed || isSuperseded()) {
         return createCancelledSpeakResponse();
       }
+      this.notifyPlaybackError();
       throw error;
     }
 

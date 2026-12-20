@@ -29,6 +29,7 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_HIGHLIGHT_PALETTE_IDS,
   DEFAULT_READER_FORMATTING,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type EpubCfi,
   type Highlight,
   type HighlightColor,
@@ -39,6 +40,8 @@ import {
   type Note,
   type PartialReaderFormatting,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
+  type ReadAloudSleepTimerSnapshot,
   type ReaderFormatting,
   type ReaderMargins,
   type TTSSettings,
@@ -82,6 +85,7 @@ import {
 import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
 import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
 import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
+import { resolveReadAloudChapterForSection } from "./reading-room/read-aloud-chapters.js";
 import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
@@ -560,6 +564,9 @@ export function ReadingRoomView({
     hasSpokenPlace: false,
     spokenPlaceNotice: null,
   });
+  const [readAloudTimer, setReadAloudTimer] = useState<ReadAloudSleepTimerSnapshot>(
+    DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  );
   const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
     structuredClone(DEFAULT_APP_SETTINGS.tts),
   );
@@ -970,6 +977,9 @@ export function ReadingRoomView({
             setNarrationProviders(state.providers?.tts ?? []);
             setNarrationActiveSlot(state.workerHealth?.active_tts ?? null);
             setNarrationModelDownloads(state.modelDownloads ?? {});
+            if (state.readAloudTimer) {
+              setReadAloudTimer(state.readAloudTimer);
+            }
           }
         })
         .catch(() => {});
@@ -1055,6 +1065,48 @@ export function ReadingRoomView({
         },
       },
       spokenPlace: repository,
+      ...(typeof window.tranquility?.reportReadAloudChapterBoundary === "function"
+        ? {
+            resolveChapterForSection: (sectionIndex: number) => {
+              const chapters = foliateChaptersRef.current ?? bookRef.current?.chapters ?? [];
+              const hrefByChapterId = foliateHrefMapRef.current;
+              const sectionCount = foliateRef.current?.getSectionCount() ?? 0;
+              if (chapters.length === 0 || hrefByChapterId.size === 0 || sectionCount <= 0) {
+                return null;
+              }
+              return resolveReadAloudChapterForSection(
+                {
+                  chapters,
+                  hrefByChapterId,
+                  getSectionHref: (index) => foliateRef.current?.getSectionHref(index) ?? null,
+                  sectionCount,
+                },
+                sectionIndex,
+              );
+            },
+            onActiveChapter: (signal) => {
+              const chapterBridge = window.tranquility;
+              if (typeof chapterBridge?.reportReadAloudActiveChapter === "function") {
+                void chapterBridge.reportReadAloudActiveChapter(signal).catch(() => {});
+              }
+            },
+            onChapterBoundary: async (signal) => {
+              const chapterBridge = window.tranquility;
+              if (typeof chapterBridge?.reportReadAloudChapterBoundary !== "function") {
+                return { stopRequested: false };
+              }
+              try {
+                return (
+                  (await chapterBridge.reportReadAloudChapterBoundary(signal)) ?? {
+                    stopRequested: false,
+                  }
+                );
+              } catch {
+                return { stopRequested: false };
+              }
+            },
+          }
+        : {}),
       onChange: (snapshot) => {
         setReadAloudState(snapshot);
       },
@@ -1076,6 +1128,9 @@ export function ReadingRoomView({
         setNarrationProviders(nextState.providers?.tts ?? []);
         setNarrationActiveSlot(nextState.workerHealth?.active_tts ?? null);
         setNarrationModelDownloads(nextState.modelDownloads ?? {});
+        if (nextState.readAloudTimer) {
+          setReadAloudTimer(nextState.readAloudTimer);
+        }
       }
     });
     const unsubCommand = window.tranquility?.onReadAloudCommand?.((message) => {
@@ -2116,6 +2171,21 @@ export function ReadingRoomView({
     void window.tranquility?.openSettings?.({ section: "read-aloud" }).catch(() => {});
   }, []);
 
+  const handleSelectSleepTimer = useCallback((mode: ReadAloudSleepTimerMode) => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.setReadAloudSleepTimer !== "function") {
+      return;
+    }
+    void bridge
+      .setReadAloudSleepTimer({ mode })
+      .then((snapshot) => {
+        if (snapshot) {
+          setReadAloudTimer(snapshot);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (!readAloudFabVisible && narrationPopoverOpen) {
       setNarrationPopoverOpen(false);
@@ -2580,8 +2650,10 @@ export function ReadingRoomView({
           onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
           onDismissError={() => readAloudControllerRef.current?.dismissError()}
           hasSpokenPlace={readAloudState.hasSpokenPlace}
+          sleepTimer={readAloudTimer}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
+          onOpenSleepTimer={() => setNarrationPopoverOpen(true)}
           narrationTriggerRef={narrationTriggerRef}
         >
           <NarrationPopover
@@ -2596,6 +2668,8 @@ export function ReadingRoomView({
             readiness={narrationReadiness}
             hasSpokenPlace={readAloudState.hasSpokenPlace}
             spokenPlaceNotice={readAloudState.spokenPlaceNotice}
+            sleepTimer={readAloudTimer}
+            onSelectSleepTimer={handleSelectSleepTimer}
             onUpdateOverrides={handleUpdateNarrationOverrides}
             onResetOverrides={handleResetNarrationOverrides}
             onOpenReadAloudSettings={handleOpenReadAloudSettings}

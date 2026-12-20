@@ -1,5 +1,6 @@
 import {
   Button,
+  Clock,
   FabPill,
   Headphones,
   Icon,
@@ -15,6 +16,11 @@ import {
   X,
   cn,
 } from "@tranquility/design-system";
+import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  type ReadAloudSleepTimerSnapshot,
+  formatReadAloudSleepTimerRemaining,
+} from "@tranquility/shared";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { ReadAloudStatus } from "./read-aloud-controller.js";
 
@@ -58,8 +64,10 @@ export interface ReadAloudFabProps {
   onOpenSettings: () => void;
   onDismissError: () => void;
   hasSpokenPlace?: boolean;
+  sleepTimer?: ReadAloudSleepTimerSnapshot;
   narrationSettingsOpen: boolean;
   onOpenNarrationSettings: () => void;
+  onOpenSleepTimer?: () => void;
   narrationTriggerRef?: RefObject<HTMLButtonElement>;
   children?: ReactNode;
 }
@@ -87,8 +95,10 @@ export function ReadAloudFab({
   onOpenSettings,
   onDismissError,
   hasSpokenPlace = false,
+  sleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   narrationSettingsOpen,
   onOpenNarrationSettings,
+  onOpenSleepTimer,
   narrationTriggerRef,
   children,
 }: ReadAloudFabProps) {
@@ -137,6 +147,15 @@ export function ReadAloudFab({
       : hasSpokenPlace
         ? "Resume from last spoken sentence"
         : "Play Read-Aloud";
+  const timerArmed = sleepTimer.mode !== "off";
+  const timerReadout =
+    sleepTimer.mode === "end-of-chapter"
+      ? null
+      : formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs);
+  const timerLabel =
+    sleepTimer.mode === "end-of-chapter"
+      ? "Sleep timer: stops at the end of this chapter"
+      : `Sleep timer: ${timerReadout} remaining`;
 
   const renderSpinner = (className?: string) => (
     <svg
@@ -343,7 +362,20 @@ export function ReadAloudFab({
           {formatSpeed(speed)}
         </button>
 
-        <span aria-hidden="true" className="w-px h-4 bg-outline-variant/80 shrink-0" />
+        {timerArmed ? (
+          <button
+            type="button"
+            aria-label={timerLabel}
+            title={timerLabel}
+            aria-haspopup="dialog"
+            aria-expanded={narrationSettingsOpen}
+            onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
+            className="px-2 py-1 rounded-full inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-on-surface bg-primary/10 hover:bg-primary/18 active:scale-95 transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Icon icon={Clock} size="xs" />
+            {timerReadout !== null ? <span>{timerReadout}</span> : null}
+          </button>
+        ) : null}
 
         <button
           ref={narrationTriggerRef}

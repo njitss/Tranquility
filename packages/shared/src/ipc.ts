@@ -23,6 +23,15 @@ import { DictationStatusSchema } from "./dictation.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
+import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  type ReadAloudActiveChapterRequest,
+  type ReadAloudChapterBoundaryRequest,
+  type ReadAloudChapterBoundaryResult,
+  type ReadAloudSleepTimerSnapshot,
+  ReadAloudSleepTimerSnapshotSchema,
+  type SetReadAloudSleepTimerRequest,
+} from "./read-aloud-sleep-timer.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
   SyncConnectResult,
@@ -118,6 +127,9 @@ export const DesktopAppStateSchema = z.object({
   readAloudShortcut: ReadAloudShortcutStateSchema.default(DEFAULT_READ_ALOUD_SHORTCUT_STATE),
   dictation: DictationStatusSchema.default({}),
   modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
+  readAloudTimer: ReadAloudSleepTimerSnapshotSchema.default(
+    DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  ),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 
@@ -149,6 +161,13 @@ export interface TranquilityBridge {
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;
   stopReadAloud?(request?: ReadAloudStopRequest): Promise<void>;
+  setReadAloudSleepTimer?(
+    request: SetReadAloudSleepTimerRequest,
+  ): Promise<ReadAloudSleepTimerSnapshot>;
+  reportReadAloudActiveChapter?(request: ReadAloudActiveChapterRequest): Promise<void>;
+  reportReadAloudChapterBoundary?(
+    request: ReadAloudChapterBoundaryRequest,
+  ): Promise<ReadAloudChapterBoundaryResult>;
   onTtsAudioFrame?(listener: (frame: TTSAudioStreamFrame) => void): () => void;
   ackTtsSentence?(ack: TTSStreamAck): Promise<void>;
   reportTtsPlaybackProgress?(progress: TTSPlaybackProgress): Promise<void>;

@@ -3,8 +3,11 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type NarrationSettings,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
+  type ReadAloudSleepTimerSnapshot,
   type ResolvedNarrationSettings,
   SPOKEN_PLACE_RESUME_CAPTION,
   SPOKEN_PLACE_UNRESOLVED_NOTICE,
@@ -161,6 +164,8 @@ interface HarnessProps {
   readiness?: NarrationReadinessState;
   hasSpokenPlace?: boolean;
   spokenPlaceNotice?: string | null;
+  sleepTimer?: ReadAloudSleepTimerSnapshot;
+  onSelectSleepTimer?: (mode: ReadAloudSleepTimerMode) => void;
   onUpdate?: (patch: Parameters<NarrationPopoverProps["onUpdateOverrides"]>[0]) => void;
   onReset?: () => void;
   onOpenReadAloudSettings?: () => void;
@@ -175,6 +180,8 @@ function NarrationHarness({
   readiness = null,
   hasSpokenPlace = false,
   spokenPlaceNotice = null,
+  sleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  onSelectSleepTimer = vi.fn(),
   onUpdate = vi.fn(),
   onReset = vi.fn(),
   onOpenReadAloudSettings = vi.fn(),
@@ -219,6 +226,8 @@ function NarrationHarness({
         readiness={readiness}
         hasSpokenPlace={hasSpokenPlace}
         spokenPlaceNotice={spokenPlaceNotice}
+        sleepTimer={sleepTimer}
+        onSelectSleepTimer={onSelectSleepTimer}
         onUpdateOverrides={handleUpdate}
         onResetOverrides={handleReset}
         onOpenReadAloudSettings={onOpenReadAloudSettings}
@@ -602,6 +611,148 @@ describe("NarrationPopover", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Read-Aloud Settings" }));
     expect(onOpenReadAloudSettings).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: "Narration" })).toBeInTheDocument();
+  });
+
+  it("renders the Sleep timer section with disabled Off when unavailable and agreed options", () => {
+    const onSelectSleepTimer = vi.fn();
+    render(
+      <NarrationHarness
+        sleepTimer={{
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          mode: "off",
+          available: false,
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    const { dialog } = openDialog();
+    expect(within(dialog).getByText("Sleep timer")).toBeInTheDocument();
+    const off = within(dialog).getByRole("button", { name: "Off" });
+    expect(off).toBeDisabled();
+    expect(off).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["End of chapter", "15 minutes", "30 minutes", "45 minutes", "60 minutes"]) {
+      const button = within(dialog).getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-pressed", "false");
+    }
+    expect(within(dialog).queryByRole("timer")).not.toBeInTheDocument();
+    fireEvent.click(off);
+    expect(onSelectSleepTimer).not.toHaveBeenCalled();
+  });
+
+  it("shows armed timer status copy with role=timer and aria-live=off, dispatches mode selection, and keeps ticking out of live announcements", () => {
+    const onSelectSleepTimer = vi.fn();
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const { rerender } = render(
+      <NarrationHarness
+        sleepTimer={{
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          playback: "speaking",
+          available: true,
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    const { dialog } = openDialog();
+    const fifteen = within(dialog).getByRole("button", { name: "15 minutes" });
+    fireEvent.click(fifteen);
+    expect(onSelectSleepTimer).toHaveBeenLastCalledWith("15m");
+    fireEvent.click(within(dialog).getByRole("button", { name: "End of chapter" }));
+    expect(onSelectSleepTimer).toHaveBeenLastCalledWith("end-of-chapter");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Off" }));
+    expect(onSelectSleepTimer).toHaveBeenLastCalledWith("off");
+
+    rerender(<NarrationHarness sleepTimer={armed} onSelectSleepTimer={onSelectSleepTimer} />);
+    const timer = within(dialog).getByRole("timer");
+    expect(timer).toHaveAttribute("aria-live", "off");
+    expect(timer).toHaveTextContent("Stops in 14:52.");
+    expect(within(dialog).getByRole("button", { name: "15 minutes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const status = within(dialog).getByRole("status");
+    expect(status).toHaveTextContent("Sleep timer set to 15 minutes.");
+    const announcedOnce = status.textContent;
+
+    rerender(
+      <NarrationHarness
+        sleepTimer={{ ...armed, remainingMs: 14 * 60 * 1000 + 51 * 1000 }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    expect(within(dialog).getByRole("timer")).toHaveTextContent("Stops in 14:51.");
+    expect(within(dialog).getByRole("status").textContent).toBe(announcedOnce);
+
+    rerender(
+      <NarrationHarness
+        sleepTimer={{
+          ...armed,
+          mode: "30m",
+          remainingMs: 30 * 60 * 1000,
+          lastChange: "changed",
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Sleep timer set to 30 minutes.");
+
+    rerender(
+      <NarrationHarness
+        sleepTimer={{
+          ...armed,
+          mode: "end-of-chapter",
+          remainingMs: null,
+          endOfChapter: { chapterKey: "ch-1", isFinalChapter: false },
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    expect(within(dialog).getByRole("timer")).toHaveTextContent(
+      "Stops at the end of this chapter.",
+    );
+    expect(within(dialog).getByRole("button", { name: "End of chapter" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Sleep timer set to end of chapter.",
+    );
+
+    rerender(
+      <NarrationHarness
+        sleepTimer={{ ...armed, mode: "off", remainingMs: null, lastChange: "cancelled" }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Sleep timer off.");
+    expect(within(dialog).queryByRole("timer")).not.toBeInTheDocument();
+
+    rerender(
+      <NarrationHarness
+        sleepTimer={{ ...armed, mode: "off", remainingMs: null, lastChange: "cancelled" }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    rerender(<NarrationHarness sleepTimer={armed} onSelectSleepTimer={onSelectSleepTimer} />);
+    rerender(
+      <NarrationHarness
+        sleepTimer={{
+          ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+          lastChange: "expired",
+        }}
+        onSelectSleepTimer={onSelectSleepTimer}
+      />,
+    );
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Sleep timer ended.");
   });
 
   it("shows the muted resume caption only when a spoken place exists and renders unresolved status inline", () => {
