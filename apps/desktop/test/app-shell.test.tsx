@@ -12,6 +12,7 @@ import {
   type LibraryRpcRequest,
   type TTSAudioStreamFrame,
   type TTSStreamAck,
+  type UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
@@ -42,6 +43,10 @@ function installBridgeMock(overrides?: {
   onLibraryChanged?: (listener: (event: LibraryChangeEvent) => void) => () => void;
   onTtsAudioFrame?: (listener: (frame: TTSAudioStreamFrame) => void) => () => void;
   ackTtsSentence?: (ack: TTSStreamAck) => Promise<void>;
+  getUpdateState?: () => Promise<UpdateStateSnapshot>;
+  checkForUpdates?: () => Promise<UpdateStateSnapshot>;
+  openUpdateRelease?: () => Promise<void>;
+  onUpdateStateChanged?: (listener: (state: UpdateStateSnapshot) => void) => () => void;
 }) {
   const original = window.tranquility;
   const mockBridge = {
@@ -58,6 +63,12 @@ function installBridgeMock(overrides?: {
     onLibraryChanged: overrides?.onLibraryChanged ?? vi.fn().mockReturnValue(() => {}),
     ...(overrides?.onTtsAudioFrame ? { onTtsAudioFrame: overrides.onTtsAudioFrame } : {}),
     ...(overrides?.ackTtsSentence ? { ackTtsSentence: overrides.ackTtsSentence } : {}),
+    ...(overrides?.getUpdateState ? { getUpdateState: overrides.getUpdateState } : {}),
+    ...(overrides?.checkForUpdates ? { checkForUpdates: overrides.checkForUpdates } : {}),
+    ...(overrides?.openUpdateRelease ? { openUpdateRelease: overrides.openUpdateRelease } : {}),
+    ...(overrides?.onUpdateStateChanged
+      ? { onUpdateStateChanged: overrides.onUpdateStateChanged }
+      : {}),
   };
 
   Object.defineProperty(window, "tranquility", {
@@ -767,6 +778,162 @@ describe("AppShell", () => {
         configurable: true,
         value: originalAudioContext,
       });
+      restore();
+    }
+  });
+
+  it("owns a single update-state subscription, shows and clears the sidebar Settings dot, and routes Updates actions through the bridge", async () => {
+    const repository = createTestLibraryRepository();
+    const idleState: UpdateStateSnapshot = {
+      phase: "idle",
+      currentVersion: "0.1.0",
+      checkingTrigger: null,
+      release: null,
+      failure: null,
+      disabledReason: null,
+    };
+    const availableState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "update-available",
+      release: {
+        version: "0.2.0",
+        tag: "v0.2.0",
+        title: "Tranquility v0.2.0",
+        notes: "Release notes body",
+        releaseUrl: "https://github.com/njitss/Tranquility/releases/tag/v0.2.0",
+        publishedAt: null,
+      },
+    };
+    const upToDateState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "up-to-date",
+    };
+    const checkingState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "checking",
+      checkingTrigger: "manual",
+    };
+    const unavailableState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "unavailable",
+      failure: { reason: "network", trigger: "automatic" },
+    };
+    const disabledState: UpdateStateSnapshot = {
+      ...idleState,
+      phase: "disabled",
+      disabledReason: "mock",
+    };
+
+    let updateListener: ((state: UpdateStateSnapshot) => void) | null = null;
+    const unsubscribe = vi.fn();
+    const getUpdateState = vi.fn().mockResolvedValue(structuredClone(idleState));
+    const checkForUpdates = vi.fn().mockResolvedValue(structuredClone(availableState));
+    const openUpdateRelease = vi.fn().mockResolvedValue(undefined);
+    const onUpdateStateChanged = vi.fn().mockImplementation((listener) => {
+      updateListener = listener;
+      return unsubscribe;
+    });
+    const { restore } = installBridgeMock({
+      getUpdateState,
+      checkForUpdates,
+      openUpdateRelease,
+      onUpdateStateChanged,
+    });
+
+    try {
+      const { unmount } = render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => expect(getUpdateState).toHaveBeenCalledTimes(1));
+      expect(onUpdateStateChanged).toHaveBeenCalledTimes(1);
+
+      expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+
+      act(() => {
+        updateListener?.(structuredClone(availableState));
+      });
+
+      const settingsButton = screen.getByRole("button", {
+        name: "Settings — update available",
+      });
+      expect(settingsButton).toBeVisible();
+      const dot = screen.getByTestId("settings-update-dot");
+      expect(dot).toHaveAttribute("aria-hidden", "true");
+      expect(dot).toHaveClass("bg-primary");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /dismiss/i })).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/update available/i, { selector: "[role='banner']" }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(settingsButton);
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.getByTestId("settings-update-dot")).toBeInTheDocument();
+      expect(getUpdateState).toHaveBeenCalledTimes(1);
+      expect(
+        within(screen.getByTestId("updates-row")).getByText("· v0.2.0 available"),
+      ).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: /Collapse sidebar/i }));
+      expect(screen.getByRole("button", { name: "Settings — update available" })).toBeVisible();
+      expect(screen.getByTestId("settings-update-dot")).toBeInTheDocument();
+
+      const row = screen.getByTestId("updates-row");
+      await act(async () => {
+        fireEvent.click(within(row).getByRole("button", { name: "Check for updates" }));
+      });
+      expect(checkForUpdates).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(row).getByRole("button", { name: "Download update v0.2.0" }));
+      fireEvent.click(within(row).getByRole("button", { name: "View release notes" }));
+      expect(openUpdateRelease).toHaveBeenCalledTimes(2);
+      expect(openUpdateRelease.mock.calls.every((call) => call.length === 0)).toBe(true);
+
+      act(() => {
+        updateListener?.(structuredClone(upToDateState));
+      });
+      expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+      expect(within(screen.getByTestId("updates-row")).getByText("Up to date")).toBeVisible();
+
+      for (const state of [checkingState, unavailableState, disabledState]) {
+        act(() => {
+          updateListener?.(structuredClone(state));
+        });
+        expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+      }
+
+      unmount();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not fabricate an Updates row or sidebar dot while update state is unresolved", async () => {
+    const repository = createTestLibraryRepository();
+    const getUpdateState = vi.fn(() => new Promise<UpdateStateSnapshot>(() => {}));
+    const onUpdateStateChanged = vi.fn().mockReturnValue(() => {});
+    const { restore } = installBridgeMock({
+      getUpdateState,
+      onUpdateStateChanged,
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => expect(getUpdateState).toHaveBeenCalledTimes(1));
+      expect(onUpdateStateChanged).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("settings-update-dot")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Settings$/ }));
+      expect(await screen.findByTestId("general-section")).toBeInTheDocument();
+      expect(screen.queryByTestId("updates-row")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Updates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^v0\.1\.0$/)).not.toBeInTheDocument();
+    } finally {
       restore();
     }
   });
