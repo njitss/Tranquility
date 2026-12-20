@@ -110,3 +110,50 @@ export const LibraryBackupExportResultSchema = z.discriminatedUnion("status", [
     .strict(),
 ]);
 export type LibraryBackupExportResult = z.infer<typeof LibraryBackupExportResultSchema>;
+
+export const LibraryBackupRestoreErrorReasonSchema = z.enum([
+  "newer-format",
+  "invalid",
+  "unavailable",
+]);
+export type LibraryBackupRestoreErrorReason = z.infer<typeof LibraryBackupRestoreErrorReasonSchema>;
+
+export const LibraryBackupRestorePrepareResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("cancelled") }).strict(),
+  z
+    .object({
+      status: z.literal("error"),
+      reason: LibraryBackupRestoreErrorReasonSchema,
+      message: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("ready"),
+      restoreToken: z.string().min(1),
+      summary: LibraryBackupPreviewSchema,
+    })
+    .strict(),
+]);
+export type LibraryBackupRestorePrepareResult = z.infer<
+  typeof LibraryBackupRestorePrepareResultSchema
+>;
+
+export const LibraryBackupRestoreConfirmErrorReasonSchema = z.enum(["invalid-token", "failed"]);
+export type LibraryBackupRestoreConfirmErrorReason = z.infer<
+  typeof LibraryBackupRestoreConfirmErrorReasonSchema
+>;
+
+export const LibraryBackupRestoreConfirmResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("restored") }).strict(),
+  z
+    .object({
+      status: z.literal("error"),
+      reason: LibraryBackupRestoreConfirmErrorReasonSchema,
+      message: z.string().min(1),
+    })
+    .strict(),
+]);
+export type LibraryBackupRestoreConfirmResult = z.infer<
+  typeof LibraryBackupRestoreConfirmResultSchema
+>;

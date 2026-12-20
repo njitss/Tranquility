@@ -135,6 +135,20 @@ export class BookBlobStore {
     return { sha256, ext: normalizedExt, path };
   }
 
+  putCoverFromFile(
+    sourcePath: string,
+    ext: string,
+    precomputedSha256?: string,
+  ): { sha256: string; ext: string; path: string } {
+    const normalizedExt = normalizeCoverExt(ext);
+    const sha256 = precomputedSha256
+      ? assertSha256(precomputedSha256)
+      : sha256Hex(readFileSync(sourcePath));
+    const path = this.getCoverPath(sha256, normalizedExt);
+    copyAtomic(path, sourcePath);
+    return { sha256, ext: normalizedExt, path };
+  }
+
   deleteIfUnreferenced(
     kind: "epub" | "cover",
     sha256: string,
