@@ -80,6 +80,7 @@ export {
   Info,
   Library,
   List,
+  LoaderCircle,
   Maximize2,
   Menu,
   MessageSquare,
