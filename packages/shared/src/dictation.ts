@@ -182,6 +182,8 @@ export type DictationEngineStatus = z.infer<typeof DictationEngineStatusSchema>;
 
 export const DictationStatusSchema = DictationEngineStatusSchema.extend({
   shortcut: DictationShortcutStateSchema.default({}),
+  downloadProgress: z.number().min(0).max(100).nullable().default(null),
+  downloadError: z.boolean().default(false),
 });
 export type DictationStatus = z.infer<typeof DictationStatusSchema>;
 
@@ -201,6 +203,11 @@ export const DictationStopResultSchema = z.object({
 });
 export type DictationStopResult = z.infer<typeof DictationStopResultSchema>;
 
+export interface DictationPrepareRequest {
+  language: string;
+  onProgress?: (progress: number) => void;
+}
+
 export interface DictationEngine {
   getStatus(): Promise<DictationEngineStatus>;
   start(request: DictationEngineStartRequest): Promise<void>;
@@ -208,4 +215,6 @@ export interface DictationEngine {
   cancel(): Promise<void> | void;
   dispose(): Promise<void> | void;
   subscribeToStatus?(listener: (status: DictationEngineStatus) => void): () => void;
+  prepareLanguage?(request: DictationPrepareRequest): Promise<void>;
+  cancelPrepareLanguage?(): void;
 }

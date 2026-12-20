@@ -60,6 +60,8 @@ function createState(overrides?: Partial<DesktopAppState>): DesktopAppState {
         accelerator: "Alt+Space",
         unavailableReason: null,
       },
+      downloadProgress: null,
+      downloadError: false,
     },
     ...overrides,
   };
@@ -75,6 +77,7 @@ function createBridge(
   const requestSpeechRecognitionPermission = vi.fn().mockResolvedValue("granted");
   const requestAccessibilityPermission = vi.fn().mockResolvedValue("granted");
   const requestInputMonitoringPermission = vi.fn().mockResolvedValue("granted");
+  const downloadDictationLanguage = vi.fn().mockResolvedValue(initialState.dictation);
   const bridge: TranquilityBridge = {
     getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
     updateSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
@@ -99,6 +102,7 @@ function createBridge(
     requestSpeechRecognitionPermission,
     requestAccessibilityPermission,
     requestInputMonitoringPermission,
+    downloadDictationLanguage,
     ...overrides,
   };
   return {
@@ -114,6 +118,9 @@ function createBridge(
     >,
     requestInputMonitoringPermission:
       bridge.requestInputMonitoringPermission as unknown as ReturnType<typeof vi.fn>,
+    downloadDictationLanguage: bridge.downloadDictationLanguage as unknown as ReturnType<
+      typeof vi.fn
+    >,
     emitState: (next: DesktopAppState) => stateListener?.(next),
   };
 }
@@ -331,5 +338,212 @@ describe("General System Permissions compact onboarding", () => {
       expect(screen.getByTestId("system-permissions-row")).toBeVisible();
       expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("Settings Dictation language download wiring", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  const missingAssetsState = (overrides?: Partial<DesktopAppState>) =>
+    createState({
+      dictation: {
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        state: "unavailable",
+        reason: "assets-missing",
+        requestedLanguage: "auto",
+        resolvedLocale: "en-US",
+        supportedLanguages: [
+          {
+            id: "en-US",
+            label: "English (United States)",
+            onDevice: true,
+            assetStatus: "downloadable",
+          },
+          {
+            id: "de-DE",
+            label: "German (Germany)",
+            onDevice: true,
+            assetStatus: "downloadable",
+          },
+        ],
+        shortcut: {
+          status: "registered",
+          accelerator: "Alt+Space",
+          unavailableReason: null,
+        },
+        downloadProgress: null,
+        downloadError: false,
+      },
+      ...overrides,
+    });
+
+  it("wires the compact Download Language action to main, shows downloading progress with disabled controls, and transitions to ready without automatic downloads", async () => {
+    const initialState = missingAssetsState();
+    let resolveDownload!: (status: DesktopAppState["dictation"]) => void;
+    const pendingDownload = new Promise<DesktopAppState["dictation"]>((resolve) => {
+      resolveDownload = resolve;
+    });
+    const bridgeMock = createBridge(initialState, {
+      downloadDictationLanguage: vi.fn(() => pendingDownload),
+    });
+    renderSettings(bridgeMock.bridge);
+
+    const section = await screen.findByTestId("dictation-section");
+    await waitFor(() =>
+      expect(within(section).getByRole("button", { name: "Download Language" })).toBeEnabled(),
+    );
+    expect(bridgeMock.downloadDictationLanguage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(bridgeMock.refreshPermissions).toHaveBeenCalledTimes(1));
+    expect(bridgeMock.downloadDictationLanguage).not.toHaveBeenCalled();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Download Language" }));
+    expect(bridgeMock.downloadDictationLanguage).toHaveBeenCalledTimes(1);
+    expect(bridgeMock.downloadDictationLanguage).toHaveBeenCalledWith();
+
+    await act(async () => {
+      bridgeMock.emitState(
+        missingAssetsState({
+          dictation: {
+            ...initialState.dictation,
+            reason: "assets-downloading",
+            downloadProgress: 48,
+          },
+        }),
+      );
+    });
+    expect(
+      within(section).getByText("Downloading on-device speech for English (United States)…"),
+    ).toBeInTheDocument();
+    expect(
+      within(section).getByRole("progressbar", {
+        name: "Downloading on-device speech for English (United States)",
+      }),
+    ).toHaveAttribute("aria-valuenow", "48");
+    expect(within(section).getByRole("button", { name: /Downloading…/ })).toBeDisabled();
+
+    fireEvent.click(within(section).getByRole("button", { name: "On-Device Speech Engine" }));
+    expect(within(section).getByLabelText("Language")).toBeDisabled();
+    expect(within(section).getByRole("radio", { name: "Hold" })).toBeDisabled();
+    expect(within(section).getByRole("radio", { name: "Toggle" })).toBeDisabled();
+
+    await act(async () => {
+      bridgeMock.emitState(
+        createState({
+          dictation: {
+            ...initialState.dictation,
+            state: "ready",
+            reason: null,
+            downloadProgress: null,
+            downloadError: false,
+          },
+        }),
+      );
+      resolveDownload({ ...initialState.dictation, state: "ready", reason: null });
+    });
+    expect(within(section).getByText("Apple Speech · On-device · Ready")).toBeInTheDocument();
+    expect(
+      within(section).queryByRole("button", { name: /Download Language|Downloading…/ }),
+    ).not.toBeInTheDocument();
+    expect(within(section).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(within(section).getByLabelText("Language")).toBeEnabled();
+    expect(within(section).getByRole("radio", { name: "Hold" })).toBeEnabled();
+    expect(within(section).getByRole("radio", { name: "Toggle" })).toBeEnabled();
+  });
+
+  it("shows inline failure alert with retry, and re-evaluates download availability after language changes", async () => {
+    const initialState = missingAssetsState();
+    const bridgeMock = createBridge(initialState);
+    const settings = createSettings();
+    const onUpdateSettings = vi.fn();
+    const view = render(
+      <SettingsView
+        bridge={bridgeMock.bridge}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    const section = await screen.findByTestId("dictation-section");
+    await waitFor(() =>
+      expect(within(section).getByRole("button", { name: "Download Language" })).toBeEnabled(),
+    );
+
+    await act(async () => {
+      bridgeMock.emitState(
+        missingAssetsState({
+          dictation: {
+            ...initialState.dictation,
+            downloadError: true,
+            downloadProgress: null,
+          },
+        }),
+      );
+    });
+    const alert = within(section).getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t download on-device speech. Try again.");
+    expect(
+      within(section).queryByRole("button", { name: "Download Language" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Retry" }));
+    expect(bridgeMock.downloadDictationLanguage).toHaveBeenCalledTimes(1);
+
+    const updatedSettings = createSettings((draft) => {
+      draft.stt.language = "de-DE";
+    });
+    view.rerender(
+      <SettingsView
+        bridge={bridgeMock.bridge}
+        settings={updatedSettings}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+    await act(async () => {
+      bridgeMock.emitState(
+        missingAssetsState({
+          dictation: {
+            ...initialState.dictation,
+            requestedLanguage: "de-DE",
+            resolvedLocale: "de-DE",
+            downloadError: false,
+            downloadProgress: null,
+          },
+        }),
+      );
+    });
+    expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Download Language" })).toBeEnabled();
+    expect(bridgeMock.downloadDictationLanguage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      bridgeMock.emitState(
+        missingAssetsState({
+          dictation: {
+            ...initialState.dictation,
+            state: "unavailable",
+            reason: "locale-unsupported",
+            requestedLanguage: "de-DE",
+            resolvedLocale: null,
+            supportedLanguages: [],
+            downloadError: false,
+            downloadProgress: null,
+          },
+        }),
+      );
+    });
+    expect(
+      within(section).queryByRole("button", { name: "Download Language" }),
+    ).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(
+      within(section).getByText(
+        "On-device Dictation isn’t available for this language on this Mac.",
+      ),
+    ).toBeInTheDocument();
   });
 });

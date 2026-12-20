@@ -12,9 +12,11 @@ import {
   type DictationHelperCapabilitiesEvent,
   DictationHelperCapabilitiesEventSchema,
   DictationHelperInjectResultSchema,
+  DictationHelperPrepareEventSchema,
   DictationHelperSessionEventSchema,
   DictationHelperSpeechAuthorizationResultSchema,
   type DictationLanguageAssetStatus,
+  type DictationPrepareRequest,
   type DictationStopResult,
   type DictationUnavailableReason,
   type PermissionStatus,
@@ -1135,6 +1137,10 @@ export class DarwinSelectionCaptureAdapter {
   }
 }
 
+export const APPLE_DICTATION_PREPARE_TIMEOUT_MS = 10 * 60_000;
+// The helper's prepare cancellation fallback waits 5 s before releasing the
+// reserved locale and exiting; keep the prepare force-kill grace above it.
+export const APPLE_DICTATION_PREPARE_FORCE_KILL_MS = 6_000;
 export const APPLE_DICTATION_READY_TIMEOUT_MS = 3000;
 export const APPLE_DICTATION_FINALIZATION_TIMEOUT_MS = 5000;
 export const APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS = 55_000;
@@ -1349,6 +1355,19 @@ interface AppleDictationSession {
   };
 }
 
+interface ApplePrepareOperation {
+  child: ChildProcess;
+  settled: boolean;
+  intentionalClose: boolean;
+  exited: boolean;
+  killed: boolean;
+  timer: NodeJS.Timeout | null;
+  forceKillTimer: NodeJS.Timeout | null;
+  resolve: () => void;
+  reject: (error: Error) => void;
+  onProgress?: (progress: number) => void;
+}
+
 export interface AppleDictationEngineOptions {
   helperPath: string;
   getLanguage?: () => string;
@@ -1358,6 +1377,7 @@ export interface AppleDictationEngineOptions {
   finalizationTimeoutMs?: number;
   fallbackAutoFinalizeMs?: number;
   checkTimeoutMs?: number;
+  prepareTimeoutMs?: number;
 }
 
 export class AppleDictationEngine implements DictationEngine {
@@ -1369,9 +1389,11 @@ export class AppleDictationEngine implements DictationEngine {
   private readonly finalizationTimeoutMs: number;
   private readonly fallbackAutoFinalizeMs: number;
   private readonly checkTimeoutMs: number;
+  private readonly prepareTimeoutMs: number;
   private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
   private lastApi: "speech-analyzer" | "sf-speech" | null = null;
   private session: AppleDictationSession | null = null;
+  private prepareOperation: ApplePrepareOperation | null = null;
   private disposed = false;
 
   constructor(options: AppleDictationEngineOptions) {
@@ -1385,6 +1407,7 @@ export class AppleDictationEngine implements DictationEngine {
     this.fallbackAutoFinalizeMs =
       options.fallbackAutoFinalizeMs ?? APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 3000;
+    this.prepareTimeoutMs = options.prepareTimeoutMs ?? APPLE_DICTATION_PREPARE_TIMEOUT_MS;
   }
 
   private publishStatus(status: DictationEngineStatus): void {
@@ -1945,6 +1968,187 @@ export class AppleDictationEngine implements DictationEngine {
     return this.requestStop(session);
   }
 
+  private clearPrepareForceKillTimer(operation: ApplePrepareOperation): void {
+    if (operation.forceKillTimer) {
+      clearTimeout(operation.forceKillTimer);
+      operation.forceKillTimer = null;
+    }
+  }
+
+  private cleanupPrepareChild(operation: ApplePrepareOperation): void {
+    endHelperStdin(operation.child);
+    if (operation.exited) {
+      return;
+    }
+    if (!operation.killed) {
+      operation.killed = true;
+      try {
+        operation.child.kill("SIGTERM");
+      } catch {
+        // Ignore already-exited helpers.
+      }
+    }
+    if (!operation.exited && !operation.forceKillTimer) {
+      const timer = setTimeout(() => {
+        operation.forceKillTimer = null;
+        if (!operation.exited) {
+          try {
+            operation.child.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited helpers.
+          }
+        }
+      }, APPLE_DICTATION_PREPARE_FORCE_KILL_MS);
+      timer.unref?.();
+      operation.forceKillTimer = timer;
+    }
+  }
+
+  private settlePrepare(
+    operation: ApplePrepareOperation,
+    outcome: { ok: true } | { ok: false; error: Error },
+  ): void {
+    if (operation.settled) {
+      return;
+    }
+    operation.settled = true;
+    if (operation.timer) {
+      clearTimeout(operation.timer);
+      operation.timer = null;
+    }
+    if (this.prepareOperation === operation) {
+      this.prepareOperation = null;
+    }
+    operation.intentionalClose = true;
+    this.cleanupPrepareChild(operation);
+    if (outcome.ok) {
+      operation.resolve();
+    } else {
+      operation.reject(outcome.error);
+    }
+  }
+
+  prepareLanguage(request: DictationPrepareRequest): Promise<void> {
+    if (this.disposed || this.prepareOperation) {
+      return Promise.reject(new DictationEngineError("bad-request"));
+    }
+    const language = request.language.trim();
+    if (!language) {
+      return Promise.reject(new DictationEngineError("bad-request"));
+    }
+    let child: ChildProcess;
+    try {
+      child = this.spawnFn(this.helperPath, ["dictation-prepare", "--locale", language], {
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: this.env ?? process.env,
+      });
+    } catch {
+      return Promise.reject(new DictationEngineError("helper-unavailable"));
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      const operation: ApplePrepareOperation = {
+        child,
+        settled: false,
+        intentionalClose: false,
+        exited: false,
+        killed: false,
+        timer: null,
+        forceKillTimer: null,
+        resolve,
+        reject,
+        onProgress: request.onProgress,
+      };
+      this.prepareOperation = operation;
+
+      const reader = new HelperLineReader((line) => {
+        if (operation.settled || operation.intentionalClose) {
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          return;
+        }
+        const event = DictationHelperPrepareEventSchema.safeParse(parsed);
+        if (!event.success) {
+          return;
+        }
+        if (event.data.type === "progress") {
+          operation.onProgress?.(event.data.progress);
+          return;
+        }
+        if (event.data.type === "installed") {
+          this.settlePrepare(operation, { ok: true });
+          return;
+        }
+        this.settlePrepare(operation, {
+          ok: false,
+          error: new DictationEngineError(event.data.code),
+        });
+      });
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        if (!operation.settled && !operation.intentionalClose) {
+          reader.push(chunk);
+        }
+      });
+      child.stderr?.on("data", () => {
+        // Diagnostics are never surfaced or stored.
+      });
+
+      const failUnexpectedExit = (code: "helper-crash" | "helper-unavailable"): void => {
+        if (operation.intentionalClose || operation.settled) {
+          return;
+        }
+        this.settlePrepare(operation, { ok: false, error: new DictationEngineError(code) });
+      };
+
+      child.once("error", () => {
+        operation.exited = true;
+        this.clearPrepareForceKillTimer(operation);
+        failUnexpectedExit("helper-unavailable");
+      });
+      child.once("close", () => {
+        operation.exited = true;
+        this.clearPrepareForceKillTimer(operation);
+        failUnexpectedExit("helper-crash");
+      });
+      child.once("exit", () => {
+        operation.exited = true;
+        this.clearPrepareForceKillTimer(operation);
+        if (isChildStdoutStillOpen(child)) {
+          return;
+        }
+        failUnexpectedExit("helper-crash");
+      });
+
+      operation.timer = setTimeout(() => {
+        operation.timer = null;
+        if (operation.settled || operation.intentionalClose) {
+          return;
+        }
+        this.settlePrepare(operation, {
+          ok: false,
+          error: new DictationEngineError("timeout"),
+        });
+      }, this.prepareTimeoutMs);
+    });
+  }
+
+  cancelPrepareLanguage(): void {
+    const operation = this.prepareOperation;
+    if (!operation) {
+      return;
+    }
+    this.settlePrepare(operation, {
+      ok: false,
+      error: new DictationEngineError("canceled"),
+    });
+  }
+
   cancel(): void {
     const session = this.session;
     if (!session) {
@@ -1967,6 +2171,7 @@ export class AppleDictationEngine implements DictationEngine {
       return;
     }
     this.disposed = true;
+    this.cancelPrepareLanguage();
     if (this.session) {
       this.cancel();
     }

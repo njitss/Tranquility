@@ -25,7 +25,7 @@ import type {
   LibraryBackupRestoreConfirmResult,
   LibraryBackupRestorePrepareResult,
 } from "./backup.js";
-import { DictationStatusSchema } from "./dictation.js";
+import { type DictationStatus, DictationStatusSchema } from "./dictation.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
@@ -190,6 +190,7 @@ export interface TranquilityBridge {
   requestAccessibilityPermission?(): Promise<PermissionStatus>;
   requestInputMonitoringPermission?(): Promise<PermissionStatus>;
   requestSpeechRecognitionPermission?(): Promise<PermissionStatus>;
+  downloadDictationLanguage?(): Promise<DictationStatus>;
   refreshPermissions?(): Promise<DesktopAppState>;
   getMcpServerStatus?(): Promise<McpServerStatus>;
   retryMcpServer?(): Promise<McpServerStatus>;

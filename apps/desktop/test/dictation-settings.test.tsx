@@ -30,6 +30,8 @@ function createStatus(overrides: Partial<DictationStatus> = {}): DictationStatus
       accelerator: "Alt+Space",
       unavailableReason: null,
     },
+    downloadProgress: null,
+    downloadError: false,
     ...overrides,
   };
 }
@@ -399,6 +401,74 @@ describe("DictationSection language download hooks", () => {
     expect(screen.getByLabelText("Language")).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Hold" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Toggle" })).toBeDisabled();
+  });
+
+  it("never shows download or retry actions for fallback, unsupported, mock, or stale mismatched language states", () => {
+    const onDownloadLanguage = vi.fn();
+    const fallback = renderSection({
+      dictation: createStatus({
+        api: "sf-speech",
+        state: "unavailable",
+        reason: "assets-missing",
+        supportedLanguages: [
+          {
+            id: "en-US",
+            label: "English (United States)",
+            onDevice: true,
+            assetStatus: "downloadable",
+          },
+        ],
+      }),
+      downloadError: true,
+      onDownloadLanguage,
+    });
+    expect(screen.queryByRole("button", { name: "Download Language" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fallback.unmount();
+
+    const unsupported = renderSection({
+      dictation: createStatus({
+        state: "unavailable",
+        reason: "locale-unsupported",
+        requestedLanguage: "xx-XX",
+        resolvedLocale: null,
+      }),
+      downloadError: true,
+      onDownloadLanguage,
+    });
+    expect(screen.queryByRole("button", { name: "Download Language" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    unsupported.unmount();
+
+    const mock = renderSection({
+      dictation: createStatus({
+        engine: "mock",
+        api: "mock",
+        state: "unavailable",
+        reason: "assets-missing",
+      }),
+      onDownloadLanguage,
+    });
+    expect(screen.queryByRole("button", { name: "Download Language" })).not.toBeInTheDocument();
+    mock.unmount();
+
+    const staleLanguage = renderSection({
+      settings: createSettings((settings) => {
+        settings.stt.language = "de-DE";
+      }),
+      dictation: createStatus({
+        state: "unavailable",
+        reason: "assets-downloading",
+        requestedLanguage: "auto",
+        resolvedLocale: "en-US",
+      }),
+      downloadProgress: 48,
+      onDownloadLanguage,
+    });
+    expect(staleLanguage.container).not.toHaveTextContent(/Downloading on-device speech/);
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download Language" })).not.toBeInTheDocument();
   });
 
   it("shows the inline download failure alert and retry callback without large progress cards", () => {

@@ -8,6 +8,8 @@ import {
   DictationHelperInjectCommandSchema,
   DictationHelperInjectResultSchema,
   DictationHelperPartialEventSchema,
+  DictationHelperPrepareEventSchema,
+  DictationHelperPrepareProgressEventSchema,
   DictationHelperReadyEventSchema,
   DictationHelperSessionEventSchema,
   DictationHelperSpeechAuthorizationResultSchema,
@@ -176,6 +178,65 @@ describe("Dictation helper protocol contracts", () => {
         code: "raw-error-message",
       }).success,
     ).toBe(false);
+  });
+
+  it("validates versioned dictation-prepare progress/installed/error events and bounds progress", () => {
+    expect(
+      DictationHelperPrepareEventSchema.parse({
+        type: "progress",
+        protocolVersion: 1,
+        locale: "en-US",
+        progress: 48,
+      }),
+    ).toEqual({
+      type: "progress",
+      protocolVersion: 1,
+      locale: "en-US",
+      progress: 48,
+    });
+    expect(
+      DictationHelperPrepareEventSchema.parse({
+        type: "installed",
+        protocolVersion: 1,
+        locale: "en-US",
+      }),
+    ).toEqual({ type: "installed", protocolVersion: 1, locale: "en-US" });
+    expect(
+      DictationHelperPrepareEventSchema.parse({
+        type: "error",
+        protocolVersion: 1,
+        locale: "en-US",
+        code: "assets-missing",
+      }),
+    ).toEqual({
+      type: "error",
+      protocolVersion: 1,
+      locale: "en-US",
+      code: "assets-missing",
+    });
+
+    for (const invalid of [
+      { type: "progress", protocolVersion: 1, locale: "en-US", progress: -1 },
+      { type: "progress", protocolVersion: 1, locale: "en-US", progress: 101 },
+      { type: "progress", protocolVersion: 1, locale: "en-US", progress: 48.5 },
+      { type: "progress", protocolVersion: 2, locale: "en-US", progress: 48 },
+      { type: "progress", protocolVersion: 1, locale: "", progress: 48 },
+      { type: "installed", protocolVersion: 1 },
+      { type: "error", protocolVersion: 1, locale: "en-US", code: "raw-error" },
+    ]) {
+      expect(
+        DictationHelperPrepareEventSchema.safeParse(invalid).success,
+        JSON.stringify(invalid),
+      ).toBe(false);
+    }
+    expect(
+      DictationHelperPrepareProgressEventSchema.safeParse({
+        type: "progress",
+        protocolVersion: 1,
+        locale: "en-US",
+        progress: 0,
+      }).success,
+    ).toBe(true);
   });
 
   it("validates speech authorization and injection results", () => {

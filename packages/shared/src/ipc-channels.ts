@@ -42,6 +42,7 @@ export const IPC_CHANNELS = {
   PERMISSIONS_REQUEST_INPUT_MONITORING: "tranquility:permissions:request-input-monitoring",
   PERMISSIONS_REQUEST_SPEECH_RECOGNITION: "tranquility:permissions:request-speech-recognition",
   PERMISSIONS_REFRESH: "tranquility:permissions:refresh",
+  DICTATION_DOWNLOAD_LANGUAGE: "tranquility:dictation:download-language",
   MCP_SERVER_STATUS_GET: "tranquility:mcp-server:status-get",
   MCP_SERVER_STATUS_CHANGED: "tranquility:mcp-server:status-changed",
   MCP_SERVER_RETRY: "tranquility:mcp-server:retry",
