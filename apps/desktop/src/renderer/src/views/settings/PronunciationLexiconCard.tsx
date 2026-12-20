@@ -215,6 +215,8 @@ export function PronunciationLexiconCard({
 
   const busy = saving || submitting;
   const deleteInFlight = deletingId !== null;
+  const hasConfirmation =
+    confirmingId !== null && visibleEntries.some((entry) => entry.id === confirmingId);
   const atLimit = visibleEntries.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
   const showMockNote = isMockTts && (previewingDraft || previewingEntryId !== null);
   const hasSelectedBook = activeScope === "global" || activeBook !== null;
@@ -629,7 +631,7 @@ export function PronunciationLexiconCard({
           </p>
         ) : null}
 
-        {deleteError && confirmingId === null ? (
+        {deleteError && !hasConfirmation ? (
           <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
             {deleteError}
           </p>

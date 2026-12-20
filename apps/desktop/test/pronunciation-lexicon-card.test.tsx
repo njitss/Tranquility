@@ -881,4 +881,46 @@ describe("PronunciationLexiconCard", () => {
     );
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
+
+  it("renders exactly one fallback delete error alert when the confirming row disappears during deletion", async () => {
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    const { rerender } = render(<PronunciationLexiconCard {...makeProps({ onDeleteEntry })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
+
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          entries: [SAVED[1] as PronunciationEntry],
+          onDeleteEntry,
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
+
+    await act(async () => {
+      releaseDelete?.(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(PRONUNCIATION_LEXICON_DELETE_ERROR_COPY);
+  });
 });
