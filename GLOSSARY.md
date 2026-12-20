@@ -64,6 +64,10 @@ _Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 Text-to-speech playback of written text.
 _Avoid_: Speech synthesis, narration
 
+**Pronunciation Lexicon**:
+A **Settings**-managed collection of word or phrase → phonetic respelling entries applied only to **Read-Aloud** synthesis without altering the EPUB text.
+_Avoid_: Pronunciation Lab, respelling manager
+
 **Paragraph**:
 A filtered contiguous block-level speech unit produced by **Read-Aloud** sentence extraction (`p`, headings `h1`–`h6`, `li`, each block inside `blockquote`, table cells `td`/`th`, `pre`, or a direct inline run around nested blocks in a `div`) used for Previous/Next Paragraph navigation.
 _Avoid_: Text chunk, speech block

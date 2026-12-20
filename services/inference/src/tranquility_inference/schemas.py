@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProviderKind = Literal["stt", "tts"]
 ModelLifecycleState = Literal["unloaded", "downloading", "loading", "ready", "error"]
@@ -193,8 +195,91 @@ class STTTranscribeResponse(StrictModel):
     model_id: str
 
 
+_PRONUNCIATION_APOSTROPHES = frozenset("'’‘")
+_PRONUNCIATION_HYPHENS = frozenset("-‐‑")
+_PRONUNCIATION_RESPELLING_EXTRA = frozenset(" '’-")
+_MAX_PRONUNCIATION_PHRASE_CODE_POINTS = 100
+_MAX_PRONUNCIATION_RESPELLING_CODE_POINTS = 120
+
+
+def _is_pronunciation_word_core(ch: str) -> bool:
+    return unicodedata.category(ch)[0] in {"L", "M", "N"}
+
+
+def _is_pronunciation_letter(ch: str) -> bool:
+    return unicodedata.category(ch).startswith("L")
+
+
+def _validate_pronunciation_phrase(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Enter a word or phrase.")
+    normalized = re.sub(r"\s+", " ", unicodedata.normalize("NFC", value).strip())
+    if not normalized:
+        raise ValueError("Enter a word or phrase.")
+    if len(normalized) > _MAX_PRONUNCIATION_PHRASE_CODE_POINTS:
+        raise ValueError("Phrase must be 100 characters or fewer.")
+    for token in normalized.split(" "):
+        for index, ch in enumerate(token):
+            if _is_pronunciation_word_core(ch):
+                continue
+            if ch in _PRONUNCIATION_APOSTROPHES or ch in _PRONUNCIATION_HYPHENS:
+                if (
+                    index == 0
+                    or index == len(token) - 1
+                    or not _is_pronunciation_word_core(token[index - 1])
+                    or not _is_pronunciation_word_core(token[index + 1])
+                ):
+                    raise ValueError(
+                        "Use whole words or phrases with letters, numbers, spaces, "
+                        "apostrophes, or hyphens."
+                    )
+                continue
+            raise ValueError(
+                "Use whole words or phrases with letters, numbers, spaces, apostrophes, or hyphens."
+            )
+    return normalized
+
+
+def _validate_pronunciation_respelling(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Enter a phonetic respelling.")
+    normalized = unicodedata.normalize("NFC", value).strip()
+    if not normalized:
+        raise ValueError("Enter a phonetic respelling.")
+    if len(normalized) > _MAX_PRONUNCIATION_RESPELLING_CODE_POINTS:
+        raise ValueError("Respelling must be 120 characters or fewer.")
+    has_letter = False
+    for ch in normalized:
+        if _is_pronunciation_letter(ch):
+            has_letter = True
+            continue
+        if unicodedata.category(ch).startswith("M") or ch in _PRONUNCIATION_RESPELLING_EXTRA:
+            continue
+        raise ValueError("Use only letters, spaces, hyphens, and apostrophes.")
+    if not has_letter:
+        raise ValueError("Use only letters, spaces, hyphens, and apostrophes.")
+    return normalized
+
+
+class PronunciationOverlay(StrictModel):
+    phrase: str
+    respelling: str
+
+    @field_validator("phrase", mode="before")
+    @classmethod
+    def _validate_phrase(cls, value: Any) -> str:
+        return _validate_pronunciation_phrase(value)
+
+    @field_validator("respelling", mode="before")
+    @classmethod
+    def _validate_respelling(cls, value: Any) -> str:
+        return _validate_pronunciation_respelling(value)
+
+
 class TTSSpeakRequest(StrictModel):
     text: str = Field(min_length=1)
+    display_text: str | None = Field(default=None, min_length=1)
+    pronunciation_overlay: PronunciationOverlay | None = None
     voice_id: str | None = Field(default=None, min_length=1)
     speed: float | None = Field(default=None, ge=0.25, le=4.0)
     pitch: float | None = Field(default=None, ge=0.5, le=2.0)
@@ -270,6 +355,7 @@ class TTSSentenceEvent(StrictModel):
     sentence_index: int = Field(ge=0)
     total_sentences: int = Field(gt=0)
     text: str
+    spoken_text: str | None = None
     sample_rate: int = Field(gt=0)
     channels: Literal[1] = 1
     sample_format: Literal["f32le"] = "f32le"
