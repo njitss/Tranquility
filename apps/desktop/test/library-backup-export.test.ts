@@ -260,6 +260,45 @@ describe("Library backup export flow", () => {
     expect(existsSync(join(exportDir, `.${basename(targetDirectory)}.tmp`))).toBe(false);
   });
 
+  it("returns failed rather than pending-blobs when the save target directory is missing or disappears", async () => {
+    const root = createTempDir();
+    const { source, exportDir } = createSourceFiles(root);
+    const missingTarget = join(exportDir, "unmounted", "backup.zip");
+
+    const missingResult = await exportLibraryBackup({
+      source: fakePort(source),
+      documentsDir: join(root, "Documents"),
+      appVersion: "0.1.0",
+      now: () => new Date("2026-12-20T10:00:00.000Z"),
+      pickSavePath: async () => missingTarget,
+    });
+    expect(missingResult).toMatchObject({ status: "error", reason: "failed" });
+    if (missingResult.status !== "error") {
+      throw new Error("Expected error result");
+    }
+    expect(missingResult.message).not.toMatch(/still downloading/i);
+    expect(existsSync(missingTarget)).toBe(false);
+
+    const disappearingDir = join(exportDir, "disappearing");
+    mkdirSync(disappearingDir);
+    const disappearedResult = await exportLibraryBackup({
+      source: fakePort(source),
+      documentsDir: join(root, "Documents"),
+      appVersion: "0.1.0",
+      now: () => new Date("2026-12-20T10:00:00.000Z"),
+      pickSavePath: async () => {
+        rmSync(disappearingDir, { recursive: true, force: true });
+        return join(disappearingDir, "backup.zip");
+      },
+    });
+    expect(disappearedResult).toMatchObject({ status: "error", reason: "failed" });
+    if (disappearedResult.status !== "error") {
+      throw new Error("Expected error result");
+    }
+    expect(disappearedResult.message).not.toMatch(/still downloading/i);
+    expect(readdirSync(exportDir)).toEqual([]);
+  });
+
   it("returns failed without mutating an existing target when the directory is unwritable", async () => {
     const root = createTempDir();
     const { source, exportDir } = createSourceFiles(root);

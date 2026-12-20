@@ -433,6 +433,14 @@ function isMissingFileError(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+function isMissingSourceBlobError(error: unknown, sourcePaths: readonly string[]): boolean {
+  if (!isMissingFileError(error)) {
+    return false;
+  }
+  const failingPath = (error as NodeJS.ErrnoException | undefined)?.path;
+  return typeof failingPath === "string" && sourcePaths.includes(failingPath);
+}
+
 function isUnavailableOpenError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR";
@@ -544,13 +552,25 @@ export async function exportLibraryBackup(
           dirname(targetPath),
           `.${basename(targetPath)}.${process.pid}.${randomUUID()}.tmp`,
         );
-        await writeLibraryBackupArchiveFile({
-          targetPath: tempPath,
-          records,
-          blobs: blobsToArchive,
-          createdAt,
-          appVersion: options.appVersion,
-        });
+        try {
+          await writeLibraryBackupArchiveFile({
+            targetPath: tempPath,
+            records,
+            blobs: blobsToArchive,
+            createdAt,
+            appVersion: options.appVersion,
+          });
+        } catch (error) {
+          if (
+            isMissingSourceBlobError(
+              error,
+              blobsToArchive.map((blob) => blob.sourcePath),
+            )
+          ) {
+            throw new PendingBackupBlobsError();
+          }
+          throw error;
+        }
         renameSync(tempPath, targetPath);
         tempPath = null;
         return { status: "exported" };
@@ -562,7 +582,7 @@ export async function exportLibraryBackup(
             // Best-effort cleanup of the hidden temp archive on failure.
           }
         }
-        if (error instanceof PendingBackupBlobsError || isMissingFileError(error)) {
+        if (error instanceof PendingBackupBlobsError) {
           return exportError("pending-blobs", PENDING_BLOBS_MESSAGE);
         }
         return exportError("failed", EXPORT_FAILED_MESSAGE);
