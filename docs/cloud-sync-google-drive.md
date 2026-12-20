@@ -1,6 +1,6 @@
 # Google Drive Cloud Sync (OAuth)
 
-Tranquility's Storage → Sync & Backup → **Choose a Sync Folder** modal offers **Connect Google Drive…** alongside detected synced-folder suggestions and **Choose Another Folder…**. Local-folder sync continues to work unchanged; the native Google Drive option signs in through OAuth and syncs only Tranquility's `appDataFolder` without requiring Google Drive for desktop.
+Tranquility's Storage → Sync & Backup card lists **iCloud Drive**, **Google Drive**, and **Another Folder** options inline. **Connect Google Drive…** signs in through OAuth and syncs only Tranquility's `appDataFolder` without requiring Google Drive for desktop; only one provider or folder can be connected at a time until the user disconnects it. Local-folder sync and the native folder picker (**Choose Another Folder…**) continue to work unchanged.
 
 ## OAuth flow
 
@@ -10,7 +10,7 @@ Tranquility's Storage → Sync & Backup → **Choose a Sync Folder** modal offer
 - `state` is validated with a constant-time comparison before exchanging the code, and the PKCE `code_verifier` is checked only against the local `code_challenge`.
 - Requested parameters include `access_type=offline` and `prompt=consent` so refresh tokens are issued for background sync.
 - Connect states are explicit and accessible: **Connecting…**, **Waiting for browser…**, cancelled, denied, timeout, offline, token-storage failure, and generic errors; every non-connected outcome keeps retry available.
-- Cancelling the modal while waiting aborts the loopback flow and closes the listener. Browser or network failures leave local library data untouched.
+- Cancelling the inline Google Drive sign-in while waiting aborts the loopback flow and closes the listener. Browser or network failures leave local library data untouched.
 - Access tokens refresh automatically before expiry (with a 60-second skew) and on a forced 401 refresh; refresh failures surface a safe sync error and allow **Sync now** retry.
 - **Disconnect** clears local credentials before clearing connection metadata, aborts active sync work first, and revokes the captured token on Google's revoke endpoint best-effort without deleting remote Tranquility data in Google Drive. If local credential deletion fails, tokens are not revoked, the connection stays intact, and the confirmation surfaces a retryable error instead of reporting a false disconnect. Switching from Google Drive to a local folder also best-effort revokes and clears the old Google credentials; orphaned token files are cleaned up on the next launch.
 - Reconnecting an already-connected Google Drive captures the latest encrypted token file atomically immediately before overwriting it; a cancelled or failed reconnect restores those latest (including rotated) tokens before revoking only the replacement token, so the existing connection stays usable.
@@ -21,7 +21,7 @@ The client is configured at the `GoogleDriveOAuthClient` construction seam (inje
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` | Yes | Public desktop-app OAuth client ID. Missing value shows a clear `not-configured` error state when Connect Google Drive is clicked; local-folder sync remains available. |
+| `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` | Yes | Public desktop-app OAuth client ID. Missing value disables **Connect Google Drive…** and shows a clear `not-configured` error state; local-folder sync remains available. |
 | `TRANQUILITY_GOOGLE_OAUTH_AUTH_URI` | No | Authorization endpoint override for development/tests. |
 | `TRANQUILITY_GOOGLE_OAUTH_TOKEN_URI` | No | Token endpoint override for development/tests. |
 | `TRANQUILITY_GOOGLE_OAUTH_REVOKE_URI` | No | Revoke endpoint override for development/tests. |
@@ -78,8 +78,8 @@ CI runs deterministic fake OAuth loopback, fake token fetch, fake Drive API/fetc
 
 **Remaining manual verification gate (live Google account):** because no real Google OAuth client ID or live account credentials are available in the repository/CI, before shipping a live integration perform these checks on a Mac with a configured Desktop OAuth client:
 
-1. Enable Google Drive API, configure the consent screen, create a Desktop app client, and launch with `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` set; confirm Settings → Storage → Sync & Backup → Choose a Sync Folder shows **Connect Google Drive…** and that no client secret is present in the packaged app.
-2. Click **Connect Google Drive…**: confirm the system browser opens Google's consent screen with only `drive.appdata`, the loopback redirect succeeds, the modal closes, and the Sync & Backup card shows **Sync provider: Google Drive** and Synced.
+1. Enable Google Drive API, configure the consent screen, create a Desktop app client, and launch with `TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID` set; confirm Settings → Storage → Sync & Backup shows the inline **Google Drive** option with **Connect Google Drive…** and that no client secret is present in the packaged app.
+2. Click **Connect Google Drive…**: confirm the system browser opens Google's consent screen with only `drive.appdata`, the loopback redirect succeeds, connecting states clear, and the Sync & Backup card shows **Sync provider: Google Drive** and Synced.
 3. Inspect Drive's app data folder (for example in Google Drive API Explorer) and confirm the `Tranquility/devices` and `Tranquility/blobs/{epubs,covers}` layout, no SQLite files, and no unexpected files outside the app data folder.
 4. Verify a second Mac signed into the same Google account merges snapshots and downloads EPUB/cover blobs; verify pause/resume, **Sync now**, and debounced Library updates.
 5. Verify cancel (close/cancel while waiting), deny, timeout by leaving the browser prompt idle, offline mid-sign-in, and token/storage failures all show calm recoverable states and retry cleanly.

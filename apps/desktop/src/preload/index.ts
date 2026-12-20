@@ -139,6 +139,8 @@ const bridge: TranquilityBridge = {
   detectSyncFolders: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DETECT_FOLDERS),
   pickSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_PICK_FOLDER),
   connectSyncFolder: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_CONNECT, path),
+  getGoogleDriveAvailability: (): Promise<boolean> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET),
   connectGoogleDrive: (): Promise<GoogleDriveConnectResult> =>
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT),
   cancelGoogleDriveConnect: (): Promise<void> =>

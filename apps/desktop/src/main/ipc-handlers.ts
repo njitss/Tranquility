@@ -64,6 +64,7 @@ export interface StorageSyncIpcPort {
   detectSyncFolders(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder(): Promise<SyncFolderPickResult>;
   connectSyncFolder(path: string): Promise<SyncConnectResult>;
+  getGoogleDriveAvailability(): boolean;
   connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect(): Promise<void>;
   onGoogleDriveConnectPhaseChanged(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
@@ -395,6 +396,12 @@ export function registerIpcHandlers(
       return unavailableSync();
     }
     return options.sync.connectSyncFolder(folderPath);
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.getGoogleDriveAvailability();
   });
   ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, () => {
     if (!options.sync) {

@@ -289,8 +289,9 @@ async function bootstrapApplication(): Promise<void> {
     userDataDir: runtime.userDataDir,
     appBundlePath: app.getAppPath(),
   });
+  const googleDriveOAuthConfig = resolveGoogleDriveOAuthConfig(process.env);
   const googleDriveOAuth = new GoogleDriveOAuthClient({
-    config: resolveGoogleDriveOAuthConfig(process.env),
+    config: googleDriveOAuthConfig,
     tokenStore: new GoogleDriveTokenStore({
       storageDir: runtime.userDataDir,
       cipher: createElectronSafeStorageCipher(safeStorage),
@@ -473,6 +474,7 @@ async function bootstrapApplication(): Promise<void> {
       }
       return result;
     },
+    getGoogleDriveAvailability: () => googleDriveOAuthConfig !== null,
     connectGoogleDrive: () =>
       googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),

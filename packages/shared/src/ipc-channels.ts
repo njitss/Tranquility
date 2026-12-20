@@ -56,6 +56,7 @@ export const IPC_CHANNELS = {
   SYNC_DETECT_FOLDERS: "tranquility:sync:detect-folders",
   SYNC_PICK_FOLDER: "tranquility:sync:pick-folder",
   SYNC_CONNECT: "tranquility:sync:connect",
+  SYNC_GOOGLE_DRIVE_AVAILABILITY_GET: "tranquility:sync:google-drive-availability-get",
   SYNC_GOOGLE_DRIVE_CONNECT: "tranquility:sync:google-drive-connect",
   SYNC_GOOGLE_DRIVE_CANCEL_CONNECT: "tranquility:sync:google-drive-cancel-connect",
   SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED: "tranquility:sync:google-drive-connect-phase-changed",
