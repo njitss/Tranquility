@@ -929,7 +929,7 @@ describe("SettingsView", () => {
     expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
   });
 
-  it("renders unified Speech Engine & Voice card with borderless Load/Unload, Apple-percentage & seconds Prosody grid, and Test Playback with Play/Stop only", async () => {
+  it("renders unified Speech Engine & Voice card with state-specific Load or Unload, Apple-percentage & seconds Prosody grid, and Test Playback with Play/Stop only", async () => {
     const speakMock = vi.fn().mockResolvedValue({
       session_id: "tts-session-9",
       sentence_count: 2,
@@ -1014,10 +1014,10 @@ describe("SettingsView", () => {
     });
     expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { sentencePauseMs: 300 } });
 
-    // Load & Unload borderless buttons
+    // Only the Load action is shown while the selected Model is unloaded.
     const loadBtn = within(ttsSection).getByRole("button", { name: /^Load$/i });
-    const unloadBtn = within(ttsSection).getByRole("button", { name: /^Unload$/i });
-    expect(unloadBtn).toBeDisabled();
+    expect(loadBtn).toBeEnabled();
+    expect(within(ttsSection).queryByRole("button", { name: /^Unload$/i })).not.toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(loadBtn);
@@ -1028,7 +1028,10 @@ describe("SettingsView", () => {
       model_id: "mock-tts-qwen-warm",
       config: { expressiveness: 0.5 },
     });
+    // Once ready, only Unload remains available.
+    const unloadBtn = within(ttsSection).getByRole("button", { name: /^Unload$/i });
     expect(unloadBtn).toBeEnabled();
+    expect(within(ttsSection).queryByRole("button", { name: /^Load$/i })).not.toBeInTheDocument();
 
     // Test Playback: only Play and Stop buttons + input
     const playbackRegion = within(ttsSection).getByTestId("test-playback-card");
@@ -1066,6 +1069,8 @@ describe("SettingsView", () => {
       fireEvent.click(unloadBtn);
     });
     expect(bridge.unloadModel).toHaveBeenCalledWith({ kind: "tts" });
+    expect(within(ttsSection).queryByRole("button", { name: /^Unload$/i })).not.toBeInTheDocument();
+    expect(within(ttsSection).getByRole("button", { name: /^Load$/i })).toBeEnabled();
   });
 
   it("shows Expressiveness when the effective Speech Engine settings_schema declares it even if the capability flag is false", async () => {

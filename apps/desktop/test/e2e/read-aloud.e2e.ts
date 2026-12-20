@@ -479,16 +479,25 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
     await expect(voiceSelect).toBeVisible();
     await expect(voiceSelect).toHaveValue("alba-en");
 
-    // Verify lifecycle load/unload controls and that in-memory mock models do not show a broken cache row.
+    // Verify lifecycle load/unload controls show only the applicable action and that in-memory mock models do not show a broken cache row.
     const loadBtn = readAloudSection.getByRole("button", { name: "Load", exact: true });
-    const unloadBtn = readAloudSection.getByRole("button", { name: "Unload", exact: true });
+    await expect(readAloudSection.getByRole("button", { name: "Unload", exact: true })).toHaveCount(
+      0,
+    );
     await loadBtn.click();
+    const unloadBtn = readAloudSection.getByRole("button", { name: "Unload", exact: true });
     await expect(unloadBtn).toBeEnabled({ timeout: 10_000 });
+    await expect(readAloudSection.getByRole("button", { name: "Load", exact: true })).toHaveCount(
+      0,
+    );
     await expect(readAloudSection.getByText(/Cached/i)).toHaveCount(0);
     await expect(readAloudSection.getByRole("button", { name: "Delete Cache" })).toHaveCount(0);
 
     await unloadBtn.click();
-    await expect(unloadBtn).toBeDisabled({ timeout: 10_000 });
+    await expect(readAloudSection.getByRole("button", { name: "Load", exact: true })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(unloadBtn).toHaveCount(0);
 
     // Verify switching unified Speech Engine and Voice persists cleanly.
     await engineSelect.selectOption("mock-tts::mock-tts-light");

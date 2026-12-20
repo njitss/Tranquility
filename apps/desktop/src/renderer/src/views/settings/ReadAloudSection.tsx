@@ -201,6 +201,8 @@ export function ReadAloudSection({
         : (selectedModel?.state ?? "unloaded");
 
   const isDownloading = slotState === "downloading" || downloadProgress?.state === "downloading";
+  const isModelLoading = slotState === "loading" || slotState === "downloading";
+  const loadBusy = modelBusy || isModelLoading;
   const downloadPercent = Math.min(100, Math.max(0, Math.round(downloadProgress?.percent ?? 0)));
   const cachedSizeBytes = selectedModel?.size_bytes ?? null;
   const canDeleteCache =
@@ -347,25 +349,39 @@ export function ReadAloudSection({
             {statusBadge(slotState)}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="utility"
-              size="sm"
-              className="text-primary hover:text-primary"
-              disabled={modelBusy || slotState === "loading" || slotState === "downloading"}
-              onClick={onLoadModel}
-            >
-              <Icon icon={Zap} size="xs" />
-              <span>Load</span>
-            </Button>
-            <Button
-              variant="utility"
-              size="sm"
-              disabled={modelBusy || slotState === "unloaded"}
-              onClick={onUnloadModel}
-            >
-              <Icon icon={Power} size="xs" />
-              <span>Unload</span>
-            </Button>
+            {slotState === "ready" ? (
+              <Button
+                variant="utility"
+                size="sm"
+                className="min-w-24"
+                disabled={modelBusy}
+                aria-busy={modelBusy || undefined}
+                onClick={onUnloadModel}
+              >
+                <Icon
+                  icon={modelBusy ? LoaderCircle : Power}
+                  size="xs"
+                  className={cn(modelBusy && "animate-spin")}
+                />
+                <span>Unload</span>
+              </Button>
+            ) : (
+              <Button
+                variant="utility"
+                size="sm"
+                className="min-w-24 text-primary hover:text-primary"
+                disabled={loadBusy}
+                aria-busy={loadBusy || undefined}
+                onClick={onLoadModel}
+              >
+                <Icon
+                  icon={loadBusy ? LoaderCircle : Zap}
+                  size="xs"
+                  className={cn(loadBusy && "animate-spin")}
+                />
+                <span>Load</span>
+              </Button>
+            )}
           </div>
         </div>
 
