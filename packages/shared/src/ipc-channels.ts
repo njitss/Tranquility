@@ -23,6 +23,7 @@ export const IPC_CHANNELS = {
   NAVIGATE: "tranquility:window:navigate",
   WINDOW_OPEN_BOOK: "tranquility:window:open-book",
   WINDOW_OPEN_SETTINGS: "tranquility:window:open-settings",
+  SETTINGS_FOCUS: "tranquility:settings:focus",
   LIBRARY_CALL: "tranquility:library:call",
   LIBRARY_CHANGED: "tranquility:library:changed",
   VOICES_LIST: "tranquility:voices:list",

@@ -26,6 +26,7 @@ import type {
   SnapshotWriteResult,
   TransportOperationFailure,
 } from "../src/main/core/connected-folder-transport.js";
+import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import type { SettingsStore } from "../src/main/core/settings-store.js";
 import {
   LIBRARY_SYNC_DEBOUNCE_MS,
@@ -1597,6 +1598,22 @@ describe("SyncEngine lifecycle", () => {
       pendingCount: 1,
       lastSyncedAt: FIXED_NOW,
     });
+    expect(harness.timers.scheduled.size).toBe(0);
+  });
+
+  it("surfaces provider-level blob pass failures as structured sync errors after metadata work", async () => {
+    const harness = createHarness();
+    harness.blobPass.mockRejectedValueOnce(new ProviderFsError("EACCES", "denied"));
+
+    const failed = await harness.engine.syncNow();
+
+    expect(failed).toMatchObject({
+      phase: "error",
+      errorReason: "permission-denied",
+      lastSyncedAt: null,
+      pendingCount: 0,
+    });
+    expect(harness.world.folderSnapshots(FOLDER).get(DEVICE_ID)).toBeDefined();
     expect(harness.timers.scheduled.size).toBe(0);
   });
 

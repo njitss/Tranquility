@@ -134,6 +134,76 @@ export function createLegacyLibraryDatabase(options: CreateLegacyLibraryDatabase
   }
 }
 
+/**
+ * FROZEN v2-v4 schema additions on top of the v1 baseline.
+ *
+ * Copied from the released migrations so v4 migration tests stay independent
+ * from production DDL. Do not derive this from production migrations.
+ */
+const FROZEN_LIBRARY_V2_TO_V4_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS highlight_palette (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_highlight_palette_active
+  ON highlight_palette(deleted_at, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS pronunciation_entries (
+  id TEXT PRIMARY KEY,
+  book_id TEXT,
+  phrase TEXT NOT NULL,
+  respelling TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pronunciation_entries_scope
+  ON pronunciation_entries(book_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_pronunciation_entries_phrase
+  ON pronunciation_entries(phrase);
+`;
+
+export interface CreateFrozenV4LibraryDatabaseOptions {
+  userDataDir: string;
+  journalMode?: "wal" | "delete";
+  seeded?: boolean;
+  deviceId?: string;
+  populate?: (db: Database.Database) => void;
+}
+
+export function createFrozenV4LibraryDatabase(
+  options: CreateFrozenV4LibraryDatabaseOptions,
+): string {
+  mkdirSync(options.userDataDir, { recursive: true });
+  const dbPath = join(options.userDataDir, "library.db");
+  const db = new Database(dbPath);
+  try {
+    db.pragma(`journal_mode = ${options.journalMode ?? "wal"}`);
+    db.exec(LEGACY_LIBRARY_SCHEMA_V0_SQL);
+    db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+    db.exec(FROZEN_LIBRARY_V2_TO_V4_SCHEMA_SQL);
+    db.pragma("user_version = 4");
+    const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+    insertMeta.run("device_id", options.deviceId ?? "legacy-v4-device-id");
+    if (options.seeded ?? true) {
+      insertMeta.run("seeded_v1", "1");
+    }
+    options.populate?.(db);
+    return dbPath;
+  } finally {
+    db.close();
+  }
+}
+
 export function insertLegacyBook(
   db: Database.Database,
   book: { id: string; title: string; deviceId?: string },

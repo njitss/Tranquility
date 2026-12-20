@@ -43,6 +43,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -64,6 +66,7 @@ describe("ReadAloudFab", () => {
       "Next paragraph",
       "Stop Read-Aloud",
       "Read-Aloud playback speed",
+      "Narration settings",
     ]);
     expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
       "title",
@@ -126,6 +129,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: /Loading Read-Aloud/i })).toBeDisabled();
@@ -151,6 +156,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
@@ -191,6 +198,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={vi.fn()}
         onOpenSettings={vi.fn()}
         onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -238,6 +247,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
         onDismissError={onDismissError}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -263,6 +274,8 @@ describe("ReadAloudFab", () => {
         onReturnToAudio={onReturnToAudio}
         onOpenSettings={onOpenSettings}
         onDismissError={onDismissError}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
       />,
     );
 
@@ -302,6 +315,74 @@ describe("ReadAloudFab", () => {
     expect(copyButton).toHaveTextContent("");
     fireEvent.click(readAloudButton);
     expect(onReadAloudFromHere).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the 3-dot Narration settings trigger after the speed button with dialog ARIA and stays expanded while open", () => {
+    const onOpenNarrationSettings = vi.fn();
+    const { rerender } = render(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={onOpenNarrationSettings}
+      />,
+    );
+
+    const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    const trigger = screen.getByRole("button", { name: "Narration settings" });
+    expect(trigger).toHaveAttribute("title", "Narration settings");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(
+      speedButton.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(trigger);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={1.0}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onStop={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPrevParagraph={vi.fn()}
+        onNextParagraph={vi.fn()}
+        onSpeedChange={vi.fn()}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={true}
+        onOpenNarrationSettings={onOpenNarrationSettings}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Narration settings" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("region", { name: /Read-Aloud playback controls/i })).toHaveAttribute(
+      "data-expanded",
+      "true",
+    );
   });
 
   it("opens the color palette from focused Annotate and supports arrow-key navigation", () => {
