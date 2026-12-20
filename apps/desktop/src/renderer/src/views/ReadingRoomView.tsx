@@ -29,12 +29,14 @@ import {
   type EpubCfi,
   type Highlight,
   type HighlightColor,
+  type HighlightPaletteEntry,
   type LibraryRepository,
   type Note,
   type PartialReaderFormatting,
   type ReaderFormatting,
   type ReaderMargins,
   createDefaultHighlightPaletteEntries,
+  resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
 } from "@tranquility/shared";
 import {
@@ -50,7 +52,7 @@ import {
 import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
 import { ReaderSearchPopover } from "../components/ReaderSearchPopover.js";
-import { TextSelectionPopover, getHighlightColorMeta } from "../components/TextSelectionPopover.js";
+import { TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import {
   type FoliateLocationUpdate,
@@ -120,6 +122,15 @@ function promoteHighlightColor(
   next[0] = selected;
   next[selectedIndex] = latest;
   return next;
+}
+
+function sortActivePaletteEntries(
+  entries: readonly HighlightPaletteEntry[],
+): HighlightPaletteEntry[] {
+  return entries
+    .filter((entry) => (entry as { deletedAt?: string | null }).deletedAt == null)
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -446,6 +457,11 @@ export function ReadingRoomView({
   const [foliatePageCounter, setFoliatePageCounter] = useState<FoliatePageCounterUpdate | null>(
     null,
   );
+  const [paletteEntries, setPaletteEntries] = useState<HighlightPaletteEntry[]>(() =>
+    sortActivePaletteEntries(createDefaultHighlightPaletteEntries()),
+  );
+  const paletteEntriesRef = useRef<HighlightPaletteEntry[]>(paletteEntries);
+  paletteEntriesRef.current = paletteEntries;
   const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
     ...DEFAULT_HIGHLIGHT_PALETTE_IDS,
   ]);
@@ -510,10 +526,29 @@ export function ReadingRoomView({
       repository.getBook(bookId),
       repository.listAnnotations(bookId).catch((): Annotation[] => []),
       repository.getReaderFormatting().catch(() => DEFAULT_READER_FORMATTING),
+      repository
+        .listHighlightPalette()
+        .then((entries) => (Array.isArray(entries) ? entries : null))
+        .catch(() => null),
     ])
-      .then(([loaded, annotations, loadedFormatting]) => {
+      .then(([loaded, annotations, loadedFormatting, loadedPalette]) => {
         if (!active) {
           return;
+        }
+        if (loadedPalette) {
+          const sortedPalette = sortActivePaletteEntries(loadedPalette);
+          paletteEntriesRef.current = sortedPalette;
+          setPaletteEntries(sortedPalette);
+          setHighlightColorOrder((prev) => {
+            const activeIds = new Set(sortedPalette.map((entry) => entry.id));
+            const next = prev.filter((id) => activeIds.has(id));
+            for (const entry of sortedPalette) {
+              if (!next.includes(entry.id)) {
+                next.push(entry.id);
+              }
+            }
+            return next;
+          });
         }
         setBook(loaded);
         setInitialFoliateCfi(loaded?.currentCfi ?? null);
@@ -550,6 +585,44 @@ export function ReadingRoomView({
   useEffect(() => {
     let active = true;
     const unsubLibrary = window.tranquility?.onLibraryChanged?.((event) => {
+      if (event.kind === "palette") {
+        void repository
+          .listHighlightPalette()
+          .then((entries) => {
+            if (!active || !Array.isArray(entries)) {
+              return;
+            }
+            const sortedPalette = sortActivePaletteEntries(entries);
+            paletteEntriesRef.current = sortedPalette;
+            setPaletteEntries(sortedPalette);
+            setHighlightColorOrder((prev) => {
+              const activeIds = new Set(sortedPalette.map((entry) => entry.id));
+              const next = prev.filter((id) => activeIds.has(id));
+              for (const entry of sortedPalette) {
+                if (!next.includes(entry.id)) {
+                  next.push(entry.id);
+                }
+              }
+              return next;
+            });
+          })
+          .catch(() => {});
+        void repository
+          .listAnnotations(bookId)
+          .then((annotations) => {
+            if (!active) {
+              return;
+            }
+            setHighlights(
+              annotations.filter((item): item is Highlight => item.type === "highlight"),
+            );
+            setNotes(annotations.filter((item): item is Note => item.type === "note"));
+            setBookmarks(annotations.filter((item): item is Bookmark => item.type === "bookmark"));
+          })
+          .catch(() => {});
+        return;
+      }
+
       if (event.kind === "formatting") {
         const seq = ++formattingSeqRef.current;
         void repository
@@ -657,12 +730,12 @@ export function ReadingRoomView({
     if (!bridge) {
       return;
     }
-    const defaultPaletteEntries = createDefaultHighlightPaletteEntries();
     const syncLatestHighlightColor = (settings: { general?: { lastHighlightColor?: unknown } }) => {
       const lastColor = settings.general?.lastHighlightColor;
       if (typeof lastColor === "string") {
-        const resolved = resolveLastHighlightColor(lastColor, defaultPaletteEntries);
-        if (resolved.colorId && DEFAULT_HIGHLIGHT_PALETTE_IDS.includes(resolved.colorId)) {
+        const activePalette = paletteEntriesRef.current;
+        const resolved = resolveLastHighlightColor(lastColor, activePalette);
+        if (resolved.colorId && activePalette.some((entry) => entry.id === resolved.colorId)) {
           setHighlightColorOrder((prev) =>
             promoteHighlightColor(prev, resolved.colorId as HighlightColor),
           );
@@ -1632,7 +1705,7 @@ export function ReadingRoomView({
       if (match.start > cursor) {
         parts.push(paragraph.slice(cursor, match.start));
       }
-      const meta = getHighlightColorMeta(match.highlight.color);
+      const meta = resolveHighlightPaletteEntry(paletteEntries, match.highlight.color);
       parts.push(
         <mark
           key={match.highlight.id}
@@ -1689,7 +1762,7 @@ export function ReadingRoomView({
                 ? matches[0]
                 : null;
             if (fullMatch && chapter) {
-              const meta = getHighlightColorMeta(fullMatch.highlight.color);
+              const meta = resolveHighlightPaletteEntry(paletteEntries, fullMatch.highlight.color);
               return (
                 <p
                   key={`${page.pageNumber}-${pIndex}`}

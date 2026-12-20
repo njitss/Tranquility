@@ -4,6 +4,8 @@ import {
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
+  InMemoryLibraryRepository,
+  type LibraryRepository,
   type McpServerStatus,
   type ModelStateResponse,
   type OverlayPhase,
@@ -12,7 +14,8 @@ import {
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
@@ -21,6 +24,7 @@ import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
 export interface SettingsViewProps {
   bridge?: TranquilityBridge;
+  repository?: LibraryRepository;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
   updateState?: UpdateStateSnapshot;
@@ -59,6 +63,7 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
  */
 export function SettingsView({
   bridge,
+  repository,
   settings,
   onUpdateSettings,
   updateState,
@@ -79,6 +84,19 @@ export function SettingsView({
     sessionId: string | null;
   } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const highlightRepository = useMemo<LibraryRepository>(() => {
+    if (repository) {
+      return repository;
+    }
+    if (bridge && typeof bridge.libraryCall === "function") {
+      return createIpcLibraryRepository(
+        bridge as TranquilityBridge & {
+          libraryCall: NonNullable<TranquilityBridge["libraryCall"]>;
+        },
+      );
+    }
+    return new InMemoryLibraryRepository();
+  }, [repository, bridge]);
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
     appearance: true,
@@ -247,6 +265,18 @@ export function SettingsView({
       "custom theme",
       "palette",
       "swatch",
+      "swatches",
+      "Highlight Colors",
+      "Highlight Palette",
+      "highlight",
+      "color",
+      "Add color",
+      "Edit color",
+      "Recolor",
+      "Delete color",
+      "Reassign",
+      "Reassignment",
+      "EPUB Reader",
       "Light",
       "Dark",
       "System",
@@ -629,6 +659,7 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={appearanceTitleMatch}
           onUpdateSettings={onUpdateSettings}
+          repository={highlightRepository}
         />
       ) : null}
 
