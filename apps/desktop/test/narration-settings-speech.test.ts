@@ -1,0 +1,315 @@
+import {
+  DEFAULT_APP_SETTINGS,
+  type HealthResponse,
+  type LoadModelRequest,
+  type ModelStateResponse,
+  type NarrationSettings,
+  type OverlayViewState,
+  type ProviderDescriptor,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
+} from "@tranquility/shared";
+import { describe, expect, it, vi } from "vitest";
+import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import type { SettingsStore } from "../src/main/core/settings-store.js";
+import {
+  type NarrationSettingsReader,
+  TTSQueueCoordinator,
+} from "../src/main/core/tts-coordinator.js";
+import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+
+function makeProvider(
+  id: string,
+  name: string,
+  modelId: string,
+  voices: string[],
+  expressiveness: boolean,
+): ProviderDescriptor {
+  const voiceDescriptors = voices.map((voiceId) => ({
+    id: voiceId,
+    name: `${voiceId} display`,
+    language: "en",
+    gender: "female" as const,
+  }));
+  return {
+    id,
+    name,
+    kind: "tts",
+    version: "1.0.0",
+    description: "Test provider",
+    capabilities: {
+      streaming_input: false,
+      streaming_output: true,
+      native_speed: true,
+      voice_cloning: false,
+      offline: true,
+      native_pitch: false,
+      expressiveness,
+    },
+    supported_languages: ["en"],
+    voices: voiceDescriptors,
+    settings_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
+    models: [
+      {
+        id: modelId,
+        name,
+        provider_id: id,
+        kind: "tts",
+        installed: true,
+        size_bytes: null,
+        state: "unloaded",
+        supported_languages: ["en"],
+        voices: voiceDescriptors,
+        hardware: {
+          cpu: true,
+          cuda: false,
+          mps: true,
+          estimated_ram_mb: 100,
+          compatible: true,
+          reason: null,
+        },
+        settings_schema: {
+          type: "object",
+          properties: {},
+          required: [],
+          additionalProperties: false,
+        },
+      },
+    ],
+    active_model_id: null,
+    state: "unloaded",
+    error_message: null,
+  };
+}
+
+const PROVIDERS: ProviderDescriptor[] = [
+  makeProvider("mock-tts", "Mock TTS", "mock-tts-qwen-warm", ["alba-en", "stijn-nl"], true),
+  makeProvider(
+    "kokoro-tts",
+    "Kokoro-82M",
+    "mlx-community/Kokoro-82M-bf16",
+    ["af_heart", "af_bella"],
+    false,
+  ),
+];
+
+async function createHarness(
+  overrides: Record<string, NarrationSettings> = {},
+  settings = structuredClone(DEFAULT_APP_SETTINGS),
+) {
+  let activeSlot: HealthResponse["active_tts"] = {
+    provider_id: null,
+    model_id: null,
+    state: "unloaded",
+    error_message: null,
+  };
+  const speakCalls: TTSSpeakRequest[] = [];
+  const loadCalls: LoadModelRequest[] = [];
+  const overlays: OverlayViewState[] = [];
+  const adapters = createMockAdapters();
+  const reader: NarrationSettingsReader = {
+    getNarrationSettings: vi.fn(async (bookId: string) => overrides[bookId] ?? null),
+  };
+  const workerClient: InferenceWorkerClientPort = {
+    health: vi.fn(
+      async (): Promise<HealthResponse> => ({
+        status: "ok",
+        version: "0.1.0",
+        pid: 1,
+        mock_mode: true,
+        active_stt: { provider_id: null, model_id: null, state: "unloaded", error_message: null },
+        active_tts: activeSlot,
+        playback_state: "idle",
+      }),
+    ),
+    listProviders: vi.fn(async () => ({ stt: [], tts: PROVIDERS })),
+    loadModel: vi.fn(async (request): Promise<ModelStateResponse> => {
+      loadCalls.push(request);
+      activeSlot = {
+        provider_id: request.provider_id,
+        model_id: request.model_id,
+        state: "ready",
+        error_message: null,
+      };
+      return {
+        kind: request.kind,
+        provider_id: request.provider_id,
+        model_id: request.model_id,
+        state: "ready",
+        error_message: null,
+      };
+    }),
+    unloadModel: vi.fn(),
+    transcribe: vi.fn(),
+    speak: vi.fn(async (request: TTSSpeakRequest): Promise<TTSSpeakResponse> => {
+      speakCalls.push(request);
+      return {
+        session_id:
+          request.policy === "append" && request.session_id ? request.session_id : "sess-1",
+        sentence_count: 1,
+        status: "started",
+      };
+    }),
+    controlSpeech: vi.fn(async (request) => ({
+      session_id: request.session_id ?? "sess-1",
+      status:
+        request.action === "pause"
+          ? "paused"
+          : request.action === "cancel"
+            ? "cancelled"
+            : "speaking",
+      sentence_index: request.sentence_index ?? 0,
+    })),
+    subscribeToTtsStream: () => () => {},
+    close: vi.fn(),
+  };
+  const coordinator = new TTSQueueCoordinator({
+    settingsStore: { get: () => structuredClone(settings) } as unknown as SettingsStore,
+    workerClient,
+    hotkeys: adapters.hotkeys,
+    selectionCapture: adapters.selectionCapture,
+    onOverlayUpdate: (overlay) => overlays.push(overlay),
+    narrationSettingsReader: reader,
+    getTtsProviders: () => PROVIDERS,
+  });
+  coordinator.start();
+  return { coordinator, workerClient, reader, adapters, speakCalls, loadCalls, overlays };
+}
+
+describe("Narration Settings resolution at the main speech seam", () => {
+  it("uses per-book overrides for Reading Room owners while selection speech keeps global defaults", async () => {
+    const bookOverride: NarrationSettings = {
+      id: "book-a",
+      bookId: "book-a",
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_bella",
+      speed: 1.4,
+      expressiveness: 0.9,
+    };
+    const originalOverride = structuredClone(bookOverride);
+    const { coordinator, reader, adapters, speakCalls, loadCalls } = await createHarness({
+      "book-a": bookOverride,
+    });
+
+    await coordinator.speakText({ text: "Chapter sentence." }, "book-a");
+    expect(reader.getNarrationSettings).toHaveBeenCalledWith("book-a");
+    expect(loadCalls[0]).toEqual({
+      kind: "tts",
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      config: {},
+    });
+    expect(speakCalls[0]).toMatchObject({
+      text: "Chapter sentence.",
+      voice_id: "af_bella",
+      speed: 1.4,
+    });
+    expect(speakCalls[0]?.options).not.toHaveProperty("expressiveness");
+    expect(bookOverride).toEqual(originalOverride);
+
+    // Selection speech has no owner and stays on the global defaults even if the last owner had one.
+    adapters.selectionCapture.nextSelection = "Selected sentence.";
+    await coordinator.speakSelection();
+    expect(speakCalls[1]).toMatchObject({
+      text: "Selected sentence.",
+      voice_id: "alba-en",
+      speed: 1.0,
+    });
+    expect(speakCalls[1]?.options).toMatchObject({ expressiveness: 0.35 });
+    expect(loadCalls[1]).toMatchObject({
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      config: { expressiveness: 0.35 },
+    });
+    coordinator.dispose();
+  });
+
+  it("resolves unavailable stored overrides to compatible global/first fallbacks without mutating them and gates expressiveness", async () => {
+    const invalidOverride: NarrationSettings = {
+      id: "book-b",
+      bookId: "book-b",
+      providerId: "missing-engine",
+      modelId: "missing-model",
+      voiceId: "missing-voice",
+      speed: 1.75,
+      expressiveness: 0.8,
+    };
+    const snapshot = structuredClone(invalidOverride);
+    const { coordinator, speakCalls, loadCalls } = await createHarness({
+      "book-b": invalidOverride,
+    });
+
+    await coordinator.speakText({ text: "Fallback sentence." }, "book-b");
+    expect(speakCalls[0]).toMatchObject({
+      text: "Fallback sentence.",
+      voice_id: "alba-en",
+      speed: 1.75,
+    });
+    expect(speakCalls[0]?.options).toMatchObject({ expressiveness: 0.8 });
+    expect(loadCalls[0]).toMatchObject({
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
+      config: { expressiveness: 0.8 },
+    });
+    expect(invalidOverride).toEqual(snapshot);
+
+    coordinator.dispose();
+
+    // Valid override engine that lacks expressiveness applies speed/voice but omits expressiveness.
+    const {
+      coordinator: second,
+      speakCalls: calls,
+      loadCalls: loads,
+    } = await createHarness({
+      "book-c": {
+        id: "book-c",
+        bookId: "book-c",
+        providerId: "kokoro-tts",
+        modelId: "mlx-community/Kokoro-82M-bf16",
+        voiceId: "af_bella",
+        speed: null,
+        expressiveness: 0.6,
+      },
+    });
+    await second.speakText({ text: "Unsupported expressiveness." }, "book-c");
+    expect(calls[0]?.options).not.toHaveProperty("expressiveness");
+    expect(loads[0]).toEqual({
+      kind: "tts",
+      provider_id: "kokoro-tts",
+      model_id: "mlx-community/Kokoro-82M-bf16",
+      config: {},
+    });
+    second.dispose();
+  });
+
+  it("uses the session owner book for append requests", async () => {
+    const { coordinator, speakCalls, loadCalls } = await createHarness({
+      "book-a": {
+        id: "book-a",
+        bookId: "book-a",
+        providerId: "kokoro-tts",
+        modelId: "mlx-community/Kokoro-82M-bf16",
+        voiceId: "af_bella",
+        speed: null,
+        expressiveness: null,
+      },
+    });
+
+    const first = await coordinator.speakText({ text: "First sentence." }, "book-a");
+    expect(first.session_id).toBe("sess-1");
+    await coordinator.speakText(
+      { text: "Second sentence.", policy: "append", session_id: "sess-1" },
+      "book-a",
+    );
+    expect(speakCalls).toHaveLength(2);
+    expect(speakCalls[1]).toMatchObject({
+      text: "Second sentence.",
+      policy: "append",
+      session_id: "sess-1",
+      voice_id: "af_bella",
+    });
+    expect(loadCalls).toHaveLength(1);
+    coordinator.dispose();
+  });
+});

@@ -178,6 +178,24 @@ describe("preload bridge", () => {
       IPC_CHANNELS.MCP_SERVER_REGENERATE_TOKEN,
     );
 
+    await bridge?.openSettings?.({ section: "read-aloud" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.WINDOW_OPEN_SETTINGS,
+      { section: "read-aloud" },
+    );
+    const settingsFocusListener = vi.fn();
+    const unsubSettingsFocus = bridge?.onSettingsFocus?.(settingsFocusListener);
+    expect(unsubSettingsFocus).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SETTINGS_FOCUS,
+      expect.any(Function),
+    );
+    unsubSettingsFocus?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SETTINGS_FOCUS,
+      expect.any(Function),
+    );
+
     const statusListener = vi.fn();
     const unsubscribe = bridge?.onMcpServerStatusChanged?.(statusListener);
     expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(

@@ -57,6 +57,7 @@ export const TTSSettingsSchema = z.object({
   sentencePauseMs: z.number().int().min(0).max(5000).default(200),
   providerConfig: z.record(z.record(z.unknown())).default({}),
 });
+export type TTSSettings = z.infer<typeof TTSSettingsSchema>;
 
 export const StorageSettingsSchema = z.object({
   syncFolderPath: z.string().min(1).nullable().default(null),
