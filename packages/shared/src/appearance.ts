@@ -206,6 +206,14 @@ export function createDefaultReaderThemeLibrary(): ReaderThemeLibrary {
   return { activeCustomThemeId: null, customThemes: [] };
 }
 
+export const DEFAULT_THEME_SLOT_ID = "default";
+
+export function isDefaultThemeSlotId(id: string | null | undefined): boolean {
+  return id === DEFAULT_THEME_SLOT_ID;
+}
+
+export type ThemePairSlot = "light" | "dark";
+
 export interface ThemeSelectionLibrary<T extends { id: string; baseMode?: string }> {
   activeCustomThemeId: string | null;
   customThemes: readonly T[];
@@ -218,18 +226,23 @@ export interface ResolveActiveCustomThemeOptions {
   systemPrefersDark?: boolean;
 }
 
+export type ActiveThemeSelection<T> =
+  | { kind: "none"; theme: null; slot: null }
+  | { kind: "custom"; theme: T; slot: ThemePairSlot | null }
+  | { kind: "default"; theme: null; slot: ThemePairSlot };
+
 export function getThemeSelectionMode(
   library: Pick<ThemeSelectionLibrary<{ id: string }>, "selectionMode"> | null | undefined,
 ): ThemeSelectionMode {
   return library?.selectionMode ?? "single";
 }
 
-export function resolveActiveCustomTheme<T extends { id: string; baseMode?: string }>(
+export function resolveActiveThemeSelection<T extends { id: string; baseMode?: string }>(
   library: ThemeSelectionLibrary<T> | null | undefined,
   options: ResolveActiveCustomThemeOptions = {},
-): T | null {
+): ActiveThemeSelection<T> {
   if (!library) {
-    return null;
+    return { kind: "none", theme: null, slot: null };
   }
   const findTheme = (id: string | null | undefined): T | null =>
     id ? (library.customThemes.find((theme) => theme.id === id) ?? null) : null;
@@ -238,12 +251,19 @@ export function resolveActiveCustomTheme<T extends { id: string; baseMode?: stri
     const lightId = library.lightCustomThemeId ?? null;
     const darkId = library.darkCustomThemeId ?? null;
     if (!lightId && !darkId) {
-      return null;
+      return { kind: "none", theme: null, slot: null };
     }
     const prefersDark = options.systemPrefersDark === true;
-    const preferred = findTheme(prefersDark ? darkId : lightId);
+    const preferredSlot: ThemePairSlot = prefersDark ? "dark" : "light";
+    const preferredId = prefersDark ? darkId : lightId;
+    const oppositeSlot: ThemePairSlot = prefersDark ? "light" : "dark";
+    const oppositeId = prefersDark ? lightId : darkId;
+    if (isDefaultThemeSlotId(preferredId)) {
+      return { kind: "default", theme: null, slot: preferredSlot };
+    }
+    const preferred = findTheme(preferredId);
     if (preferred) {
-      return preferred;
+      return { kind: "custom", theme: preferred, slot: preferredSlot };
     }
     const matchingBaseMode = prefersDark
       ? library.customThemes.find((theme) => theme.baseMode === "dark")
@@ -251,12 +271,35 @@ export function resolveActiveCustomTheme<T extends { id: string; baseMode?: stri
         library.customThemes.find((theme) => theme.baseMode === "standard") ??
         library.customThemes.find((theme) => theme.baseMode !== "dark"));
     if (matchingBaseMode) {
-      return matchingBaseMode;
+      return { kind: "custom", theme: matchingBaseMode, slot: null };
     }
-    return findTheme(prefersDark ? lightId : darkId) ?? library.customThemes[0] ?? null;
+    const opposite = findTheme(oppositeId);
+    if (opposite) {
+      return { kind: "custom", theme: opposite, slot: oppositeSlot };
+    }
+    const first = library.customThemes[0];
+    if (first) {
+      return { kind: "custom", theme: first, slot: null };
+    }
+    if (isDefaultThemeSlotId(lightId) || isDefaultThemeSlotId(darkId)) {
+      return { kind: "default", theme: null, slot: preferredSlot };
+    }
+    return { kind: "none", theme: null, slot: null };
   }
 
-  return findTheme(library.activeCustomThemeId);
+  const active = findTheme(library.activeCustomThemeId);
+  if (active) {
+    return { kind: "custom", theme: active, slot: null };
+  }
+  return { kind: "none", theme: null, slot: null };
+}
+
+export function resolveActiveCustomTheme<T extends { id: string; baseMode?: string }>(
+  library: ThemeSelectionLibrary<T> | null | undefined,
+  options: ResolveActiveCustomThemeOptions = {},
+): T | null {
+  const selection = resolveActiveThemeSelection(library, options);
+  return selection.kind === "custom" ? selection.theme : null;
 }
 
 export function generateCustomThemeId(
@@ -318,7 +361,12 @@ export function repairAppearanceSettings(raw: unknown): AppearanceRepairResult {
       current: string | null | undefined,
       fallback: "null" | "light" | "dark",
     ): string | null | undefined => {
-      if (current === undefined || current === null || ids.has(current)) {
+      if (
+        current === undefined ||
+        current === null ||
+        ids.has(current) ||
+        (fallback !== "null" && isDefaultThemeSlotId(current))
+      ) {
         return current;
       }
       changed = true;

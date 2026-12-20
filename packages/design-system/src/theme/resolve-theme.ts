@@ -7,7 +7,7 @@ import {
   type ReaderFormatting,
   compositeHexColor,
   pickContrastingTextColor,
-  resolveActiveCustomTheme,
+  resolveActiveThemeSelection,
   withAlpha,
 } from "@tranquility/shared";
 import { tokens } from "../generated/tokens.js";
@@ -209,7 +209,20 @@ export function resolveAppTheme({
   appearance = DEFAULT_APPEARANCE_SETTINGS,
   systemPrefersDark = false,
 }: ResolveAppThemeInput): ResolvedAppTheme {
-  const activeCustomTheme = resolveActiveCustomTheme(appearance.appTheme, { systemPrefersDark });
+  const activeSelection = resolveActiveThemeSelection(appearance.appTheme, {
+    systemPrefersDark,
+  });
+  if (activeSelection.kind === "default") {
+    const scheme: ResolvedColorScheme = activeSelection.slot === "dark" ? "dark" : "light";
+    return {
+      dataTheme: scheme,
+      scheme,
+      activeCustomTheme: null,
+      colors: appBaselineColors(scheme),
+      overrides: {},
+    };
+  }
+  const activeCustomTheme = activeSelection.kind === "custom" ? activeSelection.theme : null;
   if (!activeCustomTheme) {
     const scheme: ResolvedColorScheme =
       preset === "dark"
@@ -270,9 +283,22 @@ export function resolveReaderTheme({
   formatting,
   systemPrefersDark = false,
 }: ResolveReaderThemeInput): ResolvedReaderTheme {
-  const activeCustomTheme = resolveActiveCustomTheme(appearance.readerTheme, {
+  const activeSelection = resolveActiveThemeSelection(appearance.readerTheme, {
     systemPrefersDark,
   });
+  if (activeSelection.kind === "default") {
+    const scheme: ResolvedColorScheme = activeSelection.slot === "dark" ? "dark" : "light";
+    const colors = scheme === "dark" ? readerDarkColors() : readerPaperColors();
+    return {
+      surface: scheme === "dark" ? "obsidian" : "paper",
+      dataTheme: scheme,
+      scheme,
+      activeCustomTheme: null,
+      colors,
+      overrides: readerOverridesForColors(colors, scheme),
+    };
+  }
+  const activeCustomTheme = activeSelection.kind === "custom" ? activeSelection.theme : null;
   if (activeCustomTheme) {
     const scheme: ResolvedColorScheme = activeCustomTheme.baseMode === "dark" ? "dark" : "light";
     const baseline = scheme === "dark" ? readerDarkColors() : readerPaperColors();

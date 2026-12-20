@@ -379,6 +379,67 @@ describe("SettingsStore", () => {
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
   });
 
+  it("persists default pair slots and preserves them while repairing dangling sibling slots", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: { theme: "dark", launchAtLogin: true },
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            selectionMode: "pair",
+            lightCustomThemeId: "default",
+            darkCustomThemeId: "default",
+            customThemes: [{ id: "day", name: "Day", baseMode: "light", colors: {} }],
+          },
+          readerTheme: {
+            activeCustomThemeId: null,
+            selectionMode: "pair",
+            lightCustomThemeId: "default",
+            darkCustomThemeId: "missing-dark",
+            customThemes: [{ id: "night", name: "Night", baseMode: "dark", colors: {} }],
+          },
+        },
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general).toMatchObject({ theme: "dark", launchAtLogin: true });
+    expect(store.get().appearance.appTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "default",
+      customThemes: [{ id: "day" }],
+    });
+    expect(store.get().appearance.readerTheme).toMatchObject({
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "night",
+    });
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
+
+    const updated = store.update({
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: null,
+          selectionMode: "pair",
+          lightCustomThemeId: "default",
+          darkCustomThemeId: "default",
+          customThemes: [],
+        },
+      },
+    });
+    expect(updated.appearance.appTheme).toMatchObject({
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "default",
+    });
+    expect(new SettingsStore({ storageDir: dir }).get().appearance.appTheme).toEqual(
+      updated.appearance.appTheme,
+    );
+  });
+
   it("repairs dangling activeCustomThemeId to the preset while preserving saved themes", () => {
     const dir = makeTempDir();
     writeFileSync(

@@ -6,6 +6,7 @@ import {
   type CustomAppTheme,
   type CustomReaderTheme,
   DEFAULT_APPEARANCE_SETTINGS,
+  DEFAULT_THEME_SLOT_ID,
   pickContrastingTextColor,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -277,6 +278,174 @@ describe("theme resolvers", () => {
     });
     expect(readerDark.activeCustomTheme?.id).toBe("reader-night");
     expect(readerDark.colors.pageBackground).toBe("#101112");
+  });
+
+  it("resolves default App and Reader pair slots to built-in light/dark appearance instead of custom themes", () => {
+    const day = appTheme({
+      id: "app-day",
+      name: "Day",
+      baseMode: "light",
+      colors: { accent: "#123456", background: "#f0f0f0" },
+    });
+    const night = appTheme({
+      id: "app-night",
+      name: "Night",
+      baseMode: "dark",
+      colors: { accent: "#abcdef", background: "#101010" },
+    });
+    const bothDefault: AppearanceSettings = {
+      appTheme: {
+        activeCustomThemeId: null,
+        selectionMode: "pair",
+        lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        customThemes: [day, night],
+      },
+      readerTheme: {
+        activeCustomThemeId: null,
+        selectionMode: "pair",
+        lightCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        darkCustomThemeId: DEFAULT_THEME_SLOT_ID,
+        customThemes: [
+          readerTheme({
+            id: "reader-day",
+            name: "Paper Day",
+            baseMode: "light",
+            colors: { pageBackground: "#fefefc" },
+          }),
+          readerTheme({
+            id: "reader-night",
+            name: "Ink Night",
+            baseMode: "dark",
+            colors: { pageBackground: "#101112" },
+          }),
+        ],
+      },
+    };
+
+    const appLight = resolveAppTheme({
+      preset: "dark",
+      appearance: bothDefault,
+      systemPrefersDark: false,
+    });
+    expect(appLight).toMatchObject({
+      dataTheme: "light",
+      scheme: "light",
+      activeCustomTheme: null,
+      overrides: {},
+    });
+    expect(appLight.colors.accent).toBe(tokens.light.primary);
+    expect(appLight.colors.background).toBe(tokens.light.background);
+
+    const appDark = resolveAppTheme({
+      preset: "light",
+      appearance: bothDefault,
+      systemPrefersDark: true,
+    });
+    expect(appDark).toMatchObject({
+      dataTheme: "dark",
+      scheme: "dark",
+      activeCustomTheme: null,
+      overrides: {},
+    });
+    expect(appDark.colors.accent).toBe(tokens.dark.primary);
+    expect(appDark.colors.background).toBe(tokens.dark.background);
+
+    const readerLight = resolveReaderTheme({
+      appearance: bothDefault,
+      formatting: { surfaceTheme: "warm", matchSystemTheme: true },
+      systemPrefersDark: false,
+    });
+    expect(readerLight).toMatchObject({
+      surface: "paper",
+      dataTheme: "light",
+      scheme: "light",
+      activeCustomTheme: null,
+    });
+    expect(readerLight.colors.pageBackground).toBe(tokens.light.background);
+    expect(readerLight.colors.pageText).toBe(tokens.light["on-surface"]);
+
+    const readerDark = resolveReaderTheme({
+      appearance: bothDefault,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: true,
+    });
+    expect(readerDark).toMatchObject({
+      surface: "obsidian",
+      dataTheme: "dark",
+      scheme: "dark",
+      activeCustomTheme: null,
+    });
+    expect(readerDark.colors.pageBackground).toBe(tokens.dark.background);
+    expect(readerDark.colors.pageText).toBe(tokens.dark["on-surface"]);
+
+    const lightDefaultDarkCustom: AppearanceSettings = {
+      appTheme: { ...bothDefault.appTheme, darkCustomThemeId: night.id },
+      readerTheme: { ...bothDefault.readerTheme, darkCustomThemeId: "reader-night" },
+    };
+    const appLightSlotOnly = resolveAppTheme({
+      preset: "system",
+      appearance: lightDefaultDarkCustom,
+      systemPrefersDark: false,
+    });
+    expect(appLightSlotOnly).toMatchObject({
+      dataTheme: "light",
+      scheme: "light",
+      activeCustomTheme: null,
+      overrides: {},
+    });
+    expect(appLightSlotOnly.colors.background).toBe(tokens.light.background);
+    const appDarkSlotOnly = resolveAppTheme({
+      preset: "system",
+      appearance: lightDefaultDarkCustom,
+      systemPrefersDark: true,
+    });
+    expect(appDarkSlotOnly.activeCustomTheme).toEqual(night);
+    expect(appDarkSlotOnly.overrides["--tq-primary"]).toBe("#abcdef");
+    expect(appDarkSlotOnly.overrides["--tq-background"]).toBe("#101010");
+
+    const readerLightSlotOnly = resolveReaderTheme({
+      appearance: lightDefaultDarkCustom,
+      formatting: { surfaceTheme: "obsidian", matchSystemTheme: true },
+      systemPrefersDark: false,
+    });
+    expect(readerLightSlotOnly).toMatchObject({
+      surface: "paper",
+      dataTheme: "light",
+      scheme: "light",
+      activeCustomTheme: null,
+    });
+    expect(readerLightSlotOnly.colors.pageBackground).toBe(tokens.light.background);
+    const readerDarkSlotOnly = resolveReaderTheme({
+      appearance: lightDefaultDarkCustom,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: true,
+    });
+    expect(readerDarkSlotOnly.activeCustomTheme?.id).toBe("reader-night");
+    expect(readerDarkSlotOnly.colors.pageBackground).toBe("#101112");
+
+    const lightCustomDarkDefault: AppearanceSettings = {
+      appTheme: { ...bothDefault.appTheme, lightCustomThemeId: day.id },
+      readerTheme: { ...bothDefault.readerTheme, lightCustomThemeId: "reader-day" },
+    };
+    const readerLightCustom = resolveReaderTheme({
+      appearance: lightCustomDarkDefault,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(readerLightCustom.activeCustomTheme?.id).toBe("reader-day");
+    const readerDarkDefault = resolveReaderTheme({
+      appearance: lightCustomDarkDefault,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: true,
+    });
+    expect(readerDarkDefault).toMatchObject({
+      surface: "obsidian",
+      dataTheme: "dark",
+      scheme: "dark",
+      activeCustomTheme: null,
+    });
+    expect(readerDarkDefault.colors.pageBackground).toBe(tokens.dark.background);
   });
 
   it("falls back to the preset when activeCustomThemeId dangles", () => {

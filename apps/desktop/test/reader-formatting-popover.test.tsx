@@ -360,6 +360,81 @@ describe("ReaderFormattingPopover", () => {
     }
   });
 
+  it("shows the default pair slot in the custom Reader Theme banner and clears both slots", async () => {
+    const repository = createTestLibraryRepository();
+    const updateSettings = vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS));
+    const originalTranquility = window.tranquility;
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
+        onSettingsChanged: vi.fn(() => () => {}),
+        updateSettings,
+      },
+    });
+
+    const appearance = structuredClone(DEFAULT_APP_SETTINGS.appearance);
+    appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "reader-night",
+      customThemes: [
+        {
+          id: "reader-day",
+          name: "Cozy Day",
+          baseMode: "light",
+          colors: { pageBackground: "#f6efe0", pageText: "#2a2620" },
+        },
+        {
+          id: "reader-night",
+          name: "Cozy Night",
+          baseMode: "dark",
+          colors: { pageBackground: "#101112", pageText: "#eeeeee" },
+        },
+      ],
+    };
+
+    try {
+      render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+      expect(region).toHaveAttribute("data-reader-surface", "paper");
+
+      fireEvent.click(within(region).getByRole("button", { name: /Aa/i }));
+      const dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
+      expect(await within(dialog).findByTestId("custom-reader-theme-banner")).toHaveTextContent(
+        "Custom Reader Theme: Default Light",
+      );
+      const themeGroup = within(dialog).getByRole("radiogroup", { name: "Reader themes" });
+      expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /Match macOS/i })).not.toBeChecked();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+      expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
+      expect(region).toHaveAttribute("data-reader-surface", "paper");
+      expect(updateSettings).toHaveBeenLastCalledWith({
+        appearance: {
+          readerTheme: {
+            ...appearance.readerTheme,
+            activeCustomThemeId: null,
+            lightCustomThemeId: null,
+            darkCustomThemeId: null,
+          },
+        },
+      });
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: originalTranquility,
+      });
+    }
+  });
+
   it("cycles Font through Gelasio, Commissioner, and Red Hat Mono and updates Reading Room typography", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
