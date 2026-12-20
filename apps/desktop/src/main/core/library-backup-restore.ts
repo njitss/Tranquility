@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type {
-  LibraryBackupPreview,
   LibraryBackupRecords,
   LibraryBackupRestoreConfirmResult,
   LibraryBackupRestorePrepareResult,
@@ -44,7 +43,6 @@ export interface LibraryBackupRestoreServiceOptions {
 interface PendingRestore {
   readonly stagingDir: string;
   readonly records: LibraryBackupRecords;
-  readonly summary: LibraryBackupPreview;
   readonly stagedBlobs: readonly StagedLibraryBackupBlob[];
   readonly syncHold: LibraryRestoreSyncHold | null;
 }
@@ -123,7 +121,6 @@ export class LibraryBackupRestoreService {
       const pending: PendingRestore = {
         stagingDir,
         records: staged.records,
-        summary: staged.summary,
         stagedBlobs: staged.stagedBlobs,
         syncHold,
       };

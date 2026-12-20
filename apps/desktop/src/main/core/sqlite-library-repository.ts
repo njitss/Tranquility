@@ -728,18 +728,22 @@ export class SqliteLibraryRepository
       throw error;
     }
 
-    const restoredActiveBlobKeys = new Set(
-      collectActiveBlobKeys(this.exportSyncRecords().books).map((blob) => blob.key),
-    );
-    for (const blob of oldActiveBlobs) {
-      if (restoredActiveBlobKeys.has(blob.key)) {
-        continue;
+    try {
+      const restoredActiveBlobKeys = new Set(
+        collectActiveBlobKeys(this.exportSyncRecords().books).map((blob) => blob.key),
+      );
+      for (const blob of oldActiveBlobs) {
+        if (restoredActiveBlobKeys.has(blob.key)) {
+          continue;
+        }
+        try {
+          this.blobStore.deleteIfUnreferenced(blob.kind, blob.sha256, false, blob.ext);
+        } catch {
+          // Best-effort cleanup of each old local blob after a committed restore.
+        }
       }
-      try {
-        this.blobStore.deleteIfUnreferenced(blob.kind, blob.sha256, false, blob.ext);
-      } catch {
-        // Old local blob cleanup is best-effort after a committed restore.
-      }
+    } catch {
+      // Old local blob cleanup is best-effort and must never undo a committed restore.
     }
   }
 
