@@ -43,6 +43,9 @@ describe("Highlight Palette contracts", () => {
     };
     expect(HighlightPaletteEntrySchema.parse(entry)).toEqual(entry);
     expect(
+      HighlightPaletteEntrySchema.parse({ ...entry, color: DEFAULT_HIGHLIGHT_PALETTE[0]?.color }),
+    ).toMatchObject({ color: "#597D58" });
+    expect(
       HighlightPaletteEntrySchema.safeParse({ ...entry, deletedAt: "2026-12-20T00:00:00.000Z" })
         .success,
     ).toBe(false);
@@ -59,6 +62,17 @@ describe("Highlight Palette contracts", () => {
     expect(UpdateHighlightPaletteEntryInputSchema.parse({ name: "Renamed" })).toEqual({
       name: "Renamed",
     });
+    for (const uppercaseColor of ["#ABCDEF", "#597D58"]) {
+      expect(
+        CreateHighlightPaletteEntryInputSchema.safeParse({
+          name: "Custom",
+          color: uppercaseColor,
+        }).success,
+      ).toBe(false);
+      expect(
+        UpdateHighlightPaletteEntryInputSchema.safeParse({ color: uppercaseColor }).success,
+      ).toBe(false);
+    }
     expect(DeleteHighlightPaletteEntryOptionsSchema.parse({})).toEqual({});
     expect(DeleteHighlightPaletteEntryOptionsSchema.parse({ reassignTo: "cerulean" })).toEqual({
       reassignTo: "cerulean",
@@ -69,6 +83,11 @@ describe("Highlight Palette contracts", () => {
       { ...entry, name: "x".repeat(41) },
       { ...entry, name: "Line\nBreak" },
       { ...entry, name: "Tab\tName" },
+      { ...entry, name: "Del\u007fName" },
+      { ...entry, name: "C1\u0085Name" },
+      { ...entry, name: "C1\u009fName" },
+      { ...entry, name: "Line\u2028Separator" },
+      { ...entry, name: "Paragraph\u2029Separator" },
       { ...entry, color: "#ABCDEF" },
       { ...entry, color: "#abc" },
       { ...entry, color: "#aabbccdd" },
@@ -229,6 +248,11 @@ describe("Highlight Palette contracts", () => {
       "paper",
       "warm",
       "obsidian",
+    ]);
+    expect(assessment.surfaces.map((surface) => surface.background)).toEqual([
+      "#FEFEFC",
+      "#EFEAD6",
+      "#181918",
     ]);
     for (const surface of assessment.surfaces) {
       expect(surface.tintColor).toMatch(/^#[0-9a-f]{6}$/);

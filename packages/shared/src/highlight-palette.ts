@@ -38,7 +38,7 @@ export type HighlightColor = HighlightPaletteId;
 function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) {
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
       return true;
     }
   }
@@ -59,13 +59,17 @@ export const HighlightPaletteNameSchema = z
   );
 export type HighlightPaletteName = z.infer<typeof HighlightPaletteNameSchema>;
 
-// Canonical default colors keep their existing token casing (#597D58 etc.) while
-// new custom colors are strictly lowercase #rrggbb.
+export const HighlightPaletteColorSchema = z
+  .string()
+  .regex(/^#[0-9a-f]{6}$/, "Colors must be lowercase 6-digit hex values like #3a7d44.");
+
+// Canonical default colors keep their existing token casing (#597D58 etc.) in
+// stored records; local create/update inputs remain strictly lowercase.
 const CANONICAL_DEFAULT_HIGHLIGHT_COLORS = new Set<string>(
   DEFAULT_HIGHLIGHT_PALETTE.map((entry) => entry.color),
 );
 
-export const HighlightPaletteColorSchema = z
+export const HighlightPaletteStoredColorSchema = z
   .string()
   .refine(
     (value) => /^#[0-9a-f]{6}$/.test(value) || CANONICAL_DEFAULT_HIGHLIGHT_COLORS.has(value),
@@ -82,7 +86,7 @@ export const HighlightPaletteEntrySchema = z
   .object({
     id: HighlightPaletteIdSchema,
     name: HighlightPaletteNameSchema,
-    color: HighlightPaletteColorSchema,
+    color: HighlightPaletteStoredColorSchema,
     sortOrder: HighlightPaletteSortOrderSchema,
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
@@ -298,7 +302,7 @@ export const HIGHLIGHT_CONTRAST_SURFACES: readonly HighlightContrastSurface[] = 
   Object.freeze({
     surface: "obsidian",
     label: "Obsidian",
-    background: "#242524",
+    background: "#181918",
     textColor: "#F4F0E6",
   }),
 ]);

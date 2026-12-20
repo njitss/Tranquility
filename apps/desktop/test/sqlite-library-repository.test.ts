@@ -216,6 +216,9 @@ describe("SqliteLibraryRepository", () => {
       repo.createHighlightPaletteEntry({ name: "Study Blue", color: "#3A7D44" }),
     ).rejects.toThrow();
     await expect(
+      repo.createHighlightPaletteEntry({ name: "Canonical Upper", color: "#597D58" }),
+    ).rejects.toThrow();
+    await expect(
       repo.createHighlightPaletteEntry({ name: "Botanical Sage", color: "#3a7d44" }),
     ).rejects.toThrow(/already exists/i);
     const custom = await repo.createHighlightPaletteEntry({
@@ -237,6 +240,9 @@ describe("SqliteLibraryRepository", () => {
       createdAt: custom.createdAt,
     });
     expect(Date.parse(renamed.updatedAt)).toBeGreaterThan(Date.parse(custom.updatedAt));
+    await expect(
+      repo.updateHighlightPaletteEntry(custom.id, { color: "#597D58" }),
+    ).rejects.toThrow();
     await expect(repo.updateHighlightPaletteEntry(custom.id, { name: "cerulean" })).rejects.toThrow(
       /already exists/i,
     );

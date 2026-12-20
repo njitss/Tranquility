@@ -1,10 +1,10 @@
 import { z } from "zod";
 import {
   HighlightColorSchema,
-  HighlightPaletteColorSchema,
   HighlightPaletteIdSchema,
   HighlightPaletteNameSchema,
   HighlightPaletteSortOrderSchema,
+  HighlightPaletteStoredColorSchema,
   MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
 } from "./highlight-palette.js";
 import {
@@ -159,7 +159,7 @@ export const SyncHighlightPaletteRecordSchema = z
   .object({
     id: HighlightPaletteIdSchema,
     name: HighlightPaletteNameSchema,
-    color: HighlightPaletteColorSchema,
+    color: HighlightPaletteStoredColorSchema,
     sortOrder: HighlightPaletteSortOrderSchema,
     createdAt: SyncTimestampSchema,
     ...SyncRecordMetadataSchema.shape,

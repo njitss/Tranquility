@@ -68,6 +68,9 @@ describe("Highlight Palette repository contracts and in-memory repository", () =
       })
       .catch((error: unknown) => error);
     expect(created).toBeInstanceOf(Error);
+    await expect(
+      repo.createHighlightPaletteEntry({ name: "Canonical Upper", color: "#597D58" }),
+    ).rejects.toThrow();
 
     await expect(
       repo.createHighlightPaletteEntry({ name: "botanical sage", color: "#112233" }),
@@ -100,6 +103,9 @@ describe("Highlight Palette repository contracts and in-memory repository", () =
       createdAt: valid.createdAt,
     });
     expect(Date.parse(renamed.updatedAt)).toBeGreaterThan(Date.parse(valid.updatedAt));
+    await expect(
+      repo.updateHighlightPaletteEntry(valid.id, { color: "#597D58" }),
+    ).rejects.toThrow();
     await expect(
       repo.updateHighlightPaletteEntry(valid.id, { name: "Botanical Sage" }),
     ).rejects.toThrow(/already exists/i);
