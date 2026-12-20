@@ -245,11 +245,11 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
   private initializeTimestampClock(): void {
     let maxMs = this.lastTimestampMs;
     for (const registration of SYNC_ENTITY_REGISTRY) {
-      const row = this.db
-        .prepare(`SELECT MAX(updated_at) AS max_updated_at FROM ${registration.tableName}`)
-        .get() as { max_updated_at: string | null };
-      if (row.max_updated_at !== null) {
-        const parsed = Date.parse(row.max_updated_at);
+      const rows = this.db
+        .prepare(`SELECT updated_at FROM ${registration.tableName}`)
+        .all() as Array<{ updated_at: string }>;
+      for (const row of rows) {
+        const parsed = Date.parse(row.updated_at);
         if (Number.isFinite(parsed)) {
           maxMs = Math.max(maxMs, parsed);
         }
@@ -270,14 +270,32 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       .prepare("SELECT * FROM collections ORDER BY id ASC")
       .all() as CollectionRow[];
     const bookCollectionRows = this.db
-      .prepare("SELECT * FROM book_collections ORDER BY id ASC")
+      .prepare(`
+        SELECT * FROM book_collections
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
       .all() as BookCollectionRow[];
     const highlightRows = this.db
-      .prepare("SELECT * FROM highlights ORDER BY id ASC")
+      .prepare(`
+        SELECT * FROM highlights
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
       .all() as HighlightRow[];
-    const noteRows = this.db.prepare("SELECT * FROM notes ORDER BY id ASC").all() as NoteRow[];
+    const noteRows = this.db
+      .prepare(`
+        SELECT * FROM notes
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
+      .all() as NoteRow[];
     const bookmarkRows = this.db
-      .prepare("SELECT * FROM bookmarks ORDER BY id ASC")
+      .prepare(`
+        SELECT * FROM bookmarks
+        WHERE book_id NOT IN (SELECT id FROM books WHERE epub_sha256 IS NULL)
+        ORDER BY id ASC
+      `)
       .all() as BookmarkRow[];
 
     return SyncRecordsSchema.parse({
@@ -354,7 +372,28 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
   }
 
   writeSyncMerge(input: SyncRecords, options: SyncMergeWriteOptions = {}): void {
-    const records = SyncRecordsSchema.parse(input);
+    const parsedRecords = SyncRecordsSchema.parse(input);
+    const localSeedBookIds = new Set(
+      (
+        this.db.prepare("SELECT id FROM books WHERE epub_sha256 IS NULL").all() as Array<{
+          id: string;
+        }>
+      ).map((row) => row.id),
+    );
+    const records: SyncRecords = {
+      books: parsedRecords.books.filter((book) => !localSeedBookIds.has(book.id)),
+      collections: parsedRecords.collections,
+      bookCollections: parsedRecords.bookCollections.filter(
+        (bookCollection) => !localSeedBookIds.has(bookCollection.bookId),
+      ),
+      highlights: parsedRecords.highlights.filter(
+        (highlight) => !localSeedBookIds.has(highlight.bookId),
+      ),
+      notes: parsedRecords.notes.filter((note) => !localSeedBookIds.has(note.bookId)),
+      bookmarks: parsedRecords.bookmarks.filter(
+        (bookmark) => !localSeedBookIds.has(bookmark.bookId),
+      ),
+    };
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(records);
 
     const upsertBook = this.db.prepare(`
@@ -384,7 +423,6 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
-    const findBookEpubSha = this.db.prepare("SELECT epub_sha256 FROM books WHERE id = ?");
     const upsertCollection = this.db.prepare(`
       INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -449,11 +487,6 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
 
     const tx = this.db.transaction(() => {
       for (const book of records.books) {
-        const existing = findBookEpubSha.get(book.id) as { epub_sha256: string | null } | undefined;
-        if (existing && existing.epub_sha256 === null) {
-          // Never overwrite a local-only synthetic starter seed row from remote input.
-          continue;
-        }
         upsertBook.run(
           book.id,
           book.title,

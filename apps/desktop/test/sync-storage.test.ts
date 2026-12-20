@@ -783,4 +783,269 @@ describe("SQLite sync storage port", () => {
       ),
     ).rejects.toThrow();
   });
+
+  it("excludes child records tied to local-only seed books and ignores remote children targeting them", async () => {
+    const { repo, storage, userDataDir } = await openRepo();
+    await repo.assignBookToCollection("book-local-seed", "col-real");
+    const seedHighlight = await repo.createHighlight({
+      bookId: "book-local-seed",
+      color: "cerulean",
+      anchor: {
+        cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+        chapterId: "chapter-1",
+        pageNumber: 1,
+        quote: "Early",
+      },
+    });
+    const seedNote = await repo.createNote({
+      bookId: "book-local-seed",
+      highlightId: seedHighlight.id,
+      body: "Seed note.",
+    });
+    const seedBookmark = await repo.createBookmark({
+      bookId: "book-local-seed",
+      anchor: {
+        cfi: "epubcfi(/6/2!/4/2/1:0)",
+        chapterId: "chapter-1",
+        pageNumber: 1,
+      },
+      label: "Seed bookmark",
+    });
+
+    const exported = storage.exportSyncRecords();
+    expect(exported.books.map((book) => book.id)).toEqual(["book-real"]);
+    expect(exported.bookCollections.every((link) => link.bookId !== "book-local-seed")).toBe(true);
+    expect(exported.highlights.every((highlight) => highlight.bookId !== "book-local-seed")).toBe(
+      true,
+    );
+    expect(exported.notes.every((note) => note.bookId !== "book-local-seed")).toBe(true);
+    expect(exported.bookmarks.every((bookmark) => bookmark.bookId !== "book-local-seed")).toBe(
+      true,
+    );
+    expect(exported.bookCollections.some((link) => link.bookId === "book-real")).toBe(true);
+    expect(exported.highlights.some((highlight) => highlight.bookId === "book-real")).toBe(true);
+    expect(exported.notes.some((note) => note.bookId === "book-real")).toBe(true);
+    expect(exported.bookmarks.some((bookmark) => bookmark.bookId === "book-real")).toBe(true);
+
+    storage.writeSyncMerge(
+      SyncRecordsSchema.parse({
+        books: [],
+        collections: [],
+        bookCollections: [
+          {
+            id: "book-local-seed::col-real",
+            bookId: "book-local-seed",
+            collectionId: "col-real",
+            createdAt: "2099-01-01T00:00:00.000Z",
+            updatedAt: "2099-01-02T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        highlights: [
+          {
+            id: "hl-seed-remote",
+            bookId: "book-local-seed",
+            color: "coral-rose",
+            anchor: {
+              cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+              chapterId: "chapter-1",
+              pageNumber: 1,
+              quote: "Early",
+            },
+            createdAt: "2099-01-03T00:00:00.000Z",
+            updatedAt: "2099-01-03T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+          {
+            id: "hl-real-remote",
+            bookId: "book-real",
+            color: "seafoam-teal",
+            anchor: {
+              cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+              chapterId: "chapter-1",
+              pageNumber: 1,
+              quote: "Early",
+            },
+            createdAt: "2099-01-04T00:00:00.000Z",
+            updatedAt: "2099-01-04T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        notes: [
+          {
+            id: "note-seed-remote",
+            bookId: "book-local-seed",
+            highlightId: "hl-seed-remote",
+            body: "Remote seed note.",
+            createdAt: "2099-01-05T00:00:00.000Z",
+            updatedAt: "2099-01-05T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        bookmarks: [
+          {
+            id: "bm-seed-remote",
+            bookId: "book-local-seed",
+            anchor: {
+              cfi: "epubcfi(/6/2!/4/2/1:0)",
+              chapterId: "chapter-1",
+              pageNumber: 1,
+            },
+            label: "Remote seed bookmark.",
+            createdAt: "2099-01-06T00:00:00.000Z",
+            updatedAt: "2099-01-06T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+      }),
+    );
+
+    const inspect = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(
+        inspect.prepare("SELECT id FROM highlights WHERE id = ?").get("hl-seed-remote"),
+      ).toBeUndefined();
+      expect(
+        inspect.prepare("SELECT id FROM notes WHERE id = ?").get("note-seed-remote"),
+      ).toBeUndefined();
+      expect(
+        inspect.prepare("SELECT id FROM bookmarks WHERE id = ?").get("bm-seed-remote"),
+      ).toBeUndefined();
+      const seedLink = inspect
+        .prepare("SELECT updated_at, deleted_at, device_id FROM book_collections WHERE id = ?")
+        .get("book-local-seed::col-real") as {
+        updated_at: string;
+        deleted_at: string | null;
+        device_id: string;
+      };
+      expect(seedLink.deleted_at).toBeNull();
+      expect(seedLink.device_id).toBe(storage.deviceId);
+      expect(seedLink.updated_at).not.toBe("2099-01-02T00:00:00.000Z");
+
+      expect(
+        inspect
+          .prepare("SELECT updated_at, device_id FROM highlights WHERE id = ?")
+          .get("hl-real-remote"),
+      ).toEqual({ updated_at: "2099-01-04T00:00:00.000Z", device_id: REMOTE_DEVICE });
+      expect(
+        inspect.prepare("SELECT id FROM highlights WHERE id = ?").get(seedHighlight.id),
+      ).toBeDefined();
+      expect(inspect.prepare("SELECT id FROM notes WHERE id = ?").get(seedNote.id)).toBeDefined();
+      expect(
+        inspect.prepare("SELECT id FROM bookmarks WHERE id = ?").get(seedBookmark.id),
+      ).toBeDefined();
+    } finally {
+      inspect.close();
+    }
+  });
+
+  it("initializes the clock from parsed timestamps when a table mixes formats", async () => {
+    const userDataDir = createTempDir();
+    const first = await openRepo(userDataDir);
+    first.repo.close();
+    openRepos.splice(openRepos.indexOf(first.repo), 1);
+
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      rawDb
+        .prepare("UPDATE highlights SET updated_at = ? WHERE id = ?")
+        .run("2099-06-01T00:00:00Z", "hl-real");
+      rawDb
+        .prepare(`
+          INSERT INTO highlights (
+            id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          "hl-mixed-format",
+          "book-real",
+          JSON.stringify({
+            cfi: "epubcfi(/6/2!/4/2/1:0)",
+            chapterId: "chapter-1",
+            pageNumber: 1,
+          }),
+          "seafoam-teal",
+          "2099-06-01T00:00:00.000Z",
+          "2099-06-01T00:00:00.500Z",
+          "device-remote",
+        );
+    } finally {
+      rawDb.close();
+    }
+
+    const second = await openRepo(userDataDir);
+    const created = await second.repo.createCollection({ name: "Mixed Timestamp Clock" });
+    expect(Date.parse(created.createdAt)).toBeGreaterThan(Date.parse("2099-06-01T00:00:00.500Z"));
+  });
+
+  it("does not advance the clock for ignored seed-targeted remote records", async () => {
+    const { repo, storage } = await openRepo();
+    const [realBook] = storage.exportSyncRecords().books;
+    if (!realBook) {
+      throw new Error("Expected exported real book");
+    }
+
+    storage.writeSyncMerge(
+      SyncRecordsSchema.parse({
+        books: [
+          {
+            ...realBook,
+            id: "book-local-seed",
+            title: "Hijacked Seed",
+            updatedAt: "2099-09-01T00:00:00.000Z",
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        collections: [
+          {
+            id: "col-written",
+            name: "Written Collection",
+            createdAt: "2099-08-01T00:00:00.000Z",
+            updatedAt: "2099-08-01T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        bookCollections: [
+          {
+            id: "book-local-seed::col-real",
+            bookId: "book-local-seed",
+            collectionId: "col-real",
+            createdAt: "2099-09-02T00:00:00.000Z",
+            updatedAt: "2099-09-02T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        highlights: [
+          {
+            id: "hl-seed-ignored",
+            bookId: "book-local-seed",
+            color: "coral-rose",
+            anchor: {
+              cfi: "epubcfi(/6/2!/4/2,/1:0,/1:5)",
+              chapterId: "chapter-1",
+              pageNumber: 1,
+              quote: "Early",
+            },
+            createdAt: "2099-09-03T00:00:00.000Z",
+            updatedAt: "2099-09-03T00:00:00.000Z",
+            deletedAt: null,
+            deviceId: REMOTE_DEVICE,
+          },
+        ],
+        notes: [],
+        bookmarks: [],
+      }),
+    );
+
+    const created = await repo.createCollection({ name: "After Ignored Seed Records" });
+    expect(Date.parse(created.createdAt)).toBeGreaterThan(Date.parse("2099-08-01T00:00:00.000Z"));
+    expect(Date.parse(created.createdAt)).toBeLessThan(Date.parse("2099-09-01T00:00:00.000Z"));
+  });
 });
