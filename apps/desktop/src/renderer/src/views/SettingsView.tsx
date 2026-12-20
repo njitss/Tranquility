@@ -8,9 +8,7 @@ import {
   type ModelStateResponse,
   type OverlayPhase,
   type PartialAppSettings,
-  type PlaybackStatus,
   STOPPED_MCP_SERVER_STATUS,
-  type TTSControlAction,
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
@@ -54,13 +52,6 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
   dictation: { ...DEFAULT_DICTATION_STATUS },
 };
-
-function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
-  if (status === "speaking" || status === "paused" || status === "error") {
-    return status;
-  }
-  return "idle";
-}
 
 /**
  * Single-column Zen Settings workspace for General, Read-Aloud, and Dictation preferences.
@@ -425,23 +416,14 @@ export function SettingsView({
     }
   };
 
-  const handleControlSpeech = async (action: TTSControlAction) => {
-    if (!bridge || typeof bridge.controlSpeech !== "function" || playbackBusy) {
+  const handleStopSpeech = async () => {
+    if (!bridge || typeof bridge.stopReadAloud !== "function" || playbackBusy) {
       return;
     }
     setPlaybackBusy(true);
     try {
-      const response = await bridge.controlSpeech({
-        action,
-        ...(activeSessionId ? { session_id: activeSessionId } : {}),
-      });
-      if (response) {
-        const nextPhase = playbackStatusToPhase(response.status);
-        setLocalPlayback({
-          phase: nextPhase,
-          sessionId: nextPhase === "idle" ? null : response.session_id,
-        });
-      }
+      await bridge.stopReadAloud(activeSessionId ? { expectedSessionId: activeSessionId } : {});
+      setLocalPlayback({ phase: "idle", sessionId: null });
     } catch {
       // Main process remains authoritative via onStateChanged.
     } finally {
@@ -626,7 +608,7 @@ export function SettingsView({
           onCancelDownload={() => void handleCancelDownload()}
           onDeleteCache={() => void handleDeleteCache()}
           onSpeak={(text) => void handleSpeak(text)}
-          onControlSpeech={(action) => void handleControlSpeech(action)}
+          onStop={() => void handleStopSpeech()}
         />
       ) : null}
 

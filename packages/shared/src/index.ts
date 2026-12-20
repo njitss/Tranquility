@@ -1,4 +1,6 @@
 export * from "./api.js";
+export * from "./appearance.js";
+export * from "./color.js";
 export * from "./dictation.js";
 export * from "./dictation-protocol.js";
 export * from "./ipc.js";

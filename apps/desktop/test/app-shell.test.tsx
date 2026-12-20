@@ -29,6 +29,15 @@ async function openCollectionOptions(row: HTMLElement, collectionName: string) {
   return { trigger, menu };
 }
 
+function testCollection(
+  id: string,
+  name: string,
+  parentId: string | null,
+  createdAt: string,
+): Collection {
+  return { id, name, parentId, createdAt };
+}
+
 function installBridgeMock(overrides?: {
   getSettings?: () => Promise<AppSettings>;
   updateSettings?: (patch: unknown) => Promise<AppSettings>;
@@ -36,6 +45,7 @@ function installBridgeMock(overrides?: {
   onStateChanged?: (listener: (state: DesktopAppState) => void) => () => void;
   speak?: (request: unknown) => Promise<unknown>;
   controlSpeech?: (request: unknown) => Promise<unknown>;
+  stopReadAloud?: (request?: unknown) => Promise<void>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
   openBookWindow?: (bookId: string) => Promise<void>;
@@ -56,6 +66,7 @@ function installBridgeMock(overrides?: {
     ...(overrides?.onStateChanged ? { onStateChanged: overrides.onStateChanged } : {}),
     ...(overrides?.speak ? { speak: overrides.speak } : {}),
     ...(overrides?.controlSpeech ? { controlSpeech: overrides.controlSpeech } : {}),
+    ...(overrides?.stopReadAloud ? { stopReadAloud: overrides.stopReadAloud } : {}),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
     onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
     openBookWindow: overrides?.openBookWindow ?? vi.fn().mockResolvedValue(undefined),
@@ -91,6 +102,7 @@ describe("AppShell", () => {
   afterEach(() => {
     cleanup();
     delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
   });
 
   it("renders Library route by default and filters books by Collection and All Books", async () => {
@@ -146,6 +158,437 @@ describe("AppShell", () => {
       fireEvent.click(allBooksButton);
 
       expect(await screen.findByText("Lanterns at Dusk")).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("renders nested Collections as a creation-ordered tree with accessible chevrons, selection, and transient expansion", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", "col-beta", "2026-11-20T10:00:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-glaze", "Glaze", "col-ceramics", "2026-11-21T10:00:00.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      const { unmount } = render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+
+      const fieldRow = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      expect(
+        fieldRow.compareDocumentPosition(craftRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(nav).queryByRole("button", { name: /Expand|Collapse Field Notes/ }),
+      ).not.toBeInTheDocument();
+
+      const collapseCraft = within(craftRow).getByRole("button", {
+        name: "Collapse Craft & Design",
+      });
+      expect(collapseCraft).toHaveAttribute("aria-expanded", "true");
+
+      const ceramicsButton = within(nav).getByRole("button", { name: /^Ceramics$/ });
+      const studioButton = within(nav).getByRole("button", { name: /^Studio$/ });
+      const glazeButton = within(nav).getByRole("button", { name: /^Glaze$/ });
+      const craftItem = craftRow.closest("li");
+      const ceramicsItem = ceramicsButton.closest("li");
+      const craftChildList = ceramicsButton.closest("ul");
+      const glazeChildList = glazeButton.closest("ul");
+      expect(craftItem).not.toBeNull();
+      expect(ceramicsItem).not.toBeNull();
+      expect(craftChildList).not.toBeNull();
+      expect(glazeChildList).not.toBeNull();
+      expect(craftItem).toContainElement(craftChildList);
+      expect(ceramicsItem).toContainElement(glazeChildList);
+      expect(craftChildList).toHaveClass("pl-gutter-md");
+      expect(glazeChildList).toHaveClass("pl-gutter-md");
+      expect(
+        ceramicsButton.compareDocumentPosition(studioButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(nav).getByRole("button", { name: "Collapse Ceramics" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+
+      const ceramicsRow = within(nav).getByRole("group", { name: "Collection Ceramics" });
+      const { menu } = await openCollectionOptions(ceramicsRow, "Ceramics");
+      expect(
+        within(menu).getByRole("button", { name: "Rename Collection Ceramics" }),
+      ).toBeInTheDocument();
+      expect(
+        within(menu).getByRole("button", { name: "New Collection Inside Ceramics" }),
+      ).toBeInTheDocument();
+      expect(
+        within(menu).getByRole("button", { name: "Delete Collection Ceramics" }),
+      ).toBeInTheDocument();
+      expect(
+        within(menu).queryByRole("button", { name: /Move Collection/ }),
+      ).not.toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      fireEvent.click(ceramicsButton);
+      expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /^Ceramics$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      fireEvent.click(collapseCraft);
+      expect(
+        within(craftRow).getByRole("button", { name: "Expand Craft & Design" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Expand Craft & Design" }));
+      expect(within(nav).getByRole("button", { name: /^Ceramics$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      unmount();
+      render(<AppShell repository={repository} />);
+      const remountedNav = await screen.findByRole("navigation", { name: /library/i });
+      const remountedCraftRow = await within(remountedNav).findByRole("group", {
+        name: "Collection Craft & Design",
+      });
+      expect(
+        within(remountedCraftRow).getByRole("button", { name: "Collapse Craft & Design" }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(
+        await within(remountedNav).findByRole("button", { name: /^Ceramics$/ }),
+      ).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("caps sidebar Collection indentation at four steps without limiting hierarchy depth", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-level-1", "Level 1", null, "2026-12-01T00:00:01.000Z"),
+        testCollection("col-level-2", "Level 2", "col-level-1", "2026-12-01T00:00:02.000Z"),
+        testCollection("col-level-3", "Level 3", "col-level-2", "2026-12-01T00:00:03.000Z"),
+        testCollection("col-level-4", "Level 4", "col-level-3", "2026-12-01T00:00:04.000Z"),
+        testCollection("col-level-5", "Level 5", "col-level-4", "2026-12-01T00:00:05.000Z"),
+        testCollection("col-level-6", "Level 6", "col-level-5", "2026-12-01T00:00:06.000Z"),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+
+      const levelButtons = Array.from({ length: 6 }, (_, index) =>
+        within(nav).getByRole("button", { name: new RegExp(`^Level ${index + 1}$`) }),
+      );
+      for (let level = 2; level <= 6; level += 1) {
+        const childList = levelButtons[level - 1]?.closest("ul");
+        expect(childList, `Level ${level} nested list`).not.toBeNull();
+        if (level <= 5) {
+          expect(childList).toHaveClass("pl-gutter-md");
+        } else {
+          expect(childList).toHaveClass("pl-0");
+          expect(childList).not.toHaveClass("pl-gutter-md");
+        }
+      }
+      for (let level = 1; level <= 5; level += 1) {
+        expect(
+          within(nav).getByRole("button", { name: `Collapse Level ${level}` }),
+        ).toHaveAttribute("aria-expanded", "true");
+      }
+      expect(
+        within(nav).queryByRole("button", { name: /Expand|Collapse Level 6/ }),
+      ).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("auto-expands active Collection ancestors when a Library refresh moves the active Collection under a collapsed branch", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+        testCollection("col-studio", "Studio", null, "2026-11-20T10:00:00.000Z"),
+      ],
+    });
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const { restore } = installBridgeMock({
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const studioButton = await within(nav).findByRole("button", { name: /^Studio$/ });
+      fireEvent.click(studioButton);
+      expect(await screen.findByRole("heading", { name: "Studio" })).toBeInTheDocument();
+
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      expect(within(nav).queryByRole("button", { name: /Ceramics/ })).not.toBeInTheDocument();
+
+      await repository.moveCollection("col-studio", { parentId: "col-beta" });
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "library" });
+        }
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          within(within(nav).getByRole("group", { name: "Collection Craft & Design" })).getByRole(
+            "button",
+            { name: "Collapse Craft & Design" },
+          ),
+        ).toHaveAttribute("aria-expanded", "true");
+      });
+      const movedStudio = within(nav).getByRole("button", { name: /^Studio$/ });
+      expect(movedStudio).toHaveAttribute("aria-current", "page");
+      expect(
+        within(nav).getByRole("group", { name: "Collection Craft & Design" }).closest("li"),
+      ).toContainElement(movedStudio.closest("li"));
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps a manually collapsed active Collection ancestor collapsed through unrelated Library refreshes", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const listCollectionsSpy = vi.spyOn(repository, "listCollections");
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const { restore } = installBridgeMock({
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Ceramics$/ }));
+      expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+
+      const craftRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      expect(within(nav).getByRole("button", { name: "Expand Craft & Design" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+
+      const listCallsBeforeRefresh = listCollectionsSpy.mock.calls.length;
+      await repository.updateReadingProgress("book-sample-3", { currentPage: 50 });
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "annotations", bookId: "book-sample-3" });
+        }
+      });
+      await vi.waitFor(() => {
+        expect(listCollectionsSpy.mock.calls.length).toBeGreaterThan(listCallsBeforeRefresh);
+      });
+
+      expect(within(nav).getByRole("button", { name: "Expand Craft & Design" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("creates a child Collection inside a collapsed parent with inline form focus, failure retry, pending state, and Escape cancel", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const createSpy = vi.spyOn(repository, "createCollection");
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const craftRow = await within(nav).findByRole("group", {
+        name: "Collection Craft & Design",
+      });
+      const craftItem = craftRow.closest("li");
+      expect(craftItem).not.toBeNull();
+      const parentItem = craftItem as HTMLElement;
+
+      fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+
+      const inlineAction = within(craftRow).getByRole("button", {
+        name: "New Collection Inside Craft & Design",
+      });
+      expect(inlineAction).toHaveAttribute("title", "New Collection Inside");
+      expect(inlineAction).toHaveClass(
+        "opacity-0",
+        "group-hover:opacity-100",
+        "focus-visible:opacity-100",
+      );
+      fireEvent.click(inlineAction);
+      expect(
+        within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(await within(nav).findByRole("button", { name: /^Ceramics$/ })).toBeInTheDocument();
+
+      const input = within(parentItem).getByLabelText("Collection name");
+      expect(input).toHaveFocus();
+      fireEvent.change(input, { target: { value: "Abandoned" } });
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(within(parentItem).queryByLabelText("Collection name")).not.toBeInTheDocument();
+      expect(createSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        within(craftRow).getByRole("button", { name: "New Collection Inside Craft & Design" }),
+      );
+      expect(within(parentItem).getByLabelText("Collection name")).toHaveFocus();
+      fireEvent.click(within(parentItem).getByRole("button", { name: "Cancel" }));
+      expect(within(parentItem).queryByLabelText("Collection name")).not.toBeInTheDocument();
+      expect(createSpy).not.toHaveBeenCalled();
+
+      const { menu: retryMenu } = await openCollectionOptions(craftRow, "Craft & Design");
+      fireEvent.click(
+        within(retryMenu).getByRole("button", { name: "New Collection Inside Craft & Design" }),
+      );
+      const failureInput = within(parentItem).getByLabelText("Collection name");
+      expect(failureInput).toHaveFocus();
+      createSpy.mockRejectedValueOnce(new Error("Disk write failed"));
+      fireEvent.change(failureInput, { target: { value: "  Stoneware  " } });
+      fireEvent.submit(failureInput.closest("form") as HTMLFormElement);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to create Collection/i);
+      expect(createSpy).toHaveBeenCalledWith({ name: "Stoneware", parentId: "col-beta" });
+      expect(within(parentItem).getByLabelText("Collection name")).toHaveValue("  Stoneware  ");
+
+      let resolveCreate: ((value: Collection) => void) | undefined;
+      createSpy.mockImplementationOnce(
+        () =>
+          new Promise<Collection>((resolve) => {
+            resolveCreate = resolve;
+          }),
+      );
+      fireEvent.submit(
+        within(parentItem).getByLabelText("Collection name").closest("form") as HTMLFormElement,
+      );
+      await vi.waitFor(() => {
+        expect(createSpy).toHaveBeenCalledTimes(2);
+      });
+      expect(within(parentItem).getByLabelText("Collection name")).toBeDisabled();
+      expect(within(parentItem).getByRole("button", { name: /^Create$/i })).toBeDisabled();
+
+      await act(async () => {
+        resolveCreate?.({
+          id: "col-stoneware",
+          name: "Stoneware",
+          parentId: "col-beta",
+          createdAt: "2026-12-01T10:00:00.000Z",
+        });
+      });
+
+      await vi.waitFor(() => {
+        expect(within(parentItem).queryByLabelText("Collection name")).not.toBeInTheDocument();
+      });
+      const stonewareButton = await within(nav).findByRole("button", { name: /^Stoneware$/ });
+      const ceramicsButton = within(nav).getByRole("button", { name: /^Ceramics$/ });
+      expect(parentItem).toContainElement(stonewareButton.closest("li"));
+      expect(stonewareButton.closest("ul")).toHaveClass("pl-gutter-md");
+      expect(
+        ceramicsButton.compareDocumentPosition(stonewareButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("renames a nested Collection inline with focus, Escape cancel, and failure keeping the form open", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-beta", "Craft & Design", null, "2026-11-18T11:30:00.000Z"),
+        testCollection("col-ceramics", "Ceramics", "col-beta", "2026-11-19T10:00:00.000Z"),
+      ],
+    });
+    const renameSpy = vi.spyOn(repository, "renameCollection");
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const craftRow = await within(nav).findByRole("group", {
+        name: "Collection Craft & Design",
+      });
+      const ceramicsRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
+      const ceramicsItem = ceramicsRow.closest("li");
+      expect(ceramicsItem).not.toBeNull();
+
+      const { menu } = await openCollectionOptions(ceramicsRow, "Ceramics");
+      fireEvent.click(within(menu).getByRole("button", { name: "Rename Collection Ceramics" }));
+      const input = within(ceramicsRow).getByLabelText("Collection name");
+      expect(input).toHaveValue("Ceramics");
+      expect(input).toHaveFocus();
+      expect(craftRow.closest("li")).toContainElement(ceramicsItem);
+      expect(ceramicsItem?.parentElement).toHaveClass("pl-gutter-md");
+
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(within(ceramicsRow).queryByLabelText("Collection name")).not.toBeInTheDocument();
+      expect(within(nav).getByRole("button", { name: /^Ceramics$/ })).toBeInTheDocument();
+
+      const { menu: retryMenu } = await openCollectionOptions(ceramicsRow, "Ceramics");
+      fireEvent.click(
+        within(retryMenu).getByRole("button", { name: "Rename Collection Ceramics" }),
+      );
+      renameSpy.mockRejectedValueOnce(new Error("Disk write failed"));
+      const failureInput = within(ceramicsRow).getByLabelText("Collection name");
+      fireEvent.change(failureInput, { target: { value: "Glaze Studio" } });
+      fireEvent.submit(failureInput.closest("form") as HTMLFormElement);
+      expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to rename Collection/i);
+      expect(within(ceramicsRow).getByLabelText("Collection name")).toHaveValue("Glaze Studio");
+
+      fireEvent.submit(
+        within(ceramicsRow).getByLabelText("Collection name").closest("form") as HTMLFormElement,
+      );
+      await vi.waitFor(() => {
+        expect(within(nav).getByRole("button", { name: /^Glaze Studio$/ })).toBeInTheDocument();
+      });
+      expect(within(nav).queryByRole("button", { name: /^Ceramics$/ })).not.toBeInTheDocument();
+      expect(
+        within(nav)
+          .getByRole("button", { name: /^Glaze Studio$/ })
+          .closest("ul"),
+      ).toHaveClass("pl-gutter-md");
+      expect(renameSpy).toHaveBeenCalledWith("col-ceramics", { name: "Glaze Studio" });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     } finally {
       restore();
     }
@@ -221,7 +664,7 @@ describe("AppShell", () => {
       expect(within(nav).queryByText("No collections yet")).not.toBeInTheDocument();
       expect(emptyRepo.createCollection).toHaveBeenCalledWith({ name: "Architecture" });
 
-      fireEvent.click(within(nav).getByRole("button", { name: /New collection/i }));
+      fireEvent.click(within(nav).getByRole("button", { name: "New collection" }));
       const nextInput = within(nav).getByLabelText("Collection name");
       fireEvent.change(nextInput, { target: { value: "Poetry" } });
       fireEvent.submit(nextInput.closest("form") as HTMLFormElement);
@@ -273,6 +716,75 @@ describe("AppShell", () => {
         settingsListener?.(initial);
       });
       expect(document.documentElement.dataset.theme).toBe("system");
+    } finally {
+      restore();
+    }
+  });
+
+  it("applies active custom App Theme overrides on the document root, updates live, and clears on preset switch", async () => {
+    const repository = createTestLibraryRepository();
+    const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    customSettings.appearance.appTheme = {
+      activeCustomThemeId: "theme-app-1",
+      customThemes: [
+        {
+          id: "theme-app-1",
+          name: "Cozy Evening",
+          baseMode: "standard",
+          colors: {
+            accent: "#123456",
+            background: "#f0f0f0",
+            cardSurface: "#ffffff",
+            primaryText: "#101010",
+            mutedText: "#555555",
+            selection: "#eeeeee",
+          },
+        },
+      ],
+    };
+    const presetSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    presetSettings.general.theme = "dark";
+
+    let settingsListener: ((next: AppSettings) => void) | null = null;
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(customSettings),
+      onSettingsChanged: vi.fn((listener) => {
+        settingsListener = listener;
+        return () => {};
+      }),
+    });
+
+    try {
+      const { unmount } = render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("light");
+        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-on-primary")).toBe("#ffffff");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+      expect(document.documentElement.style.getPropertyValue("--tq-surface-card")).toBe("#ffffff");
+      expect(document.documentElement.style.getPropertyValue("--tq-glass-bg")).toBe(
+        "rgba(255, 255, 255, 0.86)",
+      );
+      expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#101010");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("#eeeeee");
+
+      await act(async () => {
+        settingsListener?.(presetSettings);
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
+
+      await act(async () => {
+        settingsListener?.(customSettings);
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
     } finally {
       restore();
     }
@@ -674,6 +1186,112 @@ describe("AppShell", () => {
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
       expect(await screen.findByTestId("general-section")).toBeInTheDocument();
     } finally {
+      restore();
+    }
+  });
+
+  it("routes media-session Stop through the owner-aware stopReadAloud bridge contract", async () => {
+    const repository = createTestLibraryRepository();
+    let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
+    const mediaHandlers = new Map<string, (() => void) | null>();
+
+    const originalAudioContext = window.AudioContext;
+    class MockAudioContext {
+      currentTime = 0;
+      state = "running";
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { length: len, sampleRate: sr, duration: len / sr, copyToChannel: vi.fn() };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: MockAudioContext,
+    });
+    const originalMediaSession = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: {
+        metadata: null,
+        playbackState: "none",
+        setActionHandler: (action: string, handler: (() => void) | null) => {
+          mediaHandlers.set(action, handler);
+        },
+      },
+    });
+
+    const stopReadAloud = vi.fn().mockResolvedValue(undefined);
+    const controlSpeech = vi.fn().mockResolvedValue({
+      session_id: "sess-media",
+      status: "paused",
+      sentence_index: 0,
+    });
+    const { restore } = installBridgeMock({
+      controlSpeech,
+      stopReadAloud,
+      onTtsAudioFrame: vi.fn().mockImplementation((listener) => {
+        audioListener = listener;
+        return () => {
+          audioListener = null;
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      const pcm = new Uint8Array(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer);
+      act(() => {
+        audioListener?.({
+          event: {
+            type: "sentence",
+            session_id: "sess-media",
+            sentence_index: 0,
+            total_sentences: 1,
+            text: "Media session sentence.",
+            sample_rate: 24000,
+            channels: 1,
+            sample_format: "f32le",
+            byte_length: pcm.byteLength,
+            timestamp_ms: 100,
+          },
+          pcmBytes: pcm,
+        });
+      });
+
+      act(() => {
+        mediaHandlers.get("stop")?.();
+      });
+
+      expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-media" });
+      expect(controlSpeech).not.toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        value: originalAudioContext,
+      });
+      if (originalMediaSession) {
+        Object.defineProperty(navigator, "mediaSession", originalMediaSession);
+      } else {
+        Reflect.deleteProperty(navigator, "mediaSession");
+      }
       restore();
     }
   });

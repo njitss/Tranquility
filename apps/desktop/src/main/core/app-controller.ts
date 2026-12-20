@@ -1,6 +1,5 @@
 import {
   type AppSettings,
-  type AppTheme,
   type CancelModelDownloadRequest,
   type CancelModelDownloadResponse,
   type CreateCustomVoiceRequest,
@@ -19,6 +18,7 @@ import {
   type LoadModelRequest,
   type ModelEvent,
   type ModelStateResponse,
+  type NativeThemeSource,
   type OverlayViewState,
   type PartialAppSettings,
   type PermissionStatus,
@@ -36,6 +36,7 @@ import {
   type UpdateCustomVoiceRequest,
   type VoiceDesignPreviewRequest,
   type VoiceDesignPreviewResponse,
+  resolveNativeThemeSource,
 } from "@tranquility/shared";
 import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
@@ -71,7 +72,7 @@ export interface AppControllerDeps {
   dictationClock?: DictationClock;
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
-  onThemeChange?: (theme: AppTheme) => void;
+  onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
 }
 
@@ -131,7 +132,7 @@ export class AppController {
   private readonly dictationEngine: DictationEngine;
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
   private readonly onDockModeChange?: (mode: DockMode) => void;
-  private readonly onThemeChange?: (theme: AppTheme) => void;
+  private readonly onThemeChange?: (theme: NativeThemeSource) => void;
   private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
@@ -353,8 +354,10 @@ export class AppController {
     if (previous.general.dockMode !== updated.general.dockMode) {
       this.onDockModeChange?.(updated.general.dockMode);
     }
-    if (previous.general.theme !== updated.general.theme) {
-      this.onThemeChange?.(updated.general.theme);
+    const previousThemeSource = resolveNativeThemeSource(previous);
+    const updatedThemeSource = resolveNativeThemeSource(updated);
+    if (previousThemeSource !== updatedThemeSource) {
+      this.onThemeChange?.(updatedThemeSource);
     }
     if (!previous.general.preloadReadAloudModel && updated.general.preloadReadAloudModel) {
       void this.tts.preloadSelectedModel();
@@ -575,12 +578,24 @@ export class AppController {
     return this.tts.getActivePlayback();
   }
 
+  getLastOwnerPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getLastOwnerPlayback();
+  }
+
+  getTerminalErrorPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getTerminalErrorPlayback();
+  }
+
   getActiveSpeechSessionId(): string | null {
     return this.tts.getActiveSessionId();
   }
 
-  async dispatchGenericReadAloudCommand(command: ReadAloudCommand): Promise<void> {
-    await this.tts.handleReadAloudCommand(command);
+  async dispatchGenericReadAloudCommand(
+    command: ReadAloudCommand,
+    expectedSessionId?: string,
+    requesterBookId?: string,
+  ): Promise<void> {
+    await this.tts.handleReadAloudCommand(command, expectedSessionId, requesterBookId);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {

@@ -506,6 +506,42 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("derives native theme changes from resolved custom App Theme bases, never raw custom modes", async () => {
+    const { controller, themeChangeSpy } = await createHarness();
+    const standardTheme = {
+      id: "theme-standard",
+      name: "Standard",
+      baseMode: "standard" as const,
+      colors: { accent: "#123456" },
+    };
+    await controller.updateSettings({
+      appearance: {
+        appTheme: { activeCustomThemeId: standardTheme.id, customThemes: [standardTheme] },
+      },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("light");
+
+    const darkTheme = {
+      id: "theme-dark",
+      name: "Night",
+      baseMode: "dark" as const,
+      colors: {},
+    };
+    await controller.updateSettings({
+      appearance: {
+        appTheme: { activeCustomThemeId: darkTheme.id, customThemes: [darkTheme] },
+      },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("dark");
+
+    await controller.updateSettings({
+      appearance: { appTheme: { activeCustomThemeId: null, customThemes: [darkTheme] } },
+      general: { theme: "system" },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("system");
+    await controller.dispose();
+  });
+
   it("notifies the MCP server lifecycle callback when general.mcpServerEnabled changes", async () => {
     const mcpEnabledChanges = vi.fn(async (_enabled: boolean) => {});
     const { controller } = await createHarness({
@@ -1097,6 +1133,64 @@ describe("AppController & Coordinators", () => {
     expect(controller.getState().overlay.ownerBookId).toBeNull();
 
     await controller.dispose();
+  });
+
+  it("clears last-owner routing on manual Stop, owner window close, and dispose while keeping completed-session routing", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    await controller.speak({ text: "Book A sentence 1." }, "book-a");
+    workerClient.emitStreamEvent({
+      type: "completed",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 100,
+    });
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-1",
+      ownerBookId: "book-a",
+    });
+
+    // Closing an unrelated book window leaves the completed owner routing intact.
+    await controller.handleReaderWindowClosed("book-b");
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-1",
+      ownerBookId: "book-a",
+    });
+
+    // Closing the owner window clears stale late-stop routing.
+    await controller.handleReaderWindowClosed("book-a");
+    expect(controller.getLastOwnerPlayback()).toBeNull();
+
+    // Normal manual Stop clears last-owner routing once active playback cancels.
+    workerClient.speakHook = async () => ({
+      session_id: "sess-stop",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Book B sentence 1." }, "book-b");
+    await controller.controlSpeech({ action: "cancel", session_id: "sess-stop" });
+    expect(controller.getLastOwnerPlayback()).toBeNull();
+
+    // Dispose clears any remaining completed-session routing.
+    workerClient.speakHook = async () => ({
+      session_id: "sess-dispose",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Book C sentence 1." }, "book-c");
+    workerClient.emitStreamEvent({
+      type: "completed",
+      session_id: "sess-dispose",
+      total_sentences: 1,
+      timestamp_ms: 200,
+    });
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-dispose",
+      ownerBookId: "book-c",
+    });
+    await controller.dispose();
+    expect(controller.getLastOwnerPlayback()).toBeNull();
   });
 
   it("handles concurrent speakText calls without stale overwrite and cancels ghost audio when owning window closes mid-load", async () => {

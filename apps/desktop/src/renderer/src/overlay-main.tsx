@@ -1,6 +1,6 @@
-import { useSyncTheme } from "@tranquility/design-system";
-import type { AppTheme, OverlayViewState } from "@tranquility/shared";
-import { StrictMode, useEffect, useState } from "react";
+import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
+import type { AppSettings, OverlayViewState } from "@tranquility/shared";
+import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { OverlayPill } from "./components/OverlayPill.js";
 import "./styles.css";
@@ -18,9 +18,15 @@ const INITIAL_OVERLAY: OverlayViewState = {
 
 export function OverlayApp() {
   const [overlay, setOverlay] = useState<OverlayViewState>(INITIAL_OVERLAY);
-  const [theme, setTheme] = useState<AppTheme>("system");
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const currentTheme = settings?.general.theme ?? "system";
+  const resolvedAppTheme = useMemo(
+    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
+    [currentTheme, settings?.appearance],
+  );
 
-  useSyncTheme(theme);
+  useSyncTheme(resolvedAppTheme.dataTheme);
+  useThemeOverrides(resolvedAppTheme.overrides);
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -36,9 +42,9 @@ export function OverlayApp() {
       receivedLiveState = true;
       setOverlay(state.overlay);
     });
-    const unsubSettings = bridge.onSettingsChanged((settings) => {
+    const unsubSettings = bridge.onSettingsChanged((nextSettings) => {
       receivedLiveSettings = true;
-      setTheme(settings.general.theme);
+      setSettings(nextSettings);
     });
 
     void bridge
@@ -52,9 +58,9 @@ export function OverlayApp() {
 
     void bridge
       .getSettings()
-      .then((settings) => {
+      .then((nextSettings) => {
         if (active && !receivedLiveSettings) {
-          setTheme(settings.general.theme);
+          setSettings(nextSettings);
         }
       })
       .catch(() => {});
@@ -66,7 +72,7 @@ export function OverlayApp() {
     };
   }, []);
 
-  const dispatchControl = (action: "pause" | "resume" | "cancel"): void => {
+  const dispatchControl = (action: "pause" | "resume"): void => {
     const bridge = window.tranquility;
     if (!bridge) {
       return;
@@ -77,12 +83,21 @@ export function OverlayApp() {
       .catch(() => {});
   };
 
+  const dispatchStop = (): void => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.stopReadAloud !== "function") {
+      return;
+    }
+    const sessionId = overlay.sessionId ?? undefined;
+    void bridge.stopReadAloud(sessionId ? { expectedSessionId: sessionId } : {}).catch(() => {});
+  };
+
   return (
     <OverlayPill
       overlay={overlay}
       onPause={() => dispatchControl("pause")}
       onResume={() => dispatchControl("resume")}
-      onStop={() => dispatchControl("cancel")}
+      onStop={dispatchStop}
     />
   );
 }

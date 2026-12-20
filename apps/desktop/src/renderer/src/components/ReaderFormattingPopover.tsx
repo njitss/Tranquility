@@ -15,7 +15,7 @@ import {
   Switch,
   Text,
   cn,
-  tokens,
+  resolveReaderTheme,
 } from "@tranquility/design-system";
 import type {
   PartialReaderFormatting,
@@ -36,36 +36,34 @@ export interface ReaderFormattingPopoverProps {
   onResetFormatting: () => void;
 }
 
+const SURFACE_THEME_VALUES: ReadonlyArray<{
+  value: ReaderSurfaceTheme;
+  label: string;
+}> = [
+  { value: "paper", label: "Paper" },
+  { value: "warm", label: "Warm" },
+  { value: "obsidian", label: "Obsidian" },
+];
+
 const SURFACE_THEME_OPTIONS: ReadonlyArray<{
   value: ReaderSurfaceTheme;
   label: string;
   cardStyle: CSSProperties;
-}> = [
-  {
-    value: "paper",
-    label: "Paper",
+}> = SURFACE_THEME_VALUES.map((option) => {
+  const colors = resolveReaderTheme({
+    formatting: { surfaceTheme: option.value, matchSystemTheme: false },
+    systemPrefersDark: false,
+  }).colors;
+  return {
+    ...option,
     cardStyle: {
-      backgroundColor: tokens.light.surface,
-      color: tokens.light["on-surface"],
-    },
-  },
-  {
-    value: "warm",
-    label: "Warm",
-    cardStyle: {
-      backgroundColor: tokens.light["reader-warm-surface"],
-      color: tokens.light["reader-warm-on-surface"],
-    },
-  },
-  {
-    value: "obsidian",
-    label: "Obsidian",
-    cardStyle: {
-      backgroundColor: tokens.palette.neutrals.obsidian,
-      color: tokens.palette.neutrals["off-white"],
-    },
-  },
-];
+      "--tq-swatch-bg": colors.pageBackground,
+      "--tq-swatch-fg": colors.pageText,
+      backgroundColor: "var(--tq-swatch-bg)",
+      color: "var(--tq-swatch-fg)",
+    } as CSSProperties,
+  };
+});
 
 const FONT_FAMILY_CYCLE: readonly ReaderFontFamily[] = ["gelasio", "commissioner", "red-hat-mono"];
 
