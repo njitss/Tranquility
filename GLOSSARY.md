@@ -41,8 +41,12 @@ The configuration workspace for inference worker status, general preferences, **
 _Avoid_: Model Deck, Preferences panel
 
 **Dictation**:
-Speech-to-text transcription of spoken audio into text.
+Speech-to-text transcription of spoken audio into text using a **Dictation Engine**.
 _Avoid_: Voice typing, STT capture
+
+**Dictation Engine**:
+The backend system that converts spoken audio into text for **Dictation**, such as Apple on-device speech recognition. Distinct from **Speech Engine**, which converts text into spoken audio for **Read-Aloud**.
+_Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 
 **Read-Aloud**:
 Text-to-speech playback of written text.

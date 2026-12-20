@@ -18,6 +18,7 @@ const electronMocks = vi.hoisted(() => {
     setAlwaysOnTop = vi.fn();
     setVisibleOnAllWorkspaces = vi.fn();
     setIgnoreMouseEvents = vi.fn();
+    setBounds = vi.fn();
     loadURL = vi.fn().mockResolvedValue(undefined);
     loadFile = vi.fn(() => (nextLoadFileImpl ? nextLoadFileImpl() : Promise.resolve()));
     isDestroyed = vi.fn(() => this.destroyed);
@@ -99,6 +100,128 @@ describe("Window Controllers", () => {
       expect(webPreferences.nodeIntegration).toBe(false);
       expect(webPreferences.sandbox).toBe(true);
     }
+  });
+
+  it("resizes OverlayController bounds for wide quiet Dictation errors and narrow Read-Aloud interaction", async () => {
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 100, y: 50, width: 1440, height: 900 },
+    });
+    const controller = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+    await controller.create(true);
+    expect(electronMocks.browserWindowCalls[0]).toMatchObject({
+      width: 380,
+      height: 84,
+      x: 630,
+      y: 50 + 900 - 84 - 24,
+    });
+    const win = electronMocks.instances[0];
+
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 100, y: 50, width: 1440, height: 900 },
+    });
+    controller.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      source: "dictation",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "On-device Dictation isn’t available for this language on this Mac.",
+    });
+    expect(win?.setBounds).toHaveBeenLastCalledWith({
+      x: 520,
+      y: 50 + 900 - 84 - 24,
+      width: 600,
+      height: 84,
+    });
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 100, y: 50, width: 1440, height: 900 },
+    });
+    controller.setOverlayState({
+      phase: "speaking",
+      subtitle: "Read-Aloud sentence.",
+      sessionId: "sess-1",
+      source: "read-aloud",
+      ownerBookId: null,
+      sentenceIndex: 0,
+      totalSentences: 1,
+      activeWord: null,
+      errorMessage: null,
+    });
+    expect(win?.setBounds).toHaveBeenLastCalledWith({
+      x: 630,
+      y: 50 + 900 - 84 - 24,
+      width: 380,
+      height: 84,
+    });
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    const readAloudBoundsCalls = win?.setBounds.mock.calls.length;
+
+    // Paused and Read-Aloud error states with a session keep the narrow clickable bounds.
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 100, y: 50, width: 1440, height: 900 },
+    });
+    controller.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: "sess-1",
+      source: "read-aloud",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "Read-Aloud failed",
+    });
+    expect(win?.setBounds).toHaveBeenLastCalledWith({
+      x: 630,
+      y: 50 + 900 - 84 - 24,
+      width: 380,
+      height: 84,
+    });
+    expect(win?.setBounds.mock.calls.length).toBe(readAloudBoundsCalls);
+    expect(win?.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    electronMocks.browserWindowCalls.length = 0;
+    electronMocks.instances.length = 0;
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 0, y: 0, width: 480, height: 800 },
+    });
+    const narrowController = new OverlayController({
+      preloadPath: "/tmp/preload.cjs",
+      overlayHtmlPath: "/tmp/overlay.html",
+    });
+    await narrowController.create(true);
+    expect(electronMocks.browserWindowCalls[0]).toMatchObject({
+      width: 380,
+      x: 50,
+    });
+    electronMocks.getPrimaryDisplay.mockReturnValueOnce({
+      workArea: { x: 0, y: 0, width: 480, height: 800 },
+    });
+    narrowController.setOverlayState({
+      phase: "error",
+      subtitle: null,
+      sessionId: null,
+      source: "dictation",
+      ownerBookId: null,
+      sentenceIndex: null,
+      totalSentences: null,
+      activeWord: null,
+      errorMessage: "On-device Dictation isn’t available for this language on this Mac.",
+    });
+    expect(electronMocks.instances[0]?.setBounds).toHaveBeenLastCalledWith({
+      x: 12,
+      y: 800 - 84 - 24,
+      width: 456,
+      height: 84,
+    });
   });
 
   it("OverlayController.create(true) stays hidden while idle and shows when active Read-Aloud starts", async () => {

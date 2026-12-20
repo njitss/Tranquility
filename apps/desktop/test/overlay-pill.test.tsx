@@ -7,7 +7,7 @@ import type {
   OverlayViewState,
   TranquilityBridge,
 } from "@tranquility/shared";
-import { DEFAULT_SETTINGS } from "@tranquility/shared";
+import { DEFAULT_SETTINGS, DICTATION_ERROR_CODES, dictationErrorCopy } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayPill } from "../src/renderer/src/components/OverlayPill.js";
 import { OverlayApp } from "../src/renderer/src/overlay-main.js";
@@ -112,6 +112,108 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("renders Stitch Dictation overlay states as quiet single-line status pills without controls or partial preview", () => {
+    const { rerender } = render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "recording",
+          subtitle: "Partial transcript must not show",
+        })}
+      />,
+    );
+    const recordingPill = screen.getByTestId("overlay-pill");
+    expect(recordingPill).toHaveAttribute("role", "status");
+    expect(recordingPill).toHaveAttribute("aria-live", "polite");
+    expect(recordingPill).toHaveClass("pointer-events-none", "select-none", "tq-glass");
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(/^Listening\.\.\.$/);
+    expect(screen.queryByText(/Partial transcript/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "transcribing",
+          subtitle: "partial transcribing text",
+        })}
+      />,
+    );
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(/^Transcribing\.\.\.$/);
+    expect(screen.queryByText(/partial transcribing/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("overlay-pill").querySelector("svg.animate-spin"),
+    ).toBeInTheDocument();
+
+    const copy = "Microphone access is off. Check Dictation permissions.";
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          source: "dictation",
+          subtitle: "stale subtitle",
+          errorMessage: copy,
+        })}
+      />,
+    );
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(copy);
+    expect(screen.getByTestId("overlay-subtitle")).not.toHaveTextContent(/stale subtitle/i);
+    expect(screen.getByTestId("overlay-pill")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("overlay-pill")).toHaveClass("border-error/35");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+  });
+
+  it("renders the longest mapped Dictation error copy in full without truncation", () => {
+    const longestErrorCopy = DICTATION_ERROR_CODES.map(dictationErrorCopy).reduce(
+      (longest, copy) => (copy.length > longest.length ? copy : longest),
+    );
+    expect(longestErrorCopy).toBe(
+      "On-device Dictation isn’t available for this language on this Mac.",
+    );
+
+    render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          source: "dictation",
+          errorMessage: longestErrorCopy,
+        })}
+      />,
+    );
+
+    const pill = screen.getByTestId("overlay-pill");
+    const subtitle = screen.getByTestId("overlay-subtitle");
+    expect(subtitle).toHaveTextContent(longestErrorCopy);
+    expect(subtitle).not.toHaveClass("truncate");
+    expect(subtitle).toHaveClass("whitespace-nowrap");
+    expect(pill).toHaveClass("inline-flex", "max-w-full", "rounded-full", "tq-glass");
+    expect(pill).not.toHaveClass("overflow-hidden");
+  });
+
+  it("preserves prior Read-Aloud transient error rendering when sessionId is null", () => {
+    render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          subtitle: "ignored",
+          errorMessage: "No text selected.",
+        })}
+      />,
+    );
+
+    const pill = screen.getByTestId("overlay-pill");
+    expect(pill).toHaveClass("tq-pill-glass");
+    expect(pill).not.toHaveClass("tq-glass");
+    expect(screen.getByTestId("overlay-phase")).toHaveTextContent("error");
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("No text selected.");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("renders truncated sentence preview and clickable Pause/Play/Stop controls for active Read-Aloud states", () => {
     const onPause = vi.fn();
     const onResume = vi.fn();
@@ -133,6 +235,7 @@ describe("OverlayPill & OverlayApp", () => {
     const subtitle = screen.getByTestId("overlay-subtitle");
     expect(subtitle).toHaveTextContent("It was the best of times, it was the worst of times.");
     expect(subtitle).toHaveClass("truncate");
+    expect(screen.getByTestId("overlay-pill")).toHaveClass("max-w-[368px]");
 
     fireEvent.click(screen.getByRole("button", { name: /Pause Read-Aloud/i }));
     expect(onPause).toHaveBeenCalledTimes(1);
