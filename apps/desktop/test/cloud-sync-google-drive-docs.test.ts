@@ -8,32 +8,78 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "../../..");
 const doc = readFileSync(join(repoRoot, "docs/cloud-sync-google-drive.md"), "utf-8");
 const readme = readFileSync(join(repoRoot, "README.md"), "utf-8");
+const viteConfig = readFileSync(join(__dirname, "../electron.vite.config.ts"), "utf-8");
+const vitestConfig = readFileSync(join(__dirname, "../vitest.config.ts"), "utf-8");
+const envExample = readFileSync(join(repoRoot, "apps/desktop/.env.example"), "utf-8");
+const releaseWorkflow = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf-8");
 
 describe("Google Drive cloud sync documentation", () => {
-  it("documents the bundled public Desktop OAuth client, out-of-box behavior, optional env overrides, scope, and redirect", () => {
+  it("documents the bundled Desktop OAuth client ID and build-injected installed-app client secret, out-of-box behavior, optional env overrides, scope, and redirect", () => {
     expect(doc).toMatch(/Desktop app/i);
     expect(doc).toMatch(/PKCE/);
     expect(doc).toMatch(/Authorization Code/);
     expect(doc).toMatch(/127\.0\.0\.1/);
     expect(doc).toMatch(/oauth2callback/);
     expect(doc).toMatch(/drive\.appdata/);
-    expect(doc).toMatch(/no client secret/i);
+    expect(doc).toMatch(/installed-app client secret/i);
+    expect(doc).toMatch(/non-confidential app config/i);
+    expect(doc).toMatch(/injected into the .*main.* bundle at build time/i);
+    expect(doc).toMatch(/even with (Authorization Code \+ )?PKCE/i);
+    expect(doc).not.toMatch(/no client secret/i);
     expect(doc).toContain(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
     expect(doc).toMatch(/out of the box/i);
     expect(doc).toMatch(/no environment variable/i);
     expect(doc).toMatch(/optional development\/test overrides/i);
     expect(doc).toMatch(/non-empty value overrides the bundled public client ID/i);
     expect(doc).toMatch(/TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID/);
+    expect(doc).toMatch(/TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(doc).toMatch(/blank or whitespace falls back to the build-injected default/i);
+    expect(doc).toMatch(/apps\/desktop\/\.env\.local/);
+    expect(doc).toMatch(/GitHub Actions repository secret/i);
+    expect(doc).toMatch(/fails before packaging if it is empty/i);
+    expect(doc).toMatch(/never committed/i);
+    expect(doc).toMatch(/no live secret|no real secret/i);
     expect(doc).not.toMatch(/not-configured/);
-    expect(doc).not.toMatch(/client_secret|GOCSPX-|GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(doc).not.toMatch(/GOCSPX/);
     expect(doc).toMatch(/Google Drive API/);
     expect(doc).toMatch(/OAuth consent screen/i);
-    expect(readme).toContain(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+
+    expect(readme).not.toContain(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+    expect(readme).toMatch(/installed-app client secret/i);
+    expect(readme).toMatch(/non-confidential/i);
     expect(readme).toMatch(/out of the box/i);
     expect(readme).toMatch(/optional development\/test overrides/i);
+    expect(readme).toMatch(/TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(readme).toMatch(/apps\/desktop\/\.env\.local/);
+    expect(readme).toMatch(/deterministic fake placeholder/i);
+    expect(readme).toMatch(/never committed/i);
     expect(readme).not.toMatch(/Supply the public client ID with/);
-    expect(readme).not.toMatch(/client_secret|GOCSPX-|GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(readme).not.toMatch(/no client secret/i);
+    expect(readme).not.toMatch(/GOCSPX/);
+    expect(readme).toMatch(/google-drive-tokens\.enc/);
     expect(readme).toMatch(/docs\/cloud-sync-google-drive\.md/);
+  });
+
+  it("wires build-time secret injection without committing a real secret", () => {
+    expect(viteConfig).toMatch(/loadEnv\(mode, __dirname, ""\)/);
+    expect(viteConfig).toMatch(/process\.env\.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET/);
+    expect(viteConfig).toMatch(/__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__/);
+    expect(viteConfig).not.toMatch(/GOCSPX/);
+
+    expect(vitestConfig).toMatch(/__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__/);
+    expect(vitestConfig).toMatch(/test-installed-app-client-secret/);
+    expect(vitestConfig).not.toMatch(/GOCSPX/);
+
+    expect(envExample).toMatch(/TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET=/);
+    expect(envExample).not.toMatch(/GOCSPX/);
+
+    expect(releaseWorkflow).toMatch(
+      /TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: \$\{\{ secrets\.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET \}\}/,
+    );
+    expect(releaseWorkflow).toMatch(
+      /Missing TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret/,
+    );
+    expect(releaseWorkflow).not.toMatch(/GOCSPX/);
   });
 
   it("documents safeStorage token handling, appDataFolder layout, and Drive API constraints", () => {
@@ -42,6 +88,8 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/0600/);
     expect(doc).toMatch(/google-drive-tokens\.enc/);
     expect(doc).toMatch(/plaintext/i);
+    expect(doc).toMatch(/per-user access and refresh tokens remain secret/i);
+    expect(doc).toMatch(/never in git, docs, logs, settings, snapshots, or backups/i);
     expect(doc).toMatch(/appDataFolder/);
     expect(doc).toMatch(/Tranquility\/devices/);
     expect(doc).toMatch(/Tranquility\/blobs/);
@@ -61,5 +109,7 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/deterministic fake/i);
     expect(doc).toMatch(/bundled public Desktop OAuth client/i);
     expect(doc).toMatch(/no `TRANQUILITY_GOOGLE_OAUTH_\*` environment variables/i);
+    expect(doc).toMatch(/no user tokens or per-user secrets are present/i);
+    expect(doc).not.toMatch(/no client secret appears in source or the packaged app/i);
   });
 });

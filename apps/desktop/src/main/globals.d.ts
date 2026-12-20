@@ -1,0 +1,1 @@
+declare const __TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__: string;

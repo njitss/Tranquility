@@ -6,7 +6,9 @@
 #   is not contained in origin/main, tag/desktop-package version mismatches, and tags that already
 #   have a GitHub Release.
 # - Uses the built-in GITHUB_TOKEN with least-privilege permissions; no Apple signing credentials
-#   or secrets are used.
+#   or secrets are used. Release build/package steps require the
+#   TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret (the non-confidential installed-app
+#   Google OAuth client secret) and inject it into the packaged main bundle at build time.
 # - GITHUB_TOKEN workflow-file permission caveat: if main changes workflow files while a release
 #   run is in progress, creating or editing the release may fail with 404/403. Retry once the
 #   workflow files match the tag, or use a future GitHub App/PAT with workflow permission. Do not
@@ -122,12 +124,25 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Require Google OAuth client secret for release build
+        env:
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(printf '%s' "$TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET" | tr -d '[:space:]')" ]; then
+            echo "::error::Missing TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET repository secret; release builds require it so the bundled Google Drive OAuth client can exchange and refresh tokens."
+            exit 1
+          fi
+
       - name: Build workspace packages needed by desktop
+        env:
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: pnpm build
 
       - name: Package ad-hoc arm64 macOS artifacts
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: pnpm --filter @tranquility/desktop dist:mac
 
       - name: Verify ad-hoc arm64 artifacts
