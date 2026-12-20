@@ -39,8 +39,8 @@ function makeBookEntry(bookId: string, phrase: string, respelling: string): Pron
 }
 
 const BOOKS = [
-  { id: "book-1", title: "The Poetics of Space" },
-  { id: "book-2", title: "Ways of Seeing" },
+  { id: "book-1", title: "The Poetics of Space", author: "Gaston Bachelard" },
+  { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
 ];
 
 const SAVED = [makeEntry("Siobhan", "Shiv-awn"), makeEntry("oneiric", "oh-nye-rik")];
@@ -530,6 +530,12 @@ describe("PronunciationLexiconCard", () => {
     expect(bookTab).toHaveAttribute("aria-selected", "true");
     const bookSelect = screen.getByRole("combobox", { name: "Book" });
     expect(within(bookSelect).getByRole("option", { name: "Choose a book" })).toBeInTheDocument();
+    expect(
+      within(bookSelect).getByRole("option", { name: "The Poetics of Space — Gaston Bachelard" }),
+    ).toBeInTheDocument();
+    expect(
+      within(bookSelect).getByRole("option", { name: "Ways of Seeing — John Berger" }),
+    ).toBeInTheDocument();
     expect(bookSelect).toHaveValue("");
     expect(screen.getByText("Choose a book to manage its overrides.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Add entry/ })).not.toBeInTheDocument();

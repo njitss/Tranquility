@@ -1161,9 +1161,11 @@ export class TTSQueueCoordinator {
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
 
     const effectiveOwnerBookId = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
+    const previewBookId = request.preview_book_id ?? null;
+    const effectiveSettingsBookId = previewBookId ?? effectiveOwnerBookId;
     let effective: EffectiveSpeechSettings;
     try {
-      effective = await this.resolveSpeechSettings(effectiveOwnerBookId);
+      effective = await this.resolveSpeechSettings(effectiveSettingsBookId);
     } catch {
       effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
     }
@@ -1217,11 +1219,15 @@ export class TTSQueueCoordinator {
         );
     const rawDisplayText = request.display_text ?? request.text;
     const lexicon = await this.resolvePronunciationLexicon(
-      effectiveOwnerBookId,
+      previewBookId ?? effectiveOwnerBookId,
       request.pronunciation_overlay,
     );
     const spokenText = lexicon.rewrite(rawDisplayText);
-    const { pronunciation_overlay: _pronunciationOverlay, ...workerRequestBase } = request;
+    const {
+      pronunciation_overlay: _pronunciationOverlay,
+      preview_book_id: _previewBookId,
+      ...workerRequestBase
+    } = request;
     let response: TTSSpeakResponse;
     try {
       response = await this.deps.workerClient.speak({

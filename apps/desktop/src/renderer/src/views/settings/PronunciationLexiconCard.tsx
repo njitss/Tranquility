@@ -63,6 +63,7 @@ export type PronunciationLexiconScope = "global" | "book";
 export interface PronunciationBookOption {
   id: string;
   title: string;
+  author?: string;
 }
 
 export interface PronunciationLexiconDraft {
@@ -872,7 +873,7 @@ export function PronunciationLexiconCard({
               <option value="">Choose a book</option>
               {books.map((book) => (
                 <option key={book.id} value={book.id}>
-                  {book.title}
+                  {book.author ? `${book.title} — ${book.author}` : book.title}
                 </option>
               ))}
             </Select>

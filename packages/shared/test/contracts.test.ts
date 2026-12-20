@@ -159,6 +159,17 @@ describe("@tranquility/shared contracts and fixtures", () => {
     ).toThrow();
   });
 
+  it("validates preview_book_id for per-book Preview speech requests", () => {
+    const request = TTSSpeakRequestSchema.parse({
+      text: "Siobhan previews.",
+      preview_book_id: "book-1",
+    });
+    expect(request.preview_book_id).toBe("book-1");
+    expect(() =>
+      TTSSpeakRequestSchema.parse({ text: "Siobhan previews.", preview_book_id: "   " }),
+    ).toThrow();
+  });
+
   it("requires a session_id when appending and a sentence_index when seeking", () => {
     expect(() => TTSSpeakRequestSchema.parse({ text: "Hi.", policy: "append" })).toThrow();
     expect(() =>

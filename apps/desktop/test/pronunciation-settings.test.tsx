@@ -157,7 +157,7 @@ function createBridge(
   options: {
     initialEntries?: PronunciationEntry[];
     initialBookEntries?: Record<string, PronunciationEntry[]>;
-    books?: Array<{ id: string; title: string }>;
+    books?: Array<{ id: string; title: string; author?: string }>;
     narrationOverrides?: Record<string, NarrationSettings | null>;
     providersTts?: ProviderDescriptor[];
     libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
@@ -748,8 +748,8 @@ describe("Settings Pronunciation Lexicon integration", () => {
           "book-2": [],
         },
         books: [
-          { id: "book-1", title: "Lanterns at Dusk" },
-          { id: "book-2", title: "Ways of Seeing" },
+          { id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" },
+          { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
         ],
         narrationOverrides: { "book-1": historyProviderOverride },
         providersTts: TEST_PROVIDERS,
@@ -763,7 +763,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
     await waitFor(() =>
-      expect(within(bookSelect).getByRole("option", { name: "Lanterns at Dusk" })).toBeVisible(),
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
     );
     expect(within(card).getByText("Choose a book to manage its overrides.")).toBeVisible();
 
@@ -864,6 +866,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(speak).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Bachelard",
+        preview_book_id: "book-1",
         pronunciation_overlay: { phrase: "Bachelard", respelling: "Bah-shuh-lar" },
         voice_id: "af_bella",
         speed: 1.5,
@@ -887,6 +890,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(speak).toHaveBeenLastCalledWith(
       expect.objectContaining({
         text: "Oneiric",
+        preview_book_id: "book-1",
         pronunciation_overlay: { phrase: "Oneiric", respelling: "oh-nye-rick" },
         voice_id: "af_bella",
         speed: 1.5,
@@ -898,7 +902,7 @@ describe("Settings Pronunciation Lexicon integration", () => {
   it("shows per-book loading, load-error retry, and no-books states through libraryCall", async () => {
     let failNextBookList = true;
     const baseBridge = createBridge({
-      books: [{ id: "book-1", title: "Lanterns at Dusk" }],
+      books: [{ id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" }],
     });
     const defaultCall = baseBridge.bridge.libraryCall as (
       request: LibraryRpcRequest,
@@ -929,7 +933,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
     const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
     await waitFor(() =>
-      expect(within(bookSelect).getByRole("option", { name: "Lanterns at Dusk" })).toBeVisible(),
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
     );
     fireEvent.change(bookSelect, { target: { value: "book-1" } });
     await waitFor(() =>
@@ -962,5 +968,223 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await waitFor(() =>
       expect(within(noBooksCard).getByText("No books in your Library yet.")).toBeVisible(),
     );
+  });
+
+  it("shows the Mock TTS note for per-book Preview when the selected book resolves to Mock TTS even if global does not", async () => {
+    const globalKokoro = structuredClone(customizedSettings);
+    globalKokoro.tts.providerId = "kokoro-tts";
+    globalKokoro.tts.modelId = "mlx-community/Kokoro-82M-bf16";
+    globalKokoro.tts.voiceId = "af_heart";
+    const { bridge, speak } = createBridge({
+      initialEntries: [],
+      initialBookEntries: {
+        "book-1": [makeEntry("Siobhan", "Sho-vawn", "book-1")],
+      },
+      books: [{ id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" }],
+      narrationOverrides: {
+        "book-1": {
+          id: "book-1",
+          bookId: "book-1",
+          providerId: "mock-tts",
+          modelId: "mock-tts-qwen-warm",
+          voiceId: "alba-en",
+          speed: 1.0,
+          expressiveness: 0.4,
+        },
+      },
+      providersTts: TEST_PROVIDERS,
+    });
+    render(<SettingsView bridge={bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />);
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
+    const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
+    await waitFor(() =>
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
+    );
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
+    });
+    expect(speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "Siobhan",
+        preview_book_id: "book-1",
+        pronunciation_overlay: { phrase: "Siobhan", respelling: "Sho-vawn" },
+        voice_id: "alba-en",
+        speed: 1.0,
+      }),
+    );
+    expect(speak.mock.calls.at(-1)?.[0].options).toMatchObject({
+      expressiveness: 0.4,
+    });
+    expect(await within(card).findByTestId("mock-tts-note")).toHaveTextContent(
+      "Mock TTS plays a tone instead of spoken pronunciation.",
+    );
+  });
+
+  it("skips stale per-book save refreshes after switching Book and clears current loading normally", async () => {
+    const base = createBridge({
+      initialEntries: [],
+      initialBookEntries: {
+        "book-1": [makeEntry("Oneiric", "oh-nye-rik", "book-1")],
+        "book-2": [makeEntry("Bachelard", "Bah-shuh-lar", "book-2")],
+      },
+      books: [
+        { id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" },
+        { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
+      ],
+    });
+    const defaultCall = base.bridge.libraryCall as (request: LibraryRpcRequest) => Promise<unknown>;
+    let releaseCreate: (() => void) | null = null;
+    let releaseBook2List: (() => void) | null = null;
+    let book2ListRequested = false;
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "createPronunciationEntry") {
+        await new Promise<void>((resolve) => {
+          releaseCreate = resolve;
+        });
+        return defaultCall(request);
+      }
+      if (request.method === "listPronunciationEntries" && request.bookId === "book-2") {
+        book2ListRequested = true;
+        await new Promise<void>((resolve) => {
+          releaseBook2List = resolve;
+        });
+        return defaultCall(request);
+      }
+      return defaultCall(request);
+    });
+    base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
+    render(
+      <SettingsView
+        bridge={base.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    await waitFor(() =>
+      expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+    );
+    fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
+    const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
+    await waitFor(() =>
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
+    );
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
+
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    const form = within(card).getByRole("form", { name: "Add pronunciation entry" });
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "Siobhan" },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Sho-vawn" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(releaseCreate).not.toBeNull());
+
+    fireEvent.change(bookSelect, { target: { value: "book-2" } });
+    await waitFor(() => expect(book2ListRequested).toBe(true));
+    expect(within(card).getByRole("status")).toHaveTextContent("Loading Pronunciation Lexicon…");
+
+    await act(async () => {
+      releaseCreate?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      libraryCall.mock.calls.filter(
+        ([request]) =>
+          (request as { method?: string }).method === "listPronunciationEntries" &&
+          (request as { bookId?: string }).bookId === "book-1",
+      ),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      releaseBook2List?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(within(card).getByText("Bachelard")).toBeVisible());
+    expect(within(card).queryByText("Oneiric")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("skips stale per-book delete refreshes after switching Book and keeps current rows intact", async () => {
+    const base = createBridge({
+      initialEntries: [],
+      initialBookEntries: {
+        "book-1": [makeEntry("Oneiric", "oh-nye-rik", "book-1")],
+        "book-2": [makeEntry("Bachelard", "Bah-shuh-lar", "book-2")],
+      },
+      books: [
+        { id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" },
+        { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
+      ],
+    });
+    const defaultCall = base.bridge.libraryCall as (request: LibraryRpcRequest) => Promise<unknown>;
+    let releaseDelete: (() => void) | null = null;
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "deletePronunciationEntry") {
+        await new Promise<void>((resolve) => {
+          releaseDelete = resolve;
+        });
+        return defaultCall(request);
+      }
+      return defaultCall(request);
+    });
+    base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
+    render(
+      <SettingsView
+        bridge={base.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    await waitFor(() =>
+      expect(within(card).getByRole("button", { name: /Add entry/ })).toBeEnabled(),
+    );
+    fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
+    const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
+    await waitFor(() =>
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
+    );
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
+    fireEvent.click(within(card).getByRole("button", { name: "Delete “Oneiric”" }));
+    fireEvent.click(
+      within(within(card).getByRole("group", { name: "Confirm removal of “Oneiric”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    await waitFor(() => expect(releaseDelete).not.toBeNull());
+
+    fireEvent.change(bookSelect, { target: { value: "book-2" } });
+    await waitFor(() => expect(within(card).getByText("Bachelard")).toBeVisible());
+    await act(async () => {
+      releaseDelete?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(within(card).getByText("Bachelard")).toBeVisible();
+    expect(within(card).queryByText("Oneiric")).not.toBeInTheDocument();
+    expect(
+      libraryCall.mock.calls.filter(
+        ([request]) =>
+          (request as { method?: string }).method === "listPronunciationEntries" &&
+          (request as { bookId?: string }).bookId === "book-1",
+      ),
+    ).toHaveLength(1);
   });
 });
