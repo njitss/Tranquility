@@ -8,6 +8,7 @@ export interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   extraInsideRef?: RefObject<Element | null>;
   closeOnEscape?: boolean;
   closeOnOutsideClick?: boolean;
+  bare?: boolean;
   children: ReactNode;
 }
 
@@ -21,6 +22,7 @@ export function Popover({
   extraInsideRef,
   closeOnEscape = true,
   closeOnOutsideClick = true,
+  bare = false,
   role = "dialog",
   tabIndex = -1,
   className,
@@ -112,8 +114,9 @@ export function Popover({
       role={role}
       tabIndex={tabIndex}
       className={cn(
-        "tq-glass rounded-lg border border-outline-variant/80 p-panel-padding text-on-surface",
-        "focus-visible:outline-2 focus-visible:outline-primary",
+        !bare &&
+          "tq-glass rounded-lg border border-outline-variant/80 p-panel-padding text-on-surface",
+        !bare && "focus-visible:outline-2 focus-visible:outline-primary",
         className,
       )}
       {...props}

@@ -9,8 +9,8 @@ The main catalog of books available to the user, organized across **Collections*
 _Avoid_: Library Shelf, E-Books view, Dashboard
 
 **Collection**:
-A user-defined grouping of books inside the **Library**.
-_Avoid_: Section, folder, tag, shelf
+A user-defined grouping of books inside the **Library** that may contain child **Collections**.
+_Avoid_: Section, folder, subcollection, nested folder, tag, shelf
 
 **Reading Room**:
 The focused workspace for reading a book, adjusting typography and page layout, and managing **Annotations**.

@@ -6,6 +6,7 @@ import {
   BookSchema,
   BookmarkSchema,
   CollectionSchema,
+  CreateCollectionInputSchema,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   DefinitionLookupResultSchema,
@@ -18,8 +19,10 @@ import {
   LibraryChangeEventSchema,
   type LibraryRepository,
   LibraryRpcRequestSchema,
+  MoveCollectionInputSchema,
   NoteSchema,
   ReaderFormattingSchema,
+  UpdateCollectionInputSchema,
   nextCoverTone,
   normalizeDefinitionTerm,
 } from "../src/index.js";
@@ -295,6 +298,231 @@ describe("Library domain schemas", () => {
     await expect(repo.assignBookToCollection("book-sample-2", "col-beta")).rejects.toThrow(
       /Collection not found/i,
     );
+  });
+
+  it("extends Collection contracts with nullable parentId and moveCollection inputs", () => {
+    expect(
+      CollectionSchema.parse({
+        id: "col-1",
+        name: "  Field Notes  ",
+        parentId: null,
+        createdAt: "2026-12-10T10:00:00.000Z",
+      }),
+    ).toEqual({
+      id: "col-1",
+      name: "Field Notes",
+      parentId: null,
+      createdAt: "2026-12-10T10:00:00.000Z",
+    });
+    expect(
+      CollectionSchema.parse({
+        id: "col-2",
+        name: "Child",
+        parentId: "col-1",
+        createdAt: "2026-12-10T10:01:00.000Z",
+      }).parentId,
+    ).toBe("col-1");
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-1",
+        name: "Missing Parent",
+        createdAt: "2026-12-10T10:00:00.000Z",
+      }),
+    ).toThrow();
+
+    expect(CreateCollectionInputSchema.parse({ name: "  Root  " })).toEqual({ name: "Root" });
+    expect(CreateCollectionInputSchema.parse({ name: "Root", parentId: null })).toEqual({
+      name: "Root",
+      parentId: null,
+    });
+    expect(CreateCollectionInputSchema.parse({ name: "Child", parentId: "col-1" })).toEqual({
+      name: "Child",
+      parentId: "col-1",
+    });
+    expect(() => CreateCollectionInputSchema.parse({ name: "Child", parentId: "" })).toThrow();
+    expect(() =>
+      UpdateCollectionInputSchema.parse({ name: "Renamed", parentId: null }),
+    ).not.toThrow();
+    expect(UpdateCollectionInputSchema.parse({ name: "Renamed", parentId: null })).toEqual({
+      name: "Renamed",
+    });
+
+    expect(MoveCollectionInputSchema.parse({ parentId: null })).toEqual({ parentId: null });
+    expect(MoveCollectionInputSchema.parse({ parentId: "col-1" })).toEqual({ parentId: "col-1" });
+    expect(() => MoveCollectionInputSchema.parse({})).toThrow();
+    expect(() => MoveCollectionInputSchema.parse({ parentId: "" })).toThrow();
+
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "createCollection",
+        input: { name: "Child", parentId: "col-1" },
+      }),
+    ).toEqual({
+      method: "createCollection",
+      input: { name: "Child", parentId: "col-1" },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "moveCollection",
+        collectionId: "col-2",
+        input: { parentId: "col-1" },
+      }),
+    ).toEqual({
+      method: "moveCollection",
+      collectionId: "col-2",
+      input: { parentId: "col-1" },
+    });
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "moveCollection",
+        collectionId: "",
+        input: { parentId: null },
+      }),
+    ).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "moveCollection",
+        collectionId: "col-2",
+        input: { parentId: "" },
+      }),
+    ).toThrow();
+  });
+
+  it("supports nested Collections, cycle-free moves, promotion on delete, and membership independence in memory", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository({
+      ...TEST_LIBRARY_SEED,
+      collections: [],
+    });
+
+    const root = await repo.createCollection({ name: "Root" });
+    expect(root.parentId).toBeNull();
+    const secondRoot = await repo.createCollection({ name: "Second Root", parentId: null });
+    expect(secondRoot.parentId).toBeNull();
+    const child = await repo.createCollection({ name: "Child", parentId: root.id });
+    expect(child.parentId).toBe(root.id);
+    const duplicateChild = await repo.createCollection({ name: "Child", parentId: root.id });
+    expect(duplicateChild.parentId).toBe(root.id);
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+    expect(grandchild.parentId).toBe(child.id);
+
+    await expect(
+      repo.createCollection({ name: "Orphan", parentId: "missing-col" }),
+    ).rejects.toThrow(/Collection not found/i);
+
+    expect((await repo.listCollections()).map((collection) => collection.id)).toEqual([
+      root.id,
+      secondRoot.id,
+      child.id,
+      duplicateChild.id,
+      grandchild.id,
+    ]);
+
+    const moved = await repo.moveCollection(child.id, { parentId: secondRoot.id });
+    expect(moved.parentId).toBe(secondRoot.id);
+    expect((await repo.listCollections()).find((c) => c.id === grandchild.id)?.parentId).toBe(
+      child.id,
+    );
+
+    const sameParent = await repo.moveCollection(child.id, { parentId: secondRoot.id });
+    expect(sameParent.parentId).toBe(secondRoot.id);
+
+    await expect(repo.moveCollection(child.id, { parentId: child.id })).rejects.toThrow(/itself/i);
+    await expect(repo.moveCollection(secondRoot.id, { parentId: child.id })).rejects.toThrow(
+      /descendant/i,
+    );
+    await expect(repo.moveCollection("missing-col", { parentId: null })).rejects.toThrow(
+      /Collection not found/i,
+    );
+    await expect(repo.moveCollection(child.id, { parentId: "missing-col" })).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    const toRoot = await repo.moveCollection(grandchild.id, { parentId: null });
+    expect(toRoot.parentId).toBeNull();
+
+    const bookId = "book-sample-1";
+    await repo.assignBookToCollection(bookId, root.id);
+    const afterParentAssignment = await repo.getBook(bookId);
+    expect(afterParentAssignment?.collectionIds).toContain(root.id);
+    expect(afterParentAssignment?.collectionIds).not.toContain(child.id);
+    expect(await repo.listBooks({ collectionId: child.id })).toEqual([]);
+
+    await repo.assignBookToCollection(bookId, child.id);
+    expect((await repo.getBook(bookId))?.collectionIds).toEqual(
+      expect.arrayContaining([root.id, child.id]),
+    );
+    await repo.unassignBookFromCollection(bookId, root.id);
+    const afterUnassign = await repo.getBook(bookId);
+    expect(afterUnassign?.collectionIds).toContain(child.id);
+    expect(afterUnassign?.collectionIds).not.toContain(root.id);
+
+    const annotationsBefore = await repo.listAnnotations(bookId);
+    await repo.deleteCollection(root.id);
+    const afterRootDelete = await repo.listCollections();
+    expect(afterRootDelete.some((c) => c.id === root.id)).toBe(false);
+    expect(afterRootDelete.find((c) => c.id === duplicateChild.id)?.parentId).toBeNull();
+    expect(afterRootDelete.find((c) => c.id === grandchild.id)?.parentId).toBeNull();
+    const afterDeleteBook = await repo.getBook(bookId);
+    expect(afterDeleteBook?.collectionIds).toContain(child.id);
+    expect(afterDeleteBook?.collectionIds).not.toContain(root.id);
+    expect(await repo.listAnnotations(bookId)).toEqual(annotationsBefore);
+
+    const parent = await repo.createCollection({ name: "Parent" });
+    const middle = await repo.createCollection({ name: "Middle", parentId: parent.id });
+    const leaf = await repo.createCollection({ name: "Leaf", parentId: middle.id });
+    await repo.deleteCollection(middle.id);
+    const afterMiddleDelete = await repo.listCollections();
+    expect(afterMiddleDelete.some((c) => c.id === middle.id)).toBe(false);
+    expect(afterMiddleDelete.find((c) => c.id === leaf.id)?.parentId).toBe(parent.id);
+    expect(afterMiddleDelete.find((c) => c.id === parent.id)?.parentId).toBeNull();
+  });
+
+  it("projects orphaned and cyclic stored Collections to deterministic effective parents in memory", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository({
+      ...TEST_LIBRARY_SEED,
+      collections: [
+        {
+          id: "col-orphan",
+          name: "Orphan",
+          parentId: "col-missing",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: "col-alpha",
+          name: "Alpha",
+          parentId: "col-gamma",
+          createdAt: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          id: "col-beta",
+          name: "Beta",
+          parentId: "col-alpha",
+          createdAt: "2026-01-03T00:00:00.000Z",
+        },
+        {
+          id: "col-gamma",
+          name: "Gamma",
+          parentId: "col-beta",
+          createdAt: "2026-01-04T00:00:00.000Z",
+        },
+        {
+          id: "col-delta",
+          name: "Delta",
+          parentId: "col-beta",
+          createdAt: "2026-01-05T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const collections = await repo.listCollections();
+    expect(collections.map((c) => [c.id, c.parentId])).toEqual([
+      ["col-orphan", null],
+      ["col-alpha", null],
+      ["col-beta", "col-alpha"],
+      ["col-gamma", "col-beta"],
+      ["col-delta", "col-beta"],
+    ]);
+    expect(await repo.listCollections()).toEqual(collections);
   });
 
   it("updates Book details and cover via updateBook while validating cover input", async () => {
