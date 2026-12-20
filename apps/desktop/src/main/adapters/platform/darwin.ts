@@ -966,38 +966,54 @@ const HELPER_MAX_LINE_BYTES = 64 * 1024;
 const HELPER_FORCE_KILL_MS = 500;
 
 class HelperLineReader {
-  private buffer = "";
+  private buffer = Buffer.alloc(0);
   private discarding = false;
 
   constructor(private readonly onLine: (line: string) => void) {}
 
   push(chunk: Buffer | string): void {
-    const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-    let index = 0;
-    while (index < text.length) {
+    const data = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    let offset = 0;
+    while (offset < data.length) {
       if (this.discarding) {
-        const newline = text.indexOf("\n", index);
+        const newline = data.indexOf(0x0a, offset);
         if (newline === -1) {
           return;
         }
         this.discarding = false;
-        index = newline + 1;
+        offset = newline + 1;
         continue;
       }
-      const newline = text.indexOf("\n", index);
+      const newline = data.indexOf(0x0a, offset);
       if (newline === -1) {
-        this.buffer += text.slice(index);
-        if (this.buffer.length > HELPER_MAX_LINE_BYTES) {
-          this.buffer = "";
+        const remaining = data.subarray(offset);
+        if (this.buffer.length + remaining.length > HELPER_MAX_LINE_BYTES) {
+          this.buffer = Buffer.alloc(0);
           this.discarding = true;
+        } else if (this.buffer.length === 0) {
+          this.buffer = Buffer.from(remaining);
+        } else {
+          this.buffer = Buffer.concat([this.buffer, remaining]);
         }
         return;
       }
-      this.buffer += text.slice(index, newline);
-      index = newline + 1;
-      const line = this.buffer.replace(/\r$/, "");
-      this.buffer = "";
-      if (line.length > HELPER_MAX_LINE_BYTES || line.trim().length === 0) {
+      const segment = data.subarray(offset, newline);
+      offset = newline + 1;
+      if (this.buffer.length + segment.length > HELPER_MAX_LINE_BYTES) {
+        this.buffer = Buffer.alloc(0);
+        continue;
+      }
+      let lineBuffer =
+        this.buffer.length === 0 ? Buffer.from(segment) : Buffer.concat([this.buffer, segment]);
+      this.buffer = Buffer.alloc(0);
+      if (lineBuffer.length > 0 && lineBuffer[lineBuffer.length - 1] === 0x0d) {
+        lineBuffer = lineBuffer.subarray(0, lineBuffer.length - 1);
+      }
+      if (lineBuffer.length === 0) {
+        continue;
+      }
+      const line = lineBuffer.toString("utf8");
+      if (line.trim().length === 0) {
         continue;
       }
       this.onLine(line);
@@ -1023,6 +1039,17 @@ function endHelperStdin(child: ChildProcess): void {
     child.stdin?.end();
   } catch {
     // Ignore closed stdin handles.
+  }
+}
+
+function attachHelperStdinErrorHandler(child: ChildProcess, listener: () => void): void {
+  const stdin = child.stdin as
+    | (NodeJS.WritableStream & {
+        on?: (event: string, handler: (...args: unknown[]) => void) => unknown;
+      })
+    | null;
+  if (stdin && typeof stdin.on === "function") {
+    stdin.on("error", () => listener());
   }
 }
 
@@ -1263,7 +1290,7 @@ export class AppleDictationEngine implements DictationEngine {
   }
 
   private clearSessionTimers(session: AppleDictationSession): void {
-    for (const key of ["ready", "finalization", "autoFinalize", "forceKill"] as const) {
+    for (const key of ["ready", "finalization", "autoFinalize"] as const) {
       const timer = session.timers[key];
       if (timer) {
         clearTimeout(timer);
@@ -1272,28 +1299,39 @@ export class AppleDictationEngine implements DictationEngine {
     }
   }
 
+  private clearForceKillTimer(session: AppleDictationSession): void {
+    if (session.timers.forceKill) {
+      clearTimeout(session.timers.forceKill);
+      session.timers.forceKill = null;
+    }
+  }
+
   private cleanupChild(session: AppleDictationSession): void {
     endHelperStdin(session.child);
-    if (!session.exited && !session.killed) {
+    if (session.exited) {
+      return;
+    }
+    if (!session.killed) {
       session.killed = true;
       try {
         session.child.kill("SIGTERM");
       } catch {
         // Ignore already-exited helpers.
       }
-      if (!session.exited && !session.timers.forceKill) {
-        const timer = setTimeout(() => {
-          if (!session.exited) {
-            try {
-              session.child.kill("SIGKILL");
-            } catch {
-              // Ignore already-exited helpers.
-            }
+    }
+    if (!session.exited && !session.timers.forceKill) {
+      const timer = setTimeout(() => {
+        session.timers.forceKill = null;
+        if (!session.exited) {
+          try {
+            session.child.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited helpers.
           }
-        }, HELPER_FORCE_KILL_MS);
-        timer.unref?.();
-        session.timers.forceKill = timer;
-      }
+        }
+      }, HELPER_FORCE_KILL_MS);
+      timer.unref?.();
+      session.timers.forceKill = timer;
     }
   }
 
@@ -1478,6 +1516,14 @@ export class AppleDictationEngine implements DictationEngine {
     session.child.stderr?.on("data", () => {
       // Diagnostics are never surfaced or stored.
     });
+    attachHelperStdinErrorHandler(session.child, () => {
+      if (session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+    });
     const finalizeUnexpectedExit = (): void => {
       if (session.intentionalClose) {
         return;
@@ -1497,18 +1543,12 @@ export class AppleDictationEngine implements DictationEngine {
     });
     session.child.once("close", () => {
       session.exited = true;
-      if (session.timers.forceKill) {
-        clearTimeout(session.timers.forceKill);
-        session.timers.forceKill = null;
-      }
+      this.clearForceKillTimer(session);
       finalizeUnexpectedExit();
     });
     session.child.once("exit", () => {
       session.exited = true;
-      if (session.timers.forceKill) {
-        clearTimeout(session.timers.forceKill);
-        session.timers.forceKill = null;
-      }
+      this.clearForceKillTimer(session);
       if (isChildStdoutStillOpen(session.child)) {
         return;
       }
@@ -1815,6 +1855,9 @@ export class DarwinTextInjectorAdapter {
         if (isChildStdoutStillOpen(child)) {
           return;
         }
+        finish({ status: "failed", reason: "helper-crash" });
+      });
+      attachHelperStdinErrorHandler(child, () => {
         finish({ status: "failed", reason: "helper-crash" });
       });
 

@@ -621,6 +621,12 @@ describe("macOS packaging configuration", () => {
       expect(script).toContain(`-framework ${framework}`);
     }
     expect(script).toContain("tranquility-macos-helper.swift");
+    expect(script).toContain("tranquility-modern-dictation.swift");
+    expect(script).toContain("-emit-library");
+    expect(script).toContain("__modern_dict");
+    expect(script).toContain("libswift_Concurrency");
+    expect(script).toContain("swift_task_");
+    expect(script).toContain("minos 11.0");
     expect(script).toContain('"$OUTPUT_BINARY"');
   });
 

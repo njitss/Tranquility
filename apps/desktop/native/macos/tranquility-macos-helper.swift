@@ -3,7 +3,9 @@ import AVFoundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import Foundation
+import MachO
 import Speech
 
 let copyKeyCode: CGKeyCode = 0x08 // kVK_ANSI_C
@@ -853,54 +855,6 @@ func resolveFallback(requested: Locale) -> FallbackResolution {
     )
 }
 
-@available(macOS 26.0, *)
-func modernAssetStatusString(_ status: AssetInventory.Status) -> String {
-    switch status {
-    case .installed:
-        return "installed"
-    case .supported:
-        return "supported"
-    case .downloading:
-        return "downloading"
-    case .unsupported:
-        return "unsupported"
-    @unknown default:
-        return "unsupported"
-    }
-}
-
-@available(macOS 26.0, *)
-func modernSupportedLanguages() async -> [[String: Any]] {
-    let supported = await SpeechTranscriber.supportedLocales
-    var entries: [[String: Any]] = []
-    var seen = Set<String>()
-    for locale in supported.sorted(by: { bcp47Identifier(for: $0) < bcp47Identifier(for: $1) }) {
-        let id = bcp47Identifier(for: locale)
-        if seen.contains(id) {
-            continue
-        }
-        seen.insert(id)
-        let transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
-            attributeOptions: []
-        )
-        let status = await AssetInventory.status(forModules: [transcriber])
-        let assetStatus = modernAssetStatusString(status)
-        if assetStatus == "unsupported" {
-            continue
-        }
-        entries.append([
-            "id": id,
-            "label": localeLabel(for: locale),
-            "onDevice": true,
-            "assetStatus": assetStatus,
-        ])
-    }
-    return entries
-}
-
 func capabilitiesPayload(
     requestedRaw: String,
     locale: Locale?,
@@ -934,47 +888,191 @@ func capabilitiesPayload(
     ]
 }
 
-func checkCapabilities(requestedRaw: String) async -> [String: Any] {
-    let requested = requestedLocale(for: requestedRaw)
-    if #available(macOS 26.0, *) {
-        if SpeechTranscriber.isAvailable,
-           let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
-            let transcriber = SpeechTranscriber(
-                locale: resolved,
-                transcriptionOptions: [],
-                reportingOptions: [.volatileResults],
-                attributeOptions: []
-            )
-            let status = await AssetInventory.status(forModules: [transcriber])
-            let assetStatus = modernAssetStatusString(status)
-            let installed = status == .installed
-            let reason: String?
-            switch status {
-            case .installed:
-                reason = nil
-            case .supported:
-                reason = "assets-missing"
-            case .downloading:
-                reason = "assets-downloading"
-            case .unsupported:
-                reason = "locale-unsupported"
-            @unknown default:
-                reason = "locale-unsupported"
-            }
-            let languages = await modernSupportedLanguages()
-            return capabilitiesPayload(
-                requestedRaw: requestedRaw,
-                locale: resolved,
-                api: "speech-analyzer",
-                engineAvailable: installed,
-                localeSupported: status != .unsupported,
-                localeInstalled: installed,
-                assetStatus: assetStatus,
-                reason: reason,
-                maxReservedLocales: AssetInventory.maximumReservedLocales,
-                supportedLanguages: languages
-            )
+final class ModernBridge {
+    typealias ProbeFn = @convention(c) (UnsafePointer<CChar>?, Int32) -> UnsafeMutablePointer<CChar>?
+    typealias FreeStringFn = @convention(c) (UnsafeMutablePointer<CChar>?) -> Void
+    typealias EventCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void
+    typealias CreateFn = @convention(c) (UnsafePointer<CChar>?, EventCallback, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+    typealias HandleFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+    typealias AppendFn = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
+    typealias LastErrorFn = @convention(c) () -> UnsafeMutablePointer<CChar>?
+
+    static let shared: ModernBridge? = ModernBridge.load()
+
+    private let handle: UnsafeMutableRawPointer
+    private let probeFn: ProbeFn
+    private let freeStringFn: FreeStringFn
+    private let createFn: CreateFn
+    private let appendFn: AppendFn
+    private let stopFn: HandleFn
+    private let cancelFn: HandleFn
+    private let lastErrorFn: LastErrorFn
+
+    private static func embeddedDylibData() -> Data? {
+        guard let processHandle = dlopen(nil, RTLD_NOW),
+              let symbol = dlsym(processHandle, "_mh_execute_header") else {
+            return nil
         }
+        let header = symbol.assumingMemoryBound(to: mach_header_64.self)
+        var size: UInt = 0
+        guard let section = getsectiondata(header, "__DATA", "__modern_dict", &size), size > 0 else {
+            return nil
+        }
+        return Data(bytes: section, count: Int(size))
+    }
+
+    private static func writeEmbeddedDylib(_ data: Data) -> String? {
+        let template = (NSTemporaryDirectory() as NSString).appendingPathComponent("tranquility-modern-XXXXXX")
+        var path = Array(template.utf8CString)
+        let fd = path.withUnsafeMutableBufferPointer { buffer in
+            mkstemp(buffer.baseAddress)
+        }
+        guard fd >= 0 else {
+            return nil
+        }
+        let pathString = String(cString: path)
+        var writtenTotal = 0
+        var writeSucceeded = false
+        data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else {
+                return
+            }
+            while writtenTotal < data.count {
+                let result = write(fd, base.advanced(by: writtenTotal), data.count - writtenTotal)
+                if result <= 0 {
+                    break
+                }
+                writtenTotal += result
+            }
+            writeSucceeded = writtenTotal == data.count
+        }
+        close(fd)
+        if !writeSucceeded {
+            unlink(pathString)
+            return nil
+        }
+        return pathString
+    }
+
+    private static func loadSymbol<T>(_ handle: UnsafeMutableRawPointer, _ name: String, as type: T.Type) -> T? {
+        guard let symbol = dlsym(handle, name) else {
+            return nil
+        }
+        return unsafeBitCast(symbol, to: T.self)
+    }
+
+    private static func load() -> ModernBridge? {
+        guard let data = embeddedDylibData(), let path = writeEmbeddedDylib(data) else {
+            return nil
+        }
+        defer { unlink(path) }
+        guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+            return nil
+        }
+        guard let probeFn = loadSymbol(handle, "tranquility_modern_probe", as: ProbeFn.self),
+              let freeStringFn = loadSymbol(handle, "tranquility_modern_free_string", as: FreeStringFn.self),
+              let createFn = loadSymbol(handle, "tranquility_modern_create", as: CreateFn.self),
+              let appendFn = loadSymbol(handle, "tranquility_modern_append_audio", as: AppendFn.self),
+              let stopFn = loadSymbol(handle, "tranquility_modern_stop", as: HandleFn.self),
+              let cancelFn = loadSymbol(handle, "tranquility_modern_cancel", as: HandleFn.self),
+              let lastErrorFn = loadSymbol(handle, "tranquility_modern_last_error", as: LastErrorFn.self) else {
+            dlclose(handle)
+            return nil
+        }
+        return ModernBridge(
+            handle: handle,
+            probeFn: probeFn,
+            freeStringFn: freeStringFn,
+            createFn: createFn,
+            appendFn: appendFn,
+            stopFn: stopFn,
+            cancelFn: cancelFn,
+            lastErrorFn: lastErrorFn
+        )
+    }
+
+    private init(
+        handle: UnsafeMutableRawPointer,
+        probeFn: @escaping ProbeFn,
+        freeStringFn: @escaping FreeStringFn,
+        createFn: @escaping CreateFn,
+        appendFn: @escaping AppendFn,
+        stopFn: @escaping HandleFn,
+        cancelFn: @escaping HandleFn,
+        lastErrorFn: @escaping LastErrorFn
+    ) {
+        self.handle = handle
+        self.probeFn = probeFn
+        self.freeStringFn = freeStringFn
+        self.createFn = createFn
+        self.appendFn = appendFn
+        self.stopFn = stopFn
+        self.cancelFn = cancelFn
+        self.lastErrorFn = lastErrorFn
+    }
+
+    func probe(requestedRaw: String, includeLanguages: Bool) -> [String: Any]? {
+        let pointer = requestedRaw.withCString { probeFn($0, includeLanguages ? 1 : 0) }
+        guard let pointer else {
+            return nil
+        }
+        defer { freeStringFn(pointer) }
+        let string = String(cString: pointer)
+        guard let data = string.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            return nil
+        }
+        return object
+    }
+
+    func start(
+        localeId: String,
+        callback: @escaping EventCallback,
+        userData: UnsafeMutableRawPointer?
+    ) -> UnsafeMutableRawPointer? {
+        return localeId.withCString { createFn($0, callback, userData) }
+    }
+
+    func appendAudio(handle: UnsafeMutableRawPointer, buffer: AVAudioPCMBuffer) {
+        appendFn(handle, Unmanaged.passUnretained(buffer).toOpaque())
+    }
+
+    func stop(handle: UnsafeMutableRawPointer) {
+        stopFn(handle)
+    }
+
+    func cancel(handle: UnsafeMutableRawPointer) {
+        cancelFn(handle)
+    }
+
+    func lastError() -> String {
+        guard let pointer = lastErrorFn() else {
+            return "recognition-failed"
+        }
+        defer { freeStringFn(pointer) }
+        let code = String(cString: pointer)
+        return code.isEmpty ? "recognition-failed" : code
+    }
+}
+
+func checkCapabilities(requestedRaw: String) -> [String: Any] {
+    let requested = requestedLocale(for: requestedRaw)
+    if #available(macOS 26.0, *),
+       let probe = ModernBridge.shared?.probe(requestedRaw: requestedRaw, includeLanguages: true),
+       probe["modern"] as? Bool == true {
+        let locale = (probe["locale"] as? String).map { Locale(identifier: $0) }
+        return capabilitiesPayload(
+            requestedRaw: requestedRaw,
+            locale: locale,
+            api: "speech-analyzer",
+            engineAvailable: probe["engineAvailable"] as? Bool ?? false,
+            localeSupported: probe["localeSupported"] as? Bool ?? false,
+            localeInstalled: probe["localeInstalled"] as? Bool ?? false,
+            assetStatus: probe["assetStatus"] as? String ?? "unsupported",
+            reason: probe["reason"] as? String,
+            maxReservedLocales: probe["maxReservedLocales"] as? Int ?? 0,
+            supportedLanguages: probe["supportedLanguages"] as? [[String: Any]] ?? []
+        )
     }
     let fallback = resolveFallback(requested: requested)
     return capabilitiesPayload(
@@ -1016,12 +1114,9 @@ func parseLocaleArgument(_ args: [String]) -> String {
 
 func runDictationCheck(_ args: [String]) -> Never {
     let requestedRaw = parseLocaleArgument(args)
-    Task {
-        let payload = await checkCapabilities(requestedRaw: requestedRaw)
-        emitJSON(payload)
-        exit(0)
-    }
-    dispatchMain()
+    let payload = checkCapabilities(requestedRaw: requestedRaw)
+    emitJSON(payload)
+    exit(0)
 }
 
 func runDictationRequestSpeech() -> Never {
@@ -1252,162 +1347,6 @@ final class AudioBufferConverter {
     }
 }
 
-@available(macOS 26.0, *)
-final class ModernRecognitionRuntime: @unchecked Sendable {
-    let locale: Locale
-    let transcriber: SpeechTranscriber
-    let analyzer: SpeechAnalyzer
-    let analyzerFormat: AVAudioFormat
-    let stream: AsyncStream<AnalyzerInput>
-    let continuation: AsyncStream<AnalyzerInput>.Continuation
-    private var converter: AudioBufferConverter?
-    private let lock = NSLock()
-    private var finalSegments: [String] = []
-    private var volatileText = ""
-    private var streamError: Error?
-    private var analyzeTask: Task<Void, Never>?
-    private var resultTask: Task<Void, Never>?
-    var onPartial: ((String) -> Void)?
-    var onError: ((Error) -> Void)?
-
-    static func prepare(locale: Locale) async throws -> ModernRecognitionRuntime {
-        let transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
-            attributeOptions: []
-        )
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            throw AudioCaptureFailure()
-        }
-        try await analyzer.prepareToAnalyze(in: format)
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        return ModernRecognitionRuntime(
-            locale: locale,
-            transcriber: transcriber,
-            analyzer: analyzer,
-            analyzerFormat: format,
-            stream: stream,
-            continuation: continuation
-        )
-    }
-
-    private init(
-        locale: Locale,
-        transcriber: SpeechTranscriber,
-        analyzer: SpeechAnalyzer,
-        analyzerFormat: AVAudioFormat,
-        stream: AsyncStream<AnalyzerInput>,
-        continuation: AsyncStream<AnalyzerInput>.Continuation
-    ) {
-        self.locale = locale
-        self.transcriber = transcriber
-        self.analyzer = analyzer
-        self.analyzerFormat = analyzerFormat
-        self.stream = stream
-        self.continuation = continuation
-    }
-
-    func start() {
-        resultTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                for try await result in self.transcriber.results {
-                    let text = String(result.text.characters)
-                    let isFinal = result.isFinal
-                    let cumulative = self.record(text: text, isFinal: isFinal)
-                    if !isFinal && !cumulative.isEmpty {
-                        DispatchQueue.main.async { [weak self] in
-                            self?.onPartial?(cumulative)
-                        }
-                    }
-                }
-            } catch {
-                self.recordError(error)
-                DispatchQueue.main.async { [weak self] in
-                    self?.onError?(error)
-                }
-            }
-        }
-        analyzeTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                _ = try await self.analyzer.analyzeSequence(self.stream)
-            } catch {
-                self.recordError(error)
-                DispatchQueue.main.async { [weak self] in
-                    self?.onError?(error)
-                }
-            }
-        }
-    }
-
-    private func record(text: String, isFinal: Bool) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        if isFinal {
-            if !text.isEmpty {
-                finalSegments.append(text)
-            }
-            volatileText = ""
-        } else {
-            volatileText = text
-        }
-        return finalSegments.joined() + volatileText
-    }
-
-    private func recordError(_ error: Error) {
-        lock.lock()
-        if streamError == nil {
-            streamError = error
-        }
-        lock.unlock()
-    }
-
-    func append(buffer: AVAudioPCMBuffer, inputFormat: AVAudioFormat) {
-        if converter == nil {
-            converter = AudioBufferConverter(inputFormat: inputFormat, outputFormat: analyzerFormat)
-        }
-        guard let converted = converter?.convert(buffer) else {
-            return
-        }
-        continuation.yield(AnalyzerInput(buffer: converted))
-    }
-
-    func stop() async throws -> String {
-        continuation.finish()
-        do {
-            try await analyzer.finalizeAndFinishThroughEndOfInput()
-        } catch {
-            recordError(error)
-        }
-        await analyzeTask?.value
-        await resultTask?.value
-        let snapshot = currentSnapshot()
-        if let capturedError = snapshot.error {
-            throw capturedError
-        }
-        return snapshot.text
-    }
-
-    private func currentSnapshot() -> (error: Error?, text: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (streamError, finalSegments.joined())
-    }
-
-    func cancelTasks() {
-        continuation.finish()
-        analyzeTask?.cancel()
-        resultTask?.cancel()
-        let analyzer = self.analyzer
-        Task {
-            await analyzer.cancelAndFinishNow()
-        }
-    }
-}
-
 final class FallbackRecognitionRuntime: @unchecked Sendable {
     let recognizer: SFSpeechRecognizer
     let locale: Locale
@@ -1483,30 +1422,24 @@ enum SessionEngineResolution {
     case unavailable(String)
 }
 
-func resolveSessionEngine(requestedRaw: String) async -> SessionEngineResolution {
+func resolveSessionEngine(requestedRaw: String) -> SessionEngineResolution {
     let requested = requestedLocale(for: requestedRaw)
-    if #available(macOS 26.0, *) {
-        if SpeechTranscriber.isAvailable,
-           let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
-            let transcriber = SpeechTranscriber(
-                locale: resolved,
-                transcriptionOptions: [],
-                reportingOptions: [.volatileResults],
-                attributeOptions: []
-            )
-            let status = await AssetInventory.status(forModules: [transcriber])
-            switch status {
-            case .installed:
-                return .modern(resolved)
-            case .supported:
-                return .unavailable("assets-missing")
-            case .downloading:
-                return .unavailable("assets-downloading")
-            case .unsupported:
-                return .unavailable("locale-unsupported")
-            @unknown default:
-                return .unavailable("assets-missing")
-            }
+    if #available(macOS 26.0, *),
+       let probe = ModernBridge.shared?.probe(requestedRaw: requestedRaw, includeLanguages: false),
+       probe["modern"] as? Bool == true {
+        guard let localeId = probe["locale"] as? String else {
+            return .unavailable("locale-unsupported")
+        }
+        if probe["engineAvailable"] as? Bool == true {
+            return .modern(Locale(identifier: localeId))
+        }
+        switch probe["reason"] as? String {
+        case "assets-downloading":
+            return .unavailable("assets-downloading")
+        case "locale-unsupported":
+            return .unavailable("locale-unsupported")
+        default:
+            return .unavailable("assets-missing")
         }
     }
     let fallback = resolveFallback(requested: requested)
@@ -1533,9 +1466,6 @@ func speechFrameworkErrorCode(_ error: NSError) -> String? {
 }
 
 func mapRecognitionError(_ error: Error) -> String {
-    if error is CancellationError {
-        return "canceled"
-    }
     let nsError = error as NSError
     if let speechCode = speechFrameworkErrorCode(nsError) {
         return speechCode
@@ -1558,6 +1488,16 @@ func mapRecognitionError(_ error: Error) -> String {
     }
 }
 
+private let modernSessionEventCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void = {
+    userData, eventPointer in
+    let jsonString = String(cString: eventPointer)
+    guard let userData else { return }
+    let controller = Unmanaged<DictationSessionController>.fromOpaque(userData).takeUnretainedValue()
+    DispatchQueue.main.async {
+        controller.handleModernEvent(jsonString)
+    }
+}
+
 final class DictationSessionController: @unchecked Sendable {
     private enum Phase {
         case idle
@@ -1571,7 +1511,7 @@ final class DictationSessionController: @unchecked Sendable {
     private var pendingStop = false
     private var terminalEmitted = false
     private var capture: AudioInputCapture?
-    private var modernRuntime: Any?
+    private var modernSessionHandle: UnsafeMutableRawPointer?
     private var fallbackRuntime: FallbackRecognitionRuntime?
 
     private func emitSessionEvent(
@@ -1614,7 +1554,7 @@ final class DictationSessionController: @unchecked Sendable {
         stopAudioCapture()
         fallbackRuntime?.task = nil
         fallbackRuntime = nil
-        modernRuntime = nil
+        modernSessionHandle = nil
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var fields: [String: Any] = ["text": trimmed]
         if trimmed.isEmpty {
@@ -1632,9 +1572,9 @@ final class DictationSessionController: @unchecked Sendable {
             fallback.cancel()
             fallbackRuntime = nil
         }
-        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
-            modern.cancelTasks()
-            modernRuntime = nil
+        if let handle = modernSessionHandle {
+            ModernBridge.shared?.cancel(handle: handle)
+            modernSessionHandle = nil
         }
         emitSessionEvent(type: "error", fields: ["code": code])
         exit(0)
@@ -1646,9 +1586,9 @@ final class DictationSessionController: @unchecked Sendable {
             fallback.cancel()
             fallbackRuntime = nil
         }
-        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
-            modern.cancelTasks()
-            modernRuntime = nil
+        if let handle = modernSessionHandle {
+            ModernBridge.shared?.cancel(handle: handle)
+            modernSessionHandle = nil
         }
         if emitCanceled && !terminalEmitted && sessionId != nil {
             terminalEmitted = true
@@ -1685,19 +1625,8 @@ final class DictationSessionController: @unchecked Sendable {
             fallback.finishAudio()
             return
         }
-        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
-            Task {
-                do {
-                    let text = try await modern.stop()
-                    DispatchQueue.main.async {
-                        self.finishFinal(text: text)
-                    }
-                } catch {
-                    DispatchQueue.main.async {
-                        self.handleRecognitionError(error)
-                    }
-                }
-            }
+        if let handle = modernSessionHandle {
+            ModernBridge.shared?.stop(handle: handle)
             return
         }
         finishFinal(text: "")
@@ -1734,47 +1663,68 @@ final class DictationSessionController: @unchecked Sendable {
         }
     }
 
-    @available(macOS 26.0, *)
-    private func startModern(locale: Locale) {
-        Task {
-            do {
-                let runtime = try await ModernRecognitionRuntime.prepare(locale: locale)
-                DispatchQueue.main.async {
-                    guard self.phase == .starting, !self.terminalEmitted else {
-                        runtime.cancelTasks()
-                        return
-                    }
-                    self.modernRuntime = runtime
-                    runtime.onPartial = { [self] text in
-                        self.emitPartial(text)
-                    }
-                    runtime.onError = { [self] error in
-                        self.handleRecognitionError(error)
-                    }
-                    runtime.start()
-                    let capture = AudioInputCapture()
-                    self.capture = capture
-                    do {
-                        try capture.start { buffer in
-                            runtime.append(buffer: buffer, inputFormat: buffer.format)
-                        }
-                    } catch {
-                        self.failAndExit(code: "audio-engine-failed")
-                        return
-                    }
-                    self.phase = .recording
-                    self.emitReady(api: "speech-analyzer", locale: locale)
-                    if self.pendingStop {
-                        self.pendingStop = false
-                        self.beginStop()
-                    }
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    guard self.phase == .starting, !self.terminalEmitted else { return }
-                    self.failAndExit(code: mapRecognitionError(error))
-                }
+    func handleModernEvent(_ jsonString: String) {
+        guard !terminalEmitted else { return }
+        guard let data = jsonString.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let type = object["type"] as? String else {
+            return
+        }
+        switch type {
+        case "partial":
+            if let text = object["text"] as? String {
+                emitPartial(text)
             }
+        case "final":
+            finishFinal(text: object["text"] as? String ?? "")
+        case "error":
+            let code = object["code"] as? String ?? "recognition-failed"
+            if code == "no-speech" {
+                finishFinal(text: "")
+            } else {
+                failAndExit(code: code)
+            }
+        default:
+            return
+        }
+    }
+
+    private func startModern(locale: Locale) {
+        guard let bridge = ModernBridge.shared else {
+            failAndExit(code: "recognition-failed")
+            return
+        }
+        guard let handle = bridge.start(
+            localeId: bcp47Identifier(for: locale),
+            callback: modernSessionEventCallback,
+            userData: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            failAndExit(code: bridge.lastError())
+            return
+        }
+        modernSessionHandle = handle
+        guard phase == .starting, !terminalEmitted else {
+            bridge.cancel(handle: handle)
+            modernSessionHandle = nil
+            return
+        }
+        let capture = AudioInputCapture()
+        self.capture = capture
+        do {
+            try capture.start { buffer in
+                bridge.appendAudio(handle: handle, buffer: buffer)
+            }
+        } catch {
+            bridge.cancel(handle: handle)
+            modernSessionHandle = nil
+            failAndExit(code: "audio-engine-failed")
+            return
+        }
+        phase = .recording
+        emitReady(api: "speech-analyzer", locale: locale)
+        if pendingStop {
+            pendingStop = false
+            beginStop()
         }
     }
 
@@ -1853,12 +1803,8 @@ final class DictationSessionController: @unchecked Sendable {
         }
         sessionId = sid
         phase = .starting
-        Task { [weak self] in
-            let resolution = await resolveSessionEngine(requestedRaw: locale)
-            DispatchQueue.main.async {
-                self?.continueStart(resolution)
-            }
-        }
+        let resolution = resolveSessionEngine(requestedRaw: locale)
+        continueStart(resolution)
     }
 
     private func handleStop(_ command: ProtocolCommand) {

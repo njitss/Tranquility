@@ -13,10 +13,10 @@ class FakeChildProcess extends EventEmitter {
   public pid = 9876;
   public stdout = new EventEmitter();
   public stderr = new EventEmitter();
-  public stdin = {
+  public stdin = Object.assign(new EventEmitter(), {
     write: vi.fn((_chunk: string) => true),
     end: vi.fn(),
-  };
+  });
   public kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
     this.emit("exit", null, typeof signal === "string" ? signal : "SIGTERM");
     return true;
@@ -28,6 +28,10 @@ class FakeChildProcess extends EventEmitter {
 
   emitStderr(text: string): void {
     this.stderr.emit("data", Buffer.from(text));
+  }
+
+  emitStdinError(): void {
+    this.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
   }
 
   writtenJsonLines(): unknown[] {
@@ -609,6 +613,45 @@ describe("AppleDictationEngine sessions", () => {
     });
   });
 
+  it("keeps SIGKILL escalation alive for retained timed-out fallback sessions", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+        child.emit("close", null, "SIGKILL");
+      }
+      return true;
+    });
+    const engine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => child as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const startPromise = engine.start({ sessionId: "s-retained-sigkill", language: "en-US" });
+    child.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-retained-sigkill",
+        engine: "apple-speech",
+        api: "sf-speech",
+        locale: "en-US",
+      })}\n`,
+    );
+    await startPromise;
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS);
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FINALIZATION_TIMEOUT_MS);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    const stopRejection = engine.stop().catch((error: unknown) => error);
+    await expect(stopRejection).resolves.toMatchObject({
+      name: "DictationEngineError",
+      code: "timeout",
+    });
+    expect(child.kill).not.toHaveBeenCalledWith("SIGKILL");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
   it("preserves helper crash/error failures after ready so the next stop rejects and discards transcript", async () => {
     const exitedChild = new FakeChildProcess();
     const exitedEngine = new AppleDictationEngine({
@@ -702,6 +745,77 @@ describe("AppleDictationEngine sessions", () => {
     );
     child.finishStdout();
     await expect(stopPromise).resolves.toEqual({ text: "Drained transcript" });
+  });
+
+  it("preserves split multibyte UTF-8 NDJSON lines and enforces byte length limits", async () => {
+    const { engine, child } = await readySession();
+    const stopPromise = engine.stop();
+    const payload = `${JSON.stringify({
+      type: "final",
+      protocolVersion: 1,
+      sessionId: "dictation-1",
+      text: "Héllo 世🎉",
+    })}\n`;
+    const bytes = Buffer.from(payload, "utf8");
+    const worldOffset = bytes.indexOf(Buffer.from("世", "utf8"));
+    const splitAt = worldOffset + 1;
+    child.stdout.emit("data", bytes.subarray(0, splitAt));
+    child.stdout.emit("data", bytes.subarray(splitAt));
+    await expect(stopPromise).resolves.toEqual({ text: "Héllo 世🎉" });
+
+    const second = await readySession({ sessionId: "dictation-2", language: "auto" });
+    const secondStop = second.engine.stop();
+    second.child.stdout.emit("data", Buffer.from("世".repeat(22_000), "utf8"));
+    second.child.stdout.emit("data", Buffer.from("\n"));
+    second.child.stdout.emit(
+      "data",
+      Buffer.from(
+        `${JSON.stringify({
+          type: "final",
+          protocolVersion: 1,
+          sessionId: "dictation-2",
+          text: "After oversized multibyte",
+        })}\n`,
+      ),
+    );
+    await expect(secondStop).resolves.toEqual({ text: "After oversized multibyte" });
+  });
+
+  it("handles asynchronous stdin EPIPE errors without unhandled errors", async () => {
+    const startChild = new FakeChildProcess();
+    const startEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => startChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const startListener = vi.fn();
+    startEngine.subscribeToStatus(startListener);
+    const startPromise = startEngine.start({ sessionId: "s-epipe-start", language: "auto" });
+    const startRejection = startPromise.catch((error: unknown) => error);
+    startChild.emitStdinError();
+    await expect(startRejection).resolves.toMatchObject({
+      name: "DictationEngineError",
+      code: "helper-crash",
+    });
+    expect(startListener).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "unavailable", reason: "helper-crashed" }),
+    );
+
+    const { engine, child } = await readySession();
+    child.emitStdinError();
+    await expect(engine.stop()).rejects.toMatchObject({
+      name: "DictationEngineError",
+      code: "helper-crash",
+    });
+
+    const injectChild = new FakeChildProcess();
+    const injector = new DarwinTextInjectorAdapter({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => injectChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const result = injector.injectText("x".repeat(70_000));
+    injectChild.emitStdinError();
+    await expect(result).resolves.toEqual({ status: "failed", reason: "helper-crash" });
+    expect(injectChild.kill).toHaveBeenCalledWith("SIGTERM");
   });
 
   it("maps spawn errors to helper-unavailable and early exit/crash to helper-crash, updating status subscription", async () => {
