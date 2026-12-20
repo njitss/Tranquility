@@ -1,11 +1,18 @@
+import AVFAudio
+import AVFoundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Speech
 
 let copyKeyCode: CGKeyCode = 0x08 // kVK_ANSI_C
+let pasteKeyCode: CGKeyCode = 0x09 // kVK_ANSI_V
 let fnKeyCode: CGKeyCode = 0x3F // kVK_Function
 let kAXManualAccessibilityAttribute = "AXManualAccessibility"
+let helperProtocolVersion = 1
+let maxProtocolLineBytes = 64 * 1024
+let injectionSettleMicroseconds: useconds_t = 250_000
 
 func isFnDown(_ flags: CGEventFlags) -> Bool {
     if flags.contains(.maskSecondaryFn) {
@@ -15,12 +22,25 @@ func isFnDown(_ flags: CGEventFlags) -> Bool {
     return CGEventSource.keyState(.hidSystemState, key: fnKeyCode)
 }
 
+private let stdoutWriteLock = NSLock()
+
 func emitJSON(_ object: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: object, options: []) else {
+    guard JSONSerialization.isValidJSONObject(object),
+          let data = try? JSONSerialization.data(withJSONObject: object, options: []) else {
         return
     }
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    var line = data
+    line.append(0x0A)
+    stdoutWriteLock.lock()
+    defer { stdoutWriteLock.unlock() }
+    FileHandle.standardOutput.write(line)
+}
+
+func logDiagnostic(_ message: String) {
+    let bounded = String(message.prefix(500))
+    if let data = "tranquility-helper: \(bounded)\n".data(using: .utf8) {
+        FileHandle.standardError.write(data)
+    }
 }
 
 func emitHotkeyError(_ reason: String) -> Never {
@@ -599,6 +619,1339 @@ func runCapture() -> Never {
     exit(0)
 }
 
+
+// MARK: - Dictation / injection protocol (NDJSON)
+
+struct ProtocolCommand: Decodable {
+    let type: String
+    let protocolVersion: Int?
+    let sessionId: String?
+    let locale: String?
+    let text: String?
+}
+
+func decodeProtocolCommand(_ line: String) -> ProtocolCommand? {
+    guard let data = line.data(using: .utf8) else {
+        return nil
+    }
+    return try? JSONDecoder().decode(ProtocolCommand.self, from: data)
+}
+
+func startStdinLineReader(
+    onLine: @escaping (String) -> Void,
+    onEOF: @escaping () -> Void,
+    onOversized: (() -> Void)? = nil
+) {
+    Thread.detachNewThread {
+        var buffer = Data()
+        var discarding = false
+        var reportedOversized = false
+        while true {
+            let data = FileHandle.standardInput.availableData
+            if data.isEmpty {
+                DispatchQueue.main.async { onEOF() }
+                return
+            }
+            var cursor = data.startIndex
+            while cursor < data.endIndex {
+                if discarding {
+                    if let newline = data[cursor...].firstIndex(of: 0x0A) {
+                        discarding = false
+                        reportedOversized = false
+                        cursor = data.index(after: newline)
+                    } else {
+                        cursor = data.endIndex
+                    }
+                    continue
+                }
+                if let newline = data[cursor...].firstIndex(of: 0x0A) {
+                    buffer.append(data[cursor..<newline])
+                    let lineData = buffer
+                    buffer.removeAll(keepingCapacity: true)
+                    cursor = data.index(after: newline)
+                    if lineData.count > maxProtocolLineBytes {
+                        if !reportedOversized {
+                            reportedOversized = true
+                            DispatchQueue.main.async { onOversized?() }
+                        }
+                        continue
+                    }
+                    guard let line = String(data: lineData, encoding: .utf8) else {
+                        DispatchQueue.main.async { onOversized?() }
+                        continue
+                    }
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        DispatchQueue.main.async { onLine(trimmed) }
+                    }
+                } else {
+                    buffer.append(data[cursor..<data.endIndex])
+                    if buffer.count > maxProtocolLineBytes {
+                        buffer.removeAll(keepingCapacity: true)
+                        discarding = true
+                        if !reportedOversized {
+                            reportedOversized = true
+                            DispatchQueue.main.async { onOversized?() }
+                        }
+                    }
+                    cursor = data.endIndex
+                }
+            }
+        }
+    }
+}
+
+func bcp47Identifier(for locale: Locale) -> String {
+    if #available(macOS 13.0, *) {
+        return locale.identifier(.bcp47)
+    }
+    return locale.identifier.replacingOccurrences(of: "_", with: "-")
+}
+
+func requestedLocale(for raw: String) -> Locale {
+    if raw == "auto" || raw.isEmpty {
+        return Locale.current
+    }
+    return Locale(identifier: raw)
+}
+
+func localeLanguageCode(_ locale: Locale) -> String {
+    return (locale.languageCode ?? "").lowercased()
+}
+
+func sameLanguage(_ a: Locale, _ b: Locale) -> Bool {
+    let left = localeLanguageCode(a)
+    let right = localeLanguageCode(b)
+    return !left.isEmpty && left == right
+}
+
+func localeLabel(for locale: Locale) -> String {
+    let id = bcp47Identifier(for: locale)
+    let display = Locale.current.localizedString(forIdentifier: id)
+    if let display, !display.isEmpty {
+        return display
+    }
+    return id
+}
+
+func microphoneAuthorizationStatus() -> String {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized:
+        return "granted"
+    case .denied:
+        return "denied"
+    case .restricted:
+        return "restricted"
+    case .notDetermined:
+        return "prompt"
+    @unknown default:
+        return "prompt"
+    }
+}
+
+func speechRecognitionAuthorizationStatus() -> String {
+    switch SFSpeechRecognizer.authorizationStatus() {
+    case .authorized:
+        return "granted"
+    case .denied:
+        return "denied"
+    case .restricted:
+        return "restricted"
+    case .notDetermined:
+        return "prompt"
+    @unknown default:
+        return "prompt"
+    }
+}
+
+func mapAuthorizationResult(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
+    switch status {
+    case .authorized:
+        return "granted"
+    case .denied, .restricted:
+        return "denied"
+    case .notDetermined:
+        return "denied"
+    @unknown default:
+        return "denied"
+    }
+}
+
+struct FallbackResolution {
+    let recognizer: SFSpeechRecognizer?
+    let locale: Locale?
+    let available: Bool
+    let onDevice: Bool
+    let supportedLanguages: [[String: Any]]
+}
+
+func chooseFallbackRecognizer(requested: Locale) -> (SFSpeechRecognizer, Locale)? {
+    let supported = Array(SFSpeechRecognizer.supportedLocales())
+    let matches = supported.filter { sameLanguage($0, requested) }
+    guard !matches.isEmpty else {
+        return nil
+    }
+    if let direct = SFSpeechRecognizer(locale: requested), sameLanguage(direct.locale, requested) {
+        return (direct, direct.locale)
+    }
+    let requestedRegion = (requested.regionCode ?? "").lowercased()
+    let sorted = matches.sorted { left, right in
+        let leftRegion = (left.regionCode ?? "").lowercased()
+        let rightRegion = (right.regionCode ?? "").lowercased()
+        let leftExact = !requestedRegion.isEmpty && leftRegion == requestedRegion
+        let rightExact = !requestedRegion.isEmpty && rightRegion == requestedRegion
+        if leftExact != rightExact {
+            return leftExact
+        }
+        return bcp47Identifier(for: left) < bcp47Identifier(for: right)
+    }
+    for candidate in sorted {
+        if let recognizer = SFSpeechRecognizer(locale: candidate),
+           sameLanguage(recognizer.locale, requested) {
+            return (recognizer, recognizer.locale)
+        }
+    }
+    return nil
+}
+
+func fallbackSupportedLanguages() -> [[String: Any]] {
+    var entries: [[String: Any]] = []
+    var seen = Set<String>()
+    let supported = Array(SFSpeechRecognizer.supportedLocales())
+    for candidate in supported.sorted(by: { bcp47Identifier(for: $0) < bcp47Identifier(for: $1) }) {
+        guard let recognizer = SFSpeechRecognizer(locale: candidate),
+              sameLanguage(recognizer.locale, candidate),
+              recognizer.supportsOnDeviceRecognition else {
+            continue
+        }
+        let id = bcp47Identifier(for: recognizer.locale)
+        if seen.contains(id) {
+            continue
+        }
+        seen.insert(id)
+        entries.append([
+            "id": id,
+            "label": localeLabel(for: recognizer.locale),
+            "onDevice": true,
+            "assetStatus": "installed",
+        ])
+    }
+    return entries
+}
+
+func resolveFallback(requested: Locale) -> FallbackResolution {
+    guard let (recognizer, locale) = chooseFallbackRecognizer(requested: requested) else {
+        return FallbackResolution(
+            recognizer: nil,
+            locale: nil,
+            available: false,
+            onDevice: false,
+            supportedLanguages: []
+        )
+    }
+    let onDevice = recognizer.supportsOnDeviceRecognition
+    let available = recognizer.isAvailable && onDevice
+    return FallbackResolution(
+        recognizer: available ? recognizer : nil,
+        locale: locale,
+        available: available,
+        onDevice: onDevice,
+        supportedLanguages: fallbackSupportedLanguages()
+    )
+}
+
+@available(macOS 26.0, *)
+func modernAssetStatusString(_ status: AssetInventory.Status) -> String {
+    switch status {
+    case .installed:
+        return "installed"
+    case .supported:
+        return "supported"
+    case .downloading:
+        return "downloading"
+    case .unsupported:
+        return "unsupported"
+    @unknown default:
+        return "unsupported"
+    }
+}
+
+@available(macOS 26.0, *)
+func modernSupportedLanguages() async -> [[String: Any]] {
+    let supported = await SpeechTranscriber.supportedLocales
+    var entries: [[String: Any]] = []
+    var seen = Set<String>()
+    for locale in supported.sorted(by: { bcp47Identifier(for: $0) < bcp47Identifier(for: $1) }) {
+        let id = bcp47Identifier(for: locale)
+        if seen.contains(id) {
+            continue
+        }
+        seen.insert(id)
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults],
+            attributeOptions: []
+        )
+        let status = await AssetInventory.status(forModules: [transcriber])
+        let assetStatus = modernAssetStatusString(status)
+        if assetStatus == "unsupported" {
+            continue
+        }
+        entries.append([
+            "id": id,
+            "label": localeLabel(for: locale),
+            "onDevice": true,
+            "assetStatus": assetStatus,
+        ])
+    }
+    return entries
+}
+
+func capabilitiesPayload(
+    requestedRaw: String,
+    locale: Locale?,
+    api: String,
+    engineAvailable: Bool,
+    localeSupported: Bool,
+    localeInstalled: Bool,
+    assetStatus: String,
+    reason: String?,
+    maxReservedLocales: Int,
+    supportedLanguages: [[String: Any]]
+) -> [String: Any] {
+    let microphone = microphoneAuthorizationStatus()
+    let speech = speechRecognitionAuthorizationStatus()
+    return [
+        "type": "capabilities",
+        "protocolVersion": helperProtocolVersion,
+        "requestedLocale": requestedRaw,
+        "locale": locale.map { bcp47Identifier(for: $0) } ?? NSNull(),
+        "engine": "apple-speech",
+        "api": api,
+        "engineAvailable": engineAvailable,
+        "localeSupported": localeSupported,
+        "localeInstalled": localeInstalled,
+        "assetStatus": assetStatus,
+        "microphoneStatus": microphone,
+        "speechRecognitionStatus": speech,
+        "maxReservedLocales": maxReservedLocales,
+        "reason": reason ?? NSNull(),
+        "supportedLanguages": supportedLanguages,
+    ]
+}
+
+func checkCapabilities(requestedRaw: String) async -> [String: Any] {
+    let requested = requestedLocale(for: requestedRaw)
+    if #available(macOS 26.0, *) {
+        if SpeechTranscriber.isAvailable,
+           let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+            let transcriber = SpeechTranscriber(
+                locale: resolved,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: []
+            )
+            let status = await AssetInventory.status(forModules: [transcriber])
+            let assetStatus = modernAssetStatusString(status)
+            let installed = status == .installed
+            let reason: String?
+            switch status {
+            case .installed:
+                reason = nil
+            case .supported:
+                reason = "assets-missing"
+            case .downloading:
+                reason = "assets-downloading"
+            case .unsupported:
+                reason = "locale-unsupported"
+            @unknown default:
+                reason = "locale-unsupported"
+            }
+            let languages = await modernSupportedLanguages()
+            return capabilitiesPayload(
+                requestedRaw: requestedRaw,
+                locale: resolved,
+                api: "speech-analyzer",
+                engineAvailable: installed,
+                localeSupported: status != .unsupported,
+                localeInstalled: installed,
+                assetStatus: assetStatus,
+                reason: reason,
+                maxReservedLocales: AssetInventory.maximumReservedLocales,
+                supportedLanguages: languages
+            )
+        }
+    }
+    let fallback = resolveFallback(requested: requested)
+    return capabilitiesPayload(
+        requestedRaw: requestedRaw,
+        locale: fallback.locale,
+        api: "sf-speech",
+        engineAvailable: fallback.available,
+        localeSupported: fallback.available,
+        localeInstalled: fallback.available,
+        assetStatus: fallback.available ? "installed" : "n/a",
+        reason: fallback.available ? nil : "locale-unsupported",
+        maxReservedLocales: 0,
+        supportedLanguages: fallback.supportedLanguages
+    )
+}
+
+func parseLocaleArgument(_ args: [String]) -> String {
+    var index = 0
+    while index < args.count {
+        let arg = args[index]
+        if arg == "--locale", index + 1 < args.count {
+            let value = args[index + 1]
+            if !value.isEmpty {
+                return value
+            }
+            index += 2
+            continue
+        }
+        if arg.hasPrefix("--locale=") {
+            let value = String(arg.dropFirst("--locale=".count))
+            if !value.isEmpty {
+                return value
+            }
+        }
+        index += 1
+    }
+    return "auto"
+}
+
+func runDictationCheck(_ args: [String]) -> Never {
+    let requestedRaw = parseLocaleArgument(args)
+    Task {
+        let payload = await checkCapabilities(requestedRaw: requestedRaw)
+        emitJSON(payload)
+        exit(0)
+    }
+    dispatchMain()
+}
+
+func runDictationRequestSpeech() -> Never {
+    SFSpeechRecognizer.requestAuthorization { status in
+        let result = mapAuthorizationResult(status)
+        emitJSON([
+            "type": "result",
+            "protocolVersion": helperProtocolVersion,
+            "status": result,
+        ])
+        exit(0)
+    }
+    dispatchMain()
+}
+
+// MARK: - Inject mode
+
+var injectionTerminateRequested: sig_atomic_t = 0
+
+func requestInjectionTerminate(_: Int32) {
+    injectionTerminateRequested = 1
+}
+
+func restorePasteboardChecked(
+    _ pasteboard: NSPasteboard,
+    items: [SavedPasteboardItem]
+) -> Bool {
+    _ = pasteboard.clearContents()
+    if items.isEmpty {
+        return true
+    }
+    let restoredItems: [NSPasteboardItem] = items.map { saved in
+        let item = NSPasteboardItem()
+        for (type, data) in saved.entries {
+            item.setData(data, forType: type)
+        }
+        return item
+    }
+    return pasteboard.writeObjects(restoredItems)
+}
+
+func emitInjectionResult(status: String, reason: String? = nil) -> Never {
+    var payload: [String: Any] = [
+        "type": "result",
+        "protocolVersion": helperProtocolVersion,
+        "status": status,
+    ]
+    if status == "failed" {
+        payload["reason"] = reason ?? "bad-request"
+    }
+    emitJSON(payload)
+    exit(0)
+}
+
+func runInjection(text: String) -> Never {
+    let accessibility = AXIsProcessTrusted()
+    let postEvent = CGPreflightPostEventAccess()
+    if !accessibility || !postEvent {
+        emitInjectionResult(status: "failed", reason: "permission-denied")
+    }
+
+    let pasteboard = NSPasteboard.general
+    let savedItems = snapshotPasteboard(pasteboard)
+
+    guard let source = CGEventSource(stateID: .privateState),
+          let keyDown = CGEvent(keyboardEventSource: source, virtualKey: pasteKeyCode, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: source, virtualKey: pasteKeyCode, keyDown: false) else {
+        emitInjectionResult(status: "failed", reason: "pasteboard-error")
+    }
+
+    injectionTerminateRequested = 0
+    signal(SIGTERM, requestInjectionTerminate)
+    signal(SIGINT, requestInjectionTerminate)
+    if injectionTerminateRequested != 0 {
+        exit(0)
+    }
+
+    _ = pasteboard.clearContents()
+    let wrote = pasteboard.setString(text, forType: .string)
+    let expectedChangeCount = pasteboard.changeCount
+    if !wrote {
+        if pasteboard.changeCount == expectedChangeCount {
+            _ = restorePasteboardChecked(pasteboard, items: savedItems)
+        }
+        emitInjectionResult(status: "failed", reason: "pasteboard-error")
+    }
+
+    keyDown.flags = .maskCommand
+    keyUp.flags = .maskCommand
+    keyDown.post(tap: .cghidEventTap)
+    keyUp.post(tap: .cghidEventTap)
+
+    var remaining = injectionSettleMicroseconds
+    while remaining > 0 {
+        let slice: useconds_t = min(remaining, 10_000)
+        usleep(slice)
+        remaining -= slice
+    }
+
+    var restoreSucceeded = true
+    if pasteboard.changeCount == expectedChangeCount {
+        restoreSucceeded = restorePasteboardChecked(pasteboard, items: savedItems)
+    }
+    if injectionTerminateRequested != 0 {
+        exit(0)
+    }
+    if !restoreSucceeded {
+        emitInjectionResult(status: "failed", reason: "pasteboard-error")
+    }
+    emitInjectionResult(status: "injected")
+}
+
+func runInject() -> Never {
+    var handled = false
+    startStdinLineReader(onLine: { line in
+        if handled {
+            return
+        }
+        handled = true
+        guard let command = decodeProtocolCommand(line),
+              command.type == "inject",
+              command.protocolVersion == helperProtocolVersion,
+              let text = command.text,
+              !text.isEmpty else {
+            emitInjectionResult(status: "failed", reason: "bad-request")
+        }
+        runInjection(text: text)
+    }, onEOF: {
+        if !handled {
+            emitInjectionResult(status: "failed", reason: "bad-request")
+        }
+    }, onOversized: {
+        if !handled {
+            handled = true
+            emitInjectionResult(status: "failed", reason: "bad-request")
+        }
+    })
+    dispatchMain()
+}
+
+// MARK: - Dictation audio capture and engines
+
+struct AudioCaptureFailure: Error {}
+
+final class AudioInputCapture: @unchecked Sendable {
+    private let engine = AVAudioEngine()
+    private var tapInstalled = false
+    private var running = false
+
+    func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw AudioCaptureFailure()
+        }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            onBuffer(buffer)
+        }
+        tapInstalled = true
+        engine.prepare()
+        do {
+            try engine.start()
+            running = true
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    func stop() {
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if running {
+            engine.stop()
+            running = false
+        }
+    }
+}
+
+func formatsMatch(_ a: AVAudioFormat, _ b: AVAudioFormat) -> Bool {
+    return a.sampleRate == b.sampleRate
+        && a.channelCount == b.channelCount
+        && a.commonFormat == b.commonFormat
+}
+
+final class AudioBufferConverter {
+    private let inputFormat: AVAudioFormat
+    private let outputFormat: AVAudioFormat
+    private let converter: AVAudioConverter?
+
+    init(inputFormat: AVAudioFormat, outputFormat: AVAudioFormat) {
+        self.inputFormat = inputFormat
+        self.outputFormat = outputFormat
+        if formatsMatch(inputFormat, outputFormat) {
+            self.converter = nil
+        } else {
+            self.converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        }
+    }
+
+    func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let converter else {
+            return buffer
+        }
+        let ratio = outputFormat.sampleRate / inputFormat.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+        guard capacity > 0,
+              let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else {
+            return nil
+        }
+        var provided = false
+        var conversionError: NSError?
+        let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        if status == .error || output.frameLength == 0 {
+            return nil
+        }
+        return output
+    }
+}
+
+@available(macOS 26.0, *)
+final class ModernRecognitionRuntime: @unchecked Sendable {
+    let locale: Locale
+    let transcriber: SpeechTranscriber
+    let analyzer: SpeechAnalyzer
+    let analyzerFormat: AVAudioFormat
+    let stream: AsyncStream<AnalyzerInput>
+    let continuation: AsyncStream<AnalyzerInput>.Continuation
+    private var converter: AudioBufferConverter?
+    private let lock = NSLock()
+    private var finalSegments: [String] = []
+    private var volatileText = ""
+    private var streamError: Error?
+    private var analyzeTask: Task<Void, Never>?
+    private var resultTask: Task<Void, Never>?
+    var onPartial: ((String) -> Void)?
+    var onError: ((Error) -> Void)?
+
+    static func prepare(locale: Locale) async throws -> ModernRecognitionRuntime {
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults],
+            attributeOptions: []
+        )
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw AudioCaptureFailure()
+        }
+        try await analyzer.prepareToAnalyze(in: format)
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        return ModernRecognitionRuntime(
+            locale: locale,
+            transcriber: transcriber,
+            analyzer: analyzer,
+            analyzerFormat: format,
+            stream: stream,
+            continuation: continuation
+        )
+    }
+
+    private init(
+        locale: Locale,
+        transcriber: SpeechTranscriber,
+        analyzer: SpeechAnalyzer,
+        analyzerFormat: AVAudioFormat,
+        stream: AsyncStream<AnalyzerInput>,
+        continuation: AsyncStream<AnalyzerInput>.Continuation
+    ) {
+        self.locale = locale
+        self.transcriber = transcriber
+        self.analyzer = analyzer
+        self.analyzerFormat = analyzerFormat
+        self.stream = stream
+        self.continuation = continuation
+    }
+
+    func start() {
+        resultTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                for try await result in self.transcriber.results {
+                    let text = String(result.text.characters)
+                    let isFinal = result.isFinal
+                    let cumulative = self.record(text: text, isFinal: isFinal)
+                    if !isFinal && !cumulative.isEmpty {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.onPartial?(cumulative)
+                        }
+                    }
+                }
+            } catch {
+                self.recordError(error)
+                DispatchQueue.main.async { [weak self] in
+                    self?.onError?(error)
+                }
+            }
+        }
+        analyzeTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.analyzer.analyzeSequence(self.stream)
+            } catch {
+                self.recordError(error)
+                DispatchQueue.main.async { [weak self] in
+                    self?.onError?(error)
+                }
+            }
+        }
+    }
+
+    private func record(text: String, isFinal: Bool) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if isFinal {
+            if !text.isEmpty {
+                finalSegments.append(text)
+            }
+            volatileText = ""
+        } else {
+            volatileText = text
+        }
+        return finalSegments.joined() + volatileText
+    }
+
+    private func recordError(_ error: Error) {
+        lock.lock()
+        if streamError == nil {
+            streamError = error
+        }
+        lock.unlock()
+    }
+
+    func append(buffer: AVAudioPCMBuffer, inputFormat: AVAudioFormat) {
+        if converter == nil {
+            converter = AudioBufferConverter(inputFormat: inputFormat, outputFormat: analyzerFormat)
+        }
+        guard let converted = converter?.convert(buffer) else {
+            return
+        }
+        continuation.yield(AnalyzerInput(buffer: converted))
+    }
+
+    func stop() async throws -> String {
+        continuation.finish()
+        do {
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+        } catch {
+            recordError(error)
+        }
+        await analyzeTask?.value
+        await resultTask?.value
+        let snapshot = currentSnapshot()
+        if let capturedError = snapshot.error {
+            throw capturedError
+        }
+        return snapshot.text
+    }
+
+    private func currentSnapshot() -> (error: Error?, text: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (streamError, finalSegments.joined())
+    }
+
+    func cancelTasks() {
+        continuation.finish()
+        analyzeTask?.cancel()
+        resultTask?.cancel()
+        let analyzer = self.analyzer
+        Task {
+            await analyzer.cancelAndFinishNow()
+        }
+    }
+}
+
+final class FallbackRecognitionRuntime: @unchecked Sendable {
+    let recognizer: SFSpeechRecognizer
+    let locale: Locale
+    let request: SFSpeechAudioBufferRecognitionRequest
+    private var converter: AudioBufferConverter?
+    var task: SFSpeechRecognitionTask?
+    var onPartial: ((String) -> Void)?
+    var onFinal: ((String) -> Void)?
+    var onError: ((Error) -> Void)?
+
+    init(recognizer: SFSpeechRecognizer, locale: Locale) {
+        self.recognizer = recognizer
+        self.locale = locale
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        self.request = request
+    }
+
+    func start() {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.name = "dev.tranquility.dictation.recognition"
+        recognizer.queue = queue
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                if let error {
+                    self.onError?(error)
+                    return
+                }
+                guard let result else {
+                    return
+                }
+                let text = result.bestTranscription.formattedString
+                if result.isFinal {
+                    self.onFinal?(text)
+                } else {
+                    self.onPartial?(text)
+                }
+            }
+        }
+    }
+
+    func append(buffer: AVAudioPCMBuffer, inputFormat: AVAudioFormat) {
+        let native = request.nativeAudioFormat
+        if !formatsMatch(inputFormat, native) {
+            if converter == nil {
+                converter = AudioBufferConverter(inputFormat: inputFormat, outputFormat: native)
+            }
+            if let converted = converter?.convert(buffer) {
+                request.append(converted)
+            }
+            return
+        }
+        request.append(buffer)
+    }
+
+    func finishAudio() {
+        request.endAudio()
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
+enum SessionEngineResolution {
+    case modern(Locale)
+    case fallback(SFSpeechRecognizer, Locale)
+    case unavailable(String)
+}
+
+func resolveSessionEngine(requestedRaw: String) async -> SessionEngineResolution {
+    let requested = requestedLocale(for: requestedRaw)
+    if #available(macOS 26.0, *) {
+        if SpeechTranscriber.isAvailable,
+           let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+            let transcriber = SpeechTranscriber(
+                locale: resolved,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults],
+                attributeOptions: []
+            )
+            let status = await AssetInventory.status(forModules: [transcriber])
+            switch status {
+            case .installed:
+                return .modern(resolved)
+            case .supported:
+                return .unavailable("assets-missing")
+            case .downloading:
+                return .unavailable("assets-downloading")
+            case .unsupported:
+                return .unavailable("locale-unsupported")
+            @unknown default:
+                return .unavailable("assets-missing")
+            }
+        }
+    }
+    let fallback = resolveFallback(requested: requested)
+    if let recognizer = fallback.recognizer, let locale = fallback.locale, fallback.available {
+        return .fallback(recognizer, locale)
+    }
+    return .unavailable("locale-unsupported")
+}
+
+func speechFrameworkErrorCode(_ error: NSError) -> String? {
+    if #available(macOS 14.0, *), error.domain == SFSpeechErrorDomain {
+        switch error.code {
+        case 1:
+            return "recognition-failed"
+        case 2:
+            return "audio-engine-failed"
+        case 12:
+            return "timeout"
+        default:
+            return "recognition-failed"
+        }
+    }
+    return nil
+}
+
+func mapRecognitionError(_ error: Error) -> String {
+    if error is CancellationError {
+        return "canceled"
+    }
+    let nsError = error as NSError
+    if let speechCode = speechFrameworkErrorCode(nsError) {
+        return speechCode
+    }
+    switch (nsError.domain, nsError.code) {
+    case ("kLSRErrorDomain", 301):
+        return "canceled"
+    case ("kLSRErrorDomain", 102):
+        return "assets-missing"
+    case ("kAFAssistantErrorDomain", 1110):
+        return "no-speech"
+    case ("kAFAssistantErrorDomain", 1700):
+        return "speech-permission-denied"
+    case ("kAFAssistantErrorDomain", 1101):
+        return "no-speech"
+    case ("kAFAssistantErrorDomain", 203):
+        return "recognition-failed"
+    default:
+        return "recognition-failed"
+    }
+}
+
+final class DictationSessionController: @unchecked Sendable {
+    private enum Phase {
+        case idle
+        case starting
+        case recording
+        case stopping
+    }
+
+    private var phase: Phase = .idle
+    private var sessionId: String?
+    private var requestedLocaleRaw = "auto"
+    private var pendingStop = false
+    private var terminalEmitted = false
+    private var capture: AudioInputCapture?
+    private var modernRuntime: Any?
+    private var fallbackRuntime: FallbackRecognitionRuntime?
+
+    private func emitSessionEvent(
+        type: String,
+        fields: [String: Any] = [:],
+        sessionId overrideSessionId: String? = nil
+    ) {
+        guard let sid = overrideSessionId ?? sessionId else {
+            return
+        }
+        var payload = fields
+        payload["type"] = type
+        payload["protocolVersion"] = helperProtocolVersion
+        payload["sessionId"] = sid
+        emitJSON(payload)
+    }
+
+    private func emitReady(api: String, locale: Locale) {
+        guard !terminalEmitted else { return }
+        emitSessionEvent(type: "ready", fields: [
+            "engine": "apple-speech",
+            "api": api,
+            "locale": bcp47Identifier(for: locale),
+        ])
+    }
+
+    private func emitPartial(_ text: String) {
+        guard !terminalEmitted, phase == .recording || phase == .stopping else { return }
+        emitSessionEvent(type: "partial", fields: ["text": text])
+    }
+
+    private func stopAudioCapture() {
+        capture?.stop()
+        capture = nil
+    }
+
+    private func finishFinal(text: String) {
+        guard !terminalEmitted else { return }
+        terminalEmitted = true
+        stopAudioCapture()
+        fallbackRuntime?.task = nil
+        fallbackRuntime = nil
+        modernRuntime = nil
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fields: [String: Any] = ["text": trimmed]
+        if trimmed.isEmpty {
+            fields["emptyReason"] = "no-speech"
+        }
+        emitSessionEvent(type: "final", fields: fields)
+        exit(0)
+    }
+
+    private func failAndExit(code: String) {
+        guard !terminalEmitted else { return }
+        terminalEmitted = true
+        stopAudioCapture()
+        if let fallback = fallbackRuntime {
+            fallback.cancel()
+            fallbackRuntime = nil
+        }
+        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
+            modern.cancelTasks()
+            modernRuntime = nil
+        }
+        emitSessionEvent(type: "error", fields: ["code": code])
+        exit(0)
+    }
+
+    private func cancelAndExit(emitCanceled: Bool) {
+        stopAudioCapture()
+        if let fallback = fallbackRuntime {
+            fallback.cancel()
+            fallbackRuntime = nil
+        }
+        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
+            modern.cancelTasks()
+            modernRuntime = nil
+        }
+        if emitCanceled && !terminalEmitted && sessionId != nil {
+            terminalEmitted = true
+            emitSessionEvent(type: "error", fields: ["code": "canceled"])
+        }
+        exit(0)
+    }
+
+    private func handleRecognitionError(_ error: Error) {
+        let code = mapRecognitionError(error)
+        if code == "no-speech" {
+            finishFinal(text: "")
+            return
+        }
+        failAndExit(code: code)
+    }
+
+    private func beginStop() {
+        guard !terminalEmitted else { return }
+        if phase == .starting {
+            pendingStop = true
+            return
+        }
+        guard phase == .recording else {
+            return
+        }
+        phase = .stopping
+        stopAudioCapture()
+        if let fallback = fallbackRuntime {
+            if fallback.task == nil {
+                finishFinal(text: "")
+                return
+            }
+            fallback.finishAudio()
+            return
+        }
+        if #available(macOS 26.0, *), let modern = modernRuntime as? ModernRecognitionRuntime {
+            Task {
+                do {
+                    let text = try await modern.stop()
+                    DispatchQueue.main.async {
+                        self.finishFinal(text: text)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.handleRecognitionError(error)
+                    }
+                }
+            }
+            return
+        }
+        finishFinal(text: "")
+    }
+
+    private func startFallback(recognizer: SFSpeechRecognizer, locale: Locale) {
+        let runtime = FallbackRecognitionRuntime(recognizer: recognizer, locale: locale)
+        fallbackRuntime = runtime
+        runtime.onPartial = { [weak self] text in
+            self?.emitPartial(text)
+        }
+        runtime.onFinal = { [weak self] text in
+            self?.finishFinal(text: text)
+        }
+        runtime.onError = { [weak self] error in
+            self?.handleRecognitionError(error)
+        }
+        runtime.start()
+        let capture = AudioInputCapture()
+        self.capture = capture
+        do {
+            try capture.start { [weak runtime] buffer in
+                runtime?.append(buffer: buffer, inputFormat: buffer.format)
+            }
+        } catch {
+            failAndExit(code: "audio-engine-failed")
+            return
+        }
+        phase = .recording
+        emitReady(api: "sf-speech", locale: locale)
+        if pendingStop {
+            pendingStop = false
+            beginStop()
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private func startModern(locale: Locale) {
+        Task {
+            do {
+                let runtime = try await ModernRecognitionRuntime.prepare(locale: locale)
+                DispatchQueue.main.async {
+                    guard self.phase == .starting, !self.terminalEmitted else {
+                        runtime.cancelTasks()
+                        return
+                    }
+                    self.modernRuntime = runtime
+                    runtime.onPartial = { [self] text in
+                        self.emitPartial(text)
+                    }
+                    runtime.onError = { [self] error in
+                        self.handleRecognitionError(error)
+                    }
+                    runtime.start()
+                    let capture = AudioInputCapture()
+                    self.capture = capture
+                    do {
+                        try capture.start { buffer in
+                            runtime.append(buffer: buffer, inputFormat: buffer.format)
+                        }
+                    } catch {
+                        self.failAndExit(code: "audio-engine-failed")
+                        return
+                    }
+                    self.phase = .recording
+                    self.emitReady(api: "speech-analyzer", locale: locale)
+                    if self.pendingStop {
+                        self.pendingStop = false
+                        self.beginStop()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard self.phase == .starting, !self.terminalEmitted else { return }
+                    self.failAndExit(code: mapRecognitionError(error))
+                }
+            }
+        }
+    }
+
+    private func continueStart(_ resolution: SessionEngineResolution) {
+        guard phase == .starting, !terminalEmitted else { return }
+        switch resolution {
+        case .unavailable(let code):
+            failAndExit(code: code)
+        case .fallback(let recognizer, let locale):
+            let microphone = microphoneAuthorizationStatus()
+            if microphone != "granted" {
+                failAndExit(
+                    code: microphone == "prompt"
+                        ? "microphone-permission-needed"
+                        : "microphone-permission-denied"
+                )
+                return
+            }
+            let speech = speechRecognitionAuthorizationStatus()
+            if speech != "granted" {
+                failAndExit(
+                    code: speech == "prompt"
+                        ? "speech-permission-needed"
+                        : "speech-permission-denied"
+                )
+                return
+            }
+            startFallback(recognizer: recognizer, locale: locale)
+        case .modern(let locale):
+            let microphone = microphoneAuthorizationStatus()
+            if microphone != "granted" {
+                failAndExit(
+                    code: microphone == "prompt"
+                        ? "microphone-permission-needed"
+                        : "microphone-permission-denied"
+                )
+                return
+            }
+            if #available(macOS 26.0, *) {
+                startModern(locale: locale)
+            } else {
+                failAndExit(code: "locale-unsupported")
+            }
+        }
+    }
+
+    private func protocolBadRequest() {
+        if terminalEmitted {
+            exit(0)
+        }
+        if sessionId == nil {
+            terminalEmitted = true
+            emitJSON([
+                "type": "error",
+                "protocolVersion": helperProtocolVersion,
+                "sessionId": "unknown",
+                "code": "bad-request",
+            ])
+            exit(0)
+        }
+        failAndExit(code: "bad-request")
+    }
+
+    private func handleStart(_ command: ProtocolCommand) {
+        guard command.protocolVersion == helperProtocolVersion,
+              let sid = command.sessionId,
+              !sid.isEmpty,
+              let locale = command.locale,
+              !locale.isEmpty else {
+            protocolBadRequest()
+            return
+        }
+        if phase != .idle || sessionId != nil {
+            failAndExit(code: "bad-request")
+            return
+        }
+        sessionId = sid
+        requestedLocaleRaw = locale
+        phase = .starting
+        Task { [weak self] in
+            let resolution = await resolveSessionEngine(requestedRaw: locale)
+            DispatchQueue.main.async {
+                self?.continueStart(resolution)
+            }
+        }
+    }
+
+    private func handleStop(_ command: ProtocolCommand) {
+        guard command.protocolVersion == helperProtocolVersion,
+              let sid = command.sessionId,
+              sid == sessionId else {
+            protocolBadRequest()
+            return
+        }
+        switch phase {
+        case .starting:
+            pendingStop = true
+        case .recording:
+            beginStop()
+        case .stopping, .idle:
+            return
+        }
+    }
+
+    private func handleCancel(_ command: ProtocolCommand) {
+        guard command.protocolVersion == helperProtocolVersion,
+              let sid = command.sessionId,
+              sid == sessionId else {
+            protocolBadRequest()
+            return
+        }
+        cancelAndExit(emitCanceled: true)
+    }
+
+    func handleCommandLine(_ line: String) {
+        guard let command = decodeProtocolCommand(line) else {
+            protocolBadRequest()
+            return
+        }
+        switch command.type {
+        case "start":
+            handleStart(command)
+        case "stop":
+            handleStop(command)
+        case "cancel":
+            handleCancel(command)
+        default:
+            protocolBadRequest()
+        }
+    }
+
+    func handleOversizedLine() {
+        if phase == .idle && sessionId == nil {
+            protocolBadRequest()
+            return
+        }
+        failAndExit(code: "bad-request")
+    }
+
+    func handleEOF() {
+        cancelAndExit(emitCanceled: false)
+    }
+
+    func handleSignal() {
+        cancelAndExit(emitCanceled: false)
+    }
+}
+
+var dictationSignalSources: [DispatchSourceSignal] = []
+
+func runDictation() -> Never {
+    let controller = DictationSessionController()
+    startStdinLineReader(
+        onLine: { line in controller.handleCommandLine(line) },
+        onEOF: { controller.handleEOF() },
+        onOversized: { controller.handleOversizedLine() }
+    )
+    for sig in [SIGTERM, SIGINT] {
+        signal(sig, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler {
+            controller.handleSignal()
+        }
+        source.resume()
+        dictationSignalSources.append(source)
+    }
+    dispatchMain()
+}
+
 // MARK: - Entry point
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -614,6 +1967,14 @@ case "capture":
     runCapture()
 case "check":
     runCheck()
+case "dictation-check":
+    runDictationCheck(Array(arguments.dropFirst()))
+case "dictation":
+    runDictation()
+case "dictation-request-speech":
+    runDictationRequestSpeech()
+case "inject":
+    runInject()
 default:
     emitJSON(["status": "capture-failed", "message": "Unknown helper mode: \(mode)"])
     exit(2)

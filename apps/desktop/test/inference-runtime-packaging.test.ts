@@ -606,6 +606,24 @@ describe("macOS packaging configuration", () => {
     );
   });
 
+  it("builds the single macOS helper for arm64 macOS 11 with speech/audio framework linkage", () => {
+    const script = readFileSync(path.join(desktopDir, "native/macos/build-helper.sh"), "utf8");
+
+    expect(script).toMatch(/-target\s+arm64-apple-macos11\.0/);
+    for (const framework of [
+      "AppKit",
+      "ApplicationServices",
+      "CoreGraphics",
+      "Speech",
+      "AVFAudio",
+      "AVFoundation",
+    ]) {
+      expect(script).toContain(`-framework ${framework}`);
+    }
+    expect(script).toContain("tranquility-macos-helper.swift");
+    expect(script).toContain('"$OUTPUT_BINARY"');
+  });
+
   it("declares electron-builder and an arm64 macOS distribute script", () => {
     const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
       scripts: Record<string, string>;

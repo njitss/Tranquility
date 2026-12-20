@@ -5,6 +5,7 @@ import { net, app, dialog, nativeTheme, protocol, shell } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
+  createDictationEngineForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
@@ -78,13 +79,19 @@ async function bootstrapApplication(): Promise<void> {
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = initialSettings.general.theme;
+  const helperPath = resolveMacHelperPath({
+    appRootDir,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  });
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
-    helperPath: resolveMacHelperPath({
-      appRootDir,
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-    }),
+    helperPath,
+  });
+  const dictationEngine = createDictationEngineForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath,
+    getLanguage: () => settingsStore.get().stt.language,
   });
 
   const updateService = new UpdateService({
@@ -162,6 +169,7 @@ async function bootstrapApplication(): Promise<void> {
     customVoiceStore,
     workerClient,
     adapters,
+    dictationEngine,
     onOverlayVisibilityChange: (visible) => {
       overlayController.setEnabled(visible);
     },

@@ -10,9 +10,13 @@ mkdir -p "$OUTPUT_DIR"
 swiftc \
   -O \
   -swift-version 5 \
+  -target arm64-apple-macos11.0 \
   -framework AppKit \
   -framework ApplicationServices \
   -framework CoreGraphics \
+  -framework Speech \
+  -framework AVFAudio \
+  -framework AVFoundation \
   "$SCRIPT_DIR/tranquility-macos-helper.swift" \
   -o "$OUTPUT_BINARY"
 

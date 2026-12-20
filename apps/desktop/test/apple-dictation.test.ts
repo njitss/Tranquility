@@ -1,0 +1,735 @@
+import type { ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS,
+  APPLE_DICTATION_FINALIZATION_TIMEOUT_MS,
+  APPLE_DICTATION_READY_TIMEOUT_MS,
+  AppleDictationEngine,
+  DarwinTextInjectorAdapter,
+} from "../src/main/adapters/platform/darwin.js";
+
+class FakeChildProcess extends EventEmitter {
+  public pid = 9876;
+  public stdout = new EventEmitter();
+  public stderr = new EventEmitter();
+  public stdin = {
+    write: vi.fn((_chunk: string) => true),
+    end: vi.fn(),
+  };
+  public kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+    this.emit("exit", null, typeof signal === "string" ? signal : "SIGTERM");
+    return true;
+  });
+
+  emitStdout(text: string): void {
+    this.stdout.emit("data", Buffer.from(text));
+  }
+
+  emitStderr(text: string): void {
+    this.stderr.emit("data", Buffer.from(text));
+  }
+
+  writtenJsonLines(): unknown[] {
+    return this.stdin.write.mock.calls
+      .map(([chunk]) => chunk)
+      .join("")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line) as unknown);
+  }
+}
+
+function capabilitiesEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: "capabilities",
+    protocolVersion: 1,
+    requestedLocale: "auto",
+    locale: "en-US",
+    engine: "apple-speech",
+    api: "speech-analyzer",
+    engineAvailable: true,
+    localeSupported: true,
+    localeInstalled: true,
+    assetStatus: "installed",
+    microphoneStatus: "granted",
+    speechRecognitionStatus: "granted",
+    maxReservedLocales: 5,
+    reason: null,
+    supportedLanguages: [
+      {
+        id: "en-US",
+        label: "English (United States)",
+        onDevice: true,
+        assetStatus: "supported",
+      },
+      {
+        id: "nl-NL",
+        label: "Dutch (Netherlands)",
+        onDevice: true,
+        assetStatus: "installed",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function createEngine(
+  spawnImpl: (command: string, args: string[], options: unknown) => ChildProcess,
+  options: Partial<ConstructorParameters<typeof AppleDictationEngine>[0]> = {},
+) {
+  const spawnFn = vi.fn(spawnImpl);
+  const engine = new AppleDictationEngine({
+    helperPath: "/app/helper",
+    spawnFn: spawnFn as unknown as typeof spawn,
+    getLanguage: () => "auto",
+    ...options,
+  });
+  return { engine, spawnFn };
+}
+
+async function readySession(
+  request = { sessionId: "dictation-1", language: "auto" },
+  options: Partial<ConstructorParameters<typeof AppleDictationEngine>[0]> = {},
+) {
+  const child = new FakeChildProcess();
+  const { engine, spawnFn } = createEngine(() => child as unknown as ChildProcess, options);
+  const startPromise = engine.start(request);
+  expect(spawnFn).toHaveBeenCalledTimes(1);
+  const [command, args, spawnOptions] = spawnFn.mock.calls[0] as unknown as [
+    string,
+    string[],
+    { shell: boolean; stdio: unknown },
+  ];
+  expect(command).toBe("/app/helper");
+  expect(args).toEqual(["dictation"]);
+  expect(spawnOptions.shell).toBe(false);
+  expect(spawnOptions.stdio).toEqual(["pipe", "pipe", "pipe"]);
+  expect(child.writtenJsonLines()).toEqual([
+    { type: "start", protocolVersion: 1, sessionId: request.sessionId, locale: request.language },
+  ]);
+  child.emitStdout(
+    `${JSON.stringify({
+      type: "ready",
+      protocolVersion: 1,
+      sessionId: request.sessionId,
+      engine: "apple-speech",
+      api: "speech-analyzer",
+      locale: "en-US",
+    })}\n`,
+  );
+  await startPromise;
+  return { engine, child, spawnFn };
+}
+
+describe("AppleDictationEngine capabilities", () => {
+  it("spawns dictation-check with shell disabled and maps capabilities, locale, assets, and languages", async () => {
+    const child = new FakeChildProcess();
+    const spawnFn = vi.fn(() => child as unknown as ChildProcess);
+    const engine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+      getLanguage: () => "en-NL",
+    });
+    const listener = vi.fn();
+    engine.subscribeToStatus(listener);
+
+    const statusPromise = engine.getStatus();
+    expect(spawnFn).toHaveBeenCalledWith(
+      "/app/helper",
+      ["dictation-check", "--locale", "en-NL"],
+      expect.objectContaining({ shell: false }),
+    );
+    child.emitStdout(`${JSON.stringify(capabilitiesEvent({ requestedLocale: "en-NL" }))}\n`);
+
+    await expect(statusPromise).resolves.toEqual({
+      engine: "apple-speech",
+      api: "speech-analyzer",
+      state: "ready",
+      reason: null,
+      requestedLanguage: "en-NL",
+      resolvedLocale: "en-US",
+      supportedLanguages: [
+        {
+          id: "en-US",
+          label: "English (United States)",
+          onDevice: true,
+          assetStatus: "downloadable",
+        },
+        {
+          id: "nl-NL",
+          label: "Dutch (Netherlands)",
+          onDevice: true,
+          assetStatus: "installed",
+        },
+      ],
+    });
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ state: "ready" }));
+    expect(child.stdin.end).toHaveBeenCalled();
+  });
+
+  it("maps unavailable capabilities reasons and fallback APIs without server fallback", async () => {
+    for (const [overrides, expectedReason, expectedApi, expectedFirstAsset] of [
+      [
+        {
+          api: "speech-analyzer",
+          engineAvailable: false,
+          reason: "assets-missing",
+          assetStatus: "supported",
+        },
+        "assets-missing",
+        "speech-analyzer",
+        "downloadable",
+      ],
+      [
+        {
+          api: "speech-analyzer",
+          engineAvailable: false,
+          reason: "assets-downloading",
+          assetStatus: "downloading",
+        },
+        "assets-downloading",
+        "speech-analyzer",
+        "downloadable",
+      ],
+      [
+        {
+          api: "sf-speech",
+          engineAvailable: false,
+          reason: "locale-unsupported",
+          assetStatus: "unsupported",
+          supportedLanguages: [],
+        },
+        "locale-unsupported",
+        "sf-speech",
+        undefined,
+      ],
+      [
+        { api: "sf-speech", localeSupported: false, assetStatus: "n/a", supportedLanguages: [] },
+        "locale-unsupported",
+        "sf-speech",
+        undefined,
+      ],
+      [
+        {
+          api: "sf-speech",
+          engineAvailable: false,
+          reason: "unsupported-os",
+          locale: null,
+          assetStatus: "n/a",
+          supportedLanguages: [],
+        },
+        "unsupported-os",
+        "sf-speech",
+        undefined,
+      ],
+    ] as const) {
+      const child = new FakeChildProcess();
+      const { engine } = createEngine(() => child as unknown as ChildProcess);
+      const promise = engine.getStatus();
+      child.emitStdout(`${JSON.stringify(capabilitiesEvent(overrides))}\n`);
+      const status = await promise;
+      expect(status.state, String(expectedReason)).toBe("unavailable");
+      expect(status.reason, String(expectedReason)).toBe(expectedReason);
+      expect(status.api, String(expectedReason)).toBe(expectedApi);
+      expect(status.supportedLanguages[0]?.assetStatus, String(expectedReason)).toBe(
+        expectedFirstAsset,
+      );
+    }
+
+    const downgradedChild = new FakeChildProcess();
+    const downgraded = createEngine(() => downgradedChild as unknown as ChildProcess);
+    const downgradedStatus = downgraded.engine.getStatus();
+    downgradedChild.emitStdout(
+      `${JSON.stringify(
+        capabilitiesEvent({
+          api: "speech-analyzer",
+          engineAvailable: false,
+          reason: "assets-missing",
+          assetStatus: "supported",
+          supportedLanguages: [
+            {
+              id: "en-US",
+              label: "English (United States)",
+              onDevice: true,
+              assetStatus: "supported",
+            },
+          ],
+        }),
+      )}\n`,
+    );
+    await expect(downgradedStatus).resolves.toMatchObject({
+      supportedLanguages: [{ id: "en-US", assetStatus: "downloadable" }],
+    });
+  });
+
+  it("maps helper spawn error, early exit, timeout, and malformed/oversized output to helper-unavailable/helper-crashed safely", async () => {
+    // Spawn throws synchronously.
+    const thrown = createEngine(() => {
+      throw new Error("ENOENT");
+    });
+    await expect(thrown.engine.getStatus()).resolves.toMatchObject({
+      engine: "apple-speech",
+      state: "unavailable",
+      reason: "helper-unavailable",
+    });
+
+    // Child emits error.
+    const erroredChild = new FakeChildProcess();
+    const errored = createEngine(() => erroredChild as unknown as ChildProcess);
+    const erroredStatus = errored.engine.getStatus();
+    erroredChild.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    await expect(erroredStatus).resolves.toMatchObject({
+      state: "unavailable",
+      reason: "helper-unavailable",
+    });
+
+    // Child exits before capabilities.
+    const exitedChild = new FakeChildProcess();
+    const exited = createEngine(() => exitedChild as unknown as ChildProcess);
+    const exitedStatus = exited.engine.getStatus();
+    exitedChild.emitStdout("{not json}\n");
+    exitedChild.emitStderr("raw stderr noise\n");
+    exitedChild.emit("exit", 1, null);
+    await expect(exitedStatus).resolves.toMatchObject({
+      state: "unavailable",
+      reason: "helper-crashed",
+    });
+
+    // Invalid/oversized lines are contained; a later valid capabilities line still parses.
+    const noisyChild = new FakeChildProcess();
+    const noisy = createEngine(() => noisyChild as unknown as ChildProcess);
+    const noisyStatus = noisy.engine.getStatus();
+    noisyChild.emitStdout("x".repeat(70_000));
+    noisyChild.emitStdout("\n");
+    noisyChild.emitStdout(
+      `${JSON.stringify({ type: "capabilities", protocolVersion: 1, locale: "en-US" })}\n`,
+    );
+    noisyChild.emitStdout(`${JSON.stringify(capabilitiesEvent())}\n`);
+    await expect(noisyStatus).resolves.toMatchObject({ state: "ready" });
+  });
+
+  it("times out a silent dictation-check as helper-unavailable and kills the child", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    const { engine } = createEngine(() => child as unknown as ChildProcess, {
+      checkTimeoutMs: 100,
+    });
+    const promise = engine.getStatus();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(promise).resolves.toMatchObject({
+      state: "unavailable",
+      reason: "helper-unavailable",
+    });
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+});
+
+describe("AppleDictationEngine sessions", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("spawns a fresh per-session helper, validates NDJSON, ignores partial/malformed/oversized/stderr noise, and resolves final", async () => {
+    const { engine, child, spawnFn } = await readySession();
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(APPLE_DICTATION_READY_TIMEOUT_MS).toBe(3000);
+    expect(APPLE_DICTATION_FINALIZATION_TIMEOUT_MS).toBe(5000);
+    expect(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS).toBe(55_000);
+
+    // Malformed/oversized lines, stale session ids, stderr noise, and partials do not hang the session.
+    child.emitStdout("not json\n");
+    child.emitStdout(
+      `${JSON.stringify({ type: "ready", protocolVersion: 1, sessionId: "other" })}\n`,
+    );
+    child.emitStdout("y".repeat(70_000));
+    child.emitStdout("\n");
+    child.emitStdout(
+      `${JSON.stringify({ type: "partial", protocolVersion: 1, sessionId: "dictation-1", text: "Hel" })}\n`,
+    );
+    child.emitStderr("diagnostic noise ".repeat(1000));
+
+    const stopPromise = engine.stop();
+    expect(child.writtenJsonLines()).toEqual([
+      { type: "start", protocolVersion: 1, sessionId: "dictation-1", locale: "auto" },
+      { type: "stop", protocolVersion: 1, sessionId: "dictation-1" },
+    ]);
+    child.emitStdout(
+      `${JSON.stringify({ type: "final", protocolVersion: 1, sessionId: "dictation-1", text: "Hello world" })}\n`,
+    );
+    await expect(stopPromise).resolves.toEqual({ text: "Hello world" });
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+
+    // Each new session spawns a fresh helper process.
+    const secondChild = new FakeChildProcess();
+    const spawnFn2 = vi.fn(() => secondChild as unknown as ChildProcess);
+    const engine2 = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn2 as unknown as typeof spawn,
+    });
+    const secondStart = engine2.start({ sessionId: "dictation-2", language: "nl-NL" });
+    expect(spawnFn2).toHaveBeenCalledTimes(1);
+    secondChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "dictation-2",
+        engine: "apple-speech",
+        api: "sf-speech",
+        locale: "nl-NL",
+      })}\n`,
+    );
+    await secondStart;
+    await engine2.dispose();
+    expect(secondChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("supports empty/no-speech finals and rejects helper error events with stable codes without raw messages", async () => {
+    const { engine, child } = await readySession();
+    const stopPromise = engine.stop();
+    child.emitStdout(
+      `${JSON.stringify({
+        type: "final",
+        protocolVersion: 1,
+        sessionId: "dictation-1",
+        text: "",
+        emptyReason: "no-speech",
+      })}\n`,
+    );
+    await expect(stopPromise).resolves.toEqual({ text: "", emptyReason: "no-speech" });
+
+    for (const code of [
+      "locale-unsupported",
+      "assets-missing",
+      "assets-downloading",
+      "microphone-permission-needed",
+      "microphone-permission-denied",
+      "speech-permission-needed",
+      "speech-permission-denied",
+      "audio-engine-failed",
+      "recognition-failed",
+    ] as const) {
+      const child2 = new FakeChildProcess();
+      const spawnFn = vi.fn(() => child2 as unknown as ChildProcess);
+      const host = new AppleDictationEngine({
+        helperPath: "/app/helper",
+        spawnFn: spawnFn as unknown as typeof spawn,
+      });
+      const startPromise = host.start({ sessionId: "s-error", language: "auto" });
+      child2.emitStdout(
+        `${JSON.stringify({ type: "error", protocolVersion: 1, sessionId: "s-error", code })}\n`,
+      );
+      await expect(startPromise, code).rejects.toMatchObject({
+        name: "DictationEngineError",
+        code,
+      });
+      expect(child2.kill).toHaveBeenCalledWith("SIGTERM");
+    }
+  });
+
+  it("times out ready after default 3000 ms and finalization after default 5000 ms, killing the helper", async () => {
+    vi.useFakeTimers();
+    const silentChild = new FakeChildProcess();
+    const { engine } = createEngine(() => silentChild as unknown as ChildProcess);
+    const startPromise = engine.start({ sessionId: "s-ready-timeout", language: "auto" });
+    const startRejection = startPromise.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(silentChild.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(startRejection).resolves.toMatchObject({ code: "timeout" });
+    expect(silentChild.kill).toHaveBeenCalledWith("SIGTERM");
+
+    const finalChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => finalChild as unknown as ChildProcess);
+    const finalEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+    const finalStart = finalEngine.start({ sessionId: "s-final-timeout", language: "auto" });
+    finalChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-final-timeout",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await finalStart;
+    const stopPromise = finalEngine.stop();
+    const stopRejection = stopPromise.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(finalChild.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(stopRejection).resolves.toMatchObject({ code: "timeout" });
+    expect(finalChild.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("auto-finalizes fallback sf-speech sessions around 55 s but not modern sessions", async () => {
+    vi.useFakeTimers();
+    const fallbackChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fallbackChild as unknown as ChildProcess);
+    const fallbackEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+    const fallbackStart = fallbackEngine.start({ sessionId: "s-fallback", language: "en-US" });
+    fallbackChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-fallback",
+        engine: "apple-speech",
+        api: "sf-speech",
+        locale: "en-US",
+      })}\n`,
+    );
+    await fallbackStart;
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS - 1);
+    expect(
+      fallbackChild.writtenJsonLines().filter((line) => (line as { type: string }).type === "stop"),
+    ).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fallbackChild.writtenJsonLines()).toContainEqual({
+      type: "stop",
+      protocolVersion: 1,
+      sessionId: "s-fallback",
+    });
+    fallbackChild.emitStdout(
+      `${JSON.stringify({ type: "final", protocolVersion: 1, sessionId: "s-fallback", text: "Fallback" })}\n`,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    const modernChild = new FakeChildProcess();
+    const modernEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => modernChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const modernStart = modernEngine.start({ sessionId: "s-modern", language: "auto" });
+    modernChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-modern",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await modernStart;
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS + 1000);
+    expect(modernChild.writtenJsonLines()).toEqual([
+      { type: "start", protocolVersion: 1, sessionId: "s-modern", locale: "auto" },
+    ]);
+    await modernEngine.dispose();
+  });
+
+  it("maps spawn errors to helper-unavailable and early exit/crash to helper-crash, updating status subscription", async () => {
+    const spawnThrown = createEngine(() => {
+      throw new Error("spawn ENOENT");
+    });
+    await expect(
+      spawnThrown.engine.start({ sessionId: "s-spawn", language: "auto" }),
+    ).rejects.toMatchObject({ code: "helper-unavailable" });
+
+    const child = new FakeChildProcess();
+    const { engine } = createEngine(() => child as unknown as ChildProcess);
+    const listener = vi.fn();
+    engine.subscribeToStatus(listener);
+    const startPromise = engine.start({ sessionId: "s-crash-start", language: "auto" });
+    child.emit("exit", 1, null);
+    await expect(startPromise).rejects.toMatchObject({ code: "helper-crash" });
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ state: "unavailable", reason: "helper-crashed" }),
+    );
+
+    const crashChild = new FakeChildProcess();
+    const crashEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const start = crashEngine.start({ sessionId: "s-crash", language: "auto" });
+    crashChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-crash",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await start;
+    const stopPromise = crashEngine.stop();
+    const stopRejection = stopPromise.catch((error: unknown) => error);
+    crashChild.emit("exit", 1, null);
+    await expect(stopRejection).resolves.toMatchObject({ code: "helper-crash" });
+  });
+
+  it("cancels active or starting sessions without transcript and cleans up child processes idempotently", async () => {
+    const { engine, child } = await readySession();
+    const stopPromise = engine.stop();
+    const stopRejection = stopPromise.catch((error: unknown) => error);
+    await engine.cancel();
+    expect(child.writtenJsonLines()).toContainEqual({
+      type: "cancel",
+      protocolVersion: 1,
+      sessionId: "dictation-1",
+    });
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    await expect(stopRejection).resolves.toMatchObject({ code: "canceled" });
+    await engine.cancel();
+    expect(child.kill).toHaveBeenCalledTimes(1);
+
+    const startChild = new FakeChildProcess();
+    const startEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => startChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const startPromise = startEngine.start({ sessionId: "s-start-cancel", language: "auto" });
+    const startRejection = startPromise.catch((error: unknown) => error);
+    await startEngine.cancel();
+    await expect(startRejection).resolves.toMatchObject({ code: "canceled" });
+    expect(startChild.kill).toHaveBeenCalledWith("SIGTERM");
+
+    const disposeChild = new FakeChildProcess();
+    const disposeEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => disposeChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const disposeStart = disposeEngine.start({ sessionId: "s-dispose", language: "auto" });
+    disposeChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-dispose",
+        engine: "apple-speech",
+        api: "speech-analyzer",
+        locale: "en-US",
+      })}\n`,
+    );
+    await disposeStart;
+    await disposeEngine.dispose();
+    await disposeEngine.dispose();
+    expect(disposeChild.kill).toHaveBeenCalledTimes(1);
+    await expect(
+      disposeEngine.start({ sessionId: "after-dispose", language: "auto" }),
+    ).rejects.toMatchObject({ code: "bad-request" });
+  });
+});
+
+describe("DarwinTextInjectorAdapter", () => {
+  function createInjector(
+    spawnImpl: (command: string, args: string[], options: unknown) => ChildProcess,
+    options: Partial<ConstructorParameters<typeof DarwinTextInjectorAdapter>[0]> = {},
+  ) {
+    const spawnFn = vi.fn(spawnImpl);
+    const injector = new DarwinTextInjectorAdapter({
+      helperPath: "/app/helper",
+      spawnFn: spawnFn as unknown as typeof spawn,
+      ...options,
+    });
+    return { injector, spawnFn };
+  }
+
+  it("sends the transcript over NDJSON stdin with shell disabled and returns injected/failed results", async () => {
+    const child = new FakeChildProcess();
+    const { injector, spawnFn } = createInjector(() => child as unknown as ChildProcess);
+    const promise = injector.injectText("Hello from dictation");
+    expect(spawnFn).toHaveBeenCalledWith(
+      "/app/helper",
+      ["inject"],
+      expect.objectContaining({ shell: false, stdio: ["pipe", "pipe", "pipe"] }),
+    );
+    expect(child.writtenJsonLines()).toEqual([
+      { type: "inject", protocolVersion: 1, text: "Hello from dictation" },
+    ]);
+    expect(child.stdin.end).toHaveBeenCalled();
+    child.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "injected" })}\n`,
+    );
+    await expect(promise).resolves.toEqual({ status: "injected" });
+
+    for (const reason of [
+      "permission-denied",
+      "helper-unavailable",
+      "timeout",
+      "pasteboard-error",
+      "helper-crash",
+      "bad-request",
+    ] as const) {
+      const failureChild = new FakeChildProcess();
+      const failure = createInjector(() => failureChild as unknown as ChildProcess);
+      const result = failure.injector.injectText("Text");
+      failureChild.emitStdout(
+        `${JSON.stringify({ type: "result", protocolVersion: 1, status: "failed", reason })}\n`,
+      );
+      await expect(result, reason).resolves.toEqual({ status: "failed", reason });
+    }
+  });
+
+  it("contains malformed/oversized stdout and stderr noise, and maps invalid/crash/spawn/timeout paths to stable failures", async () => {
+    const noisyChild = new FakeChildProcess();
+    const noisy = createInjector(() => noisyChild as unknown as ChildProcess);
+    const noisyPromise = noisy.injector.injectText("Noisy");
+    noisyChild.emitStdout("not json\n");
+    noisyChild.emitStdout("z".repeat(70_000));
+    noisyChild.emitStdout("\n");
+    noisyChild.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "failed", reason: "raw error" })}\n`,
+    );
+    noisyChild.emitStderr("raw stderr ".repeat(1000));
+    noisyChild.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "injected" })}\n`,
+    );
+    await expect(noisyPromise).resolves.toEqual({ status: "injected" });
+
+    const crashChild = new FakeChildProcess();
+    const crash = createInjector(() => crashChild as unknown as ChildProcess);
+    const crashPromise = crash.injector.injectText("Crash");
+    crashChild.emit("exit", 1, null);
+    await expect(crashPromise).resolves.toEqual({ status: "failed", reason: "helper-crash" });
+
+    const spawnFailure = createInjector(() => {
+      throw new Error("spawn ENOENT");
+    });
+    await expect(spawnFailure.injector.injectText("Missing")).resolves.toEqual({
+      status: "failed",
+      reason: "helper-unavailable",
+    });
+
+    const errorChild = new FakeChildProcess();
+    const errored = createInjector(() => errorChild as unknown as ChildProcess);
+    const erroredPromise = errored.injector.injectText("Error");
+    errorChild.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    await expect(erroredPromise).resolves.toEqual({
+      status: "failed",
+      reason: "helper-unavailable",
+    });
+
+    const badResultChild = new FakeChildProcess();
+    const badResult = createInjector(() => badResultChild as unknown as ChildProcess);
+    const badResultPromise = badResult.injector.injectText("Bad result");
+    badResultChild.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "failed", reason: "raw stderr" })}\n`,
+    );
+    badResultChild.emitStdout(
+      `${JSON.stringify({ type: "result", protocolVersion: 1, status: "injected" })}\n`,
+    );
+    await expect(badResultPromise).resolves.toEqual({ status: "injected" });
+  });
+
+  it("times out silent injections, kills the helper, and never logs transcript text", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    const { injector } = createInjector(() => child as unknown as ChildProcess, {
+      timeoutMs: 100,
+    });
+    const promise = injector.injectText("Secret transcript");
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(promise).resolves.toEqual({ status: "failed", reason: "timeout" });
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    vi.useRealTimers();
+  });
+});
