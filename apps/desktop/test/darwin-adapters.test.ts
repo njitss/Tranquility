@@ -8,6 +8,8 @@ import {
   DarwinSelectionCaptureAdapter,
   type GlobalShortcutPort,
   INPUT_MONITORING_SETTINGS_URL,
+  MICROPHONE_SETTINGS_URL,
+  SPEECH_RECOGNITION_SETTINGS_URL,
   SelectionCaptureError,
 } from "../src/main/adapters/platform/darwin.js";
 
@@ -202,6 +204,107 @@ describe("DarwinHotkeyAdapter", () => {
     expect(down).toHaveBeenCalledWith("dictate");
     fakeChild.emitStdout('{"type":"hotkey-up","action":"dictate"}\n');
     expect(up).toHaveBeenCalledWith("dictate");
+    await adapter.dispose();
+  });
+
+  it("keeps Toggle dictate available from globalShortcut key-down without spawning the release helper", async () => {
+    const spawnFn = vi.fn();
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+    });
+
+    await expect(
+      adapter.register([
+        { id: "dictate", accelerator: "Alt+Space", action: "dictate", requiresRelease: false },
+      ]),
+    ).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+    ]);
+    expect(spawnFn).not.toHaveBeenCalled();
+    expect(globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
+    const down = vi.fn();
+    const up = vi.fn();
+    adapter.onHotkeyDown(down);
+    adapter.onHotkeyUp(up);
+    globalShortcut.callbacks.get("Alt+Space")?.();
+    expect(down).toHaveBeenCalledWith("dictate");
+    expect(up).not.toHaveBeenCalled();
+    await adapter.dispose();
+    expect(globalShortcut.unregister).toHaveBeenCalledWith("Alt+Space");
+  });
+
+  it("keeps Toggle dictate registered when the hotkeys helper is unavailable or crashes", async () => {
+    const fakeChild = new FakeChildProcess();
+    const spawnFn = vi.fn(() => fakeChild as unknown as ChildProcess);
+    const globalShortcut = createFakeGlobalShortcut();
+    const adapter = new DarwinHotkeyAdapter({
+      helperPath: "/app/helper",
+      globalShortcut: globalShortcut.port,
+      spawnFn: spawnFn as unknown as typeof spawn,
+      readyTimeoutMs: 100,
+    });
+    const changes = vi.fn();
+    adapter.subscribeToRegistrationResults?.(changes);
+
+    const registerPromise = adapter.register([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", requiresRelease: false },
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
+    const [, args] = spawnFn.mock.calls[0] as unknown as [string, string[]];
+    expect(args).not.toContain("dictate=Alt+Space");
+    fakeChild.emitStdout('{"type":"ready"}\n');
+    await expect(registerPromise).resolves.toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "registered",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+
+    fakeChild.emit("exit", 1, null);
+    expect(adapter.getRegistrationResults()).toEqual([
+      { id: "dictate", accelerator: "Alt+Space", action: "dictate", status: "registered" },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(globalShortcut.callbacks.has("Alt+Space")).toBe(true);
+    expect(globalShortcut.callbacks.has("Alt+S")).toBe(true);
+    expect(changes).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "dictate",
+          status: "registered",
+        }),
+        expect.objectContaining({
+          id: "speak-selection",
+          status: "unavailable",
+          reason: "helper-unavailable",
+        }),
+      ]),
+    );
     await adapter.dispose();
   });
 
@@ -805,9 +908,32 @@ describe("DarwinPermissionAdapter", () => {
     };
   }
 
-  it("silently checks Accessibility, Input Monitoring, and PostEvent through the helper without prompting", async () => {
+  function capabilitiesPayload(
+    speechRecognitionStatus: "granted" | "denied" | "prompt" | "restricted",
+  ) {
+    return {
+      type: "capabilities",
+      protocolVersion: 1,
+      requestedLocale: "auto",
+      locale: "en-US",
+      engine: "apple-speech",
+      api: "speech-analyzer",
+      engineAvailable: true,
+      localeSupported: true,
+      localeInstalled: true,
+      assetStatus: "installed",
+      microphoneStatus: "granted",
+      speechRecognitionStatus,
+      maxReservedLocales: 5,
+      reason: null,
+      supportedLanguages: [],
+    };
+  }
+
+  it("silently checks Accessibility, Input Monitoring, PostEvent, and Speech Recognition through helpers without prompting", async () => {
     const harness = createPermissionHarness();
     const pending = harness.adapter.checkPermissions();
+    expect(harness.spawnFn).toHaveBeenCalledTimes(2);
     const [command, args, options] = harness.spawnFn.mock.calls[0] as unknown as [
       string,
       string[],
@@ -817,10 +943,13 @@ describe("DarwinPermissionAdapter", () => {
     expect(args).toEqual(["check"]);
     expect(options.shell).toBe(false);
     expect(options.stdio).toEqual(["ignore", "pipe", "pipe"]);
+    const speechCall = harness.spawnFn.mock.calls[1] as unknown as [string, string[], unknown];
+    expect(speechCall[1]).toEqual(["dictation-check"]);
 
     harness.children[0]?.emitStdout(
       '{"accessibility":true,"inputMonitoring":false,"postEvent":true}\n',
     );
+    harness.children[1]?.emitStdout(`${JSON.stringify(capabilitiesPayload("prompt"))}\n`);
     await expect(pending).resolves.toEqual({
       microphone: "granted",
       accessibility: "granted",
@@ -830,6 +959,23 @@ describe("DarwinPermissionAdapter", () => {
     });
     expect(harness.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
     expect(harness.isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+    expect(harness.askForMediaAccess).not.toHaveBeenCalled();
+    expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["granted", "granted"],
+    ["denied", "denied"],
+    ["prompt", "prompt"],
+    ["restricted", "denied"],
+  ] as const)("maps helper Speech Recognition authorization %s to %s", async (helper, expected) => {
+    const harness = createPermissionHarness();
+    const pending = harness.adapter.checkPermissions();
+    harness.children[0]?.emitStdout(
+      '{"accessibility":true,"inputMonitoring":true,"postEvent":true}\n',
+    );
+    harness.children[1]?.emitStdout(`${JSON.stringify(capabilitiesPayload(helper))}\n`);
+    await expect(pending).resolves.toMatchObject({ speechRecognition: expected });
     expect(harness.askForMediaAccess).not.toHaveBeenCalled();
     expect(harness.openExternal).not.toHaveBeenCalled();
   });
@@ -902,5 +1048,63 @@ describe("DarwinPermissionAdapter", () => {
     });
     expect(isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
     expect(isTrustedAccessibilityClient).not.toHaveBeenCalledWith(true);
+  });
+
+  it("requests Speech Recognition only from explicit actions through dictation-request-speech and swallows deep-link failures", async () => {
+    const harness = createPermissionHarness();
+    harness.openExternal.mockRejectedValue(new Error("no System Settings"));
+
+    const granted = harness.adapter.requestSpeechRecognitionPermission();
+    const requestCall = harness.spawnFn.mock.calls.at(-1) as unknown as [
+      string,
+      string[],
+      { shell: boolean; stdio: unknown },
+    ];
+    expect(requestCall[0]).toBe("/app/helper");
+    expect(requestCall[1]).toEqual(["dictation-request-speech"]);
+    expect(requestCall[2].shell).toBe(false);
+    harness.children
+      .at(-1)
+      ?.emitStdout('{"type":"result","protocolVersion":1,"status":"granted"}\n');
+    await expect(granted).resolves.toBe("granted");
+    expect(harness.openExternal).not.toHaveBeenCalled();
+
+    const denied = harness.adapter.requestSpeechRecognitionPermission();
+    harness.children
+      .at(-1)
+      ?.emitStdout('{"type":"result","protocolVersion":1,"status":"denied"}\n');
+    await expect(denied).resolves.toBe("denied");
+    expect(harness.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+
+    harness.openExternal.mockClear();
+    const spawnFailure = createPermissionHarness();
+    spawnFailure.spawnFn.mockImplementationOnce(() => {
+      throw new Error("ENOENT");
+    });
+    await expect(spawnFailure.adapter.requestSpeechRecognitionPermission()).resolves.toBe("prompt");
+    expect(spawnFailure.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+
+    const errorHarness = createPermissionHarness();
+    const errorPending = errorHarness.adapter.requestSpeechRecognitionPermission();
+    errorHarness.children
+      .at(-1)
+      ?.emit("error", Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    await expect(errorPending).resolves.toBe("prompt");
+    expect(errorHarness.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+
+    const closedHarness = createPermissionHarness();
+    const closedPending = closedHarness.adapter.requestSpeechRecognitionPermission();
+    closedHarness.children.at(-1)?.emit("close", 1, null);
+    await expect(closedPending).resolves.toBe("prompt");
+    expect(closedHarness.openExternal).toHaveBeenCalledWith(SPEECH_RECOGNITION_SETTINGS_URL);
+  });
+
+  it("opens Microphone and Speech Recognition deep links on denied explicit requests and swallows failures", async () => {
+    const harness = createPermissionHarness();
+    harness.getMediaAccessStatus.mockReturnValue("denied");
+    harness.openExternal.mockRejectedValue(new Error("deep link unavailable"));
+    await expect(harness.adapter.requestMicrophonePermission()).resolves.toBe("denied");
+    expect(harness.askForMediaAccess).not.toHaveBeenCalled();
+    expect(harness.openExternal).toHaveBeenCalledWith(MICROPHONE_SETTINGS_URL);
   });
 });
