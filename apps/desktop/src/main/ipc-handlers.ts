@@ -5,6 +5,9 @@ import {
   DeleteModelCacheRequestSchema,
   IPC_CHANNELS,
   InMemoryLibraryRepository,
+  type LibraryBackupExportResult,
+  type LibraryBackupRestoreConfirmResult,
+  type LibraryBackupRestorePrepareResult,
   type LibraryChangeEvent,
   type LibraryRepository,
   LoadModelRequestSchema,
@@ -64,6 +67,13 @@ export interface StorageSyncIpcPort {
   syncNow(): Promise<SyncStateSnapshot>;
 }
 
+export interface LibraryBackupIpcPort {
+  exportLibraryBackup(): Promise<LibraryBackupExportResult>;
+  prepareLibraryRestore(): Promise<LibraryBackupRestorePrepareResult>;
+  confirmLibraryRestore(restoreToken: string): Promise<LibraryBackupRestoreConfirmResult>;
+  cancelLibraryRestore(restoreToken: string): Promise<void>;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: (request?: OpenSettingsRequest) => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
@@ -71,6 +81,7 @@ export interface IpcHandlerOptions {
   stopReadAloud?: (request: ReadAloudStopRequest, requesterBookId?: string) => Promise<void> | void;
   updateService?: UpdateServiceIpcPort;
   sync?: StorageSyncIpcPort;
+  libraryBackup?: LibraryBackupIpcPort;
   onLibraryMutated?: (event: LibraryChangeEvent) => void;
 }
 
@@ -395,6 +406,37 @@ export function registerIpcHandlers(
       return unavailableSync();
     }
     return options.sync.syncNow();
+  });
+
+  const unavailableLibraryBackup = (): Promise<never> =>
+    Promise.reject(new Error("Library backup service is unavailable."));
+  const RestoreTokenSchema = z.string().trim().min(1);
+
+  ipcMain.handle(IPC_CHANNELS.LIBRARY_BACKUP_EXPORT, () => {
+    if (!options.libraryBackup) {
+      return unavailableLibraryBackup();
+    }
+    return options.libraryBackup.exportLibraryBackup();
+  });
+  ipcMain.handle(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE, () => {
+    if (!options.libraryBackup) {
+      return unavailableLibraryBackup();
+    }
+    return options.libraryBackup.prepareLibraryRestore();
+  });
+  ipcMain.handle(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM, (_event, rawToken: unknown) => {
+    const restoreToken = RestoreTokenSchema.parse(rawToken);
+    if (!options.libraryBackup) {
+      return unavailableLibraryBackup();
+    }
+    return options.libraryBackup.confirmLibraryRestore(restoreToken);
+  });
+  ipcMain.handle(IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL, (_event, rawToken: unknown) => {
+    const restoreToken = RestoreTokenSchema.parse(rawToken);
+    if (!options.libraryBackup) {
+      return unavailableLibraryBackup();
+    }
+    return options.libraryBackup.cancelLibraryRestore(restoreToken);
   });
 
   const unsubSettings = controller.onSettingsChanged((settings) => {

@@ -354,6 +354,36 @@ describe("preload bridge", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("maps dedicated Library backup bridge methods to IPC channels and stays Zod-free", async () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    expect(bridge).not.toBeNull();
+
+    await bridge?.exportLibraryBackup?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.LIBRARY_BACKUP_EXPORT,
+    );
+
+    await bridge?.prepareLibraryRestore?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_PREPARE,
+    );
+
+    await bridge?.confirmLibraryRestore?.("restore-token-1");
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CONFIRM,
+      "restore-token-1",
+    );
+
+    await bridge?.cancelLibraryRestore?.("restore-token-1");
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.LIBRARY_BACKUP_RESTORE_CANCEL,
+      "restore-token-1",
+    );
+  });
+
   it("invokes the validated Read-Aloud stop channel without a payload or with an expected session", async () => {
     const { bridge } = electronPreloadMocks.getExposed();
     await bridge?.stopReadAloud?.();

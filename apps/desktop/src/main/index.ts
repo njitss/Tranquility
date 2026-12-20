@@ -30,6 +30,8 @@ import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
+import { exportLibraryBackup } from "./core/library-backup-archive.js";
+import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
 import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
@@ -41,7 +43,11 @@ import { SyncEngine } from "./core/sync-engine.js";
 import { UpdateService } from "./core/update-service.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
-import { type StorageSyncIpcPort, registerIpcHandlers } from "./ipc-handlers.js";
+import {
+  type LibraryBackupIpcPort,
+  type StorageSyncIpcPort,
+  registerIpcHandlers,
+} from "./ipc-handlers.js";
 import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
 import { OverlayController } from "./windows/overlay-controller.js";
 import { ReaderWindowManager } from "./windows/reader-window-manager.js";
@@ -431,6 +437,67 @@ async function bootstrapApplication(): Promise<void> {
     setSyncPaused: (paused) => syncEngine.setSyncPaused(paused),
     syncNow: () => syncEngine.syncNow(),
   };
+  const libraryBackupRestoreService = new LibraryBackupRestoreService({
+    storage: libraryRepository,
+    userDataDir: runtime.userDataDir,
+    pickArchivePath: async (options) => {
+      const parent = settingsWindow?.getWindow() ?? undefined;
+      const openOptions = {
+        title: options.title,
+        filters: options.filters.map((filter) => ({
+          name: filter.name,
+          extensions: [...filter.extensions],
+        })),
+        properties: options.properties.map((property) => property),
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, openOptions)
+        : await dialog.showOpenDialog(openOptions);
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0] ?? null;
+    },
+    closeReadingRoomWindows: () => {
+      readerWindowManager.closeAllReaderWindows();
+    },
+    onLibraryChanged: () => {
+      broadcastLibraryChanged();
+    },
+    sync: syncEngine,
+  });
+  const libraryBackupPort: LibraryBackupIpcPort = {
+    exportLibraryBackup: () =>
+      exportLibraryBackup({
+        source: libraryRepository,
+        pickSavePath: async (options) => {
+          const parent = settingsWindow?.getWindow() ?? undefined;
+          const saveOptions = {
+            title: options.title,
+            defaultPath: options.defaultPath,
+            filters: options.filters.map((filter) => ({
+              name: filter.name,
+              extensions: [...filter.extensions],
+            })),
+          };
+          const result = parent
+            ? await dialog.showSaveDialog(parent, saveOptions)
+            : await dialog.showSaveDialog(saveOptions);
+          if (result.canceled || !result.filePath) {
+            return null;
+          }
+          return result.filePath;
+        },
+        documentsDir: app.getPath("documents"),
+        appVersion: app.getVersion(),
+        withSyncHold: (task) => syncEngine.withExportHold(task),
+      }),
+    prepareLibraryRestore: () => libraryBackupRestoreService.prepareLibraryRestore(),
+    confirmLibraryRestore: (restoreToken) =>
+      libraryBackupRestoreService.confirmLibraryRestore(restoreToken),
+    cancelLibraryRestore: (restoreToken) =>
+      libraryBackupRestoreService.cancelLibraryRestore(restoreToken),
+  };
   const unregisterIpc = registerIpcHandlers(
     appController,
     async (visible) => {
@@ -461,6 +528,7 @@ async function bootstrapApplication(): Promise<void> {
           }),
       updateService,
       sync: storageSyncPort,
+      libraryBackup: libraryBackupPort,
       onLibraryMutated: () => {
         if (!isQuitting) {
           syncEngine.notifyLibraryChanged();

@@ -20,6 +20,11 @@ import {
   type TTSStreamEvent,
   type UnloadModelRequest,
 } from "./api.js";
+import type {
+  LibraryBackupExportResult,
+  LibraryBackupRestoreConfirmResult,
+  LibraryBackupRestorePrepareResult,
+} from "./backup.js";
 import { DictationStatusSchema } from "./dictation.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
@@ -202,4 +207,8 @@ export interface TranquilityBridge {
   disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
   setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow?(): Promise<SyncStateSnapshot>;
+  exportLibraryBackup?(): Promise<LibraryBackupExportResult>;
+  prepareLibraryRestore?(): Promise<LibraryBackupRestorePrepareResult>;
+  confirmLibraryRestore?(restoreToken: string): Promise<LibraryBackupRestoreConfirmResult>;
+  cancelLibraryRestore?(restoreToken: string): Promise<void>;
 }
