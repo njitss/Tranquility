@@ -6,9 +6,11 @@ import {
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
+  InMemoryLibraryRepository,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
   type LibraryBackupRestorePrepareResult,
+  type LibraryRepository,
   type McpServerStatus,
   type ModelStateResponse,
   type NarrationSettings,
@@ -30,7 +32,8 @@ import {
   type UpdateStateSnapshot,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
@@ -47,6 +50,7 @@ import { collectSchemaSearchTerms, matchesSearch } from "./settings/search.js";
 
 export interface SettingsViewProps {
   bridge?: TranquilityBridge;
+  repository?: LibraryRepository;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
   focusRequest?: { section: SettingsSection; token: number } | null;
@@ -138,6 +142,7 @@ async function fetchPronunciationEntriesFromBridge(
  */
 export function SettingsView({
   bridge,
+  repository,
   settings,
   onUpdateSettings,
   focusRequest = null,
@@ -188,6 +193,19 @@ export function SettingsView({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const highlightRepository = useMemo<LibraryRepository>(() => {
+    if (repository) {
+      return repository;
+    }
+    if (bridge && typeof bridge.libraryCall === "function") {
+      return createIpcLibraryRepository(
+        bridge as TranquilityBridge & {
+          libraryCall: NonNullable<TranquilityBridge["libraryCall"]>;
+        },
+      );
+    }
+    return new InMemoryLibraryRepository();
+  }, [repository, bridge]);
   const [readerFormatting, setReaderFormatting] =
     useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
   const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
@@ -686,6 +704,17 @@ export function SettingsView({
       "custom theme",
       "palette",
       "swatch",
+      "swatches",
+      "Highlight Colors",
+      "Highlight Palette",
+      "highlight",
+      "Add color",
+      "Edit color",
+      "Recolor",
+      "Delete color",
+      "Reassign",
+      "Reassignment",
+      "EPUB Reader",
       "preset",
       "role",
       "page background",
@@ -1574,6 +1603,7 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={appearanceTitleMatch}
           onUpdateSettings={onUpdateSettings}
+          repository={highlightRepository}
           readerFormatting={readerFormatting}
           onUpdateReaderFormatting={handleUpdateReaderFormatting}
         />

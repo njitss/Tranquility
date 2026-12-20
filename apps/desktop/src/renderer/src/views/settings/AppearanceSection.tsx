@@ -15,15 +15,20 @@ import {
   type AppTheme,
   type AppThemeLibrary,
   DEFAULT_READER_FORMATTING,
+  InMemoryLibraryRepository,
   type PartialAppSettings,
   type PartialReaderFormatting,
   type ReaderFormatting,
   type ReaderThemeLibrary,
   resolveActiveCustomTheme,
 } from "@tranquility/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { AppThemeModal } from "./AppThemeModal.js";
+import {
+  type HighlightColorsRepository,
+  HighlightColorsSection,
+} from "./HighlightColorsSection.js";
 import { ReaderThemeModal } from "./ReaderThemeModal.js";
 import { shouldShowRow } from "./search.js";
 
@@ -34,6 +39,7 @@ export interface AppearanceSectionProps {
   searchQuery: string;
   sectionMatches: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  repository?: HighlightColorsRepository;
   readerFormatting?: ReaderFormatting;
   onUpdateReaderFormatting?: (
     patch: PartialReaderFormatting,
@@ -86,6 +92,27 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Custom",
 ] as const;
 
+const HIGHLIGHT_COLORS_SEARCH_TERMS = [
+  "Highlight Colors",
+  "Highlight colors",
+  "Highlight Palette",
+  "Highlight palette",
+  "highlight",
+  "palette",
+  "swatch",
+  "swatches",
+  "color",
+  "colors",
+  "Add color",
+  "Edit color",
+  "Recolor",
+  "Delete color",
+  "Reassign",
+  "Reassignment",
+  "contrast",
+  "EPUB Reader",
+] as const;
+
 /**
  * Top-level Appearance section with the compact App Appearance mode row and App Theme editor modal.
  */
@@ -96,6 +123,7 @@ export function AppearanceSection({
   searchQuery,
   sectionMatches,
   onUpdateSettings,
+  repository,
   readerFormatting = DEFAULT_READER_FORMATTING,
   onUpdateReaderFormatting,
 }: AppearanceSectionProps) {
@@ -107,6 +135,10 @@ export function AppearanceSection({
   const brushRef = useRef<HTMLButtonElement | null>(null);
   const readerBrushRef = useRef<HTMLButtonElement | null>(null);
   const wasModalOpenRef = useRef(false);
+  const highlightRepository = useMemo(
+    () => repository ?? new InMemoryLibraryRepository(),
+    [repository],
+  );
   const wasReaderModalOpenRef = useRef(false);
 
   const appTheme = settings.appearance.appTheme;
@@ -149,6 +181,11 @@ export function AppearanceSection({
     searchQuery,
     sectionMatches,
     ...READER_APPEARANCE_SEARCH_TERMS,
+  );
+  const showHighlightColors = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    ...HIGHLIGHT_COLORS_SEARCH_TERMS,
   );
 
   const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
@@ -483,6 +520,16 @@ export function AppearanceSection({
                 </div>
               ) : null}
             </div>
+          ) : null}
+          {showHighlightColors ? (
+            <HighlightColorsSection
+              repository={highlightRepository}
+              lastHighlightColor={settings.general.lastHighlightColor}
+              onUpdateLastHighlightColor={(colorId) =>
+                updateSettingsFireAndForget({ general: { lastHighlightColor: colorId } })
+              }
+              searchActive={searchQuery.trim().length > 0}
+            />
           ) : null}
           <AppThemeModal
             open={modalOpen}
