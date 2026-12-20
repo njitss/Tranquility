@@ -141,8 +141,6 @@ describe("Library backup shared contracts", () => {
       highlights: [],
       notes: [],
       bookmarks: [],
-      highlightPalette: [],
-      pronunciationEntries: [],
     });
     expect(
       LibraryBackupRecordsSchema.safeParse({
@@ -153,6 +151,28 @@ describe("Library backup shared contracts", () => {
         notes: [],
         bookmarks: [],
         readerFormatting: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        highlightPalette: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        pronunciationEntries: [],
       }).success,
     ).toBe(false);
   });

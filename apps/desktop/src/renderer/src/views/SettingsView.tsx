@@ -15,6 +15,7 @@ import {
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useEffect, useRef, useState } from "react";
+import { AppearanceSection } from "./settings/AppearanceSection.js";
 import { DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import {
@@ -34,7 +35,7 @@ export interface SettingsViewProps {
   onOpenUpdateRelease?: () => Promise<void> | void;
 }
 
-type SettingsSectionKey = "general" | "tts" | "stt";
+type SettingsSectionKey = "general" | "appearance" | "tts" | "stt";
 
 type PreviewTarget = { kind: "draft" } | { kind: "entry"; entryId: string };
 
@@ -109,6 +110,7 @@ export function SettingsView({
   const [searchQuery, setSearchQuery] = useState("");
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
+    appearance: true,
     tts: true,
     stt: true,
   });
@@ -270,6 +272,7 @@ export function SettingsView({
   const isSearching = normalizedQuery.length > 0;
 
   const generalTitleMatch = matchesSearch(searchQuery, "General");
+  const appearanceTitleMatch = matchesSearch(searchQuery, "Appearance");
   const ttsTitleMatch = matchesSearch(searchQuery, "Read-Aloud", "Text-to-Speech", "TTS");
   const sttTitleMatch = matchesSearch(searchQuery, "Dictation", "Speech-to-Text", "STT");
 
@@ -330,6 +333,26 @@ export function SettingsView({
       "Check for updates",
     );
 
+  const appearanceMatches =
+    appearanceTitleMatch ||
+    matchesSearch(
+      searchQuery,
+      "App Appearance",
+      "App Theme",
+      "app theme",
+      "theme",
+      "color",
+      "contrast",
+      "preview",
+      "custom theme",
+      "palette",
+      "swatch",
+      "Light",
+      "Dark",
+      "System",
+      "Custom",
+    );
+
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
   const ttsModel = ttsProvider?.models.find((m) => m.id === settings.tts.modelId);
   const ttsSchemaTerms = collectSchemaSearchTerms(ttsProvider, ttsModel);
@@ -369,10 +392,21 @@ export function SettingsView({
     sttTitleMatch ||
     matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
 
-  const anySectionVisible = generalMatches || ttsMatches || sttMatches;
+  const anySectionVisible = generalMatches || appearanceMatches || ttsMatches || sttMatches;
 
   const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
     setOpenSections((prev) => ({ ...prev, [section]: open }));
+  };
+
+  const updateSettingsFireAndForget = (patch: PartialAppSettings) => {
+    try {
+      const result = onUpdateSettings(patch);
+      if (result && typeof result.catch === "function") {
+        void result.catch(() => {});
+      }
+    } catch {
+      // Fire-and-forget settings rows stay non-blocking; modal editors surface inline failures.
+    }
   };
 
   const handleRefreshWorker = async () => {
@@ -828,7 +862,7 @@ export function SettingsView({
           onOpenChange={(open) => setSectionOpen("general", open)}
           searchQuery={searchQuery}
           sectionMatches={generalTitleMatch}
-          onUpdateSettings={onUpdateSettings}
+          onUpdateSettings={updateSettingsFireAndForget}
           onRequestAccessibilityPermission={
             typeof bridge?.requestAccessibilityPermission === "function"
               ? () => void handleRequestAccessibilityPermission()
@@ -850,6 +884,17 @@ export function SettingsView({
         />
       ) : null}
 
+      {appearanceMatches ? (
+        <AppearanceSection
+          settings={settings}
+          open={isSearching ? true : openSections.appearance}
+          onOpenChange={(open) => setSectionOpen("appearance", open)}
+          searchQuery={searchQuery}
+          sectionMatches={appearanceTitleMatch}
+          onUpdateSettings={onUpdateSettings}
+        />
+      ) : null}
+
       {ttsMatches ? (
         <ReadAloudSection
           settings={settings}
@@ -865,7 +910,7 @@ export function SettingsView({
           modelBusy={ttsModelBusy}
           cacheBusy={cacheBusy}
           playbackBusy={playbackBusy}
-          onUpdateSettings={onUpdateSettings}
+          onUpdateSettings={updateSettingsFireAndForget}
           onLoadModel={() => void handleLoadTtsModel()}
           onUnloadModel={() => void handleUnloadTtsModel()}
           onCancelDownload={() => void handleCancelDownload()}

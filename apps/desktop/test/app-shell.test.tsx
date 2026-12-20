@@ -1134,6 +1134,139 @@ describe("AppShell", () => {
     }
   });
 
+  it("shows Custom on the sidebar Appearance control and clears active custom App Theme while cycling presets", async () => {
+    const repository = createTestLibraryRepository();
+    const initial = structuredClone(DEFAULT_APP_SETTINGS);
+    initial.general.theme = "system";
+    initial.appearance.appTheme = {
+      activeCustomThemeId: "theme-app-1",
+      customThemes: [
+        {
+          id: "theme-app-1",
+          name: "Cozy Evening",
+          baseMode: "standard",
+          colors: { accent: "#123456" },
+        },
+      ],
+    };
+    const updated = structuredClone(initial);
+    updated.general.theme = "light";
+    updated.appearance.appTheme.activeCustomThemeId = null;
+    const updateSettingsMock = vi.fn().mockResolvedValue(updated);
+
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(initial),
+      updateSettings: updateSettingsMock,
+      onSettingsChanged: vi.fn().mockReturnValue(() => {}),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
+
+      const expandedAppearance = within(sidebar).getByRole("button", { name: /Appearance/i });
+      expect(within(expandedAppearance).getByText("Custom")).toBeInTheDocument();
+
+      fireEvent.click(within(sidebar).getByRole("button", { name: /Collapse sidebar/i }));
+      expect(
+        within(sidebar).getByRole("button", { name: "Appearance (Custom)" }),
+      ).toBeInTheDocument();
+      fireEvent.click(within(sidebar).getByRole("button", { name: /Expand sidebar/i }));
+
+      await act(async () => {
+        fireEvent.click(within(sidebar).getByRole("button", { name: /Appearance/i }));
+      });
+      expect(updateSettingsMock).toHaveBeenCalledWith({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            customThemes: initial.appearance.appTheme.customThemes,
+          },
+        },
+      });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      await vi.waitFor(() => {
+        const updatedAppearance = within(sidebar).getByRole("button", { name: /Appearance/i });
+        expect(within(updatedAppearance).getByText("Light")).toBeInTheDocument();
+      });
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+    } finally {
+      restore();
+    }
+  });
+
+  it("propagates App Theme save and delete failures from the AppShell bridge and surfaces inline alerts with preserved state", async () => {
+    const repository = createTestLibraryRepository();
+    const initial = structuredClone(DEFAULT_APP_SETTINGS);
+    const theme = {
+      id: "theme-app-1",
+      name: "Cozy Evening",
+      baseMode: "standard" as const,
+      colors: { accent: "#123456" },
+    };
+    initial.appearance.appTheme = {
+      activeCustomThemeId: theme.id,
+      customThemes: [theme],
+    };
+    const updateSettingsMock = vi.fn().mockRejectedValue(new Error("IPC failed"));
+
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(initial),
+      updateSettings: updateSettingsMock,
+      onSettingsChanged: vi.fn().mockReturnValue(() => {}),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+      await screen.findByTestId("general-section");
+
+      const brush = screen.getByRole("button", { name: "Edit App Theme" });
+      fireEvent.click(brush);
+      const dialog = screen.getByRole("dialog", { name: "Edit Theme" });
+      const accentHex = within(dialog).getByLabelText("Accent hex color");
+      expect(accentHex).toHaveValue("#123456");
+
+      fireEvent.change(accentHex, { target: { value: "#3a7d44" } });
+      expect(
+        await within(dialog).findByText("Couldn’t save this theme. Try again."),
+      ).toHaveAttribute("role", "alert");
+      expect(updateSettingsMock).toHaveBeenCalledWith({
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: theme.id,
+            customThemes: [{ ...theme, colors: { accent: "#3a7d44" } }],
+          },
+        },
+      });
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+      fireEvent.click(brush);
+      const reopened = screen.getByRole("dialog", { name: "Edit Theme" });
+      expect(within(reopened).getByLabelText("Accent hex color")).toHaveValue("#123456");
+
+      fireEvent.click(within(reopened).getByRole("button", { name: "Delete" }));
+      const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
+      await act(async () => {
+        fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+      });
+      expect(
+        await within(confirmDialog).findByText("Couldn’t delete this theme. Try again."),
+      ).toHaveAttribute("role", "alert");
+      expect(
+        screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" }),
+      ).toBeInTheDocument();
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
+      expect(within(reopened).getByRole("button", { name: "Cozy Evening" })).toBeInTheDocument();
+      expect(within(reopened).getByLabelText("Theme name")).toHaveValue("Cozy Evening");
+    } finally {
+      restore();
+    }
+  });
+
   it("switches to Settings via sidebar and bridge.onNavigate while keeping sidebar navigation", async () => {
     const repository = createTestLibraryRepository();
     let navigateListener: ((route: AppRoute) => void) | null = null;

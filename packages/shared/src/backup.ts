@@ -2,8 +2,8 @@ import { z } from "zod";
 import { BOOK_COVER_EXTENSIONS } from "./library.js";
 import {
   SyncCoverExtensionSchema,
-  SyncRecordsSchema,
   SyncSha256Schema,
+  SyncSnapshotRecordsSchema,
   SyncTimestampSchema,
 } from "./sync.js";
 
@@ -82,7 +82,7 @@ export const LibraryBackupManifestSchema = z
   });
 export type LibraryBackupManifest = z.infer<typeof LibraryBackupManifestSchema>;
 
-export const LibraryBackupRecordsSchema = SyncRecordsSchema;
+export const LibraryBackupRecordsSchema = SyncSnapshotRecordsSchema;
 export type LibraryBackupRecords = z.infer<typeof LibraryBackupRecordsSchema>;
 
 export const LibraryBackupPreviewSchema = z

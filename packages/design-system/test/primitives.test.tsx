@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
   BookOpen,
+  Brush,
   CollapsibleSection,
   FabPill,
   Icon,
@@ -29,6 +30,11 @@ import {
 describe("@tranquility/design-system primitives", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it("renders the exported Brush icon through the Icon primitive", () => {
+    render(<Icon icon={Brush} aria-label="Edit App Theme" />);
+    expect(screen.getByLabelText("Edit App Theme")).toBeInTheDocument();
   });
 
   it("renders Icon with consistent Tranquility defaults and accessible semantics", () => {
@@ -511,6 +517,23 @@ describe("@tranquility/design-system primitives", () => {
     expect(screen.getByRole("button", { name: "First action" })).toHaveFocus();
     unmount();
     expect(document.body).toHaveFocus();
+  });
+
+  it("focuses the Modal initialFocusRef target when it is focusable inside the dialog", () => {
+    function InitialFocusHarness() {
+      const preferredRef = useRef<HTMLButtonElement | null>(null);
+      return (
+        <Modal open onOpenChange={() => {}} aria-label="Edit Theme" initialFocusRef={preferredRef}>
+          <button type="button">Close</button>
+          <button ref={preferredRef} type="button">
+            Theme name
+          </button>
+        </Modal>
+      );
+    }
+
+    render(<InitialFocusHarness />);
+    expect(screen.getByRole("button", { name: "Theme name" })).toHaveFocus();
   });
 
   it("restores focus to a surviving trigger when an open Modal unmounts and falls back to dialog focus", () => {

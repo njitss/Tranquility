@@ -54,6 +54,7 @@ export {
   Book,
   BookOpen,
   Bookmark,
+  Brush,
   Check,
   ChevronDown,
   ChevronLeft,

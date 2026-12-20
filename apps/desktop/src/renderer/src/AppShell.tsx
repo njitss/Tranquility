@@ -15,6 +15,7 @@ import {
   type LibraryRepository,
   type PartialAppSettings,
   type UpdateStateSnapshot,
+  resolveActiveCustomTheme,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
@@ -62,6 +63,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
+  const activeCustomAppTheme = settings
+    ? resolveActiveCustomTheme(settings.appearance.appTheme)
+    : null;
   const resolvedAppTheme = useMemo(
     () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
     [currentTheme, settings?.appearance],
@@ -271,20 +275,28 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       return;
     }
     const seq = ++updateSeqRef.current;
-    try {
-      const next = await window.tranquility.updateSettings(patch);
-      if (updateSeqRef.current === seq) {
-        setSettings(next);
-      }
-    } catch {
-      // Main process remains authoritative via onSettingsChanged.
+    const next = await window.tranquility.updateSettings(patch);
+    if (updateSeqRef.current === seq) {
+      setSettings(next);
     }
   };
 
   const handleCycleTheme = () => {
     const index = THEME_CYCLE.indexOf(currentTheme);
     const nextTheme = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? "system";
-    void handleUpdateSettings({ general: { theme: nextTheme } });
+    if (settings && activeCustomAppTheme) {
+      void handleUpdateSettings({
+        general: { theme: nextTheme },
+        appearance: {
+          appTheme: {
+            ...settings.appearance.appTheme,
+            activeCustomThemeId: null,
+          },
+        },
+      }).catch(() => {});
+      return;
+    }
+    void handleUpdateSettings({ general: { theme: nextTheme } }).catch(() => {});
   };
 
   const handleCheckForUpdates = useCallback(async () => {
@@ -407,6 +419,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         activeRoute={route}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
+        customThemeActive={Boolean(activeCustomAppTheme)}
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
