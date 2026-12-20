@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import {
   type AppRoute,
   type AppSettings,
+  type Book,
   type Collection,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
@@ -16,7 +17,7 @@ import {
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
-import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
+import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 async function openCollectionOptions(row: HTMLElement, collectionName: string) {
   const trigger = within(row).getByRole("button", {
@@ -36,6 +37,25 @@ function testCollection(
   createdAt: string,
 ): Collection {
   return { id, name, parentId, createdAt };
+}
+
+function testBook(
+  id: string,
+  title: string,
+  collectionIds: string[],
+  overrides: Partial<Book> = {},
+): Book {
+  const base = TEST_BOOKS[0];
+  if (!base) {
+    throw new Error("Expected TEST_BOOKS fixture");
+  }
+  return {
+    ...base,
+    id,
+    title,
+    collectionIds,
+    ...overrides,
+  };
 }
 
 function installBridgeMock(overrides?: {
@@ -1552,6 +1572,159 @@ describe("AppShell", () => {
       expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
       expect(screen.queryByText("Updates")).not.toBeInTheDocument();
       expect(screen.queryByText(/^v0\.1\.0$/)).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("navigates parent Collection child sections and breadcrumbs and refreshes content and active Collection deletes on LIBRARY_CHANGED", async () => {
+    const collections: Collection[] = [
+      testCollection("col-philosophy", "Philosophy", null, "2026-11-01T10:00:00.000Z"),
+      testCollection(
+        "col-phenomenology",
+        "Phenomenology",
+        "col-philosophy",
+        "2026-11-03T10:00:00.000Z",
+      ),
+      testCollection("col-aesthetics", "Aesthetics", "col-philosophy", "2026-11-02T10:00:00.000Z"),
+      testCollection(
+        "col-spatiality",
+        "Spatiality",
+        "col-phenomenology",
+        "2026-11-04T10:00:00.000Z",
+      ),
+    ];
+    const books: Book[] = [
+      testBook("book-phil-1", "Direct Essays", ["col-philosophy"], {
+        lastOpenedAt: "2026-12-05T10:00:00.000Z",
+      }),
+      testBook("book-phen-1", "Being and Time", ["col-phenomenology"], {
+        lastOpenedAt: "2026-12-03T10:00:00.000Z",
+      }),
+      testBook("book-aes-1", "Aesthetic Theory", ["col-aesthetics"], {
+        lastOpenedAt: "2026-12-04T10:00:00.000Z",
+      }),
+      testBook("book-grand-1", "Grandchild Only", ["col-spatiality"], {
+        lastOpenedAt: "2026-12-02T10:00:00.000Z",
+      }),
+      testBook("book-new", "Fresh Aesthetics", [], {
+        lastOpenedAt: "2026-12-01T10:00:00.000Z",
+      }),
+    ];
+    const repository = createTestLibraryRepository({ collections, books });
+    const libraryListeners = new Set<(event: LibraryChangeEvent) => void>();
+    const onOpenBook = vi.fn();
+    const { restore } = installBridgeMock({
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListeners.add(listener);
+        return () => {
+          libraryListeners.delete(listener);
+        };
+      }),
+    });
+    const emitLibraryChanged = async () => {
+      await act(async () => {
+        for (const listener of libraryListeners) {
+          listener({ kind: "library" });
+        }
+      });
+    };
+
+    try {
+      render(<AppShell repository={repository} onOpenBook={onOpenBook} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      fireEvent.click(await within(nav).findByRole("button", { name: /^Philosophy$/ }));
+      const main = screen.getByRole("main");
+
+      expect(await within(main).findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(main).queryByRole("region", { name: "Continue Reading" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Aesthetics\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(main).getByRole("heading", { name: /^Phenomenology\s+1 book$/ }),
+      ).toBeInTheDocument();
+      expect(within(main).queryByText("Grandchild Only")).not.toBeInTheDocument();
+
+      const aestheticsSection = within(main).getByRole("region", { name: /^Aesthetics/ });
+      fireEvent.click(
+        within(aestheticsSection).getByRole("button", { name: /^Aesthetic Theory by / }),
+      );
+      expect(onOpenBook).toHaveBeenCalledWith("book-aes-1");
+
+      const childHeadingButton = within(main).getByRole("button", { name: "Phenomenology" });
+      expect(childHeadingButton.tagName).toBe("BUTTON");
+      expect(childHeadingButton).toHaveAttribute("type", "button");
+      expect(childHeadingButton).toHaveClass(
+        "focus-visible:outline-2",
+        "focus-visible:outline-primary",
+      );
+      childHeadingButton.focus();
+      expect(childHeadingButton).toHaveFocus();
+      fireEvent.click(childHeadingButton);
+      expect(
+        await within(main).findByRole("heading", { name: "Phenomenology" }),
+      ).toBeInTheDocument();
+      const nestedBreadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+      expect(
+        within(nestedBreadcrumb)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent?.trim()),
+      ).toEqual(["Philosophy", "Phenomenology"]);
+      expect(within(nestedBreadcrumb).getByText("Phenomenology")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      fireEvent.click(within(nestedBreadcrumb).getByRole("button", { name: "Philosophy" }));
+      expect(await within(main).findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
+      expect(
+        within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+      ).not.toBeInTheDocument();
+
+      await repository.renameCollection("col-philosophy", { name: "Wisdom" });
+      await repository.renameCollection("col-phenomenology", { name: "Hermeneutics" });
+      await repository.assignBookToCollection("book-new", "col-aesthetics");
+      await emitLibraryChanged();
+
+      await vi.waitFor(() => {
+        expect(within(main).getByRole("heading", { name: "Wisdom" })).toBeInTheDocument();
+        expect(
+          within(main).getByRole("heading", { name: /^Aesthetics\s+2 books$/ }),
+        ).toBeInTheDocument();
+        expect(
+          within(main).getByRole("heading", { name: /^Hermeneutics\s+1 book$/ }),
+        ).toBeInTheDocument();
+        const refreshedAesthetics = within(main).getByRole("region", { name: /^Aesthetics/ });
+        expect(within(refreshedAesthetics).getByText("Fresh Aesthetics")).toBeInTheDocument();
+      });
+
+      fireEvent.click(within(main).getByRole("button", { name: "Hermeneutics" }));
+      expect(
+        await within(main).findByRole("heading", { name: "Hermeneutics" }),
+      ).toBeInTheDocument();
+      const refreshedBreadcrumb = within(main).getByRole("navigation", { name: "Breadcrumb" });
+      expect(
+        within(refreshedBreadcrumb)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent?.trim()),
+      ).toEqual(["Wisdom", "Hermeneutics"]);
+
+      await repository.deleteCollection("col-phenomenology");
+      await emitLibraryChanged();
+      await vi.waitFor(() => {
+        expect(within(main).getByRole("heading", { name: "All Books" })).toBeInTheDocument();
+        expect(
+          within(main).queryByRole("navigation", { name: "Breadcrumb" }),
+        ).not.toBeInTheDocument();
+      });
+      expect(
+        await within(main).findByRole("button", { name: /^Fresh Aesthetics by / }),
+      ).toBeInTheDocument();
     } finally {
       restore();
     }

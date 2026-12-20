@@ -58,6 +58,7 @@ const emptyRecords = (): SyncRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
 });
 
 const makeCollection = (

@@ -971,7 +971,7 @@ export class ConnectedFolderTransport {
     paths: readonly string[],
     fs: ProviderFileSystem = this.fs,
   ): Promise<void> {
-    const cleanupTimeout = Math.max(1, Math.min(this.operationTimeoutMs, MAX_CLEANUP_TIMEOUT_MS));
+    const cleanupTimeout = Math.max(1, this.operationTimeoutMs);
     for (const path of paths) {
       try {
         await withTimeout(() => fs.unlink(path), cleanupTimeout);

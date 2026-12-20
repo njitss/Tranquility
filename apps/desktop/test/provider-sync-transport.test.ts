@@ -33,6 +33,7 @@ const emptyRecords = (): SyncRecords => ({
   highlights: [],
   notes: [],
   bookmarks: [],
+  highlightPalette: [],
 });
 
 function deferred<T>() {

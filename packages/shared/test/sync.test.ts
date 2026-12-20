@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AppSettingsSchema,
   DEFAULT_APP_SETTINGS,
+  MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
   PartialAppSettingsSchema,
   SYNC_ENTITY_NAMES,
   SyncBookCollectionRecordSchema,
@@ -13,6 +14,7 @@ import {
   SyncErrorReasonSchema,
   SyncFolderCandidateSchema,
   SyncFolderPickResultSchema,
+  SyncHighlightPaletteRecordSchema,
   SyncHighlightRecordSchema,
   SyncNoteRecordSchema,
   SyncRecordsSchema,
@@ -134,7 +136,94 @@ describe("Sync record contracts", () => {
       "highlights",
       "notes",
       "bookmarks",
+      "highlightPalette",
     ]);
+  });
+
+  it("projects raw Highlight palette records with tombstones and caps without changing snapshot v1", () => {
+    const paletteRecord = {
+      id: "botanical-sage",
+      name: "Botanical Sage",
+      color: "#597D58",
+      sortOrder: 0,
+      createdAt: "2000-01-01T00:00:00.000Z",
+      updatedAt: "2000-01-01T00:00:00.000Z",
+      deletedAt: null,
+      deviceId: "00000000-0000-0000-0000-000000000000",
+    };
+    expect(SyncHighlightPaletteRecordSchema.parse(paletteRecord)).toEqual(paletteRecord);
+    expect(
+      SyncHighlightPaletteRecordSchema.parse({
+        ...paletteRecord,
+        id: "hlc-123e4567-e89b-12d3-a456-426614174000",
+        name: "Duplicate",
+        color: "#3a7d44",
+        sortOrder: 12,
+        updatedAt: "2026-12-20T00:00:00.000Z",
+        deletedAt: "2026-12-20T00:00:00.000Z",
+        deviceId: "device-remote",
+      }),
+    ).toMatchObject({ deletedAt: "2026-12-20T00:00:00.000Z" });
+    for (const invalid of [
+      { ...paletteRecord, id: "Bad Id" },
+      { ...paletteRecord, name: "" },
+      { ...paletteRecord, name: "Line\nBreak" },
+      { ...paletteRecord, color: "#ABCDEF" },
+      { ...paletteRecord, sortOrder: 10_001 },
+      { ...paletteRecord, extra: true },
+    ]) {
+      expect(SyncHighlightPaletteRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+
+    const records = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [paletteRecord],
+    });
+    expect(records.highlightPalette).toEqual([paletteRecord]);
+    const maxed = Array.from({ length: MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS }, (_, index) => ({
+      ...paletteRecord,
+      id: `hlc-${String(index).padStart(4, "0")}-duplicate`,
+      name: "Duplicate",
+    }));
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...records,
+        highlightPalette: maxed,
+      }).success,
+    ).toBe(true);
+    expect(
+      SyncRecordsSchema.safeParse({
+        ...records,
+        highlightPalette: [...maxed, { ...paletteRecord, id: "hlc-extra-over-cap" }],
+      }).success,
+    ).toBe(false);
+
+    const snapshot = {
+      formatVersion: 1,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: {
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+    };
+    expect(SyncSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: { ...snapshot.records, highlightPalette: [paletteRecord] },
+      }).success,
+    ).toBe(false);
   });
 
   it("validates stored-field projections with sync metadata and tombstones", () => {
