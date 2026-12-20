@@ -7,6 +7,8 @@ export interface BookCollectionProps {
   books: readonly Book[];
   viewMode: LibraryViewMode;
   collections: readonly Collection[];
+  selectedBookIds: ReadonlySet<string>;
+  onToggleSelected: (bookId: string) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
@@ -19,6 +21,8 @@ export function BookCollection({
   books,
   viewMode,
   collections,
+  selectedBookIds,
+  onToggleSelected,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
@@ -36,6 +40,8 @@ export function BookCollection({
           key={book.id}
           book={book}
           collections={collections}
+          selected={selectedBookIds.has(book.id)}
+          onToggleSelected={onToggleSelected}
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
@@ -59,6 +65,8 @@ export function BookCollection({
             key={book.id}
             book={book}
             collections={collections}
+            selected={selectedBookIds.has(book.id)}
+            onToggleSelected={onToggleSelected}
             onOpenBook={onOpenBook}
             onAssignCollection={onAssignCollection}
             onUnassignCollection={onUnassignCollection}

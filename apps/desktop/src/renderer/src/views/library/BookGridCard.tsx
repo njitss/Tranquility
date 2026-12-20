@@ -1,4 +1,4 @@
-import { Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
+import { Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -13,6 +13,8 @@ import {
 export interface BookGridCardProps {
   book: Book;
   collections: readonly Collection[];
+  selected?: boolean;
+  onToggleSelected?: (bookId: string) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
@@ -27,6 +29,8 @@ export interface BookGridCardProps {
 export function BookGridCard({
   book,
   collections,
+  selected = false,
+  onToggleSelected,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
@@ -43,19 +47,32 @@ export function BookGridCard({
     <article
       aria-label={book.title}
       aria-busy={pending || undefined}
+      data-book-item="true"
       className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
     >
       <button
         type="button"
-        onClick={() => onOpenBook(book.id)}
+        onClick={(event) => {
+          if (event.shiftKey) {
+            return;
+          }
+          if (event.metaKey || event.ctrlKey) {
+            event.preventDefault();
+            onToggleSelected?.(book.id);
+            return;
+          }
+          onOpenBook(book.id);
+        }}
         aria-label={
           pending
             ? `${book.title} by ${book.author}, Downloading…`
             : `${book.title} by ${book.author}`
         }
+        aria-pressed={selected}
         aria-busy={pending || undefined}
         className={cn(
-          "aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
+          "relative aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
+          selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
           pending
             ? "p-gutter-md bg-surface-container-low/75 dark:bg-surface-container/60 border-dashed border-outline-variant"
             : [
@@ -105,6 +122,15 @@ export function BookGridCard({
             </div>
           </>
         )}
+        {selected ? (
+          <span
+            role="img"
+            aria-label="Selected"
+            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm"
+          >
+            <Icon icon={Check} size="xs" />
+          </span>
+        ) : null}
       </button>
 
       <div className="flex items-center justify-between px-0.5">

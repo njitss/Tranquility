@@ -67,8 +67,12 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<void>({ method: "deleteCollection", collectionId }),
     assignBookToCollection: (bookId: string, collectionId: string) =>
       call<Book>({ method: "assignBookToCollection", bookId, collectionId }),
+    assignBooksToCollection: (bookIds: readonly string[], collectionId: string) =>
+      call<Book[]>({ method: "assignBooksToCollection", bookIds: [...bookIds], collectionId }),
     unassignBookFromCollection: (bookId: string, collectionId: string) =>
       call<Book>({ method: "unassignBookFromCollection", bookId, collectionId }),
+    unassignBooksFromCollection: (bookIds: readonly string[], collectionId: string) =>
+      call<Book[]>({ method: "unassignBooksFromCollection", bookIds: [...bookIds], collectionId }),
     updateBook: (bookId: string, patch: UpdateBookInput) =>
       call<Book>({ method: "updateBook", bookId, patch }),
     removeBook: (bookId: string) => call<void>({ method: "removeBook", bookId }),

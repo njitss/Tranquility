@@ -11,6 +11,7 @@ import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookCollection } from "./library/BookCollection.js";
+import { BookSelectionBar } from "./library/BookSelectionBar.js";
 import { ChildCollectionSection } from "./library/ChildCollectionSection.js";
 import { CollectionBreadcrumb } from "./library/CollectionBreadcrumb.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
@@ -23,6 +24,14 @@ export interface LibraryViewProps {
   onSelectCollection?: (collectionId: string) => void;
   collections?: readonly Collection[];
   onLibraryMutated?: () => Promise<void> | void;
+}
+
+function isFocusInBookSelectionBar(): boolean {
+  const activeElement = document.activeElement;
+  return (
+    activeElement instanceof Element &&
+    activeElement.closest("[data-book-selection-bar='true']") !== null
+  );
 }
 
 function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
@@ -65,14 +74,48 @@ export function LibraryView({
   const collections = collectionsProp ?? loadedCollections;
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
   const [viewMode, setViewMode] = useState<LibraryViewMode>("grid");
+  const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
+  const librarySectionRef = useRef<HTMLElement | null>(null);
   const activeCollectionIdRef = useRef(activeCollectionId);
   activeCollectionIdRef.current = activeCollectionId;
   const previousActiveCollectionIdRef = useRef(activeCollectionId);
+
+  const clearBookSelection = useCallback(() => {
+    setSelectedBookIds((previous) => (previous.size === 0 ? previous : new Set()));
+  }, []);
+
+  const handleClearBookSelection = useCallback(() => {
+    const focusWasInSelectionBar = isFocusInBookSelectionBar();
+    clearBookSelection();
+    if (focusWasInSelectionBar) {
+      librarySectionRef.current?.focus();
+    }
+  }, [clearBookSelection]);
+
+  const toggleBookSelection = useCallback((bookId: string) => {
+    setSelectedBookIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(bookId)) {
+        next.delete(bookId);
+      } else {
+        next.add(bookId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenBook = useCallback(
+    (bookId: string) => {
+      clearBookSelection();
+      onOpenBook(bookId);
+    },
+    [clearBookSelection, onOpenBook],
+  );
 
   const loadCollections = useCallback(() => {
     if (collectionsProp) {
@@ -141,8 +184,46 @@ export function LibraryView({
     if (previousActiveCollectionIdRef.current !== activeCollectionId) {
       previousActiveCollectionIdRef.current = activeCollectionId;
       setFeedback(null);
+      clearBookSelection();
     }
-  }, [activeCollectionId]);
+  }, [activeCollectionId, clearBookSelection]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        handleClearBookSelection();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedBookIds.size, handleClearBookSelection]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    const handleOutsidePointer = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("[data-book-item='true'], [data-book-selection-bar='true']")
+      ) {
+        return;
+      }
+      clearBookSelection();
+    };
+    document.addEventListener("mousedown", handleOutsidePointer);
+    document.addEventListener("click", handleOutsidePointer);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsidePointer);
+      document.removeEventListener("click", handleOutsidePointer);
+    };
+  }, [selectedBookIds.size, clearBookSelection]);
 
   useEffect(() => {
     const unsub = window.tranquility?.onLibraryChanged?.((event) => {
@@ -213,6 +294,51 @@ export function LibraryView({
     }
   };
 
+  const handleBulkAssignCollection = async (bookIds: readonly string[], collectionId: string) => {
+    if (bookIds.length === 0) {
+      return;
+    }
+    setFeedback(null);
+    try {
+      const updatedBooks = await repository.assignBooksToCollection(bookIds, collectionId);
+      const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+      setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      await onLibraryMutated?.();
+    } catch {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to add book to Collection.",
+      });
+    }
+  };
+
+  const handleBulkUnassignCollection = async (bookIds: readonly string[], collectionId: string) => {
+    if (bookIds.length === 0) {
+      return;
+    }
+    setFeedback(null);
+    try {
+      const updatedBooks = await repository.unassignBooksFromCollection(bookIds, collectionId);
+      const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+      const updatedIds = new Set(updatedBooks.map((book) => book.id));
+      setBooks((prev) =>
+        activeCollectionIdRef.current === collectionId
+          ? prev.filter((book) => !updatedIds.has(book.id))
+          : prev.map((book) => updatedById.get(book.id) ?? book),
+      );
+      setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      await onLibraryMutated?.();
+    } catch {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to remove book from Collection.",
+      });
+    }
+  };
+
   const handleUpdateBook = async (bookId: string, patch: UpdateBookInput): Promise<Book> => {
     setFeedback(null);
     try {
@@ -238,6 +364,14 @@ export function LibraryView({
       await repository.removeBook(bookId);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
       setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
+      setSelectedBookIds((previous) => {
+        if (!previous.has(bookId)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(bookId);
+        return next;
+      });
       await onLibraryMutated?.();
     } catch {
       setFeedback({
@@ -261,7 +395,7 @@ export function LibraryView({
         setFeedback({ tone: "error", badge: "Error", message: result.message });
       } else if (result.status === "duplicate") {
         setFeedback(null);
-        onOpenBook(result.book.id);
+        handleOpenBook(result.book.id);
       } else if (result.status === "imported" || result.status === "restored") {
         setFeedback({
           tone: "info",
@@ -418,6 +552,39 @@ export function LibraryView({
     return previews;
   }, [allBooks, childCollections]);
 
+  const visibleBookIds = useMemo(() => {
+    const ids = new Set(books.map((book) => book.id));
+    for (const previewBooks of previewBooksByChildId.values()) {
+      for (const book of previewBooks) {
+        ids.add(book.id);
+      }
+    }
+    return ids;
+  }, [books, previewBooksByChildId]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    let changed = false;
+    const next = new Set<string>();
+    for (const bookId of selectedBookIds) {
+      if (visibleBookIds.has(bookId)) {
+        next.add(bookId);
+      } else {
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    const focusWasInSelectionBar = next.size === 0 && isFocusInBookSelectionBar();
+    setSelectedBookIds(next);
+    if (focusWasInSelectionBar) {
+      librarySectionRef.current?.focus();
+    }
+  }, [selectedBookIds, visibleBookIds]);
+
   const hasPopulatedChildCollection = childCollections.some(
     (child) => (previewBooksByChildId.get(child.id)?.length ?? 0) > 0,
   );
@@ -427,10 +594,18 @@ export function LibraryView({
     [activeCollectionId, books],
   );
 
+  const selectedBooks = useMemo(
+    () => allBooks.filter((book) => selectedBookIds.has(book.id)),
+    [allBooks, selectedBookIds],
+  );
+  const selectedCount = selectedBooks.length;
+
   const bookCollectionProps = {
     viewMode,
     collections,
-    onOpenBook,
+    selectedBookIds,
+    onToggleSelected: toggleBookSelection,
+    onOpenBook: handleOpenBook,
     onAssignCollection: handleAssignCollection,
     onUnassignCollection: handleUnassignCollection,
     onCreateCollection: handleCreateCollection,
@@ -440,8 +615,10 @@ export function LibraryView({
 
   return (
     <section
+      ref={librarySectionRef}
       aria-label="Library"
-      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg"
+      tabIndex={-1}
+      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
     >
       <header className="flex flex-col gap-2">
         <CollectionBreadcrumb breadcrumb={breadcrumb} onSelectCollection={onSelectCollection} />
@@ -451,7 +628,7 @@ export function LibraryView({
       </header>
 
       {!loading && continueBook ? (
-        <ContinueReadingCard book={continueBook} onResume={onOpenBook} />
+        <ContinueReadingCard book={continueBook} onResume={handleOpenBook} />
       ) : null}
 
       <LibraryToolbar
@@ -459,12 +636,25 @@ export function LibraryView({
         onSortChange={setSortBy}
         viewMode={viewMode}
         viewModeGroupName={viewModeGroupName}
-        onViewModeChange={setViewMode}
+        onViewModeChange={(mode) => {
+          setViewMode(mode);
+          clearBookSelection();
+        }}
         importing={importing}
         onImport={() => void handleImportEpub()}
       />
 
       <div className="flex flex-col gap-gutter-lg">
+        {selectedCount > 0 ? (
+          <BookSelectionBar
+            selectedBooks={selectedBooks}
+            collections={collections}
+            onClear={handleClearBookSelection}
+            onAssignCollection={handleBulkAssignCollection}
+            onUnassignCollection={handleBulkUnassignCollection}
+            onCreateCollection={handleCreateCollection}
+          />
+        ) : null}
         {feedback ? (
           <LibraryNoticeBanner
             tone={feedback.tone}

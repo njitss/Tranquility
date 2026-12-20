@@ -673,7 +673,9 @@ export interface LibraryRepository {
   moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection>;
   deleteCollection(collectionId: string): Promise<void>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
+  assignBooksToCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]>;
   unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book>;
+  unassignBooksFromCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]>;
   updateBook(bookId: string, patch: UpdateBookInput): Promise<Book>;
   removeBook(bookId: string): Promise<void>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
@@ -756,8 +758,18 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     collectionId: NonEmptyIdSchema,
   }),
   z.object({
+    method: z.literal("assignBooksToCollection"),
+    bookIds: z.array(NonEmptyIdSchema).min(1),
+    collectionId: NonEmptyIdSchema,
+  }),
+  z.object({
     method: z.literal("unassignBookFromCollection"),
     bookId: NonEmptyIdSchema,
+    collectionId: NonEmptyIdSchema,
+  }),
+  z.object({
+    method: z.literal("unassignBooksFromCollection"),
+    bookIds: z.array(NonEmptyIdSchema).min(1),
     collectionId: NonEmptyIdSchema,
   }),
   z.object({
@@ -1120,19 +1132,44 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   }
 
   async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
-    const book = requireById(this.books, bookId, "Book");
-    requireById(this.collections, collectionId, "Collection");
-    if (!book.collectionIds.includes(collectionId)) {
-      book.collectionIds.push(collectionId);
+    const [updated] = await this.assignBooksToCollection([bookId], collectionId);
+    if (!updated) {
+      throw new Error(`Book not found: ${bookId}`);
     }
-    return this.toBookSnapshot(book);
+    return updated;
+  }
+
+  async assignBooksToCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    const books = uniqueBookIds.map((bookId) => requireById(this.books, bookId, "Book"));
+    requireById(this.collections, collectionId, "Collection");
+    for (const book of books) {
+      if (!book.collectionIds.includes(collectionId)) {
+        book.collectionIds.push(collectionId);
+      }
+    }
+    return books.map((book) => this.toBookSnapshot(book));
   }
 
   async unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book> {
-    const book = requireById(this.books, bookId, "Book");
+    const [updated] = await this.unassignBooksFromCollection([bookId], collectionId);
+    if (!updated) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+    return updated;
+  }
+
+  async unassignBooksFromCollection(
+    bookIds: readonly string[],
+    collectionId: string,
+  ): Promise<Book[]> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    const books = uniqueBookIds.map((bookId) => requireById(this.books, bookId, "Book"));
     requireById(this.collections, collectionId, "Collection");
-    book.collectionIds = book.collectionIds.filter((id) => id !== collectionId);
-    return this.toBookSnapshot(book);
+    for (const book of books) {
+      book.collectionIds = book.collectionIds.filter((id) => id !== collectionId);
+    }
+    return books.map((book) => this.toBookSnapshot(book));
   }
 
   async updateBook(bookId: string, patch: UpdateBookInput): Promise<Book> {

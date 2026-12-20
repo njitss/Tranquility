@@ -262,6 +262,80 @@ describe("Library domain schemas", () => {
     await expect(repo.assignBookToCollection(targetBook.id, "missing-col")).rejects.toThrow();
   });
 
+  it("assigns and unassigns book batches atomically and validates batch RPC payloads", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const created = await repo.createCollection({ name: "Batch Reading" });
+    const books = await repo.listBooks();
+    const first = books[0];
+    const second = books[1];
+    if (!first || !second) throw new Error("Expected at least two fixture books");
+
+    const assigned = await repo.assignBooksToCollection(
+      [first.id, second.id, first.id],
+      created.id,
+    );
+    expect(assigned.map((book) => book.id)).toEqual([first.id, second.id]);
+    expect(assigned.every((book) => book.collectionIds.includes(created.id))).toBe(true);
+    expect((await repo.getBook(first.id))?.collectionIds).toContain(created.id);
+    expect((await repo.getBook(second.id))?.collectionIds).toContain(created.id);
+
+    const unassigned = await repo.unassignBooksFromCollection([first.id, second.id], created.id);
+    expect(unassigned.map((book) => book.id)).toEqual([first.id, second.id]);
+    expect(unassigned.every((book) => !book.collectionIds.includes(created.id))).toBe(true);
+
+    await repo.assignBooksToCollection([first.id], created.id);
+    await expect(
+      repo.assignBooksToCollection([second.id, "missing-book"], created.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await repo.getBook(first.id))?.collectionIds).toContain(created.id);
+    expect((await repo.getBook(second.id))?.collectionIds).not.toContain(created.id);
+    await expect(repo.assignBooksToCollection([first.id], "missing-col")).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    await expect(
+      repo.unassignBooksFromCollection([first.id, "missing-book"], created.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await repo.getBook(first.id))?.collectionIds).toContain(created.id);
+
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "assignBooksToCollection",
+        bookIds: [first.id, second.id],
+        collectionId: created.id,
+      }),
+    ).toEqual({
+      method: "assignBooksToCollection",
+      bookIds: [first.id, second.id],
+      collectionId: created.id,
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "unassignBooksFromCollection",
+        bookIds: [first.id],
+        collectionId: created.id,
+      }),
+    ).toEqual({
+      method: "unassignBooksFromCollection",
+      bookIds: [first.id],
+      collectionId: created.id,
+    });
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "assignBooksToCollection",
+        bookIds: [],
+        collectionId: created.id,
+      }),
+    ).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({
+        method: "unassignBooksFromCollection",
+        bookIds: [""],
+        collectionId: created.id,
+      }),
+    ).toThrow();
+  });
+
   it("renames, deletes, and unassigns Collections while preserving books and Annotations", async () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
 

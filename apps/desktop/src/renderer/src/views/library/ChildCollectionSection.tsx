@@ -9,6 +9,8 @@ export interface ChildCollectionSectionProps {
   books: readonly Book[];
   viewMode: LibraryViewMode;
   collections: readonly Collection[];
+  selectedBookIds: ReadonlySet<string>;
+  onToggleSelected: (bookId: string) => void;
   onSelectCollection?: (collectionId: string) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
@@ -28,6 +30,8 @@ export function ChildCollectionSection({
   books,
   viewMode,
   collections,
+  selectedBookIds,
+  onToggleSelected,
   onSelectCollection,
   onOpenBook,
   onAssignCollection,
@@ -68,6 +72,8 @@ export function ChildCollectionSection({
           books={books}
           viewMode={viewMode}
           collections={collections}
+          selectedBookIds={selectedBookIds}
+          onToggleSelected={onToggleSelected}
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
