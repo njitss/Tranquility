@@ -221,11 +221,6 @@ describe("preload bridge", () => {
       IPC_CHANNELS.WINDOW_OPEN_SETTINGS,
       { section: "read-aloud" },
     );
-    await bridge?.openSettings?.({ section: "read-aloud", focus: "sleep-timer" });
-    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
-      IPC_CHANNELS.WINDOW_OPEN_SETTINGS,
-      { section: "read-aloud", focus: "sleep-timer" },
-    );
     const settingsFocusListener = vi.fn();
     const unsubSettingsFocus = bridge?.onSettingsFocus?.(settingsFocusListener);
     expect(unsubSettingsFocus).toBeTypeOf("function");

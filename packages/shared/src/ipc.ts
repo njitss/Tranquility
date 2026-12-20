@@ -71,21 +71,9 @@ export const SettingsSectionSchema = z.enum([
 ]);
 export type SettingsSection = z.infer<typeof SettingsSectionSchema>;
 
-export const SettingsFocusSchema = z.enum(["sleep-timer"]);
-export type SettingsFocus = z.infer<typeof SettingsFocusSchema>;
-
-export const SettingsFocusEventSchema = z
-  .object({
-    section: SettingsSectionSchema,
-    focus: SettingsFocusSchema.optional(),
-  })
-  .strict();
-export type SettingsFocusEvent = z.infer<typeof SettingsFocusEventSchema>;
-
 export const OpenSettingsRequestSchema = z
   .object({
     section: SettingsSectionSchema.optional(),
-    focus: SettingsFocusSchema.optional(),
   })
   .strict();
 export type OpenSettingsRequest = z.infer<typeof OpenSettingsRequestSchema>;
@@ -184,7 +172,7 @@ export interface TranquilityBridge {
   onNavigate(listener: (route: AppRoute) => void): () => void;
   openBookWindow?(bookId: string): Promise<void>;
   openSettings?(request?: OpenSettingsRequest): Promise<void>;
-  onSettingsFocus?(listener: (event: SettingsSection | SettingsFocusEvent) => void): () => void;
+  onSettingsFocus?(listener: (section: SettingsSection) => void): () => void;
   libraryCall?(request: LibraryRpcRequest): Promise<unknown>;
   onLibraryChanged?(listener: (event: LibraryChangeEvent) => void): () => void;
   onReadAloudCommand?(listener: (message: ReadAloudCommandMessage) => void): () => void;

@@ -656,7 +656,7 @@ describe("Reading Room Narration settings", () => {
     }
   });
 
-  it("renders broadcast sleep timer state, hides the clock when Off, opens Settings from the active clock, and forwards active chapter/boundary signals", async () => {
+  it("renders broadcast sleep timer state, hides the clock when Off, opens the in-room Narration modal from the active clock, and forwards active chapter/boundary signals", async () => {
     const { repository, epubBook } = await makeEpubRepository();
     const armed: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
@@ -734,9 +734,10 @@ describe("Reading Room Narration settings", () => {
       });
       expect(timerButton).toHaveTextContent("14:52");
       fireEvent.click(timerButton);
-      expect(openSettings).toHaveBeenCalledWith({ section: "read-aloud", focus: "sleep-timer" });
-      expect(openSettings).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      const section = within(dialog).getByTestId("narration-sleep-timer-section");
+      expect(within(section).getByRole("timer")).toHaveTextContent("Stops in 14:52.");
+      expect(openSettings).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }

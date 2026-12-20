@@ -9,11 +9,7 @@ import { useEffect, useRef, useState } from "react";
  * Announces Sleep timer arm, change, cancel, and expiry transitions through a polite live region,
  * ignoring countdown ticks that keep the same mode.
  */
-export function useSleepTimerAnnouncement(
-  sleepTimer: ReadAloudSleepTimerSnapshot,
-  options: { enabled?: boolean } = {},
-): string {
-  const { enabled = true } = options;
+export function useSleepTimerAnnouncement(sleepTimer: ReadAloudSleepTimerSnapshot): string {
   const [announcement, setAnnouncement] = useState("");
   const previousRef = useRef<{
     mode: ReadAloudSleepTimerMode;
@@ -22,9 +18,6 @@ export function useSleepTimerAnnouncement(
   const { mode, available, lastChange } = sleepTimer;
 
   useEffect(() => {
-    if (!enabled) {
-      return;
-    }
     const previous = previousRef.current;
     if (!previous) {
       previousRef.current = { mode, available };
@@ -43,7 +36,7 @@ export function useSleepTimerAnnouncement(
       }
     }
     previousRef.current = { mode, available };
-  }, [enabled, mode, available, lastChange]);
+  }, [mode, available, lastChange]);
 
   return announcement;
 }

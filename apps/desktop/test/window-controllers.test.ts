@@ -537,24 +537,6 @@ describe("Window Controllers", () => {
     expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, "read-aloud");
   });
 
-  it("SettingsWindowController.openSettings sends a focus intent alongside the requested section", async () => {
-    const settingsController = new SettingsWindowController({
-      preloadPath: "/tmp/preload.cjs",
-      rendererHtmlPath: "/tmp/index.html",
-      isQuitting: () => false,
-    });
-
-    await settingsController.createOrShow(false);
-    const win = electronMocks.instances[0];
-
-    await settingsController.openSettings("read-aloud", "sleep-timer");
-
-    expect(win?.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.SETTINGS_FOCUS, {
-      section: "read-aloud",
-      focus: "sleep-timer",
-    });
-  });
-
   it("SettingsWindowController.openSettings defaults to General and openRoute only navigates app routes", async () => {
     const settingsController = new SettingsWindowController({
       preloadPath: "/tmp/preload.cjs",
