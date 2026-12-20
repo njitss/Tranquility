@@ -1,18 +1,22 @@
 import { resolve } from "node:path";
-import type { PermissionStatus } from "@tranquility/shared";
+import type { DictationEngine, PermissionStatus } from "@tranquility/shared";
 import * as electron from "electron";
 import type {
   HotkeyAdapter,
   PermissionAdapter,
   PlatformAdapterSet,
   SelectionCaptureAdapter,
+  TextInjectorAdapter,
 } from "./adapters/interfaces.js";
 import { createMockAdapters } from "./adapters/mocks.js";
 import {
+  AppleDictationEngine,
   DarwinHotkeyAdapter,
   DarwinPermissionAdapter,
   DarwinSelectionCaptureAdapter,
+  DarwinTextInjectorAdapter,
 } from "./adapters/platform/darwin.js";
+import { MockDictationEngine } from "./core/dictation-engine.js";
 
 export interface RuntimeConfig {
   mockMode: boolean;
@@ -187,6 +191,7 @@ export function createAdaptersForRuntime(
 
   let hotkeys: HotkeyAdapter = mockAdapters.hotkeys;
   let selectionCapture: SelectionCaptureAdapter = mockAdapters.selectionCapture;
+  let textInjector: TextInjectorAdapter = mockAdapters.textInjector;
   if (!mockOrHeadless && platform === "darwin") {
     if (!helperPath) {
       throw new Error("helperPath is required for live macOS adapters.");
@@ -196,14 +201,42 @@ export function createAdaptersForRuntime(
       globalShortcut: electron.globalShortcut,
     });
     selectionCapture = new DarwinSelectionCaptureAdapter({ helperPath });
+    textInjector = new DarwinTextInjectorAdapter({ helperPath });
   }
 
   const adapters: PlatformAdapterSet = {
     ...mockAdapters,
     hotkeys,
     selectionCapture,
+    textInjector,
     permissions,
   };
   registerMicrophonePermissionHandler(adapters.permissions);
   return adapters;
+}
+
+export interface CreateDictationEngineOptions {
+  headlessE2e?: boolean;
+  helperPath?: string;
+  getLanguage?: () => string;
+}
+
+export function createDictationEngineForRuntime(
+  mockMode: boolean,
+  platform = process.platform,
+  options: CreateDictationEngineOptions = {},
+): DictationEngine {
+  const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
+  if (!mockMode && !headlessE2e && platform === "darwin") {
+    if (!options.helperPath) {
+      throw new Error("helperPath is required for live macOS adapters.");
+    }
+    return new AppleDictationEngine({
+      helperPath: options.helperPath,
+      getLanguage: options.getLanguage,
+    });
+  }
+  return new MockDictationEngine({
+    getLanguage: options.getLanguage,
+  });
 }
