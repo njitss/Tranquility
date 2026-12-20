@@ -157,6 +157,10 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
       )
       .toBe("ready");
 
+    // Close the Settings modal before navigating back to Voice Design via the sidebar.
+    await settingsDialog.getByRole("button", { name: "Close Settings" }).click();
+    await expect(settingsDialog).toHaveCount(0);
+
     // 6. Return to Voice Design -> Discard active Custom Voice -> verify fallback & disk deletion
     await sidebarNav.getByRole("button", { name: "Voice Design" }).click();
     await savedSection.getByRole("button", { name: /Warm Narrator/i }).click();

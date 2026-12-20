@@ -195,7 +195,10 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(settingsDialog.getByTestId("general-section")).toBeVisible();
     await expect(settingsDialog.getByRole("heading", { name: "General" })).toBeVisible();
     await expect(settingsDialog.getByRole("button", { name: "Close Settings" })).toBeVisible();
-    await expect(mainPage.locator("header")).toHaveCount(0);
+    // Settings is a modal over the current route: the modal itself has no page header,
+    // while the Library workspace remains mounted behind the overlay.
+    await expect(settingsDialog.locator("header")).toHaveCount(0);
+    await expect(librarySection).toBeVisible();
 
     await settingsDialog.getByTestId("settings-content").evaluate((el) => {
       el.scrollTop = el.scrollHeight;
