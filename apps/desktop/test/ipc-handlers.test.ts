@@ -432,6 +432,48 @@ describe("registerIpcHandlers", () => {
       bookId,
     });
 
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
+    const savedSpokenPlace = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "saveSpokenPlace",
+      bookId,
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space.",
+        sectionIndex: 1,
+      },
+    })) as Record<string, unknown>;
+    expect(savedSpokenPlace).toEqual({
+      id: bookId,
+      bookId,
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Inhabited space.",
+      sectionIndex: 1,
+    });
+    expect(Object.keys(savedSpokenPlace).sort()).toEqual([
+      "bookId",
+      "cfi",
+      "id",
+      "quote",
+      "sectionIndex",
+    ]);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId })).toEqual(
+      savedSpokenPlace,
+    );
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "clearSpokenPlace", bookId });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
+
     const createdHighlight = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "createHighlight",
       input: {

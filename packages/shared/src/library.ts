@@ -68,6 +68,13 @@ import type {
   CreatePronunciationEntryInput,
   PronunciationValidationErrors,
 } from "./pronunciation.js";
+import {
+  type SaveSpokenPlaceInput,
+  SaveSpokenPlaceInputSchema,
+  type SpokenPlace,
+  SpokenPlaceSchema,
+} from "./spoken-place.js";
+export type { SaveSpokenPlaceInput, SpokenPlace } from "./spoken-place.js";
 
 export const EpubCfiSchema = z
   .string()
@@ -624,6 +631,9 @@ export interface LibraryRepository {
     field: NarrationSettingsField,
   ): Promise<NarrationSettings | null>;
   resetNarrationSettings(bookId: string): Promise<void>;
+  getSpokenPlace(bookId: string): Promise<SpokenPlace | null>;
+  saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace>;
+  clearSpokenPlace(bookId: string): Promise<void>;
   listPronunciationEntries(): Promise<PronunciationEntry[]>;
   createPronunciationEntry(input: CreatePronunciationEntryInput): Promise<PronunciationEntry>;
   updatePronunciationEntry(
@@ -726,6 +736,13 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     field: NarrationSettingsFieldSchema,
   }),
   z.object({ method: z.literal("resetNarrationSettings"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("getSpokenPlace"), bookId: NonEmptyIdSchema }),
+  z.object({
+    method: z.literal("saveSpokenPlace"),
+    bookId: NonEmptyIdSchema,
+    input: SaveSpokenPlaceInputSchema,
+  }),
+  z.object({ method: z.literal("clearSpokenPlace"), bookId: NonEmptyIdSchema }),
   z.object({ method: z.literal("listPronunciationEntries") }),
   z.object({
     method: z.literal("createPronunciationEntry"),
@@ -743,7 +760,15 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
 
 export const LibraryChangeEventSchema = z.object({
-  kind: z.enum(["library", "formatting", "annotations", "palette", "pronunciation", "narration"]),
+  kind: z.enum([
+    "library",
+    "formatting",
+    "annotations",
+    "palette",
+    "pronunciation",
+    "narration",
+    "spokenPlace",
+  ]),
   bookId: NonEmptyIdSchema.optional(),
 });
 export type LibraryChangeEvent = z.infer<typeof LibraryChangeEventSchema>;
@@ -821,6 +846,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   > = [];
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private narrationSettings = new Map<string, NarrationSettings>();
+  private spokenPlaces = new Map<string, SpokenPlace>();
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -1495,6 +1521,34 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       (entry) => entry.bookId !== bookId,
     );
     this.narrationSettings.delete(bookId);
+    this.spokenPlaces.delete(bookId);
+  }
+
+  async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {
+    if (!this.books.some((book) => book.id === bookId)) {
+      return null;
+    }
+    const record = this.spokenPlaces.get(bookId);
+    return record ? structuredClone(record) : null;
+  }
+
+  async saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace> {
+    const parsed = SaveSpokenPlaceInputSchema.parse(input);
+    requireById(this.books, bookId, "Book");
+    const record = SpokenPlaceSchema.parse({
+      id: bookId,
+      bookId,
+      cfi: parsed.cfi,
+      quote: parsed.quote,
+      sectionIndex: parsed.sectionIndex,
+    });
+    this.spokenPlaces.set(bookId, record);
+    return structuredClone(record);
+  }
+
+  async clearSpokenPlace(bookId: string): Promise<void> {
+    requireById(this.books, bookId, "Book");
+    this.spokenPlaces.delete(bookId);
   }
 
   async getNarrationSettings(bookId: string): Promise<NarrationSettings | null> {

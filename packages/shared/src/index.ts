@@ -12,6 +12,7 @@ export * from "./narration-settings.js";
 export * from "./pronunciation.js";
 export * from "./providers.js";
 export * from "./settings.js";
+export * from "./spoken-place.js";
 export * from "./sync.js";
 export * from "./updates.js";
 export * from "./voices.js";

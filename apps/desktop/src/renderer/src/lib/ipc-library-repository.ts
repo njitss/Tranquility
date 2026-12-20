@@ -25,6 +25,8 @@ import type {
   PartialReaderFormatting,
   PronunciationEntry,
   ReaderFormatting,
+  SaveSpokenPlaceInput,
+  SpokenPlace,
   TranquilityBridge,
   UpdateBookInput,
   UpdateBookmarkInput,
@@ -118,6 +120,11 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<NarrationSettings | null>({ method: "clearNarrationSetting", bookId, field }),
     resetNarrationSettings: (bookId: string) =>
       call<void>({ method: "resetNarrationSettings", bookId }),
+    getSpokenPlace: (bookId: string) =>
+      call<SpokenPlace | null>({ method: "getSpokenPlace", bookId }),
+    saveSpokenPlace: (bookId: string, input: SaveSpokenPlaceInput) =>
+      call<SpokenPlace>({ method: "saveSpokenPlace", bookId, input }),
+    clearSpokenPlace: (bookId: string) => call<void>({ method: "clearSpokenPlace", bookId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),

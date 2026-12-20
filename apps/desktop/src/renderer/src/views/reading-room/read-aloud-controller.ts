@@ -1,16 +1,20 @@
-import type {
-  EpubCfi,
-  OverlayViewState,
-  ReadAloudCommandMessage,
-  TTSControlRequest,
-  TTSControlResponse,
-  TTSSpeakRequest,
-  TTSSpeakResponse,
+import {
+  type EpubCfi,
+  type OverlayViewState,
+  type ReadAloudCommandMessage,
+  SPOKEN_PLACE_UNRESOLVED_NOTICE,
+  type SaveSpokenPlaceInput,
+  type SpokenPlace,
+  type TTSControlRequest,
+  type TTSControlResponse,
+  type TTSSpeakRequest,
+  type TTSSpeakResponse,
 } from "@tranquility/shared";
 import {
   type ReadAloudSentence,
   extractSectionSentences,
   findSentenceIndexForCfiOrQuote,
+  findSentenceIndexForCfiOrQuoteMatch,
   findSentenceIndexForRange,
   normalizeLanguageCode,
 } from "./read-aloud-sentences.js";
@@ -27,6 +31,16 @@ export interface ReadAloudSnapshot {
   isUnsupportedLanguage: boolean;
   activeCfi: EpubCfi | null;
   resumeCfi: EpubCfi | null;
+  hasSpokenPlace: boolean;
+  spokenPlaceNotice: string | null;
+}
+
+export const SPOKEN_PLACE_SAVE_DEBOUNCE_MS = 1000;
+
+export interface ReadAloudSpokenPlacePort {
+  getSpokenPlace(bookId: string): Promise<SpokenPlace | null>;
+  saveSpokenPlace(bookId: string, input: SaveSpokenPlaceInput): Promise<SpokenPlace>;
+  clearSpokenPlace(bookId: string): Promise<void>;
 }
 
 export interface CurrentSectionInfo {
@@ -63,6 +77,7 @@ export interface ReadingRoomReadAloudControllerOptions {
   bookId: string;
   reader: ReadAloudReaderPort;
   tts: ReadAloudTtsPort;
+  spokenPlace?: ReadAloudSpokenPlacePort;
   chapterPauseMs?: number;
   onChange: (snapshot: ReadAloudSnapshot) => void;
 }
@@ -130,6 +145,7 @@ export class ReadingRoomReadAloudController {
   private readonly bookId: string;
   private readonly reader: ReadAloudReaderPort;
   private readonly tts: ReadAloudTtsPort;
+  private readonly spokenPlacePort?: ReadAloudSpokenPlacePort;
   private readonly chapterPauseMs: number;
   private readonly onChange: (snapshot: ReadAloudSnapshot) => void;
 
@@ -152,10 +168,16 @@ export class ReadingRoomReadAloudController {
   private activeSentence: ReadAloudSentence | null = null;
   private resumePosition: {
     sectionIndex: number;
-    indexInSection: number;
+    indexInSection: number | null;
     cfi: EpubCfi;
     quote: string;
   } | null = null;
+  private savedSpokenPlace: SpokenPlace | null = null;
+  private pendingSpokenPlace: SaveSpokenPlaceInput | null = null;
+  private spokenPlaceSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private spokenPlaceWriteInFlight: Promise<void> | null = null;
+  private spokenPlaceNotice: string | null = null;
+  private readonly hydrationPromise: Promise<void>;
 
   private feedingToken: number | null = null;
   private pendingOverlayDuringLoad: OverlayViewState | null = null;
@@ -173,8 +195,121 @@ export class ReadingRoomReadAloudController {
     this.bookId = options.bookId;
     this.reader = options.reader;
     this.tts = options.tts;
+    this.spokenPlacePort = options.spokenPlace;
     this.chapterPauseMs = options.chapterPauseMs ?? 800;
     this.onChange = options.onChange;
+    this.hydrationPromise = this.loadPersistedSpokenPlace();
+  }
+
+  hydrate(): Promise<void> {
+    return this.hydrationPromise;
+  }
+
+  private async loadPersistedSpokenPlace(): Promise<void> {
+    const port = this.spokenPlacePort;
+    if (!port) {
+      return;
+    }
+    try {
+      const record = await port.getSpokenPlace(this.bookId);
+      if (this.disposed) {
+        return;
+      }
+      if (record) {
+        this.savedSpokenPlace = record;
+        if (!this.resumePosition) {
+          this.resumePosition = {
+            sectionIndex: record.sectionIndex,
+            indexInSection: null,
+            cfi: record.cfi,
+            quote: record.quote,
+          };
+        }
+      } else if (!this.resumePosition) {
+        this.savedSpokenPlace = null;
+      }
+      this.emit();
+    } catch {
+      // Hydration failures must never prevent the Reading Room from opening or playing.
+    }
+  }
+
+  private scheduleSpokenPlaceSave(sentence: ReadAloudSentence): void {
+    if (!this.spokenPlacePort) {
+      return;
+    }
+    this.pendingSpokenPlace = {
+      cfi: sentence.cfi,
+      quote: sentence.text,
+      sectionIndex: sentence.sectionIndex,
+    };
+    if (this.spokenPlaceSaveTimer !== null) {
+      clearTimeout(this.spokenPlaceSaveTimer);
+    }
+    this.spokenPlaceSaveTimer = setTimeout(() => {
+      this.spokenPlaceSaveTimer = null;
+      void this.flushSpokenPlace();
+    }, SPOKEN_PLACE_SAVE_DEBOUNCE_MS);
+  }
+
+  private enqueueSpokenPlaceWrite(task: () => Promise<void>): Promise<void> {
+    const run = async (): Promise<void> => {
+      try {
+        await task();
+      } catch {
+        // Spoken-place persistence is best-effort and must never disturb playback.
+      }
+    };
+    const previous = this.spokenPlaceWriteInFlight;
+    const next = previous ? previous.then(run, run) : run();
+    this.spokenPlaceWriteInFlight = next;
+    void next.finally(() => {
+      if (this.spokenPlaceWriteInFlight === next) {
+        this.spokenPlaceWriteInFlight = null;
+      }
+    });
+    return next;
+  }
+
+  async flushSpokenPlace(): Promise<void> {
+    if (this.spokenPlaceSaveTimer !== null) {
+      clearTimeout(this.spokenPlaceSaveTimer);
+      this.spokenPlaceSaveTimer = null;
+    }
+    const port = this.spokenPlacePort;
+    const pending = this.pendingSpokenPlace;
+    this.pendingSpokenPlace = null;
+    if (port && pending) {
+      const bookId = this.bookId;
+      await this.enqueueSpokenPlaceWrite(async () => {
+        const saved = await port.saveSpokenPlace(bookId, pending);
+        if (!this.disposed) {
+          this.savedSpokenPlace = saved;
+        }
+      });
+      return;
+    }
+    if (this.spokenPlaceWriteInFlight) {
+      await this.spokenPlaceWriteInFlight;
+    }
+  }
+
+  private clearPersistedSpokenPlace(): void {
+    if (this.spokenPlaceSaveTimer !== null) {
+      clearTimeout(this.spokenPlaceSaveTimer);
+      this.spokenPlaceSaveTimer = null;
+    }
+    this.pendingSpokenPlace = null;
+    this.savedSpokenPlace = null;
+    this.resumePosition = null;
+    this.spokenPlaceNotice = null;
+    const port = this.spokenPlacePort;
+    if (port) {
+      const bookId = this.bookId;
+      void this.enqueueSpokenPlaceWrite(async () => {
+        await port.clearSpokenPlace(bookId);
+      });
+    }
   }
 
   getSnapshot(): ReadAloudSnapshot {
@@ -185,6 +320,8 @@ export class ReadingRoomReadAloudController {
       isUnsupportedLanguage: this.isUnsupportedLanguage,
       activeCfi: this.activeSentence?.cfi ?? null,
       resumeCfi: this.resumePosition?.cfi ?? null,
+      hasSpokenPlace: this.savedSpokenPlace !== null || this.resumePosition !== null,
+      spokenPlaceNotice: this.spokenPlaceNotice,
     };
   }
 
@@ -292,7 +429,7 @@ export class ReadingRoomReadAloudController {
     }
   }
 
-  private resetToIdle(incrementToken: boolean): void {
+  private resetToIdle(incrementToken: boolean, clearSpokenPlace = false): void {
     this.clearChapterTimer();
     if (incrementToken) {
       this.runToken += 1;
@@ -315,6 +452,9 @@ export class ReadingRoomReadAloudController {
       this.reader.persistProgress(this.activeSentence.cfi);
     }
     this.activeSentence = null;
+    if (clearSpokenPlace) {
+      this.clearPersistedSpokenPlace();
+    }
     this.emit();
   }
 
@@ -663,6 +803,12 @@ export class ReadingRoomReadAloudController {
     if (!sentence || this.runToken !== token) {
       return;
     }
+    const previous = this.activeSentence;
+    const isNewSentence =
+      !previous ||
+      previous.cfi !== sentence.cfi ||
+      previous.sectionIndex !== sentence.sectionIndex ||
+      previous.text !== sentence.text;
     this.activeWorkerSentenceIdx = workerIndex;
     this.activeSentence = sentence;
     this.resumePosition = {
@@ -671,17 +817,195 @@ export class ReadingRoomReadAloudController {
       cfi: sentence.cfi,
       quote: sentence.text,
     };
+    if (isNewSentence) {
+      this.scheduleSpokenPlaceSave(sentence);
+    }
     this.reader.setTransientHighlight(sentence.sectionIndex, sentence.range);
     if (this.autoFollow) {
       void this.scrollToSentence(sentence);
     }
   }
 
+  private resolveVisibleRangeIndex(
+    sentences: readonly ReadAloudSentence[],
+    visibleRange: Range | null | undefined,
+  ): number | null {
+    if (!visibleRange || sentences.length === 0) {
+      return null;
+    }
+    for (let i = 0; i < sentences.length; i += 1) {
+      const candidate = sentences[i];
+      if (!candidate) {
+        continue;
+      }
+      try {
+        if (candidate.range.compareBoundaryPoints(Range.START_TO_END, visibleRange) > 0) {
+          return i;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private async resumeFromSavedPlace(token: number): Promise<boolean> {
+    const saved = this.resumePosition;
+    if (!saved) {
+      return false;
+    }
+    const currentBefore = this.reader.getCurrentSection();
+    let savedSentences: ReadAloudSentence[] = [];
+    let savedLanguage: string | null | undefined;
+    let savedDoc: Document | null = null;
+
+    if (currentBefore && currentBefore.index === saved.sectionIndex) {
+      savedDoc = currentBefore.doc;
+      savedLanguage = currentBefore.language;
+    } else {
+      try {
+        const loaded = await this.reader.loadSectionDocument(saved.sectionIndex);
+        if (this.disposed || this.runToken !== token) {
+          return true;
+        }
+        if (loaded) {
+          savedDoc = loaded.doc;
+          savedLanguage = loaded.language;
+        }
+      } catch {
+        savedDoc = null;
+      }
+    }
+
+    if (savedDoc) {
+      savedSentences = this.extractForSection(saved.sectionIndex, savedDoc, savedLanguage);
+      const restoredCandidate =
+        saved.indexInSection !== null ? savedSentences[saved.indexInSection] : undefined;
+      const matchedIndex =
+        restoredCandidate?.text === saved.quote
+          ? saved.indexInSection
+          : findSentenceIndexForCfiOrQuoteMatch(savedSentences, saved.cfi, saved.quote);
+      if (matchedIndex !== null) {
+        let finalSentences = savedSentences;
+        let finalIndex = matchedIndex;
+        let finalLanguage = savedLanguage;
+        let navigationValid = true;
+        if (!currentBefore || currentBefore.index !== saved.sectionIndex) {
+          try {
+            const navigated = await this.reader.goToSection(saved.sectionIndex);
+            if (this.disposed || this.runToken !== token) {
+              return true;
+            }
+            if (navigated) {
+              const fresh = this.extractForSection(
+                saved.sectionIndex,
+                navigated.doc,
+                navigated.language,
+              );
+              const freshCandidate =
+                saved.indexInSection !== null ? fresh[saved.indexInSection] : undefined;
+              const freshIndex =
+                freshCandidate?.text === saved.quote
+                  ? saved.indexInSection
+                  : findSentenceIndexForCfiOrQuoteMatch(fresh, saved.cfi, saved.quote);
+              if (fresh.length > 0 && freshIndex !== null) {
+                finalSentences = fresh;
+                finalIndex = freshIndex;
+                finalLanguage = navigated.language;
+              } else {
+                navigationValid = false;
+              }
+            } else {
+              navigationValid = false;
+            }
+          } catch {
+            navigationValid = false;
+          }
+        }
+        if (navigationValid) {
+          const target = finalSentences[finalIndex];
+          this.spokenPlaceNotice = null;
+          if (target) {
+            this.resumePosition = {
+              sectionIndex: saved.sectionIndex,
+              indexInSection: finalIndex,
+              cfi: target.cfi,
+              quote: target.text,
+            };
+          }
+          await this.startFromSentenceList(
+            saved.sectionIndex,
+            finalSentences,
+            finalIndex,
+            this.resolveSectionLanguage(finalLanguage),
+          );
+          return true;
+        }
+        savedSentences = [];
+        savedDoc = null;
+      }
+    }
+
+    this.spokenPlaceNotice = SPOKEN_PLACE_UNRESOLVED_NOTICE;
+
+    if (currentBefore?.visibleRange) {
+      const currentSentences = this.extractForSection(
+        currentBefore.index,
+        currentBefore.doc,
+        currentBefore.language,
+      );
+      const visibleIndex = this.resolveVisibleRangeIndex(
+        currentSentences,
+        currentBefore.visibleRange,
+      );
+      if (visibleIndex !== null) {
+        await this.startFromSentenceList(
+          currentBefore.index,
+          currentSentences,
+          visibleIndex,
+          this.resolveSectionLanguage(currentBefore.language),
+        );
+        return true;
+      }
+    }
+
+    if (savedSentences.length > 0) {
+      await this.startFromSentenceList(
+        saved.sectionIndex,
+        savedSentences,
+        0,
+        this.resolveSectionLanguage(savedLanguage),
+      );
+      return true;
+    }
+
+    if (currentBefore) {
+      const currentSentences = this.extractForSection(
+        currentBefore.index,
+        currentBefore.doc,
+        currentBefore.language,
+      );
+      if (currentSentences.length > 0) {
+        await this.startFromSentenceList(
+          currentBefore.index,
+          currentSentences,
+          0,
+          this.resolveSectionLanguage(currentBefore.language),
+        );
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   async play(): Promise<void> {
-    if (this.status === "loading" || this.status === "playing") {
+    await this.hydrate();
+    if (this.disposed || this.status === "loading" || this.status === "playing") {
       return;
     }
 
+    this.autoFollow = true;
     const token = this.runToken;
     if (this.status === "paused" && this.activeSessionId) {
       const sessionId = this.activeSessionId;
@@ -717,6 +1041,9 @@ export class ReadingRoomReadAloudController {
             res.status !== "completed" &&
             res.status !== "error"
           ) {
+            if (this.activeSentence) {
+              void this.scrollToSentence(this.activeSentence);
+            }
             return;
           }
         } catch {
@@ -734,37 +1061,14 @@ export class ReadingRoomReadAloudController {
 
     // Resume from last spoken sentence if we have a saved resume position.
     if (this.resumePosition) {
-      const saved = this.resumePosition;
-      const current = this.reader.getCurrentSection();
-      let doc = current && current.index === saved.sectionIndex ? current.doc : null;
-      let lang = current && current.index === saved.sectionIndex ? current.language : undefined;
-      if (!doc) {
-        const navigated = await this.reader.goToSection(saved.sectionIndex);
-        if (this.disposed || this.runToken !== token) {
-          return;
-        }
-        if (navigated) {
-          doc = navigated.doc;
-          lang = navigated.language;
-        }
+      if (await this.resumeFromSavedPlace(token)) {
+        return;
       }
-      if (doc) {
-        const sentences = this.extractForSection(saved.sectionIndex, doc, lang);
-        if (sentences.length > 0) {
-          const restored = sentences[saved.indexInSection];
-          const idx =
-            restored?.text === saved.quote
-              ? saved.indexInSection
-              : findSentenceIndexForCfiOrQuote(sentences, saved.cfi, saved.quote);
-          await this.startFromSentenceList(
-            saved.sectionIndex,
-            sentences,
-            idx,
-            this.resolveSectionLanguage(lang),
-          );
-          return;
-        }
+      if (this.disposed || this.runToken !== token) {
+        return;
       }
+    } else {
+      this.spokenPlaceNotice = null;
     }
 
     // New session: start from the top of the current spread.
@@ -800,6 +1104,7 @@ export class ReadingRoomReadAloudController {
   }
 
   async playFromPassage(cfi: EpubCfi, quote: string, range?: Range | null): Promise<void> {
+    await this.hydrate();
     const current = this.reader.getCurrentSection();
     if (!current) {
       return;
@@ -809,6 +1114,7 @@ export class ReadingRoomReadAloudController {
       return;
     }
     this.autoFollow = true;
+    this.spokenPlaceNotice = null;
     const sameDocumentRange =
       range && range.startContainer.ownerDocument === current.doc ? range : null;
     const startIdx = sameDocumentRange
@@ -833,13 +1139,10 @@ export class ReadingRoomReadAloudController {
       this.reader.persistProgress(this.activeSentence.cfi);
     }
     this.emit();
-    if (sessionId) {
-      try {
-        await this.tts.controlSpeech({ action: "pause", session_id: sessionId });
-      } catch {
-        // Best-effort pause.
-      }
-    }
+    const pauseTask = sessionId
+      ? this.tts.controlSpeech({ action: "pause", session_id: sessionId }).catch(() => {})
+      : Promise.resolve();
+    await Promise.all([pauseTask, this.flushSpokenPlace()]);
   }
 
   async stop(expectedSessionId?: string): Promise<void> {
@@ -864,12 +1167,18 @@ export class ReadingRoomReadAloudController {
     if (loadingSessionId) {
       this.canceledLoadingSessionId = loadingSessionId;
     }
+    const flushTask = this.flushSpokenPlace();
     if (sessionId) {
       try {
-        await this.tts.controlSpeech({ action: "cancel", session_id: sessionId });
+        await Promise.all([
+          this.tts.controlSpeech({ action: "cancel", session_id: sessionId }).catch(() => {}),
+          flushTask,
+        ]);
       } catch {
-        // Best-effort cancel.
+        await flushTask;
       }
+    } else {
+      await flushTask;
     }
   }
 
@@ -924,7 +1233,9 @@ export class ReadingRoomReadAloudController {
     };
     this.reader.setTransientHighlight(target.sectionIndex, target.range);
     this.reader.persistProgress(target.cfi);
+    this.scheduleSpokenPlaceSave(target);
     this.emit();
+    await this.flushSpokenPlace();
     if (this.autoFollow) {
       await this.scrollToSentence(target);
     }
@@ -1190,7 +1501,7 @@ export class ReadingRoomReadAloudController {
     }
     const nextStartSection = this.currentSectionIndex + 1;
     if (nextStartSection >= this.reader.getSectionCount()) {
-      this.resetToIdle(false);
+      this.resetToIdle(false, true);
       return;
     }
 
@@ -1206,14 +1517,14 @@ export class ReadingRoomReadAloudController {
             return;
           }
           if (!next) {
-            this.resetToIdle(false);
+            this.resetToIdle(false, true);
             return;
           }
           void this.startFromSentenceList(next.sectionIndex, next.sentences, 0, next.language);
         })
         .catch(() => {
           if (!this.disposed && this.runToken === token) {
-            this.resetToIdle(false);
+            this.resetToIdle(false, true);
           }
         });
     }, this.chapterPauseMs);
@@ -1348,5 +1659,6 @@ export class ReadingRoomReadAloudController {
     this.completedSessionId = null;
     this.canceledLoadingSessionId = null;
     this.pausedJumpPending = false;
+    void this.flushSpokenPlace();
   }
 }
