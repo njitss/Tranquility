@@ -1986,6 +1986,36 @@ describe("SettingsView", () => {
     await waitFor(() => expect(within(panel).queryByRole("timer")).not.toBeInTheDocument());
   });
 
+  it("does not announce a timer change when initial Settings hydration loads an already-armed timer", async () => {
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const { bridge } = createBridgeMock(createTestState({ readAloudTimer: armed }));
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const announcer = screen.getByTestId("settings-sleep-timer-announcement");
+    selectSettingsSection("Read-Aloud (TTS)");
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    fireEvent.click(within(ttsSection).getByRole("button", { name: "Sleep timer" }));
+    const panel = within(ttsSection).getByTestId("sleep-timer-panel");
+    await waitFor(() =>
+      expect(within(panel).getByRole("timer")).toHaveTextContent("Stops in 14:52."),
+    );
+    expect(announcer).toHaveTextContent("");
+  });
+
   it("announces arm, change, off, and expiry sleep timer transitions from Settings", async () => {
     const offAvailable: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,

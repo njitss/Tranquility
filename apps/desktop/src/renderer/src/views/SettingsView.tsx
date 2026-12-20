@@ -412,7 +412,10 @@ export function SettingsView({
   onOpenUpdateRelease,
 }: SettingsViewProps) {
   const [desktopState, setDesktopState] = useState<DesktopAppState>(DEFAULT_DESKTOP_STATE);
-  const sleepTimerAnnouncement = useSleepTimerAnnouncement(desktopState.readAloudTimer);
+  const [desktopStateHydrated, setDesktopStateHydrated] = useState(!bridge);
+  const sleepTimerAnnouncement = useSleepTimerAnnouncement(desktopState.readAloudTimer, {
+    enabled: desktopStateHydrated,
+  });
   const [refreshingWorker, setRefreshingWorker] = useState(false);
   const [ttsModelBusy, setTtsModelBusy] = useState(false);
   const [cacheBusy, setCacheBusy] = useState(false);
@@ -510,6 +513,7 @@ export function SettingsView({
 
   useEffect(() => {
     if (!bridge) {
+      setDesktopStateHydrated(true);
       return;
     }
 
@@ -518,11 +522,20 @@ export function SettingsView({
       void bridge
         .getState()
         .then((nextState) => {
-          if (active && nextState) {
-            setDesktopState(normalizeDesktopState(nextState));
+          if (active) {
+            if (nextState) {
+              setDesktopState(normalizeDesktopState(nextState));
+            }
+            setDesktopStateHydrated(true);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (active) {
+            setDesktopStateHydrated(true);
+          }
+        });
+    } else {
+      setDesktopStateHydrated(true);
     }
 
     const unsubscribe =
@@ -531,6 +544,7 @@ export function SettingsView({
             if (active && nextState) {
               setDesktopState(normalizeDesktopState(nextState));
               setLocalPlayback(null);
+              setDesktopStateHydrated(true);
             }
           })
         : undefined;

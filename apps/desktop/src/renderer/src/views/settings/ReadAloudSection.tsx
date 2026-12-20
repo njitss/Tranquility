@@ -201,8 +201,11 @@ export function ReadAloudSection({
       return;
     }
     if (deepLinkFocus === "sleep-timer") {
+      setProviderExpanded(false);
+      setTuneExpanded(false);
       setSleepTimerExpanded(true);
     } else {
+      setSleepTimerExpanded(false);
       setProviderExpanded(true);
     }
   }, [deepLinkToken, deepLinkFocus]);

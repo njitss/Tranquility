@@ -497,6 +497,7 @@ describe("ReadAloudFab", () => {
     });
     expect(timerButton).toHaveAttribute("title", "Sleep timer: 14:52 remaining");
     expect(timerButton).toHaveTextContent("14:52");
+    expect(timerButton).not.toHaveAttribute("aria-haspopup");
     expect(timerButton).toHaveClass("shrink-0");
     expect(timerButton.querySelector("svg")).toBeInTheDocument();
     const narrationButton = screen.getByRole("button", { name: "Narration settings" });
