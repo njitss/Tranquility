@@ -367,8 +367,16 @@ export class ReadAloudSleepTimerCoordinator {
       return;
     }
     const playback = playbackOverride ?? this.deps.getPlaybackState();
-    if (this.mode !== "off" && this.ownerBookId !== null) {
-      if (playback.ownerBookId !== null && playback.ownerBookId !== this.ownerBookId) {
+    if (this.mode !== "off") {
+      const hasOwnerPlayback =
+        playback.ownerBookId !== null &&
+        (playback.status === "speaking" || playback.status === "paused");
+      if (!hasOwnerPlayback) {
+        this.resetTimerState("cancelled");
+        this.emitSnapshot(true);
+        return;
+      }
+      if (this.ownerBookId !== null && playback.ownerBookId !== this.ownerBookId) {
         this.resetTimerState("cancelled");
         this.emitSnapshot(true);
         return;

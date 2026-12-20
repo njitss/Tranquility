@@ -47,6 +47,7 @@ import {
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
+  readAloudSleepTimerMinutes,
   resolveEffectiveNarrationSettings,
   resolveHighlightPaletteEntry,
   resolveLastHighlightColor,
@@ -567,6 +568,43 @@ export function ReadingRoomView({
   const [readAloudTimer, setReadAloudTimer] = useState<ReadAloudSleepTimerSnapshot>(
     DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   );
+  const [sleepTimerAnnouncement, setSleepTimerAnnouncement] = useState("");
+  const previousSleepTimerRef = useRef<{
+    mode: ReadAloudSleepTimerMode;
+    available: boolean;
+  } | null>(null);
+  const sleepTimerMode = readAloudTimer.mode;
+  const sleepTimerAvailable = readAloudTimer.available;
+  const sleepTimerLastChange = readAloudTimer.lastChange;
+
+  useEffect(() => {
+    const previous = previousSleepTimerRef.current;
+    if (!previous) {
+      previousSleepTimerRef.current = {
+        mode: sleepTimerMode,
+        available: sleepTimerAvailable,
+      };
+      return;
+    }
+    if (previous.mode !== sleepTimerMode) {
+      if (sleepTimerMode === "end-of-chapter") {
+        setSleepTimerAnnouncement("Sleep timer set to end of chapter.");
+      } else {
+        const minutes = readAloudSleepTimerMinutes(sleepTimerMode);
+        if (minutes !== null) {
+          setSleepTimerAnnouncement(`Sleep timer set to ${minutes} minutes.`);
+        } else {
+          setSleepTimerAnnouncement(
+            sleepTimerLastChange === "expired" ? "Sleep timer ended." : "Sleep timer off.",
+          );
+        }
+      }
+    }
+    previousSleepTimerRef.current = {
+      mode: sleepTimerMode,
+      available: sleepTimerAvailable,
+    };
+  }, [sleepTimerMode, sleepTimerAvailable, sleepTimerLastChange]);
   const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
     structuredClone(DEFAULT_APP_SETTINGS.tts),
   );
@@ -2294,6 +2332,9 @@ export function ReadingRoomView({
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
     >
       <WindowTitlebar title={book?.title ?? "Reading Room"} />
+      <output aria-live="polite" data-testid="read-aloud-announcement" className="sr-only">
+        {sleepTimerAnnouncement}
+      </output>
       {!formatting.zenMode ? (
         <div
           data-testid="reader-header-zone"

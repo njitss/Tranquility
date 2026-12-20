@@ -395,12 +395,16 @@ async function bootstrapApplication(): Promise<void> {
         app.quit();
       },
       onReadAloudCommand: (command: ReadAloudCommand) => {
-        if (command === "stop") {
-          appController.clearReadAloudSleepTimer();
-        }
-        void readAloudCommandDispatcher.dispatch(command).catch((err) => {
-          process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
-        });
+        void readAloudCommandDispatcher
+          .dispatch(command)
+          .catch((err) => {
+            process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
+          })
+          .finally(() => {
+            if (command === "stop") {
+              appController.clearReadAloudSleepTimer();
+            }
+          });
       },
     },
     {
@@ -446,13 +450,15 @@ async function bootstrapApplication(): Promise<void> {
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
-      stopReadAloud: (request, requesterBookId) => {
-        appController.clearReadAloudSleepTimer();
-        return readAloudCommandDispatcher.dispatch("stop", {
-          expectedSessionId: request.expectedSessionId,
-          requesterBookId,
-        });
-      },
+      stopReadAloud: (request, requesterBookId) =>
+        readAloudCommandDispatcher
+          .dispatch("stop", {
+            expectedSessionId: request.expectedSessionId,
+            requesterBookId,
+          })
+          .finally(() => {
+            appController.clearReadAloudSleepTimer();
+          }),
       updateService,
       sync: storageSyncPort,
       onLibraryMutated: () => {

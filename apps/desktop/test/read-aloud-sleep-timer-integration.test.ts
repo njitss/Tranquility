@@ -6,6 +6,7 @@ import {
   type ModelStateResponse,
   type OverlayViewState,
   type ProvidersResponse,
+  type ReadAloudSleepTimerSnapshot,
   type STTTranscribeRequest,
   type STTTranscribeResponse,
   type TTSControlRequest,
@@ -18,6 +19,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
+import { ReadAloudCommandDispatcher } from "../src/main/core/read-aloud-command-dispatcher.js";
 import type {
   ReadAloudSleepTimerClock,
   ReadAloudSleepTimerTimers,
@@ -310,6 +312,122 @@ describe("AppController Read-Aloud sleep timer integration", () => {
         "book-5",
       );
       expect(h.controller.getState().readAloudTimer.mode).toBe("off");
+    } finally {
+      await h.controller.dispose();
+    }
+  });
+
+  it("clears availability and armed timers on owner-window close and owner-aware stop during a completed-session gap", async () => {
+    const h = createHarness();
+    try {
+      const dispatcher = new ReadAloudCommandDispatcher({
+        getActivePlayback: () => h.controller.getActivePlayback(),
+        getLastOwnerPlayback: () => h.controller.getLastOwnerPlayback(),
+        getTerminalErrorPlayback: () => h.controller.getTerminalErrorPlayback(),
+        sendToReadingRoomWindow: () => true,
+        dispatchGeneric: (command, options) =>
+          h.controller.dispatchGenericReadAloudCommand(
+            command,
+            options?.expectedSessionId,
+            options?.requesterBookId,
+          ),
+      });
+
+      // Window close during completed-session gap clears completed owner, timer, and availability.
+      await h.controller.speak({ text: "Closing book.", policy: "interrupt" }, "book-close");
+      const closingSession = h.controller.getActiveSpeechSessionId() ?? "";
+      h.controller.setReadAloudSleepTimer({ mode: "15m" }, "book-close");
+      h.workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: closingSession,
+        total_sentences: 1,
+        timestamp_ms: 10,
+      });
+      expect(h.controller.getLastOwnerPlayback()).toEqual({
+        sessionId: closingSession,
+        ownerBookId: "book-close",
+      });
+      expect(h.controller.getState().readAloudTimer.mode).toBe("15m");
+      const snapshotsAfterClose: ReadAloudSleepTimerSnapshot[] = [];
+      h.controller.onStateChanged((state) => snapshotsAfterClose.push(state.readAloudTimer));
+      await h.controller.handleReaderWindowClosed("book-close");
+      expect(h.controller.getLastOwnerPlayback()).toBeNull();
+      expect(h.controller.getState().readAloudTimer).toMatchObject({
+        mode: "off",
+        available: false,
+        playback: "idle",
+        lastChange: "cancelled",
+      });
+      expect(
+        snapshotsAfterClose.some(
+          (snapshot) =>
+            snapshot.mode === "off" && snapshot.available && snapshot.ownerBookId !== null,
+        ),
+      ).toBe(false);
+
+      // Overlay/Settings Stop with expected session during completed-session gap.
+      await h.controller.speak({ text: "Overlay gap.", policy: "interrupt" }, "book-overlay");
+      const overlaySession = h.controller.getActiveSpeechSessionId() ?? "";
+      h.controller.setReadAloudSleepTimer({ mode: "15m" }, "book-overlay");
+      h.workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: overlaySession,
+        total_sentences: 1,
+        timestamp_ms: 20,
+      });
+      expect(h.controller.getState().readAloudTimer.mode).toBe("15m");
+      await dispatcher.dispatch("stop", {
+        expectedSessionId: overlaySession,
+        requesterBookId: "book-overlay",
+      });
+      expect(h.controller.getLastOwnerPlayback()).toBeNull();
+      expect(h.controller.getState().readAloudTimer).toMatchObject({
+        mode: "off",
+        available: false,
+        playback: "idle",
+      });
+
+      // Tray Stop with no expected session during completed-session gap.
+      await h.controller.speak({ text: "Tray gap.", policy: "interrupt" }, "book-tray");
+      const traySession = h.controller.getActiveSpeechSessionId() ?? "";
+      h.controller.setReadAloudSleepTimer({ mode: "15m" }, "book-tray");
+      h.workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: traySession,
+        total_sentences: 1,
+        timestamp_ms: 30,
+      });
+      expect(h.controller.getState().readAloudTimer.mode).toBe("15m");
+      await dispatcher.dispatch("stop");
+      expect(h.controller.getLastOwnerPlayback()).toBeNull();
+      expect(h.controller.getState().readAloudTimer).toMatchObject({
+        mode: "off",
+        available: false,
+        playback: "idle",
+      });
+
+      // Natural book end clears completed-owner availability and any armed minute timer.
+      await h.controller.speak({ text: "Book end gap.", policy: "interrupt" }, "book-end");
+      const bookEndSession = h.controller.getActiveSpeechSessionId() ?? "";
+      h.controller.setReadAloudSleepTimer({ mode: "15m" }, "book-end");
+      h.workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: bookEndSession,
+        total_sentences: 1,
+        timestamp_ms: 40,
+      });
+      await expect(
+        h.controller.reportReadAloudChapterBoundary(
+          { chapterKey: "spine:0", sectionIndex: 0, isBookEnd: true },
+          "book-end",
+        ),
+      ).resolves.toEqual({ stopRequested: false });
+      expect(h.controller.getLastOwnerPlayback()).toBeNull();
+      expect(h.controller.getState().readAloudTimer).toMatchObject({
+        mode: "off",
+        available: false,
+        playback: "idle",
+      });
     } finally {
       await h.controller.dispose();
     }

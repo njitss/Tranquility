@@ -74,6 +74,7 @@ describe("ReadAloudFab", () => {
       "Next paragraph",
       "Stop Read-Aloud",
       "Read-Aloud playback speed",
+      "Sleep timer off",
       "Narration settings",
     ]);
     expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
@@ -455,7 +456,12 @@ describe("ReadAloudFab", () => {
     const { rerender } = render(
       <ReadAloudFab {...baseProps} sleepTimer={DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT} />,
     );
-    expect(screen.queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
+    const offTimer = screen.getByRole("button", { name: "Sleep timer off" });
+    expect(offTimer).toHaveAttribute("title", "Sleep timer off");
+    expect(offTimer).toHaveTextContent("");
+    expect(offTimer.querySelector("svg")).toBeInTheDocument();
+    fireEvent.click(offTimer);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
 
     rerender(<ReadAloudFab {...baseProps} sleepTimer={armedMinute} />);
     const timerButton = screen.getByRole("button", {
@@ -473,7 +479,7 @@ describe("ReadAloudFab", () => {
       timerButton.compareDocumentPosition(narrationButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     fireEvent.click(timerButton);
-    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(2);
 
     rerender(
       <ReadAloudFab

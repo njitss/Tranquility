@@ -335,6 +335,30 @@ describe("ReadAloudSleepTimerCoordinator", () => {
     ).resolves.toEqual({ stopRequested: true });
   });
 
+  it("clears an armed timer when playback becomes idle or ownerless", () => {
+    const h = createHarness();
+    h.coordinator.setMode("15m", "book-1");
+    h.replacePlayback({ status: "idle", sessionId: null, ownerBookId: null });
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      mode: "off",
+      remainingMs: null,
+      ownerBookId: null,
+      playback: "idle",
+      available: false,
+      lastChange: "cancelled",
+    });
+    expect(h.timers.pendingCount).toBe(0);
+
+    h.coordinator.setMode("15m", "book-1");
+    h.replacePlayback({ status: "speaking", sessionId: "sess-mcp", ownerBookId: null });
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      mode: "off",
+      available: false,
+      playback: "speaking",
+      lastChange: "cancelled",
+    });
+  });
+
   it("clears on another book, selection/MCP speech, playback error, manual clear, and owner close; keeps on same-book sessions and pause", () => {
     const h = createHarness();
     h.coordinator.setMode("30m", "book-1");

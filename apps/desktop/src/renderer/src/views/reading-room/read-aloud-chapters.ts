@@ -66,6 +66,11 @@ export function resolveReadAloudChapterForSection(
       }
     }
     if (mappedSection !== null) {
+      // Multiple TOC entries anchored inside one spine section cannot be distinguished from
+      // section-index audio alone; fall back to spine sections instead of mis-targeting one.
+      if (startBySection.has(mappedSection)) {
+        return null;
+      }
       startBySection.set(mappedSection, chapter.id);
     }
   }

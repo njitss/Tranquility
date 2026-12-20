@@ -27,9 +27,8 @@ import {
   hasNarrationOverrides,
   listNarrationEngineOptions,
   makeNarrationEngineKey,
-  readAloudSleepTimerMinutes,
 } from "@tranquility/shared";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import {
   NARRATION_SPEED_PRESETS,
   formatNarrationSpeed,
@@ -64,10 +63,10 @@ const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
 }> = [
   { mode: "off", label: "Off" },
   { mode: "end-of-chapter", label: "End of chapter" },
-  { mode: "15m", label: "15m", ariaLabel: "15 minutes" },
-  { mode: "30m", label: "30m", ariaLabel: "30 minutes" },
-  { mode: "45m", label: "45m", ariaLabel: "45 minutes" },
-  { mode: "60m", label: "60m", ariaLabel: "60 minutes" },
+  { mode: "15m", label: "15m", ariaLabel: "15m — 15 minutes" },
+  { mode: "30m", label: "30m", ariaLabel: "30m — 30 minutes" },
+  { mode: "45m", label: "45m", ariaLabel: "45m — 45 minutes" },
+  { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
 ];
 
 const NARRATION_POPOVER_CLASS = cn(
@@ -117,36 +116,6 @@ export function NarrationPopover({
   const expressivenessInputId = useId();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
-  const previousSleepTimerRef = useRef<{
-    mode: ReadAloudSleepTimerMode;
-    available: boolean;
-  }>({ mode: sleepTimer.mode, available: sleepTimer.available });
-  const [sleepTimerAnnouncementText, setSleepTimerAnnouncementText] = useState("");
-  const sleepTimerMode = sleepTimer.mode;
-  const sleepTimerAvailable = sleepTimer.available;
-  const sleepTimerLastChange = sleepTimer.lastChange;
-
-  useEffect(() => {
-    const previous = previousSleepTimerRef.current;
-    if (previous.mode !== sleepTimerMode) {
-      if (sleepTimerMode === "end-of-chapter") {
-        setSleepTimerAnnouncementText("Sleep timer set to end of chapter.");
-      } else {
-        const minutes = readAloudSleepTimerMinutes(sleepTimerMode);
-        if (minutes !== null) {
-          setSleepTimerAnnouncementText(`Sleep timer set to ${minutes} minutes.`);
-        } else {
-          setSleepTimerAnnouncementText(
-            sleepTimerLastChange === "expired" ? "Sleep timer ended." : "Sleep timer off.",
-          );
-        }
-      }
-    }
-    previousSleepTimerRef.current = {
-      mode: sleepTimerMode,
-      available: sleepTimerAvailable,
-    };
-  }, [sleepTimerMode, sleepTimerAvailable, sleepTimerLastChange]);
 
   useEffect(() => {
     if (open) {
@@ -567,9 +536,6 @@ export function NarrationPopover({
             );
           })}
         </div>
-        <output aria-live="polite" className="sr-only m-0">
-          {sleepTimerAnnouncementText}
-        </output>
       </div>
 
       {hasSpokenPlace ? (

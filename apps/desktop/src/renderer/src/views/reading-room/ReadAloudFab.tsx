@@ -148,8 +148,9 @@ export function ReadAloudFab({
     sleepTimer.mode === "end-of-chapter"
       ? null
       : formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs);
-  const timerLabel =
-    sleepTimer.mode === "end-of-chapter"
+  const timerLabel = !timerArmed
+    ? "Sleep timer off"
+    : sleepTimer.mode === "end-of-chapter"
       ? "Sleep timer: stops at the end of this chapter"
       : `Sleep timer: ${timerReadout} remaining`;
 
@@ -358,20 +359,22 @@ export function ReadAloudFab({
           {formatNarrationSpeed(speed)}
         </button>
 
-        {timerArmed ? (
-          <button
-            type="button"
-            aria-label={timerLabel}
-            title={timerLabel}
-            aria-haspopup="dialog"
-            aria-expanded={narrationSettingsOpen}
-            onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
-            className="px-2 py-1 rounded-full inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-on-surface bg-primary/10 hover:bg-primary/18 active:scale-95 transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <Icon icon={Clock} size="xs" />
-            {timerReadout !== null ? <span>{timerReadout}</span> : null}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          aria-label={timerLabel}
+          title={timerLabel}
+          aria-haspopup="dialog"
+          aria-expanded={narrationSettingsOpen}
+          onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
+          className={
+            timerArmed
+              ? "px-2 py-1 rounded-full inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-on-surface bg-primary/10 hover:bg-primary/18 active:scale-95 transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              : "inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          }
+        >
+          <Icon icon={Clock} size={timerArmed ? "xs" : "sm"} />
+          {timerArmed && timerReadout !== null ? <span>{timerReadout}</span> : null}
+        </button>
 
         <button
           ref={narrationTriggerRef}

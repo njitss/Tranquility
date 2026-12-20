@@ -714,23 +714,150 @@ describe("Reading Room Narration settings", () => {
           resumeCfi: null,
         });
       });
+      const fab = await screen.findByTestId("read-aloud-fab");
+      const offTimerButton = await within(fab).findByRole("button", {
+        name: "Sleep timer off",
+      });
+      expect(offTimerButton).toHaveAttribute("title", "Sleep timer off");
+      expect(offTimerButton).toHaveTextContent("");
+      fireEvent.click(offTimerButton);
+      const offDialog = await screen.findByRole("dialog", { name: "Narration" });
+      expect(within(offDialog).getByRole("button", { name: "Off" })).toBeDisabled();
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+
       const next = structuredClone(desktopState);
       next.readAloudTimer = armed;
       act(() => {
         stateListener?.(next);
       });
-      const fab = await screen.findByTestId("read-aloud-fab");
       const timerButton = await within(fab).findByRole("button", {
         name: "Sleep timer: 14:52 remaining",
       });
       fireEvent.click(timerButton);
       const dialog = await screen.findByRole("dialog", { name: "Narration" });
       expect(within(dialog).getByRole("timer")).toHaveTextContent("Stops in 14:52.");
-      fireEvent.click(within(dialog).getByRole("button", { name: "30 minutes" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "30m — 30 minutes" }));
       expect(setReadAloudSleepTimer).toHaveBeenCalledWith({ mode: "30m" });
       await waitFor(() =>
         expect(within(dialog).getByRole("timer")).toHaveTextContent("Stops in 30:00."),
       );
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("announces arm/change/cancel/expiry in a persistent polite live region while the popover is closed and never on seconds ticks", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+    const { bridge, desktopState } = createBridgeMock({
+      onStateChanged: vi.fn((listener) => {
+        stateListener = listener;
+        return () => {};
+      }),
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 15 * 60 * 1000,
+      ownerBookId: epubBook.id,
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const emitTimer = (timer: ReadAloudSleepTimerSnapshot) => {
+      const next = structuredClone(desktopState);
+      next.readAloudTimer = timer;
+      act(() => {
+        stateListener?.(next);
+      });
+    };
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const announcer = screen.getByTestId("read-aloud-announcement");
+      expect(announcer).toHaveAttribute("aria-live", "polite");
+      expect(announcer).toHaveTextContent("");
+      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+
+      emitTimer(armed);
+      expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes.");
+      emitTimer({ ...armed, remainingMs: 14 * 60 * 1000 + 59 * 1000 });
+      expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes.");
+      emitTimer({
+        ...armed,
+        mode: "30m",
+        remainingMs: 30 * 60 * 1000,
+        lastChange: "changed",
+      });
+      expect(announcer).toHaveTextContent("Sleep timer set to 30 minutes.");
+      emitTimer({
+        ...armed,
+        mode: "off",
+        remainingMs: null,
+        lastChange: "cancelled",
+      });
+      expect(announcer).toHaveTextContent("Sleep timer off.");
+      emitTimer(armed);
+      expect(announcer).toHaveTextContent("Sleep timer set to 15 minutes.");
+      emitTimer({
+        ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+        lastChange: "expired",
+      });
+      expect(announcer).toHaveTextContent("Sleep timer ended.");
+      expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("keeps the polite sleep timer announcement mounted on timer expiry in idle Zen Mode", async () => {
+    const { repository, epubBook } = await makeEpubRepository(true);
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+    const { bridge, desktopState } = createBridgeMock({
+      onStateChanged: vi.fn((listener) => {
+        stateListener = listener;
+        return () => {};
+      }),
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const armed: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "end-of-chapter",
+      remainingMs: null,
+      endOfChapter: { chapterKey: "ch-1", isFinalChapter: false },
+      ownerBookId: epubBook.id,
+      ownerSessionId: "sess-1",
+      playback: "paused",
+      available: true,
+      lastChange: "armed",
+    };
+    const emitTimer = (timer: ReadAloudSleepTimerSnapshot) => {
+      const next = structuredClone(desktopState);
+      next.readAloudTimer = timer;
+      act(() => {
+        stateListener?.(next);
+      });
+    };
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
+      const announcer = screen.getByTestId("read-aloud-announcement");
+      emitTimer(armed);
+      expect(announcer).toHaveTextContent("Sleep timer set to end of chapter.");
+      emitTimer({
+        ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+        lastChange: "expired",
+      });
+      expect(announcer).toHaveTextContent("Sleep timer ended.");
+      expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }

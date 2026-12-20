@@ -744,14 +744,15 @@ export class AppController {
     requesterBookId?: string,
   ): Promise<void> {
     if (command === "stop") {
+      this.tts.clearCompletedOwnerPlayback(requesterBookId);
       this.sleepTimer.clear("cancelled");
     }
     await this.tts.handleReadAloudCommand(command, expectedSessionId, requesterBookId);
   }
 
   async handleReaderWindowClosed(bookId: string): Promise<void> {
-    this.sleepTimer.clearForOwner(bookId);
     await this.tts.stopIfOwnedByBook(bookId);
+    this.sleepTimer.clearForOwner(bookId);
   }
 
   async controlSpeech(request: TTSControlRequest): Promise<TTSControlResponse> {

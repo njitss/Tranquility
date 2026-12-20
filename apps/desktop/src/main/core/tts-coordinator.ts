@@ -340,6 +340,13 @@ export class TTSQueueCoordinator {
         ownerBookId: this.activeOwnerBookId,
       };
     }
+    if (this.pendingOwnerBookId !== null && this.pendingReadAloudStarts > 0) {
+      return {
+        status: "paused",
+        sessionId: this.lastOwnerPlayback?.sessionId ?? null,
+        ownerBookId: this.pendingOwnerBookId,
+      };
+    }
     if (this.lastOwnerPlayback) {
       return {
         status: "paused",
@@ -1640,16 +1647,22 @@ export class TTSQueueCoordinator {
 
   async stopIfOwnedByBook(bookId: string): Promise<boolean> {
     let owned = false;
+    let playbackStateChanged = false;
     if (this.pendingOwnerBookId === bookId) {
       this.speakSeq += 1;
       this.pendingOwnerBookId = null;
       owned = true;
+      playbackStateChanged = true;
     }
     if (this.lastOwnerPlayback?.ownerBookId === bookId) {
       this.lastOwnerPlayback = null;
       owned = true;
+      playbackStateChanged = true;
     }
     if (this.activeOwnerBookId !== bookId) {
+      if (playbackStateChanged) {
+        this.notifyPlaybackState();
+      }
       return owned;
     }
     try {
@@ -1824,27 +1837,40 @@ export class TTSQueueCoordinator {
   ): Promise<void> {
     const sessionId = this.activeSessionId;
     const run = async (): Promise<void> => {
-      if (expectedSessionId !== undefined && this.activeSessionId !== expectedSessionId) {
-        if (command === "stop" && this.activeSessionId === null) {
-          if (
-            expectedSessionId === this.lastErrorSessionId &&
-            (requesterBookId === undefined || requesterBookId === this.lastErrorOwnerBookId)
-          ) {
-            await this.control({ action: "cancel", session_id: expectedSessionId });
-            return;
+      if (command === "stop" && this.activeSessionId === null) {
+        let clearedCompletedOwner = false;
+        if (this.lastOwnerPlayback) {
+          const matchesSession =
+            expectedSessionId === undefined ||
+            this.lastOwnerPlayback.sessionId === expectedSessionId;
+          const matchesOwner =
+            requesterBookId === undefined || this.lastOwnerPlayback.ownerBookId === requesterBookId;
+          if (matchesSession && matchesOwner) {
+            this.lastOwnerPlayback = null;
+            clearedCompletedOwner = true;
           }
-          this.cancelPendingSpeechPreparation(requesterBookId);
+        }
+        if (
+          expectedSessionId !== undefined &&
+          expectedSessionId === this.lastErrorSessionId &&
+          (requesterBookId === undefined || requesterBookId === this.lastErrorOwnerBookId)
+        ) {
+          await this.control({ action: "cancel", session_id: expectedSessionId });
+          if (clearedCompletedOwner) {
+            this.notifyPlaybackState();
+          }
+          return;
+        }
+        this.cancelPendingSpeechPreparation(requesterBookId);
+        if (clearedCompletedOwner) {
+          this.notifyPlaybackState();
         }
         return;
       }
+      if (expectedSessionId !== undefined && this.activeSessionId !== expectedSessionId) {
+        return;
+      }
       if (!sessionId || this.activeSessionId !== sessionId) {
-        if (
-          command === "stop" &&
-          this.activeSessionId === null &&
-          expectedSessionId === undefined
-        ) {
-          this.cancelPendingSpeechPreparation(requesterBookId);
-        }
         return;
       }
       switch (command) {

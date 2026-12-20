@@ -176,6 +176,22 @@ describe("Read-Aloud sleep timer chapter classification", () => {
       resolveReadAloudChapterForSection({ ...input, chapters: [], hrefByChapterId: new Map() }, 0),
     ).toBeNull();
   });
+
+  it("treats multiple TOC chapters anchored inside the same spine section as unresolvable fallback", () => {
+    const chapters = [makeChapter("ch-one", 0), makeChapter("ch-two", 1)];
+    const hrefByChapterId = new Map([
+      ["ch-one", "Text/ch1.xhtml#one"],
+      ["ch-two", "Text/ch1.xhtml#two"],
+    ]);
+    const input = {
+      chapters,
+      hrefByChapterId,
+      getSectionHref: (index: number) => ["Text/ch1.xhtml", "Text/ch2.xhtml"][index] ?? null,
+      sectionCount: 2,
+    };
+    expect(resolveReadAloudChapterForSection(input, 0)).toBeNull();
+    expect(resolveReadAloudChapterForSection(input, 1)).toBeNull();
+  });
 });
 
 describe("ReadingRoomReadAloudController sleep timer chapter signals", () => {
