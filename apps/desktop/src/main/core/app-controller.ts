@@ -40,7 +40,11 @@ import {
   type VoiceDesignPreviewResponse,
   resolveNativeThemeSource,
 } from "@tranquility/shared";
-import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/interfaces.js";
+import type {
+  HotkeyBinding,
+  HotkeyRegistrationResult,
+  PlatformAdapterSet,
+} from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
 import {
   type DictationClock,
@@ -168,6 +172,7 @@ export class AppController {
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
   private unsubDictationStatus: (() => void) | null = null;
+  private unsubHotkeyResults: (() => void) | null = null;
   private hotkeyResults: HotkeyRegistrationResult[] = [];
   private providersSeq = 0;
 
@@ -262,6 +267,35 @@ export class AppController {
     }
   }
 
+  private buildHotkeyBindings(): HotkeyBinding[] {
+    const activationMode = this.settingsStore.get().stt.activationMode;
+    const dictationBinding: HotkeyBinding =
+      activationMode === "toggle"
+        ? { id: "dictate", accelerator: "Alt+Space", action: "dictate", requiresRelease: false }
+        : { id: "dictate", accelerator: "Alt+Space", action: "dictate" };
+    return [
+      dictationBinding,
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ];
+  }
+
+  private applyHotkeyRegistrationResults(results: HotkeyRegistrationResult[]): void {
+    this.hotkeyResults = results;
+    this.setState({
+      readAloudShortcut: deriveReadAloudShortcutState(results),
+      dictation: DictationStatusSchema.parse({
+        ...this.state.dictation,
+        shortcut: deriveDictationShortcutState(results),
+      }),
+    });
+  }
+
+  private async registerHotkeys(): Promise<void> {
+    const results = await this.adapters.hotkeys.register(this.buildHotkeyBindings());
+    this.applyHotkeyRegistrationResults(results);
+  }
+
   private setState(partial: Partial<DesktopAppState>): void {
     this.state = {
       ...this.state,
@@ -281,14 +315,13 @@ export class AppController {
       this.refreshTtsPlaybackConfig();
     });
 
-    this.hotkeyResults = await this.adapters.hotkeys.register([
-      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
-      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
-      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
-    ]);
-    this.setState({
-      readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
-    });
+    await this.registerHotkeys();
+    if (typeof this.adapters.hotkeys.subscribeToRegistrationResults === "function") {
+      this.unsubHotkeyResults =
+        this.adapters.hotkeys.subscribeToRegistrationResults((results) => {
+          this.applyHotkeyRegistrationResults(results);
+        }) ?? null;
+    }
     if (typeof this.dictationEngine.subscribeToStatus === "function") {
       this.unsubDictationStatus =
         this.dictationEngine.subscribeToStatus((status) => {
@@ -385,10 +418,12 @@ export class AppController {
     if (previous.general.mcpServerEnabled !== updated.general.mcpServerEnabled) {
       await this.onMcpServerEnabledChange?.(updated.general.mcpServerEnabled);
     }
-    if (
-      previous.stt.language !== updated.stt.language ||
-      previous.stt.activationMode !== updated.stt.activationMode
-    ) {
+    const languageChanged = previous.stt.language !== updated.stt.language;
+    const activationModeChanged = previous.stt.activationMode !== updated.stt.activationMode;
+    if (activationModeChanged) {
+      await this.registerHotkeys();
+    }
+    if (languageChanged || activationModeChanged) {
       await this.refreshDictationStatus();
     }
     return updated;
@@ -407,6 +442,10 @@ export class AppController {
     this.setState({
       permissions,
       readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
+      dictation: DictationStatusSchema.parse({
+        ...this.state.dictation,
+        shortcut: this.getDictationShortcutState(),
+      }),
     });
     await this.refreshDictationStatus();
     return this.getState();
@@ -544,40 +583,39 @@ export class AppController {
     return this.workerClient.previewVoiceDesign(request);
   }
 
-  async requestMicrophonePermission(): Promise<PermissionStatus> {
-    const microphone = await this.adapters.permissions.requestMicrophonePermission();
+  private async applyPermissionRequestResult(
+    status: PermissionStatus,
+    key: keyof DesktopAppState["permissions"],
+  ): Promise<PermissionStatus> {
     const permissions = await this.adapters.permissions.checkPermissions();
     this.setState({
       permissions: {
         ...permissions,
-        microphone,
+        [key]: status,
       },
     });
-    return microphone;
+    await this.refreshDictationStatus();
+    return status;
+  }
+
+  async requestMicrophonePermission(): Promise<PermissionStatus> {
+    const microphone = await this.adapters.permissions.requestMicrophonePermission();
+    return this.applyPermissionRequestResult(microphone, "microphone");
   }
 
   async requestAccessibilityPermission(): Promise<PermissionStatus> {
     const accessibility = await this.adapters.permissions.requestAccessibilityPermission();
-    const permissions = await this.adapters.permissions.checkPermissions();
-    this.setState({
-      permissions: {
-        ...permissions,
-        accessibility,
-      },
-    });
-    return accessibility;
+    return this.applyPermissionRequestResult(accessibility, "accessibility");
   }
 
   async requestInputMonitoringPermission(): Promise<PermissionStatus> {
     const inputMonitoring = await this.adapters.permissions.requestInputMonitoringPermission();
-    const permissions = await this.adapters.permissions.checkPermissions();
-    this.setState({
-      permissions: {
-        ...permissions,
-        inputMonitoring,
-      },
-    });
-    return inputMonitoring;
+    return this.applyPermissionRequestResult(inputMonitoring, "inputMonitoring");
+  }
+
+  async requestSpeechRecognitionPermission(): Promise<PermissionStatus> {
+    const speechRecognition = await this.adapters.permissions.requestSpeechRecognitionPermission();
+    return this.applyPermissionRequestResult(speechRecognition, "speechRecognition");
   }
 
   async speak(request: TTSSpeakRequest, ownerBookId?: string | null): Promise<TTSSpeakResponse> {
@@ -706,6 +744,8 @@ export class AppController {
     this.unsubModelEvents = null;
     this.unsubDictationStatus?.();
     this.unsubDictationStatus = null;
+    this.unsubHotkeyResults?.();
+    this.unsubHotkeyResults = null;
     await this.adapters.hotkeys.dispose();
     this.workerClient.close();
     this.stateListeners.clear();
