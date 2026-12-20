@@ -37,6 +37,7 @@ export const TRANSIENT_OVERLAY_ERROR_MS = 2500;
 const TTS_MODEL_READY_POLL_MS = 500;
 const MAX_BOOK_PRONUNCIATION_CACHE_ENTRIES = 16;
 const PREPARING_SPEECH_SUBTITLE = "Preparing speech…";
+const TTS_SHUTDOWN_CANCEL_TIMEOUT_MS = 1_000;
 
 class TtsModelDownloadingError extends Error {
   constructor() {
@@ -178,9 +179,11 @@ export class TTSQueueCoordinator {
   private audioHostConnected = false;
   private isPaused = false;
   private disposed = false;
+  private disposePromise: Promise<void> | null = null;
   private pendingReadAloudStarts = 0;
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly modelLoadOperations = new Map<string, ModelLoadOperation>();
+  private readonly inFlightSpeaks = new Set<Promise<unknown>>();
   private commandChain: Promise<void> = Promise.resolve();
   private readonly handledSessions = new Map<string, "active" | "terminal">();
   private readonly sentenceCache = new Map<
@@ -1426,7 +1429,7 @@ export class TTSQueueCoordinator {
     this.deps.onEffectivePlaybackConfig?.(this.buildPlaybackConfig(effective, ownerBookId ?? null));
     let response: TTSSpeakResponse;
     try {
-      response = await this.deps.workerClient.speak({
+      response = await this.trackWorkerSpeak({
         ...workerRequestBase,
         text: spokenText,
         display_text: rawDisplayText,
@@ -1959,15 +1962,23 @@ export class TTSQueueCoordinator {
     });
   }
 
-  dispose(): void {
-    if (this.disposed) {
-      return;
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
     }
     this.disposed = true;
+    const activeSessionId = this.activeSessionId;
+    const inFlightSpeaks = [...this.inFlightSpeaks];
     this.speakSeq += 1;
     this.selectionSeq += 1;
     this.pendingInterruptSeq = null;
+    this.pendingOwnerBookId = null;
     this.lastOwnerPlayback = null;
+    this.lastErrorSessionId = null;
+    this.lastErrorOwnerBookId = null;
+    this.activeSessionId = null;
+    this.activeOwnerBookId = null;
+    this.isPaused = false;
     this.cancelTransientErrorTimer();
     this.unsubHotkey?.();
     this.unsubHotkey = null;
@@ -1981,5 +1992,93 @@ export class TTSQueueCoordinator {
     this.cancelActiveModelOperations();
     this.handledSessions.clear();
     this.sentenceCache.clear();
+    const shutdownOperations: Array<Promise<unknown>> = [];
+    if (activeSessionId) {
+      shutdownOperations.push(this.cancelWorkerSessionForShutdown(activeSessionId));
+    }
+    for (const operation of inFlightSpeaks) {
+      shutdownOperations.push(
+        operation.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+    }
+    this.disposePromise =
+      shutdownOperations.length === 0
+        ? Promise.resolve()
+        : this.waitForShutdownOperations(shutdownOperations);
+    return this.disposePromise;
+  }
+
+  private trackWorkerSpeak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
+    const operation = (async () => {
+      const response = await this.deps.workerClient.speak(request);
+      if (this.disposed && response.session_id && response.session_id !== "cancelled") {
+        await this.cancelWorkerSessionForShutdown(response.session_id);
+      }
+      return response;
+    })();
+    this.inFlightSpeaks.add(operation);
+    const remove = (): void => {
+      this.inFlightSpeaks.delete(operation);
+    };
+    void operation.then(remove, remove);
+    return operation;
+  }
+
+  private cancelWorkerSessionForShutdown(sessionId: string): Promise<void> {
+    let request: Promise<unknown>;
+    try {
+      request = Promise.resolve(
+        this.deps.workerClient.controlSpeech({
+          action: "cancel",
+          session_id: sessionId,
+        }),
+      );
+    } catch {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
+      timer = setTimeout(finish, TTS_SHUTDOWN_CANCEL_TIMEOUT_MS);
+      void request.then(finish, finish);
+    });
+  }
+
+  private waitForShutdownOperations(operations: readonly Promise<unknown>[]): Promise<void> {
+    const settled = Promise.allSettled(operations).then(
+      () => undefined,
+      () => undefined,
+    );
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
+      timer = setTimeout(finish, TTS_SHUTDOWN_CANCEL_TIMEOUT_MS);
+      void settled.then(finish);
+    });
   }
 }

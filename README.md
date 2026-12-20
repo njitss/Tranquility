@@ -42,6 +42,10 @@ TRANQUILITY_WORKER_TOKEN=your-dev-token \
 pnpm dev
 ```
 
+The tray menu includes **Reload App** directly above **Quit Tranquility**. In packaged builds it runs the full quit cleanup and then relaunches the app. In development, `pnpm dev` (and the desktop `dev` script) runs `electron-vite dev` under `apps/desktop/scripts/dev-supervisor.mjs`: Reload App exits Electron with the dedicated dev-restart code after cleanup and the supervisor restarts `electron-vite dev`, including its renderer dev server, so you never need to restart the terminal or fight a stuck dev server port. The supervisor forwards `SIGINT`/`SIGTERM`/`SIGHUP` to the dev process group and waits for the whole group to exit (escalating to `SIGKILL`), and the Electron main process routes those signals through the same clean quit path, so closing the terminal leaves no Electron, dev server, helper, or Python worker behind. Run `electron-vite dev` directly only if you do not need in-app reload.
+
+Quitting or reloading cleanly disposes active Read-Aloud and Dictation sessions, unloads STT/TTS models, stops the built-in MCP server, cancels sync and Google Drive work, terminates worker threads and macOS helper processes, and stops the local Python inference worker (unloading its models and killing its process group, with bounded SIGTERM-to-SIGKILL escalation) before exit or relaunch.
+
 ## macOS Distribution Packaging (Bundled Inference Runtime)
 
 Build distributable ad-hoc signed macOS Apple Silicon `.app`, DMG, and ZIP artifacts on a macOS arm64 host with Xcode Command Line Tools (`swiftc`), `uv`, Node, and pnpm installed. From a fresh clone, build the workspace packages before packaging the desktop app:

@@ -73,6 +73,8 @@ import {
 } from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
+const MODEL_UNLOAD_TIMEOUT_MS = 1_500;
+
 const KOKORO_FALLBACK_TTS = {
   providerId: "kokoro-tts",
   modelId: "mlx-community/Kokoro-82M-bf16",
@@ -202,6 +204,7 @@ export class AppController {
   private dictationDownloadInFlight = false;
   private hotkeyResults: HotkeyRegistrationResult[] = [];
   private providersSeq = 0;
+  private disposePromise: Promise<void> | null = null;
 
   constructor(deps: AppControllerDeps) {
     this.settingsStore = deps.settingsStore;
@@ -942,11 +945,75 @@ export class AppController {
     };
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
+    this.disposePromise = this.disposeInternal();
+    return this.disposePromise;
+  }
+
+  private async disposeAdapter(adapter: {
+    dispose?: () => Promise<void> | void;
+  }): Promise<void> {
+    if (typeof adapter.dispose !== "function") {
+      return;
+    }
+    try {
+      await adapter.dispose();
+    } catch {
+      // Adapter cleanup is best-effort during shutdown.
+    }
+  }
+
+  private async unloadModelForShutdown(kind: "stt" | "tts"): Promise<void> {
+    try {
+      await this.workerClient.unloadModel({ kind });
+    } catch {
+      // Unloading is best-effort when the worker is unavailable or shutting down.
+    }
+  }
+
+  private async unloadModelsForShutdown(): Promise<void> {
+    const unloads = Promise.allSettled([
+      this.unloadModelForShutdown("stt"),
+      this.unloadModelForShutdown("tts"),
+    ]);
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
+      timer = setTimeout(finish, MODEL_UNLOAD_TIMEOUT_MS);
+      void unloads.then(finish, finish);
+    });
+  }
+
+  private async disposeInternal(): Promise<void> {
     this.invalidateDictationDownload();
-    this.dictation.dispose();
     this.sleepTimer.dispose();
-    this.tts.dispose();
+    const sessionCleanups: Array<Promise<void>> = [];
+    try {
+      sessionCleanups.push(Promise.resolve(this.dictation.dispose()));
+    } catch {
+      // Coordinator disposal is best-effort during shutdown.
+    }
+    try {
+      sessionCleanups.push(Promise.resolve(this.tts.dispose()));
+    } catch {
+      // Coordinator disposal is best-effort during shutdown.
+    }
+    await Promise.allSettled(sessionCleanups);
+    await this.unloadModelsForShutdown();
     this.unsubSettingsStore?.();
     this.unsubSettingsStore = null;
     this.unsubModelEvents?.();
@@ -955,7 +1022,13 @@ export class AppController {
     this.unsubDictationStatus = null;
     this.unsubHotkeyResults?.();
     this.unsubHotkeyResults = null;
-    await this.adapters.hotkeys.dispose();
+    await Promise.allSettled([
+      this.disposeAdapter(this.adapters.hotkeys),
+      this.disposeAdapter(this.adapters.selectionCapture),
+      this.disposeAdapter(this.adapters.textInjector),
+      this.disposeAdapter(this.adapters.audioCapture),
+      this.disposeAdapter(this.adapters.permissions),
+    ]);
     this.workerClient.close();
     this.stateListeners.clear();
     this.settingsListeners.clear();

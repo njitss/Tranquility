@@ -448,6 +448,34 @@ describe("AppleDictationEngine capabilities", () => {
     vi.useRealTimers();
   });
 
+  it("disposes during a timed-out check helper without sending a duplicate SIGTERM", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChildProcess();
+    child.kill = vi.fn((signal?: NodeJS.Signals | number): boolean => {
+      if (signal === "SIGKILL") {
+        child.emit("exit", null, "SIGKILL");
+      }
+      return true;
+    });
+    const { engine } = createEngine(() => child as unknown as ChildProcess, {
+      checkTimeoutMs: 100,
+    });
+    const statusPromise = engine.getStatus();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(statusPromise).resolves.toMatchObject({ reason: "helper-unavailable" });
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+
+    const disposePromise = engine.dispose();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(disposePromise).resolves.toBeUndefined();
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(child.kill.mock.calls.filter(([signal]) => signal === "SIGKILL")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
   it("drains capabilities stdout before mapping a simultaneous exit to helper-crashed", async () => {
     const child = new PendingStdoutChildProcess();
     const { engine } = createEngine(() => child as unknown as ChildProcess);
@@ -1006,6 +1034,27 @@ describe("AppleDictationEngine sessions", () => {
     await expect(
       disposeEngine.start({ sessionId: "after-dispose", language: "auto" }),
     ).rejects.toMatchObject({ code: "bad-request" });
+  });
+
+  it("awaits active helper exit during dispose without duplicate termination signals", async () => {
+    const { engine, child } = await readySession();
+    child.kill = vi.fn(() => true);
+    let resolved = false;
+    const disposePromise = engine.dispose();
+    const secondDispose = engine.dispose();
+    expect(secondDispose).toBe(disposePromise);
+    const disposed = disposePromise.then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGTERM");
+    child.emit("exit", null, "SIGTERM");
+    await disposed;
+    await secondDispose;
+    expect(resolved).toBe(true);
+    expect(child.kill).toHaveBeenCalledTimes(1);
   });
 });
 

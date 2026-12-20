@@ -25,6 +25,7 @@ import {
   resolveRuntimeConfig,
 } from "./bootstrap.js";
 import { AppController } from "./core/app-controller.js";
+import { AppLifecycleController, CleanupRunner } from "./core/app-lifecycle.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
 import { createBookBlobPass } from "./core/book-blob-sync.js";
@@ -87,28 +88,33 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-let isQuitting = false;
+const cleanup = new CleanupRunner();
 let activeSettingsWindow: SettingsWindowController | null = null;
-const cleanupSteps: Array<() => Promise<void> | void> = [];
-let cleanupPromise: Promise<void> | null = null;
+const lifecycleController = new AppLifecycleController({
+  cleanup,
+  quit: () => app.quit(),
+  relaunch: () => app.relaunch(),
+  exit: (code) => app.exit(code),
+  isPackaged: app.isPackaged,
+  env: process.env,
+});
 
-function runCleanupSteps(): Promise<void> {
-  if (cleanupPromise) {
-    return cleanupPromise;
+let signalShutdownRequested = false;
+
+function requestShutdownFromSignal(): void {
+  if (signalShutdownRequested || lifecycleController.isQuitting()) {
+    return;
   }
-  cleanupPromise = (async () => {
-    while (cleanupSteps.length > 0) {
-      const step = cleanupSteps.pop();
-      try {
-        await step?.();
-      } catch (err) {
-        process.stderr.write(`Tranquility cleanup step failed: ${String(err)}\n`);
-      }
-    }
-  })().finally(() => {
-    cleanupPromise = null;
-  });
-  return cleanupPromise;
+  signalShutdownRequested = true;
+  const forceExitTimer = setTimeout(() => {
+    app.exit(1);
+  }, 15_000);
+  forceExitTimer.unref?.();
+  lifecycleController.requestQuit();
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, requestShutdownFromSignal);
 }
 
 async function bootstrapApplication(): Promise<void> {
@@ -142,7 +148,7 @@ async function bootstrapApplication(): Promise<void> {
     checker: new GitHubReleasesChecker(),
     openExternal: (url) => shell.openExternal(url),
   });
-  cleanupSteps.push(() => updateService.dispose());
+  cleanup.add("update-service", () => updateService.dispose());
 
   const workerManager = new WorkerManager({
     inferenceDir: runtime.inferenceDir,
@@ -154,9 +160,9 @@ async function bootstrapApplication(): Promise<void> {
     pythonBin: runtime.pythonBin,
   });
 
-  cleanupSteps.push(() => workerManager.stop());
+  cleanup.add("inference-worker", () => workerManager.stop());
   const workerInfo = await workerManager.start();
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   const workerClient = new InferenceWorkerClient(workerInfo.baseUrl, workerInfo.token);
@@ -172,7 +178,7 @@ async function bootstrapApplication(): Promise<void> {
     overlayDevUrl: rendererDevUrl,
     headlessE2e: runtime.headlessE2e,
   });
-  cleanupSteps.push(() => overlayController.destroy());
+  cleanup.add("overlay", () => overlayController.destroy());
 
   let settingsWindow: SettingsWindowController | null = null;
 
@@ -194,10 +200,10 @@ async function bootstrapApplication(): Promise<void> {
     headlessE2e: runtime.headlessE2e,
     onShow: () => dockPolicy.onWindowShown(),
     onHide: () => dockPolicy.onWindowHidden(),
-    isQuitting: () => isQuitting,
+    isQuitting: () => lifecycleController.isQuitting(),
   });
   activeSettingsWindow = settingsWindow;
-  cleanupSteps.push(() => {
+  cleanup.add("settings-window", () => {
     activeSettingsWindow = null;
     settingsWindow?.destroy();
   });
@@ -210,7 +216,7 @@ async function bootstrapApplication(): Promise<void> {
     }
     return net.fetch(pathToFileURL(resolved.filePath).toString());
   });
-  cleanupSteps.push(() => {
+  cleanup.add("blob-protocol", () => {
     protocol.unhandle("tranquility-blob");
   });
 
@@ -225,7 +231,7 @@ async function bootstrapApplication(): Promise<void> {
       () => settingsWindow?.getWindow() ?? null,
     ),
   });
-  cleanupSteps.push(() => libraryRepository.close());
+  cleanup.add("library-repository", () => libraryRepository.close());
 
   let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({
@@ -250,14 +256,14 @@ async function bootstrapApplication(): Promise<void> {
     },
     getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
   });
-  cleanupSteps.push(() => appController.dispose());
+  cleanup.add("app-controller", () => appController.dispose());
 
   const onPowerResume = (): void => {
     appController.handleSystemWake();
   };
   if (typeof powerMonitor?.on === "function") {
     powerMonitor.on("resume", onPowerResume);
-    cleanupSteps.push(() => {
+    cleanup.add("power-resume-listener", () => {
       powerMonitor.removeListener("resume", onPowerResume);
     });
   }
@@ -268,12 +274,12 @@ async function bootstrapApplication(): Promise<void> {
     speechPort: mcpSpeechAdapter,
   });
   mcpServer = mcpServerController;
-  cleanupSteps.push(() => mcpServerController.stop().then(() => undefined));
+  cleanup.add("mcp-server", () => mcpServerController.stop().then(() => undefined));
 
   const unsubOverlayState = appController.onStateChanged((state) => {
     overlayController.setOverlayState(state.overlay);
   });
-  cleanupSteps.push(() => unsubOverlayState());
+  cleanup.add("overlay-state-subscription", () => unsubOverlayState());
 
   const broadcastLibraryChanged = (): void => {
     appController.invalidatePronunciationLexiconCache();
@@ -316,21 +322,21 @@ async function bootstrapApplication(): Promise<void> {
     onLibraryChanged: broadcastLibraryChanged,
   });
   syncEngineRef.current = syncEngine;
-  cleanupSteps.push(() => googleDriveService.cancelConnect());
-  cleanupSteps.push(() => syncEngine.dispose());
+  cleanup.add("google-drive-connect", () => googleDriveService.cancelConnect());
+  cleanup.add("sync-engine", () => syncEngine.dispose());
   const onBrowserWindowFocus = (): void => {
-    if (!isQuitting) {
+    if (!lifecycleController.isQuitting()) {
       syncEngine.notifyAppFocused();
       void appController.refreshPermissions().catch(() => {});
     }
   };
   app.on("browser-window-focus", onBrowserWindowFocus);
-  cleanupSteps.push(() => {
+  cleanup.add("browser-window-focus-listener", () => {
     app.removeListener("browser-window-focus", onBrowserWindowFocus);
   });
 
   const detectorFs = new WorkerProviderFileSystem();
-  cleanupSteps.push(() => detectorFs.dispose());
+  cleanup.add("sync-folder-detector", () => detectorFs.dispose());
   const syncFolderDetector = new CloudFolderDetector({
     fs: detectorFs,
     pickFolder: createNativeSyncFolderPicker(async (options) => {
@@ -355,7 +361,7 @@ async function bootstrapApplication(): Promise<void> {
       overlayController.setFocusedReaderBookId(bookId);
     },
   });
-  cleanupSteps.push(() => readerWindowManager.destroyAll());
+  cleanup.add("reading-room-windows", () => readerWindowManager.destroyAll());
 
   const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
     getActivePlayback: () => appController.getActivePlayback(),
@@ -407,7 +413,7 @@ async function bootstrapApplication(): Promise<void> {
       },
       readDictationInjectedTexts: () => [...(e2eInjector.injectedTexts ?? [])],
     };
-    cleanupSteps.push(() => {
+    cleanup.add("e2e-hooks", () => {
       e2eGlobal.__tranquilityE2e = undefined;
     });
   }
@@ -417,14 +423,13 @@ async function bootstrapApplication(): Promise<void> {
     : join(appRootDir, "resources/tray");
   const trayController = new TrayController(
     {
-      onOpenLibrary: () => {
-        void settingsWindow?.openRoute("library");
-      },
-      onOpenSettings: () => {
-        void settingsWindow?.openSettings();
+      onOpenLibrary: () => settingsWindow?.openRoute("library") ?? Promise.resolve(),
+      onOpenSettings: () => settingsWindow?.openSettings() ?? Promise.resolve(),
+      onReloadApp: () => {
+        lifecycleController.requestReloadApp();
       },
       onQuit: () => {
-        app.quit();
+        lifecycleController.requestQuit();
       },
       onReadAloudCommand: (command: ReadAloudCommand) => {
         void readAloudCommandDispatcher
@@ -451,7 +456,7 @@ async function bootstrapApplication(): Promise<void> {
       },
     },
   );
-  cleanupSteps.push(() => trayController.destroy());
+  cleanup.add("tray", () => trayController.destroy());
 
   const isGoogleDriveConnectedInSettings = (): boolean => {
     const storage = settingsStore.get().storage;
@@ -582,20 +587,20 @@ async function bootstrapApplication(): Promise<void> {
       sync: storageSyncPort,
       libraryBackup: libraryBackupPort,
       onLibraryMutated: () => {
-        if (!isQuitting) {
+        if (!lifecycleController.isQuitting()) {
           syncEngine.notifyLibraryChanged();
         }
       },
     },
   );
-  cleanupSteps.push(() => unregisterIpc());
+  cleanup.add("ipc-handlers", () => unregisterIpc());
 
   await appController.initialize();
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   await mcpServerController.setEnabled(initialSettings.general.mcpServerEnabled);
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   dockPolicy.applyStartup();
@@ -603,11 +608,11 @@ async function bootstrapApplication(): Promise<void> {
   trayController.create();
 
   await overlayController.create(initialSettings.general.showOverlay);
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   await settingsWindow.createOrShow(dockPolicy.shouldShowWindowInitially());
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   updateService.scheduleLaunchCheck();
@@ -618,7 +623,7 @@ async function bootstrapApplication(): Promise<void> {
 }
 
 app.on("activate", () => {
-  if (isQuitting) {
+  if (lifecycleController.isQuitting()) {
     return;
   }
   void activeSettingsWindow?.createOrShow(true);
@@ -629,14 +634,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", (event) => {
-  if (isQuitting) {
-    return;
-  }
-  event.preventDefault();
-  isQuitting = true;
-  void runCleanupSteps().finally(() => {
-    app.exit(0);
-  });
+  lifecycleController.handleBeforeQuit(event);
 });
 
 if (
@@ -652,8 +650,6 @@ void app.whenReady().then(async () => {
     await bootstrapApplication();
   } catch (err) {
     process.stderr.write(`Tranquility bootstrap failed: ${String(err)}\n`);
-    isQuitting = true;
-    await runCleanupSteps();
-    app.exit(1);
+    await lifecycleController.exitAfterStartupFailure();
   }
 });

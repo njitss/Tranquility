@@ -92,6 +92,8 @@ class FakeDictationEngine implements DictationEngine {
   public disposeCalls = 0;
   public startHandler?: (request: DictationEngineStartRequest) => Promise<void> | void;
   public stopHandler?: () => Promise<DictationStopResult> | DictationStopResult;
+  public cancelHandler?: () => Promise<void> | void;
+  public disposeHandler?: () => Promise<void> | void;
 
   async getStatus(): Promise<DictationEngineStatus> {
     return this.status;
@@ -107,12 +109,14 @@ class FakeDictationEngine implements DictationEngine {
     return this.stopHandler ? await this.stopHandler() : { text: "  Hello world  " };
   }
 
-  cancel(): void {
+  cancel(): Promise<void> | void {
     this.cancelCalls += 1;
+    return this.cancelHandler?.();
   }
 
-  dispose(): void {
+  dispose(): Promise<void> | void {
     this.disposeCalls += 1;
+    return this.disposeHandler?.();
   }
 }
 
@@ -307,6 +311,55 @@ describe("DictationCoordinator", () => {
     await Promise.resolve();
     expect(stopHarness.engine.cancelCalls).toBe(1);
     expect(stopHarness.injector.injected).toEqual([]);
+  });
+
+  it("awaits engine cancellation and disposal during dispose without duplicate cleanup", async () => {
+    const h = createHarness();
+    const cancelGate = deferred();
+    const disposeGate = deferred();
+    h.engine.cancelHandler = () => cancelGate.promise;
+    h.engine.disposeHandler = () => disposeGate.promise;
+    h.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(h.lastOverlay()?.phase).toBe("recording"));
+
+    const disposePromise = h.coordinator.dispose();
+    expect(h.engine.cancelCalls).toBe(1);
+    expect(h.engine.disposeCalls).toBe(1);
+    let resolved = false;
+    void disposePromise.then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    cancelGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    disposeGate.resolve();
+    await expect(disposePromise).resolves.toBeUndefined();
+    await expect(h.coordinator.dispose()).resolves.toBeUndefined();
+    expect(h.engine.cancelCalls).toBe(1);
+    expect(h.engine.disposeCalls).toBe(1);
+  });
+
+  it("bounds hung engine disposal during dispose", async () => {
+    const h = createHarness();
+    vi.useFakeTimers();
+    try {
+      h.engine.disposeHandler = () => new Promise<void>(() => {});
+      const disposePromise = h.coordinator.dispose();
+      let resolved = false;
+      void disposePromise.then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(disposePromise).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("recovers from start and stop errors with quiet error overlays and no stuck state", async () => {

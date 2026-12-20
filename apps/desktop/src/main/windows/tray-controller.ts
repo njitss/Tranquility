@@ -58,10 +58,11 @@ export interface TrayStateStream {
 }
 
 export interface TrayControllerActions {
-  onOpenLibrary: () => void;
-  onOpenSettings: () => void;
-  onQuit: () => void;
-  onReadAloudCommand: (command: ReadAloudCommand) => void;
+  onOpenLibrary: () => void | Promise<void>;
+  onOpenSettings: () => void | Promise<void>;
+  onReloadApp: () => void | Promise<void>;
+  onQuit: () => void | Promise<void>;
+  onReadAloudCommand: (command: ReadAloudCommand) => void | Promise<void>;
 }
 
 export interface TrayControllerOptions {
@@ -100,7 +101,7 @@ export class TrayController {
     this.tray = new Tray(this.iconFactory.createAppIcon());
     this.tray.setToolTip("Tranquility");
     this.clickHandler = () => {
-      this.actions.onOpenSettings();
+      this.dispatchAsync("Open Settings", () => this.actions.onOpenSettings());
     };
     this.tray.on("click", this.clickHandler);
 
@@ -209,16 +210,20 @@ export class TrayController {
     template.push(
       {
         label: "Open Library",
-        click: () => this.dispatchAsync(() => this.actions.onOpenLibrary()),
+        click: () => this.dispatchAsync("Open Library", () => this.actions.onOpenLibrary()),
       },
       {
         label: "Open Settings",
-        click: () => this.dispatchAsync(() => this.actions.onOpenSettings()),
+        click: () => this.dispatchAsync("Open Settings", () => this.actions.onOpenSettings()),
       },
       { type: "separator" },
       {
+        label: "Reload App",
+        click: () => this.dispatchAsync("Reload App", () => this.actions.onReloadApp()),
+      },
+      {
         label: "Quit Tranquility",
-        click: () => this.dispatchAsync(() => this.actions.onQuit()),
+        click: () => this.dispatchAsync("Quit Tranquility", () => this.actions.onQuit()),
       },
     );
 
@@ -232,7 +237,7 @@ export class TrayController {
   ): MenuItemConstructorOptions {
     const item: MenuItemConstructorOptions = {
       label,
-      click: () => this.dispatchAsync(() => this.actions.onReadAloudCommand(command)),
+      click: () => this.dispatchAsync(label, () => this.actions.onReadAloudCommand(command)),
     };
     if (this.platform === "darwin") {
       item.icon = this.getTemplateIcon(iconName);
@@ -251,7 +256,13 @@ export class TrayController {
     return icon;
   }
 
-  private dispatchAsync(callback: () => void): void {
-    setTimeout(callback, 0);
+  private dispatchAsync(label: string, callback: () => void | Promise<void>): void {
+    setTimeout(() => {
+      void Promise.resolve()
+        .then(callback)
+        .catch((err) => {
+          process.stderr.write(`Tranquility tray ${label} action failed: ${String(err)}\n`);
+        });
+    }, 0);
   }
 }

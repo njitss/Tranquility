@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import hashlib
 import importlib.util
 import math
@@ -33,6 +34,16 @@ _DONE = object()
 
 # Single shared Metal worker serializes MLX load/inference across Kokoro and Qwen3.
 _MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-tts")
+
+
+def release_mlx_resources() -> None:
+    """Release Python references and MLX Metal caches after unloading a model."""
+    gc.collect()
+    mx = sys.modules.get("mlx.core")
+    clear_cache = getattr(mx, "clear_cache", None)
+    if callable(clear_cache):
+        with contextlib.suppress(Exception):
+            clear_cache()
 
 
 def expressiveness_to_temperature(expressiveness: Any = None) -> float:
@@ -290,6 +301,7 @@ class _MLXTTSProviderBase(TTSProvider):
     async def unload(self) -> None:
         self._cancel_generation += 1
         self._model = None
+        release_mlx_resources()
         self._active_model_id = None
         self._pending_model_id = None
         self._config = {}

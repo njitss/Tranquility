@@ -267,6 +267,7 @@ function createHarness() {
   const actions = {
     onOpenLibrary: vi.fn(),
     onOpenSettings: vi.fn(),
+    onReloadApp: vi.fn(),
     onQuit: vi.fn(),
     onReadAloudCommand: (command: ReadAloudCommand) => {
       void dispatcher.dispatch(command).catch(() => {});
@@ -324,7 +325,13 @@ describe("TrayController Read-Aloud integration", () => {
     harness.openBooks.add("book-1");
 
     const builds = () => electronMocks.buildFromTemplate.mock.calls.length;
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
     expect(builds()).toBe(1);
 
     // Loading: speak() is still awaiting the worker and no active session exists.
@@ -339,7 +346,13 @@ describe("TrayController Read-Aloud integration", () => {
     );
     await vi.waitFor(() => expect(resolveSpeak).toBeDefined());
     expect(harness.appController.getState().overlay.phase).toBe("idle");
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
     expect(builds()).toBe(1);
 
     // Preparing: the worker stream starts before the speak response resolves.
@@ -355,12 +368,24 @@ describe("TrayController Read-Aloud integration", () => {
       sessionId: "sess-1",
       ownerBookId: "book-1",
     });
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
     expect(builds()).toBe(1);
 
     resolveSpeak({ session_id: "sess-1", sentence_count: 2, status: "started" });
     await pendingSpeak;
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
     expect(builds()).toBe(1);
 
     // First sentence makes playback visible with the full Reading Room Paragraph set.
@@ -383,6 +408,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
     const buildsAfterPlaying = builds();
@@ -442,7 +468,13 @@ describe("TrayController Read-Aloud integration", () => {
       timestamp_ms: 14,
     });
     expect(harness.appController.getState().overlay.phase).toBe("error");
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
   });
 
   it("hides Paragraph items for generic sessions and verifies pause/resume, sentence boundaries, and Stop via tray clicks", async () => {
@@ -463,6 +495,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
 
@@ -529,7 +562,13 @@ describe("TrayController Read-Aloud integration", () => {
       session_id: "sess-1",
     });
     expect(harness.appController.getState().overlay.phase).toBe("idle");
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
 
     // Stop cancels an active generic session to idle.
     await harness.appController.speak({ text: "Alpha. Beta.", policy: "interrupt" });
@@ -573,6 +612,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
 
@@ -619,7 +659,13 @@ describe("TrayController Read-Aloud integration", () => {
       ownerBookId: null,
       subtitle: null,
     });
-    expect(menuLabels()).toEqual(["Open Library", "Open Settings", "---", "Quit Tranquility"]);
+    expect(menuLabels()).toEqual([
+      "Open Library",
+      "Open Settings",
+      "---",
+      "Reload App",
+      "Quit Tranquility",
+    ]);
 
     resolveGenericSpeak({ session_id: "sess-2", sentence_count: 1, status: "started" });
     await pendingGeneric;
@@ -638,6 +684,7 @@ describe("TrayController Read-Aloud integration", () => {
       "Open Library",
       "Open Settings",
       "---",
+      "Reload App",
       "Quit Tranquility",
     ]);
   });

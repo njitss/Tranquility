@@ -554,10 +554,13 @@ class ModelLifecycleManager:
                 await self._cancel_job(job)
         async with self._locks[kind]:
             current_pid = self._active_provider_ids[kind]
-            if current_pid is not None:
-                provider = self._registry.get(kind, current_pid)
-                await provider.unload()
-                self._active_provider_ids[kind] = None
+            try:
+                if current_pid is not None:
+                    provider = self._registry.get(kind, current_pid)
+                    await provider.unload()
+            finally:
+                if current_pid is not None:
+                    self._active_provider_ids[kind] = None
             self._last_errors[kind] = None
             self._publish_event(
                 ModelStateEvent(
@@ -577,9 +580,14 @@ class ModelLifecycleManager:
             )
 
     async def unload_all(self) -> None:
-        await self.unload_model("stt")
-        await self.unload_model("tts")
-        self._close_subscribers()
+        try:
+            for kind in ("stt", "tts"):
+                try:
+                    await self.unload_model(kind)
+                except Exception:
+                    continue
+        finally:
+            self._close_subscribers()
 
     def _find_provider_and_kind(
         self, provider_id: str
