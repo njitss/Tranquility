@@ -135,6 +135,10 @@ export class SettingsStore {
           ? { ...this.current.tts.providerConfig, ...validatedPatch.tts.providerConfig }
           : this.current.tts.providerConfig,
       },
+      storage: {
+        ...this.current.storage,
+        ...(validatedPatch.storage ?? {}),
+      },
       appearance: {
         ...this.current.appearance,
         ...(validatedPatch.appearance ?? {}),

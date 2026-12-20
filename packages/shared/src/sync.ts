@@ -211,3 +211,58 @@ export const SyncSnapshotSchema = z
   })
   .strict();
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
+
+export const SyncPhaseSchema = z.enum(["not-connected", "syncing", "synced", "paused", "error"]);
+export type SyncPhase = z.infer<typeof SyncPhaseSchema>;
+
+export const SyncErrorReasonSchema = z.enum([
+  "folder-unavailable",
+  "permission-denied",
+  "provider-timeout",
+  "newer-format",
+  "corrupt-remote",
+  "write-failed",
+]);
+export type SyncErrorReason = z.infer<typeof SyncErrorReasonSchema>;
+
+export const SyncStateSnapshotSchema = z
+  .object({
+    phase: SyncPhaseSchema,
+    connectedFolderPath: z.string().min(1).nullable(),
+    lastSyncedAt: SyncTimestampSchema.nullable(),
+    pendingCount: z.number().int().nonnegative(),
+    errorReason: SyncErrorReasonSchema.nullable(),
+  })
+  .strict();
+export type SyncStateSnapshot = z.infer<typeof SyncStateSnapshotSchema>;
+
+export const SyncFolderCandidateSchema = z
+  .object({
+    label: z.string().min(1),
+    path: z.string().min(1),
+  })
+  .strict();
+export type SyncFolderCandidate = z.infer<typeof SyncFolderCandidateSchema>;
+
+export const SyncFolderPickResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("picked"), path: z.string().min(1) }).strict(),
+  z.object({ status: z.literal("cancelled") }).strict(),
+]);
+export type SyncFolderPickResult = z.infer<typeof SyncFolderPickResultSchema>;
+
+export const SyncConnectErrorReasonSchema = z.enum([
+  "invalid-folder",
+  "folder-unavailable",
+  "permission-denied",
+  "provider-timeout",
+  "newer-format",
+  "corrupt-remote",
+  "write-failed",
+]);
+export type SyncConnectErrorReason = z.infer<typeof SyncConnectErrorReasonSchema>;
+
+export const SyncConnectResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("connected") }).strict(),
+  z.object({ status: z.literal("error"), reason: SyncConnectErrorReasonSchema }).strict(),
+]);
+export type SyncConnectResult = z.infer<typeof SyncConnectResultSchema>;

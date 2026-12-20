@@ -289,7 +289,6 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
     highlights: sortRecordsById(parsed.highlights),
     notes: sortRecordsById(parsed.notes),
     bookmarks: sortRecordsById(parsed.bookmarks),
-    highlightPalette: sortRecordsById(parsed.highlightPalette),
   };
 }
 
