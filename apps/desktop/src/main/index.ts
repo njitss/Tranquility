@@ -246,7 +246,11 @@ async function bootstrapApplication(): Promise<void> {
     sendToReadingRoomWindow: (bookId, message) =>
       readerWindowManager.sendReadAloudCommand(bookId, message),
     dispatchGeneric: (command, options) =>
-      appController.dispatchGenericReadAloudCommand(command, options?.expectedSessionId),
+      appController.dispatchGenericReadAloudCommand(
+        command,
+        options?.expectedSessionId,
+        options?.requesterBookId,
+      ),
   });
 
   if (runtime.headlessE2e) {
@@ -313,9 +317,10 @@ async function bootstrapApplication(): Promise<void> {
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
-      stopReadAloud: (request) =>
+      stopReadAloud: (request, requesterBookId) =>
         readAloudCommandDispatcher.dispatch("stop", {
           expectedSessionId: request.expectedSessionId,
+          requesterBookId,
         }),
       updateService,
     },

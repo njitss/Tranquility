@@ -191,6 +191,10 @@ export class ReadingRoomReadAloudController {
     return this.activeSessionId;
   }
 
+  getErrorSessionId(): string | null {
+    return this.status === "error" ? this.errorSessionId : null;
+  }
+
   private emit(): void {
     if (!this.disposed) {
       this.onChange(this.getSnapshot());

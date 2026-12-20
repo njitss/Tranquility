@@ -318,11 +318,18 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
       return true;
     },
     dispatchGeneric: (command, dispatchOptions) =>
-      coordinator.handleReadAloudCommand(command, dispatchOptions?.expectedSessionId),
+      coordinator.handleReadAloudCommand(
+        command,
+        dispatchOptions?.expectedSessionId,
+        dispatchOptions?.requesterBookId,
+      ),
   });
 
-  const stopReadAloud = (request: ReadAloudStopRequest): Promise<void> =>
-    dispatcher.dispatch("stop", { expectedSessionId: request.expectedSessionId });
+  const stopReadAloud = (request: ReadAloudStopRequest, requesterBookId?: string): Promise<void> =>
+    dispatcher.dispatch("stop", {
+      expectedSessionId: request.expectedSessionId,
+      requesterBookId,
+    });
 
   const fakeController = {
     onSettingsChanged: () => () => {},
@@ -334,15 +341,35 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
     vi.fn(async () => true),
     undefined,
     undefined,
-    { stopReadAloud },
+    {
+      stopReadAloud,
+      resolveOwnerBookId: (webContentsId) => {
+        if (webContentsId === 101) {
+          return "book-1";
+        }
+        if (webContentsId === 102) {
+          return "book-2";
+        }
+        return null;
+      },
+    },
   );
 
-  const invokeStop = async (request?: ReadAloudStopRequest): Promise<void> => {
+  const invokeStop = async (
+    request?: ReadAloudStopRequest,
+    requesterBookId?: string,
+  ): Promise<void> => {
     const handler = electronMocks.handlers.get(IPC_CHANNELS.READ_ALOUD_STOP);
     if (!handler) {
       throw new Error("Missing Read-Aloud stop handler");
     }
-    await handler({}, request);
+    const event =
+      requesterBookId === "book-1"
+        ? { sender: { id: 101 } }
+        : requesterBookId === "book-2"
+          ? { sender: { id: 102 } }
+          : {};
+    await handler(event, request);
     await deliveryChain;
     await flushPromises();
   };
@@ -467,7 +494,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
           await harness.dispatcher.dispatch("stop");
           await harness.flushDeliveries();
         } else if (surface === "FAB") {
-          await harness.invokeStop();
+          await harness.invokeStop(undefined, "book-1");
         } else {
           await harness.invokeStop({ expectedSessionId: "sess-1" });
         }
@@ -510,6 +537,124 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       }
     },
   );
+
+  it("does not let a non-owner FAB loading Stop cancel another book's pending preparation while owner Stop still cancels", async () => {
+    const harness = await createStopHarness();
+    let resolveBook2Speak!: (response: TTSSpeakResponse) => void;
+    let book2Controller: ReadingRoomReadAloudController | null = null;
+    try {
+      harness.workerClient.ttsState = "loading";
+      const book1Pending = harness.coordinator.speakText(
+        { text: "Book one pending.", policy: "interrupt" },
+        "book-1",
+      );
+      await vi.waitFor(() =>
+        expect(harness.overlays.at(-1)).toMatchObject({
+          phase: "speaking",
+          subtitle: "Preparing speech…",
+          sessionId: null,
+        }),
+      );
+      expect(harness.coordinator.getActivePlayback()).toEqual({
+        sessionId: null,
+        ownerBookId: null,
+      });
+
+      const book2Reader = createFakeReaderPort([{ html: "<p>Book two loading.</p>" }]);
+      book2Controller = new ReadingRoomReadAloudController({
+        bookId: "book-2",
+        reader: book2Reader.port,
+        tts: {
+          speak: () =>
+            new Promise<TTSSpeakResponse>((resolve) => {
+              resolveBook2Speak = resolve;
+            }),
+          controlSpeech: async (request) => ({
+            session_id: request.session_id ?? "sess-book-2",
+            status: request.action === "cancel" ? "cancelled" : "speaking",
+            sentence_index: 0,
+          }),
+        },
+        chapterPauseMs: 10,
+        onChange: () => {},
+      });
+      const book2Play = book2Controller.play();
+      await vi.waitFor(() => expect(book2Controller?.getSnapshot().status).toBe("loading"));
+
+      // Book 2 FAB loading Stop is payload-free but attributed to Book 2 and must not cancel Book 1.
+      await harness.invokeStop(undefined, "book-2");
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "speaking",
+        subtitle: "Preparing speech…",
+        sessionId: null,
+      });
+      expect(harness.workerClient.controlCalls).toEqual([]);
+      expect(harness.workerClient.speakCalls).toEqual([]);
+      expect(book2Controller.getSnapshot().status).toBe("loading");
+
+      // Book 1 owner FAB loading Stop still cancels its own pending preparation.
+      await harness.invokeStop(undefined, "book-1");
+      await expect(book1Pending).resolves.toEqual({
+        session_id: "cancelled",
+        sentence_count: 0,
+        status: "queued",
+      });
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "idle",
+        sessionId: null,
+        errorMessage: null,
+      });
+      expect(harness.workerClient.controlCalls).toEqual([]);
+      expect(harness.workerClient.speakCalls).toEqual([]);
+
+      book2Controller.dispose();
+      resolveBook2Speak({ session_id: "sess-book-2", sentence_count: 1, status: "started" });
+      await book2Play;
+    } finally {
+      book2Controller?.dispose();
+      await harness.cleanup();
+    }
+  });
+
+  it("clears both local Reading Room error and shared overlay on FAB Stop during terminal error", async () => {
+    const harness = await createStopHarness();
+    try {
+      await harness.controller.play();
+      await flushPromises();
+      harness.workerClient.emitStreamEvent({
+        type: "error",
+        session_id: "sess-1",
+        message: "Owned Read-Aloud failed",
+        recoverable: false,
+        timestamp_ms: 75,
+      });
+      expect(harness.controller.getSnapshot()).toMatchObject({
+        status: "error",
+        errorMessage: "Owned Read-Aloud failed",
+      });
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "error",
+        sessionId: "sess-1",
+      });
+      const errorSessionId = harness.controller.getErrorSessionId();
+      expect(errorSessionId).toBe("sess-1");
+
+      await harness.controller.stop();
+      await harness.invokeStop({ expectedSessionId: errorSessionId ?? undefined }, "book-1");
+
+      expect(harness.controller.getSnapshot()).toMatchObject({
+        status: "idle",
+        errorMessage: null,
+      });
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "idle",
+        sessionId: null,
+        errorMessage: null,
+      });
+    } finally {
+      await harness.cleanup();
+    }
+  });
 
   it("cancels ownerless selection, MCP, and Test Playback sessions through the coordinator with duplicate stops as no-ops", async () => {
     const harness = await createStopHarness();

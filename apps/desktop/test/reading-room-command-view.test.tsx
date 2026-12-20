@@ -16,6 +16,7 @@ const controllerMocks = vi.hoisted(() => {
     handleReadAloudCommand: ReturnType<typeof vi.fn>;
     handleOverlayState: ReturnType<typeof vi.fn>;
     getActiveSessionId: ReturnType<typeof vi.fn>;
+    getErrorSessionId: ReturnType<typeof vi.fn>;
     getSnapshot: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
@@ -25,6 +26,7 @@ const controllerMocks = vi.hoisted(() => {
     handleReadAloudCommand = vi.fn(async () => {});
     handleOverlayState = vi.fn();
     getActiveSessionId = vi.fn<() => string | null>(() => null);
+    getErrorSessionId = vi.fn<() => string | null>(() => null);
     getSnapshot = vi.fn<() => { status: string }>(() => ({ status: "playing" }));
     stop = vi.fn(async () => {});
     dispose = vi.fn();
@@ -154,6 +156,13 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
       fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
       expect(controller?.stop).toHaveBeenCalledTimes(2);
       expect(stopReadAloud).toHaveBeenLastCalledWith({});
+
+      // Error FAB Stop resets locally and routes the error session to clear shared overlay state.
+      controller?.getSnapshot.mockReturnValue({ status: "error" });
+      controller?.getErrorSessionId.mockReturnValue("sess-error");
+      fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
+      expect(controller?.stop).toHaveBeenCalledTimes(3);
+      expect(stopReadAloud).toHaveBeenLastCalledWith({ expectedSessionId: "sess-error" });
 
       unmount();
       expect(unsubCommand).toHaveBeenCalledTimes(1);

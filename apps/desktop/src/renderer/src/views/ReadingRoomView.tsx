@@ -1456,10 +1456,11 @@ export function ReadingRoomView({
     }
     const snapshot = controller.getSnapshot();
     const expectedSessionId = controller.getActiveSessionId();
+    const bridge = window.tranquility;
     if (snapshot.status === "loading") {
-      if (typeof window.tranquility?.stopReadAloud === "function") {
+      if (typeof bridge?.stopReadAloud === "function") {
         // Let the owner-aware stop command drive the loading controller reset and immediate cancel.
-        void window.tranquility.stopReadAloud({}).catch(() => {
+        void bridge.stopReadAloud({}).catch(() => {
           void controller.stop();
         });
         return;
@@ -1467,9 +1468,17 @@ export function ReadingRoomView({
       void controller.stop();
       return;
     }
+    if (snapshot.status === "error") {
+      const errorSessionId = controller.getErrorSessionId();
+      void controller.stop();
+      if (errorSessionId && typeof bridge?.stopReadAloud === "function") {
+        void bridge.stopReadAloud({ expectedSessionId: errorSessionId }).catch(() => {});
+      }
+      return;
+    }
     void controller.stop();
-    if (expectedSessionId && typeof window.tranquility?.stopReadAloud === "function") {
-      void window.tranquility.stopReadAloud({ expectedSessionId }).catch(() => {});
+    if (expectedSessionId && typeof bridge?.stopReadAloud === "function") {
+      void bridge.stopReadAloud({ expectedSessionId }).catch(() => {});
     }
   };
 

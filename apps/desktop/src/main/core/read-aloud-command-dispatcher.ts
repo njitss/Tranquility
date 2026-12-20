@@ -14,6 +14,7 @@ export interface ReadAloudCommandDispatcherPorts {
 
 export interface ReadAloudDispatchOptions {
   expectedSessionId?: string;
+  requesterBookId?: string;
 }
 
 /**
@@ -36,6 +37,15 @@ export class ReadAloudCommandDispatcher {
     ) {
       return;
     }
+    const requesterBookId = options.requesterBookId;
+    if (requesterBookId !== undefined) {
+      if (sessionId !== null && ownerBookId !== requesterBookId) {
+        return;
+      }
+      if (sessionId === null && ownerBookId !== null && ownerBookId !== requesterBookId) {
+        return;
+      }
+    }
     if (sessionId && ownerBookId) {
       let delivered = false;
       try {
@@ -55,6 +65,7 @@ export class ReadAloudCommandDispatcher {
       if (
         lastOwner?.sessionId &&
         lastOwner.ownerBookId &&
+        (requesterBookId === undefined || requesterBookId === lastOwner.ownerBookId) &&
         (options.expectedSessionId === undefined ||
           options.expectedSessionId === lastOwner.sessionId)
       ) {

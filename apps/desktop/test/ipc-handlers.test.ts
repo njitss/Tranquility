@@ -598,9 +598,10 @@ describe("registerIpcHandlers", () => {
     );
   });
 
-  it("resolves Reading Room ownerBookId on TTS_SPEAK and opens Settings on WINDOW_OPEN_SETTINGS", async () => {
+  it("resolves Reading Room ownerBookId on TTS_SPEAK and owner-attributed Stop, and opens Settings on WINDOW_OPEN_SETTINGS", async () => {
     const { controller } = createFakeController();
     const onOpenSettings = vi.fn(async () => {});
+    const stopReadAloud = vi.fn(async () => {});
 
     registerIpcHandlers(
       controller as unknown as AppController,
@@ -609,6 +610,7 @@ describe("registerIpcHandlers", () => {
       undefined,
       {
         onOpenSettings,
+        stopReadAloud,
         resolveOwnerBookId: (webContentsId) => (webContentsId === 42 ? "book-epub-1" : null),
       },
     );
@@ -616,6 +618,12 @@ describe("registerIpcHandlers", () => {
     const speakHandler = electronMocks.handlers.get(IPC_CHANNELS.TTS_SPEAK);
     await speakHandler?.({ sender: { id: 42 } }, { text: "Hello chapter." });
     expect(controller.speak).toHaveBeenCalledWith({ text: "Hello chapter." }, "book-epub-1");
+
+    const stopHandler = electronMocks.handlers.get(IPC_CHANNELS.READ_ALOUD_STOP);
+    await stopHandler?.({ sender: { id: 42 } }, {});
+    expect(stopReadAloud).toHaveBeenLastCalledWith({}, "book-epub-1");
+    await stopHandler?.({ sender: { id: 99 } }, {});
+    expect(stopReadAloud).toHaveBeenLastCalledWith({});
 
     await invoke(IPC_CHANNELS.WINDOW_OPEN_SETTINGS);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
