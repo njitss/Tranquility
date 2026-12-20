@@ -9,8 +9,8 @@ The main catalog of books available to the user, organized across **Collections*
 _Avoid_: Library Shelf, E-Books view, Dashboard
 
 **Collection**:
-A user-defined grouping of books inside the **Library**.
-_Avoid_: Section, folder, tag, shelf
+A user-defined grouping of books inside the **Library** that may contain child **Collections**.
+_Avoid_: Section, folder, subcollection, nested folder, tag, shelf
 
 **Reading Room**:
 The focused workspace for reading a book, adjusting typography and page layout, and managing **Annotations**.
@@ -49,8 +49,12 @@ The page colors used for the **Reading Room** reading surface and EPUB content, 
 _Avoid_: Page palette, book theme, reader skin
 
 **Dictation**:
-Speech-to-text transcription of spoken audio into text.
+Speech-to-text transcription of spoken audio into text using a **Dictation Engine**.
 _Avoid_: Voice typing, STT capture
+
+**Dictation Engine**:
+The backend system that converts spoken audio into text for **Dictation**, such as Apple on-device speech recognition. Distinct from **Speech Engine**, which converts text into spoken audio for **Read-Aloud**.
+_Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 
 **Read-Aloud**:
 Text-to-speech playback of written text.

@@ -1,6 +1,7 @@
 import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
 import {
   type AppSettings,
+  DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
   type McpServerStatus,
@@ -11,6 +12,7 @@ import {
   STOPPED_MCP_SERVER_STATUS,
   type TTSControlAction,
   type TranquilityBridge,
+  type UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useEffect, useState } from "react";
 import { DictationSection } from "./settings/DictationSection.js";
@@ -22,6 +24,9 @@ export interface SettingsViewProps {
   bridge?: TranquilityBridge;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  updateState?: UpdateStateSnapshot;
+  onCheckForUpdates?: () => Promise<void> | void;
+  onOpenUpdateRelease?: () => Promise<void> | void;
 }
 
 type SettingsSectionKey = "general" | "tts" | "stt";
@@ -42,10 +47,12 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   permissions: {
     microphone: "prompt",
     accessibility: "prompt",
+    speechRecognition: "prompt",
     inputMonitoring: "prompt",
     postEvent: "prompt",
   },
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
+  dictation: { ...DEFAULT_DICTATION_STATUS },
 };
 
 function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
@@ -58,7 +65,14 @@ function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
 /**
  * Single-column Zen Settings workspace for General, Read-Aloud, and Dictation preferences.
  */
-export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsViewProps) {
+export function SettingsView({
+  bridge,
+  settings,
+  onUpdateSettings,
+  updateState,
+  onCheckForUpdates,
+  onOpenUpdateRelease,
+}: SettingsViewProps) {
   const [desktopState, setDesktopState] = useState<DesktopAppState>(DEFAULT_DESKTOP_STATE);
   const [refreshingWorker, setRefreshingWorker] = useState(false);
   const [ttsModelBusy, setTtsModelBusy] = useState(false);
@@ -217,6 +231,12 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
       "stdio",
       "tranquility-mcp",
       "token",
+      "Updates",
+      "Update",
+      "Version",
+      "Release notes",
+      "GitHub",
+      "Check for updates",
     );
 
   const ttsProvider = desktopState.providers.tts.find((p) => p.id === settings.tts.providerId);
@@ -579,6 +599,9 @@ export function SettingsView({ bridge, settings, onUpdateSettings }: SettingsVie
           mcpServerRegenerating={mcpServerRegenerating}
           onRetryMcpServer={() => void handleRetryMcpServer()}
           onRegenerateMcpServerToken={handleRegenerateMcpServerToken}
+          updateState={updateState}
+          onCheckForUpdates={onCheckForUpdates}
+          onOpenUpdateRelease={onOpenUpdateRelease}
         />
       ) : null}
 
