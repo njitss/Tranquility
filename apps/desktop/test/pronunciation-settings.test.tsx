@@ -78,8 +78,10 @@ function createBridge(
     libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
     speak?: TranquilityBridge["speak"];
     controlSpeech?: TranquilityBridge["controlSpeech"];
+    stopReadAloud?: TranquilityBridge["stopReadAloud"];
   } = {},
 ) {
+  let stateListener: ((next: DesktopAppState) => void) | null = null;
   let entries = structuredClone(options.initialEntries ?? []);
   const list = vi.fn(async () => structuredClone(entries));
   const create = vi.fn(
@@ -136,6 +138,7 @@ function createBridge(
         sentence_index: 0,
       })),
   );
+  const stopReadAloud = vi.fn(options.stopReadAloud ?? (async () => undefined));
   const previewVoiceDesign = vi.fn();
   const bridge: TranquilityBridge = {
     getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
@@ -159,14 +162,35 @@ function createBridge(
     }),
     speak,
     controlSpeech,
+    stopReadAloud: stopReadAloud as TranquilityBridge["stopReadAloud"],
     toggleOverlay: vi.fn().mockResolvedValue(true),
     onSettingsChanged: vi.fn().mockReturnValue(() => {}),
-    onStateChanged: vi.fn().mockReturnValue(() => {}),
+    onStateChanged: vi.fn().mockImplementation((listener: (state: DesktopAppState) => void) => {
+      stateListener = listener;
+      return () => {
+        if (stateListener === listener) {
+          stateListener = null;
+        }
+      };
+    }),
     onNavigate: vi.fn().mockReturnValue(() => {}),
     libraryCall: options.libraryCall ?? (defaultLibraryCall as TranquilityBridge["libraryCall"]),
     previewVoiceDesign: previewVoiceDesign as TranquilityBridge["previewVoiceDesign"],
   };
-  return { bridge, list, create, update, remove, speak, controlSpeech, previewVoiceDesign };
+  return {
+    bridge,
+    list,
+    create,
+    update,
+    remove,
+    speak,
+    controlSpeech,
+    stopReadAloud,
+    previewVoiceDesign,
+    emitState: (next: DesktopAppState) => {
+      stateListener?.(next);
+    },
+  };
 }
 
 const customizedSettings: AppSettings = (() => {
@@ -428,9 +452,9 @@ describe("Settings Pronunciation Lexicon integration", () => {
     );
   });
 
-  it("previews drafts and saved entries through the existing speak/control path with current settings, mock tone note, inline errors, and never Voice Design preview", async () => {
+  it("previews drafts and saved entries through the existing speak/stop path with current settings, mock tone note, inline errors, and never Voice Design preview", async () => {
     let rejectNextSpeak = false;
-    const { bridge, speak, controlSpeech, previewVoiceDesign } = createBridge({
+    const { bridge, speak, controlSpeech, stopReadAloud, previewVoiceDesign } = createBridge({
       initialEntries: [makeEntry("Siobhan", "Shiv-awn")],
       speak: vi.fn(async () => {
         if (rejectNextSpeak) {
@@ -477,10 +501,8 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await act(async () => {
       fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     });
-    expect(controlSpeech).toHaveBeenCalledWith({
-      action: "cancel",
-      session_id: "sess-preview",
-    });
+    expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-preview" });
+    expect(controlSpeech).not.toHaveBeenCalled();
     expect(previewVoiceDesign).not.toHaveBeenCalled();
     expect(within(card).queryByRole("form")).not.toBeInTheDocument();
 
@@ -495,7 +517,8 @@ describe("Settings Pronunciation Lexicon integration", () => {
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: "Stop “Siobhan”" }));
     });
-    expect(controlSpeech).toHaveBeenCalledTimes(2);
+    expect(stopReadAloud).toHaveBeenCalledTimes(2);
+    expect(controlSpeech).not.toHaveBeenCalled();
 
     // Preview errors surface inline with role="alert" and never call Voice Design preview.
     rejectNextSpeak = true;
@@ -520,5 +543,57 @@ describe("Settings Pronunciation Lexicon integration", () => {
     fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
     expect(previewVoiceDesign).not.toHaveBeenCalled();
+  });
+
+  it("clears stale Preview Stop when another owner takes over and never stops the new session through legacy controlSpeech", async () => {
+    const { bridge, stopReadAloud, controlSpeech, emitState } = createBridge({
+      initialEntries: [makeEntry("Siobhan", "Shiv-awn")],
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
+    });
+    expect(within(card).getByRole("button", { name: "Stop “Siobhan”" })).toBeVisible();
+
+    act(() => {
+      emitState(
+        createState({
+          overlay: {
+            phase: "speaking",
+            subtitle: "Reading Room book text.",
+            sessionId: "reading-room-session",
+            ownerBookId: "book-1",
+            sentenceIndex: 0,
+            totalSentences: 3,
+            activeWord: null,
+            errorMessage: null,
+          },
+        }),
+      );
+    });
+
+    expect(within(card).queryByRole("button", { name: "Stop “Siobhan”" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Preview “Siobhan”" })).toBeVisible();
+    expect(stopReadAloud).not.toHaveBeenCalled();
+    expect(controlSpeech).not.toHaveBeenCalled();
+
+    // Starting a fresh preview after the takeover uses the unified owner-aware Stop again.
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Stop “Siobhan”" }));
+    });
+    expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-preview" });
+    expect(controlSpeech).not.toHaveBeenCalled();
   });
 });

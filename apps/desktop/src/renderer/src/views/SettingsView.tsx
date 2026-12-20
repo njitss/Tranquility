@@ -8,7 +8,6 @@ import {
   type ModelStateResponse,
   type OverlayPhase,
   type PartialAppSettings,
-  type PlaybackStatus,
   type PronunciationEntry,
   STOPPED_MCP_SERVER_STATUS,
   type TTSSpeakRequest,
@@ -63,13 +62,6 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   dictation: { ...DEFAULT_DICTATION_STATUS },
 };
 
-function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {
-  if (status === "speaking" || status === "paused" || status === "error") {
-    return status;
-  }
-  return "idle";
-}
-
 async function fetchPronunciationEntriesFromBridge(
   bridge: TranquilityBridge,
 ): Promise<PronunciationEntry[]> {
@@ -111,6 +103,7 @@ export function SettingsView({
   const [pronunciationSaveError, setPronunciationSaveError] = useState<string | null>(null);
   const [pronunciationDeleteError, setPronunciationDeleteError] = useState<string | null>(null);
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -500,16 +493,22 @@ export function SettingsView({
     desktopState.modelDownloads?.[`${settings.tts.providerId}:${settings.tts.modelId}`] ?? null;
 
   useEffect(() => {
+    if (playbackBusy || previewTarget === null) {
+      return;
+    }
     if (
-      !playbackBusy &&
-      (activePlaybackPhase === "idle" ||
-        activePlaybackPhase === "error" ||
-        activePlaybackPhase === "recording" ||
-        activePlaybackPhase === "transcribing")
+      activePlaybackPhase === "idle" ||
+      activePlaybackPhase === "error" ||
+      activePlaybackPhase === "recording" ||
+      activePlaybackPhase === "transcribing" ||
+      (previewSessionId !== null &&
+        activeSessionId !== null &&
+        activeSessionId !== previewSessionId)
     ) {
       setPreviewTarget(null);
+      setPreviewSessionId(null);
     }
-  }, [activePlaybackPhase, playbackBusy]);
+  }, [activePlaybackPhase, activeSessionId, playbackBusy, previewSessionId, previewTarget]);
 
   const buildSpeakRequest = (
     text: string,
@@ -542,7 +541,9 @@ export function SettingsView({
     if (!bridge || typeof bridge.speak !== "function" || playbackBusy) {
       return;
     }
+    previewRequestSeq.current += 1;
     setPreviewTarget(null);
+    setPreviewSessionId(null);
     setPreviewError(null);
     setPlaybackBusy(true);
     try {
@@ -617,6 +618,7 @@ export function SettingsView({
     const seq = ++previewRequestSeq.current;
     setPreviewError(null);
     setPreviewTarget(target);
+    setPreviewSessionId(null);
     setPlaybackBusy(true);
     try {
       const response = await bridge.speak(request);
@@ -629,6 +631,7 @@ export function SettingsView({
           .catch(() => {});
         return;
       }
+      setPreviewSessionId(response.session_id);
       setLocalPlayback({
         phase: "speaking",
         sessionId: response.session_id,
@@ -636,6 +639,7 @@ export function SettingsView({
     } catch (error) {
       if (seq === previewRequestSeq.current) {
         setPreviewTarget(null);
+        setPreviewSessionId(null);
         setPreviewError(error instanceof Error ? error.message : String(error));
       }
     } finally {
@@ -654,23 +658,22 @@ export function SettingsView({
 
   const handleStopPreview = async () => {
     previewRequestSeq.current += 1;
+    const expectedSessionId = previewSessionId ?? activeSessionId;
+    const previewSuperseded =
+      previewSessionId !== null && activeSessionId !== null && activeSessionId !== previewSessionId;
     setPreviewTarget(null);
+    setPreviewSessionId(null);
     setPreviewError(null);
-    if (!bridge || typeof bridge.controlSpeech !== "function") {
+    if (previewSuperseded) {
+      return;
+    }
+    if (!bridge || typeof bridge.stopReadAloud !== "function") {
+      setLocalPlayback({ phase: "idle", sessionId: null });
       return;
     }
     try {
-      const response = await bridge.controlSpeech({
-        action: "cancel",
-        ...(activeSessionId ? { session_id: activeSessionId } : {}),
-      });
-      if (response) {
-        const nextPhase = playbackStatusToPhase(response.status);
-        setLocalPlayback({
-          phase: nextPhase,
-          sessionId: nextPhase === "idle" ? null : response.session_id,
-        });
-      }
+      await bridge.stopReadAloud(expectedSessionId ? { expectedSessionId } : {});
+      setLocalPlayback({ phase: "idle", sessionId: null });
     } catch {
       // Main process remains authoritative via onStateChanged.
     }
