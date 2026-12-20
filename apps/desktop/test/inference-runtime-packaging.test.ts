@@ -830,8 +830,11 @@ describe("macOS dictation helper documentation", () => {
     expect(nativeReadme).toMatch(/OPEN.*release-blocking|release-blocking.*OPEN/i);
     expect(nativeReadme).toMatch(/not yet been verified/i);
     expect(nativeReadme).toMatch(/release is blocked until/i);
-    expect(nativeReadme).toContain("#240/#241");
-    expect(nativeReadme).toMatch(/Coming soon.*placeholder|placeholder.*Coming soon/i);
+    expect(nativeReadme).not.toMatch(
+      /#240\/#241|Coming soon.*placeholder|placeholder.*Coming soon/i,
+    );
+    expect(nativeReadme).toContain("Settings → Dictation");
+    expect(nativeReadme).toContain("Download Language");
     expect(nativeReadme).not.toContain("Use the packaged ad-hoc build for TCC verification.");
     expect(nativeReadme).toContain(
       "Use the installed `/Applications/Tranquility.app` packaged ad-hoc build for TCC verification.",
@@ -873,8 +876,9 @@ describe("macOS dictation helper documentation", () => {
     expect(rootReadme).toContain("Privacy_Microphone");
     expect(rootReadme).toContain("Privacy_SpeechRecognition");
     expect(rootReadme).toContain("## macOS On-Device Dictation Helper");
-    expect(rootReadme).toContain("#240/#241");
-    expect(rootReadme).toMatch(/Coming soon.*placeholder|placeholder.*Coming soon/i);
+    expect(rootReadme).not.toMatch(/#240\/#241|Coming soon.*placeholder|placeholder.*Coming soon/i);
+    expect(rootReadme).toContain("Settings → Dictation");
+    expect(rootReadme).toContain("Download Language");
   });
 
   it("keeps canonical Dictation Engine glossary language and adds no dictation ADR", () => {
