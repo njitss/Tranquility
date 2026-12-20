@@ -92,7 +92,8 @@ export function useThemeOverrides(
   options: UseThemeOverridesOptions = {},
 ): void {
   const { target } = options;
-  const resolvedTarget = target ?? (typeof document !== "undefined" ? document : undefined);
+  const resolvedTarget =
+    target !== undefined ? target : typeof document !== "undefined" ? document : undefined;
 
   useEffect(() => {
     const element = resolveTargetElement(resolvedTarget);

@@ -411,6 +411,36 @@ describe("runtime theme override application", () => {
     expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
   });
 
+  it("does not fall back to the document root when target is explicitly null", () => {
+    applyThemeOverrides(document, {
+      "--tq-primary": "#123456",
+      "--tq-on-surface": "#222222",
+    });
+
+    const { rerender, unmount } = renderHook(
+      ({ overrides }) => useThemeOverrides(overrides, { target: null }),
+      {
+        initialProps: {
+          overrides: { "--tq-background": "#f6efe0" } as Record<string, string>,
+        },
+      },
+    );
+
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#222222");
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+
+    rerender({ overrides: { "--tq-background": "#101112", "--tq-selection": "#334455" } });
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("");
+
+    unmount();
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#222222");
+    clearThemeOverrides(document);
+  });
+
   it("applies overrides from the hook, updates them live, and cleans up on unmount", () => {
     const target = document.createElement("div");
     document.body.append(target);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { tokens } from "@tranquility/design-system";
+import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
 import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -519,6 +519,79 @@ describe("ReadingRoomView", () => {
     expect(region.style.getPropertyValue("--tq-background")).toBe("");
     expect(region.style.getPropertyValue("--tq-selection")).toBe("");
     expect(region.style.getPropertyValue("--tq-primary")).toBe("");
+  });
+
+  it("never leaks section theme overrides onto the document root before the section ref exists", async () => {
+    const repository = createTestLibraryRepository();
+    applyThemeOverrides(document, {
+      "--tq-primary": "#123456",
+      "--tq-background": "#f0f0f0",
+      "--tq-on-surface": "#111111",
+      "--tq-selection": "#dddddd",
+    });
+    const appearance = {
+      appTheme: {
+        activeCustomThemeId: "app-theme",
+        customThemes: [
+          {
+            id: "app-theme",
+            name: "Cozy Evening",
+            baseMode: "standard" as const,
+            colors: {
+              accent: "#123456",
+              background: "#f0f0f0",
+              primaryText: "#111111",
+              selection: "#dddddd",
+            },
+          },
+        ],
+      },
+      readerTheme: {
+        activeCustomThemeId: "reader-theme",
+        customThemes: [
+          {
+            id: "reader-theme",
+            name: "Fog",
+            baseMode: "dark" as const,
+            colors: {
+              pageBackground: "#101112",
+              pageText: "#eeeeee",
+              mutedText: "#aaaaaa",
+              selection: "#334455",
+            },
+          },
+        ],
+      },
+    };
+
+    try {
+      const { unmount } = render(
+        <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
+      );
+      const region = await screen.findByRole("region", { name: /Reading Room/i });
+      await within(region).findByText(/A quiet desk by a north window/i);
+
+      // Root-owned App Theme overrides remain untouched; only the section gets reader overrides.
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+      expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#111111");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("#dddddd");
+
+      expect(region.style.getPropertyValue("--tq-background")).toBe("#101112");
+      expect(region.style.getPropertyValue("--tq-on-surface")).toBe("#eeeeee");
+      expect(region.style.getPropertyValue("--tq-selection")).toBe("#334455");
+
+      unmount();
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      expect(document.documentElement.style.getPropertyValue("--tq-background")).toBe("#f0f0f0");
+      expect(document.documentElement.style.getPropertyValue("--tq-on-surface")).toBe("#111111");
+      expect(document.documentElement.style.getPropertyValue("--tq-selection")).toBe("#dddddd");
+      expect(region.style.getPropertyValue("--tq-background")).toBe("");
+      expect(region.style.getPropertyValue("--tq-selection")).toBe("");
+    } finally {
+      clearThemeOverrides(document);
+      document.documentElement.removeAttribute("style");
+    }
   });
 
   it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
