@@ -591,12 +591,34 @@ export function findSentenceIndexForCfiOrQuoteMatch(
 }
 
 /**
- * Finds a sentence index by matching its CFI or falling back to normalized quote match.
+ * Finds a sentence index by matching its CFI or falling back to a normalized quote match.
+ * Passage selections may be partial quotes, so this retains containment matching.
  */
 export function findSentenceIndexForCfiOrQuote(
   sentences: readonly ReadAloudSentence[],
   cfi?: string | null,
   quote?: string | null,
 ): number {
-  return findSentenceIndexForCfiOrQuoteMatch(sentences, cfi, quote) ?? 0;
+  if (sentences.length === 0) {
+    return 0;
+  }
+  if (cfi) {
+    const exact = sentences.findIndex((s) => s.cfi === cfi);
+    if (exact !== -1) {
+      return exact;
+    }
+  }
+  if (quote) {
+    const normalized = quote.trim().replace(/\s+/g, " ");
+    if (normalized) {
+      const byQuote = sentences.findIndex((s) => {
+        const raw = s.text.trim().replace(/\s+/g, " ");
+        return raw.includes(normalized) || normalized.includes(raw);
+      });
+      if (byQuote !== -1) {
+        return byQuote;
+      }
+    }
+  }
+  return 0;
 }

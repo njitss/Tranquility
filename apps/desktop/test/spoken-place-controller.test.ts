@@ -801,6 +801,25 @@ describe("ReadingRoomReadAloudController persistent Spoken Place", () => {
     idleController.dispose();
   });
 
+  it("matches a partial Read-from-here selection quote without a range", async () => {
+    const reader = createFakeReaderPort([
+      { html: "<p>First sentence. Second sentence speaks a passage. Third sentence.</p>" },
+    ]);
+    const tts = createFakeTtsPort();
+    const controller = new ReadingRoomReadAloudController({
+      bookId: "book-1",
+      reader: reader.port,
+      tts,
+      chapterPauseMs: 800,
+      onChange: () => {},
+    });
+
+    await controller.playFromPassage("epubcfi(/6/2!/4/missing)", "Second sentence speaks");
+
+    expect(tts.speakCalls[0]?.text).toBe("Second sentence speaks a passage.");
+    controller.dispose();
+  });
+
   it("retains the place on pause, manual Stop, and playback error, but clears it at natural book end", async () => {
     vi.useFakeTimers();
     const reader = createFakeReaderPort([{ html: "<p>End one.</p>" }]);
