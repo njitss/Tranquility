@@ -792,7 +792,12 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
       tokenType: "Bearer",
     });
     const gate = deferred<void>();
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
     const fetchMock = vi.fn(async () => {
+      markFetchStarted();
       await gate.promise;
       return tokenResponse({
         access_token: "new-access",
@@ -810,12 +815,70 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     const controller = new AbortController();
     const abortedRefresh = client.getAccessToken({ signal: controller.signal });
     const healthyRefresh = client.getAccessToken();
+    await fetchStarted;
     controller.abort();
     await expect(abortedRefresh).rejects.toMatchObject({ code: "offline" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     gate.resolve();
     await expect(healthyRefresh).resolves.toBe("new-access");
     await expect(store.loadTokens()).resolves.toMatchObject({ accessToken: "new-access" });
+  });
+
+  it("does not start a refresh when disconnect clears tokens while loading stored credentials", async () => {
+    const now = 1_000_000;
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-gd-load-disconnect-"));
+    dirs.push(dir);
+    const store = new GoogleDriveTokenStore({
+      storageDir: dir,
+      cipher: createReversibleCipher(),
+    });
+    await store.saveTokens({
+      accessToken: "old-access",
+      refreshToken: "old-refresh",
+      expiresAt: now,
+      tokenType: "Bearer",
+    });
+    const originalLoad = store.loadTokens.bind(store);
+    let releaseLoad!: () => void;
+    const loadGate = new Promise<void>((resolve) => {
+      releaseLoad = resolve;
+    });
+    let markLoadStarted!: () => void;
+    const loadStarted = new Promise<void>((resolve) => {
+      markLoadStarted = resolve;
+    });
+    let loadCalls = 0;
+    store.loadTokens = async () => {
+      loadCalls += 1;
+      if (loadCalls === 1) {
+        markLoadStarted();
+        await loadGate;
+      }
+      return originalLoad();
+    };
+    const fetchMock = vi.fn();
+    const client = new GoogleDriveOAuthClient({
+      config: CONFIG,
+      tokenStore: store,
+      openExternal: vi.fn(),
+      fetch: fetchMock,
+      clock: () => now,
+    });
+
+    const pendingAccessToken = client.getAccessToken();
+    await loadStarted;
+    const disconnectPromise = client.revokeAndClearTokens();
+    releaseLoad();
+    await expect(pendingAccessToken).rejects.toMatchObject({
+      name: "GoogleDriveAccessTokenError",
+      code: "not-connected",
+    });
+    await disconnectPromise;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [revokeUrl, revokeInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(revokeUrl).toBe(CONFIG.revokeEndpoint);
+    expect(new URLSearchParams(String(revokeInit.body)).get("token")).toBe("old-refresh");
+    await expect(store.loadTokens()).resolves.toBeNull();
   });
 
   it("uses a real one-shot loopback HTTP listener without external network access", async () => {

@@ -450,6 +450,7 @@ export class GoogleDriveOAuthClient {
         "Google Drive sign-in request was cancelled.",
       );
     }
+    const requestGeneration = this.credentialGeneration;
     let tokens: GoogleDriveTokens | null;
     try {
       tokens = await this.withTokenLock(() => this.tokenStore.loadTokens());
@@ -459,6 +460,15 @@ export class GoogleDriveOAuthClient {
         "Secure token storage is unavailable.",
       );
     }
+    if (options.signal?.aborted) {
+      throw new GoogleDriveAccessTokenError(
+        "offline",
+        "Google Drive sign-in request was cancelled.",
+      );
+    }
+    if (requestGeneration !== this.credentialGeneration) {
+      throw new GoogleDriveAccessTokenError("not-connected", "Google Drive was disconnected.");
+    }
     if (!tokens) {
       throw new GoogleDriveAccessTokenError("not-connected", "Google Drive is not connected.");
     }
@@ -466,7 +476,6 @@ export class GoogleDriveOAuthClient {
       return tokens.accessToken;
     }
     if (!this.refreshPromise) {
-      const requestGeneration = this.credentialGeneration;
       this.refreshPromise = this.performRefresh(tokens, requestGeneration).finally(() => {
         this.refreshPromise = null;
       });
@@ -483,6 +492,7 @@ export class GoogleDriveOAuthClient {
       "Google Drive sign-in request was cancelled.",
     );
     if (signal.aborted) {
+      void refreshPromise.catch(() => {});
       return Promise.reject(cancelledError);
     }
     return new Promise<string>((resolve, reject) => {

@@ -347,6 +347,140 @@ describe("GoogleDriveApiClient", () => {
     expect(Buffer.from(confirmed).equals(Buffer.from(bytes))).toBe(true);
   });
 
+  it("queries final resumable upload status after a 308 Range confirms all bytes", async () => {
+    const bytes = new TextEncoder().encode("complete");
+    const uploadRequests: Array<{ range: string; bodyLength: number }> = [];
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("uploadType=resumable") && init?.method === "POST") {
+        return new Response(null, {
+          status: 200,
+          headers: { Location: "https://upload.example.test/session-final-query" },
+        });
+      }
+      if (url.endsWith("/session-final-query") && init?.method === "PUT") {
+        const headers = new Headers(init.headers);
+        const body = init.body as Uint8Array;
+        uploadRequests.push({
+          range: headers.get("Content-Range") ?? "",
+          bodyLength: body?.byteLength ?? 0,
+        });
+        if (uploadRequests.length === 1) {
+          return new Response(null, {
+            status: 308,
+            headers: { Range: `bytes=0-${bytes.byteLength - 1}` },
+          });
+        }
+        return jsonResponse({ ...FILE_RESPONSE, id: "final-query-file", name: "large.epub" });
+      }
+      return jsonResponse({ error: { code: 404 } }, 404);
+    });
+    const client = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: fetchMock,
+      maxAttempts: 1,
+      resumableThresholdBytes: 0,
+      uploadBaseUrl: "https://upload.example.test",
+    });
+
+    await expect(
+      client.uploadFile({
+        parentId: "parent",
+        name: "large.epub",
+        mimeType: "application/epub+zip",
+        bytes,
+      }),
+    ).resolves.toMatchObject({ id: "final-query-file" });
+    expect(uploadRequests).toEqual([
+      {
+        range: `bytes 0-${bytes.byteLength - 1}/${bytes.byteLength}`,
+        bodyLength: bytes.byteLength,
+      },
+      { range: `bytes */${bytes.byteLength}`, bodyLength: 0 },
+    ]);
+  });
+
+  it("fails safely when resumable 308 responses never confirm Range progress", async () => {
+    let putCalls = 0;
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("uploadType=resumable") && init?.method === "POST") {
+        return new Response(null, {
+          status: 200,
+          headers: { Location: "https://upload.example.test/session-stalled" },
+        });
+      }
+      if (url.endsWith("/session-stalled") && init?.method === "PUT") {
+        putCalls += 1;
+        return new Response(null, { status: 308 });
+      }
+      return jsonResponse({ error: { code: 404 } }, 404);
+    });
+    const client = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: fetchMock,
+      maxAttempts: 2,
+      resumableThresholdBytes: 0,
+      uploadBaseUrl: "https://upload.example.test",
+    });
+
+    await expect(
+      client.uploadFile({
+        parentId: "parent",
+        name: "large.epub",
+        mimeType: "application/epub+zip",
+        bytes: new TextEncoder().encode("stalled"),
+      }),
+    ).rejects.toMatchObject({
+      name: "GoogleDriveApiError",
+      kind: "invalid",
+      code: "UPLOAD_STALLED",
+    });
+    expect(putCalls).toBe(2);
+  });
+
+  it("rejects malformed resumable upload Range headers", async () => {
+    let putCalls = 0;
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("uploadType=resumable") && init?.method === "POST") {
+        return new Response(null, {
+          status: 200,
+          headers: { Location: "https://upload.example.test/session-invalid-range" },
+        });
+      }
+      if (url.endsWith("/session-invalid-range") && init?.method === "PUT") {
+        putCalls += 1;
+        return new Response(null, {
+          status: 308,
+          headers: { Range: "bytes=0-1,2-3" },
+        });
+      }
+      return jsonResponse({ error: { code: 404 } }, 404);
+    });
+    const client = new GoogleDriveApiClient({
+      getAccessToken: async () => "token",
+      fetch: fetchMock,
+      maxAttempts: 1,
+      resumableThresholdBytes: 0,
+      uploadBaseUrl: "https://upload.example.test",
+    });
+
+    await expect(
+      client.uploadFile({
+        parentId: "parent",
+        name: "large.epub",
+        mimeType: "application/epub+zip",
+        bytes: new TextEncoder().encode("invalid-range"),
+      }),
+    ).rejects.toMatchObject({
+      name: "GoogleDriveApiError",
+      kind: "invalid",
+      code: "INVALID_UPLOAD_RANGE",
+    });
+    expect(putCalls).toBe(1);
+  });
+
   it("refreshes the access token once on 401 and retries throttled/5xx responses", async () => {
     const tokens = vi.fn().mockResolvedValueOnce("token-1").mockResolvedValueOnce("token-2");
     const authHeaders: string[] = [];
