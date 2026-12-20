@@ -280,6 +280,101 @@ describe("AppleDictationEngine capabilities", () => {
     });
   });
 
+  it("dedupes and filters supported on-device languages and derives asset reasons from capability fields", async () => {
+    for (const [overrides, expectedReason] of [
+      [
+        {
+          engineAvailable: true,
+          localeSupported: true,
+          localeInstalled: false,
+          assetStatus: "supported",
+          reason: null,
+        },
+        "assets-missing",
+      ],
+      [
+        {
+          engineAvailable: true,
+          localeSupported: true,
+          localeInstalled: false,
+          assetStatus: "downloading",
+          reason: null,
+        },
+        "assets-downloading",
+      ],
+      [
+        {
+          engineAvailable: true,
+          localeSupported: true,
+          localeInstalled: false,
+          assetStatus: "unsupported",
+          reason: null,
+        },
+        "locale-unsupported",
+      ],
+    ] as const) {
+      const child = new FakeChildProcess();
+      const { engine } = createEngine(() => child as unknown as ChildProcess);
+      const statusPromise = engine.getStatus();
+      child.emitStdout(
+        `${JSON.stringify(
+          capabilitiesEvent({
+            ...overrides,
+            supportedLanguages: [
+              {
+                id: "en-US",
+                label: "English (United States)",
+                onDevice: true,
+                assetStatus: "supported",
+              },
+              {
+                id: "en-US",
+                label: "Duplicate English",
+                onDevice: true,
+                assetStatus: "installed",
+              },
+              {
+                id: "nl-NL",
+                label: "Dutch (Netherlands)",
+                onDevice: false,
+                assetStatus: "installed",
+              },
+              {
+                id: "fr-FR",
+                label: "French (France)",
+                onDevice: true,
+                assetStatus: "unsupported",
+              },
+              {
+                id: "de-DE",
+                label: "German (Germany)",
+                onDevice: true,
+                assetStatus: "installed",
+              },
+            ],
+          }),
+        )}\n`,
+      );
+      const status = await statusPromise;
+      expect(status.state, expectedReason).toBe("unavailable");
+      expect(status.reason, expectedReason).toBe(expectedReason);
+      expect(status.supportedLanguages, expectedReason).toEqual([
+        {
+          id: "en-US",
+          label: "English (United States)",
+          onDevice: true,
+          assetStatus: "downloadable",
+        },
+        {
+          id: "de-DE",
+          label: "German (Germany)",
+          onDevice: true,
+          assetStatus: "installed",
+        },
+      ]);
+    }
+  });
+
   it("maps helper spawn error, early exit, timeout, and malformed/oversized output to helper-unavailable/helper-crashed safely", async () => {
     // Spawn throws synchronously.
     const thrown = createEngine(() => {

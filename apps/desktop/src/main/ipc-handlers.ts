@@ -269,6 +269,9 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING, () =>
     controller.requestInputMonitoringPermission(),
   );
+  ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION, () =>
+    controller.requestSpeechRecognitionPermission(),
+  );
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
 
   ipcMain.handle(

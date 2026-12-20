@@ -1513,6 +1513,7 @@ final class DictationSessionController: @unchecked Sendable {
     private var capture: AudioInputCapture?
     private var modernSessionHandle: UnsafeMutableRawPointer?
     private var fallbackRuntime: FallbackRecognitionRuntime?
+    private var permissionTimer: DispatchSourceTimer?
 
     private func emitSessionEvent(
         type: String,
@@ -1548,9 +1549,49 @@ final class DictationSessionController: @unchecked Sendable {
         capture = nil
     }
 
+    private func stopPermissionMonitor() {
+        permissionTimer?.cancel()
+        permissionTimer = nil
+    }
+
+    private func startPermissionMonitor(api: String) {
+        stopPermissionMonitor()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        timer.setEventHandler { [weak self] in
+            guard let self,
+                  !self.terminalEmitted,
+                  self.phase == .recording || self.phase == .stopping else {
+                return
+            }
+            let microphone = microphoneAuthorizationStatus()
+            if microphone != "granted" {
+                self.failAndExit(
+                    code: microphone == "prompt"
+                        ? "microphone-permission-needed"
+                        : "microphone-permission-denied"
+                )
+                return
+            }
+            if api == "sf-speech" {
+                let speech = speechRecognitionAuthorizationStatus()
+                if speech != "granted" {
+                    self.failAndExit(
+                        code: speech == "prompt"
+                            ? "speech-permission-needed"
+                            : "speech-permission-denied"
+                    )
+                }
+            }
+        }
+        timer.resume()
+        permissionTimer = timer
+    }
+
     private func finishFinal(text: String) {
         guard !terminalEmitted else { return }
         terminalEmitted = true
+        stopPermissionMonitor()
         stopAudioCapture()
         fallbackRuntime?.task = nil
         fallbackRuntime = nil
@@ -1567,6 +1608,7 @@ final class DictationSessionController: @unchecked Sendable {
     private func failAndExit(code: String) {
         guard !terminalEmitted else { return }
         terminalEmitted = true
+        stopPermissionMonitor()
         stopAudioCapture()
         if let fallback = fallbackRuntime {
             fallback.cancel()
@@ -1581,6 +1623,7 @@ final class DictationSessionController: @unchecked Sendable {
     }
 
     private func cancelAndExit(emitCanceled: Bool) {
+        stopPermissionMonitor()
         stopAudioCapture()
         if let fallback = fallbackRuntime {
             fallback.cancel()
@@ -1657,6 +1700,7 @@ final class DictationSessionController: @unchecked Sendable {
         }
         phase = .recording
         emitReady(api: "sf-speech", locale: locale)
+        startPermissionMonitor(api: "sf-speech")
         if pendingStop {
             pendingStop = false
             beginStop()
@@ -1722,6 +1766,7 @@ final class DictationSessionController: @unchecked Sendable {
         }
         phase = .recording
         emitReady(api: "speech-analyzer", locale: locale)
+        startPermissionMonitor(api: "speech-analyzer")
         if pendingStop {
             pendingStop = false
             beginStop()

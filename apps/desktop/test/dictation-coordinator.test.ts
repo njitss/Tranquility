@@ -348,6 +348,35 @@ describe("DictationCoordinator", () => {
     h.coordinator.dispose();
   });
 
+  it("discards audio and transcript when permission is revoked mid-session and shows quiet permission error", async () => {
+    const h = createHarness({ mode: "hold" });
+    h.engine.stopHandler = () => {
+      throw new DictationEngineError("speech-permission-denied", "raw TCC detail");
+    };
+    h.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(h.lastOverlay()?.phase).toBe("recording"));
+    h.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => expect(h.lastOverlay()?.phase).toBe("error"));
+    expect(h.lastOverlay()?.errorMessage).toBe(
+      "Speech Recognition access is off. Check Dictation permissions.",
+    );
+    expect(h.lastOverlay()?.errorMessage).not.toContain("raw TCC detail");
+    expect(h.injector.injected).toEqual([]);
+
+    h.engine.stopHandler = () => {
+      throw new DictationEngineError("microphone-permission-denied");
+    };
+    h.hotkeys.triggerDown("dictate");
+    await vi.waitFor(() => expect(h.lastOverlay()?.phase).toBe("recording"));
+    h.hotkeys.triggerUp("dictate");
+    await vi.waitFor(() => expect(h.lastOverlay()?.phase).toBe("error"));
+    expect(h.lastOverlay()?.errorMessage).toBe(
+      "Microphone access is off. Check Dictation permissions.",
+    );
+    expect(h.injector.injected).toEqual([]);
+    h.coordinator.dispose();
+  });
+
   it("returns trimmed final text for injected results and null for empty/whitespace/no-speech/cancelled", async () => {
     const h = createHarness();
     h.engine.stopHandler = () => ({ text: "  Final words \n" });
