@@ -503,12 +503,25 @@ export function LibrarySidebar({
     setDragTarget(null);
   };
 
+  const canDragCollectionToParent = (
+    sourceId: string,
+    destinationParentId: string | null,
+  ): boolean => {
+    const sourceCollection = collections.find((collection) => collection.id === sourceId);
+    if (!sourceCollection) {
+      return false;
+    }
+    if (
+      destinationParentId === sourceId ||
+      destinationParentId === (sourceCollection.parentId ?? null)
+    ) {
+      return false;
+    }
+    return canMoveCollectionToParent(collections, sourceId, destinationParentId);
+  };
+
   const moveCollectionFromDrag = async (collectionId: string, parentId: string | null) => {
     if (dragMoveInFlight) {
-      return;
-    }
-    const sourceCollection = collections.find((collection) => collection.id === collectionId);
-    if ((sourceCollection?.parentId ?? null) === parentId) {
       return;
     }
     setDragMoveInFlight(true);
@@ -552,14 +565,7 @@ export function LibrarySidebar({
       return;
     }
     event.stopPropagation();
-    const sourceCollection = collections.find(
-      (collection) => collection.id === draggingCollectionId,
-    );
-    const allowed =
-      sourceCollection !== undefined &&
-      collectionId !== draggingCollectionId &&
-      collectionId !== (sourceCollection.parentId ?? null) &&
-      canMoveCollectionToParent(collections, draggingCollectionId, collectionId);
+    const allowed = canDragCollectionToParent(draggingCollectionId, collectionId);
     if (!allowed) {
       cancelHoverExpand();
       if (event.dataTransfer) {
@@ -628,13 +634,8 @@ export function LibrarySidebar({
     event.stopPropagation();
     event.preventDefault();
     const sourceId = draggingCollectionId;
-    const sourceCollection = collections.find((collection) => collection.id === sourceId);
+    const allowed = canDragCollectionToParent(sourceId, destinationId);
     clearCollectionDrag();
-    const allowed =
-      sourceCollection !== undefined &&
-      destinationId !== sourceId &&
-      destinationId !== (sourceCollection.parentId ?? null) &&
-      canMoveCollectionToParent(collections, sourceId, destinationId);
     if (!allowed) {
       return;
     }
@@ -646,21 +647,8 @@ export function LibrarySidebar({
     clearCollectionDrag();
   };
 
-  const canDropDraggedCollectionOnTopLevel = () => {
-    if (!draggingCollectionId) {
-      return false;
-    }
-    const sourceCollection = collections.find(
-      (collection) => collection.id === draggingCollectionId,
-    );
-    if (!sourceCollection) {
-      return false;
-    }
-    return (
-      (sourceCollection.parentId ?? null) !== null &&
-      canMoveCollectionToParent(collections, sourceCollection.id, null)
-    );
-  };
+  const canDropDraggedCollectionOnTopLevel = () =>
+    draggingCollectionId !== null && canDragCollectionToParent(draggingCollectionId, null);
 
   const handleTopLevelDragOver = (event: DragEvent<HTMLFieldSetElement>) => {
     if (!draggingCollectionId || dragMoveInFlight) {
