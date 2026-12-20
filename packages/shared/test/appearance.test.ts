@@ -9,6 +9,7 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   DEFAULT_APP_SETTINGS,
   HexColorSchema,
+  PartialAppearanceSettingsSchema,
   READER_THEME_ROLE_KEYS,
   ReaderThemeLibrarySchema,
   compositeHexColor,
@@ -259,6 +260,30 @@ describe("shared appearance schemas", () => {
         },
       }),
     ).toBe("system");
+  });
+
+  it("requires complete library objects in partial appearance updates", () => {
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({
+        appTheme: { activeCustomThemeId: "theme-1" },
+      }).success,
+    ).toBe(false);
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({ appTheme: { customThemes: [] } }).success,
+    ).toBe(false);
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({
+        readerTheme: { activeCustomThemeId: null },
+      }).success,
+    ).toBe(false);
+    expect(
+      PartialAppearanceSettingsSchema.safeParse({ readerTheme: { customThemes: [] } }).success,
+    ).toBe(false);
+    expect(
+      PartialAppearanceSettingsSchema.parse({
+        appTheme: { activeCustomThemeId: null, customThemes: [] },
+      }),
+    ).toEqual({ appTheme: { activeCustomThemeId: null, customThemes: [] } });
   });
 
   it("generates stable prefixed local custom theme IDs", () => {

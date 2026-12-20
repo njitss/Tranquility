@@ -127,6 +127,22 @@ function validateThemeLibraryEntries(
   });
 }
 
+const CompleteAppThemeLibrarySchema = z
+  .object({
+    activeCustomThemeId: CustomThemeIdSchema.nullable(),
+    customThemes: z.array(CustomAppThemeSchema),
+  })
+  .strict()
+  .superRefine((library, ctx) => validateThemeLibraryEntries("App", library, ctx));
+
+const CompleteReaderThemeLibrarySchema = z
+  .object({
+    activeCustomThemeId: CustomThemeIdSchema.nullable(),
+    customThemes: z.array(CustomReaderThemeSchema),
+  })
+  .strict()
+  .superRefine((library, ctx) => validateThemeLibraryEntries("Reader", library, ctx));
+
 export const AppThemeLibrarySchema = z
   .object({
     activeCustomThemeId: CustomThemeIdSchema.nullable().default(null),
@@ -159,8 +175,8 @@ const stripUndefined = <T extends Record<string, unknown>>(obj: T): Partial<T> =
 
 export const PartialAppearanceSettingsSchema = z
   .object({
-    appTheme: AppThemeLibrarySchema.optional(),
-    readerTheme: ReaderThemeLibrarySchema.optional(),
+    appTheme: CompleteAppThemeLibrarySchema.optional(),
+    readerTheme: CompleteReaderThemeLibrarySchema.optional(),
   })
   .strict()
   .transform(stripUndefined);

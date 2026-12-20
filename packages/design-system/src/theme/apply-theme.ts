@@ -81,8 +81,6 @@ export function applyThemeOverrides(
 
 export interface UseThemeOverridesOptions {
   target?: HTMLElement | null;
-  targetDocument?: Document;
-  enabled?: boolean;
 }
 
 /**
@@ -93,20 +91,19 @@ export function useThemeOverrides(
   overrides: ThemeOverrideMap | null | undefined,
   options: UseThemeOverridesOptions = {},
 ): void {
-  const { target, targetDocument, enabled = true } = options;
-  const resolvedTarget =
-    target ?? targetDocument ?? (typeof document !== "undefined" ? document : undefined);
+  const { target } = options;
+  const resolvedTarget = target ?? (typeof document !== "undefined" ? document : undefined);
 
   useEffect(() => {
     const element = resolveTargetElement(resolvedTarget);
-    if (!enabled || !element) {
+    if (!element) {
       return;
     }
     applyThemeOverrides(element, overrides ?? {});
     return () => {
       clearThemeOverrides(element);
     };
-  }, [enabled, resolvedTarget, overrides]);
+  }, [resolvedTarget, overrides]);
 }
 
 /**

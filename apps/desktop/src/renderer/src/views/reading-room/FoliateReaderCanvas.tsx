@@ -1,8 +1,4 @@
-import {
-  type ResolvedReaderRoleColors,
-  resolveReaderTheme,
-  tokens,
-} from "@tranquility/design-system";
+import { type ResolvedReaderRoleColors, tokens } from "@tranquility/design-system";
 import type { Bookmark, Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
 import {
   forwardRef,
@@ -19,6 +15,7 @@ import {
   buildFoliateStyles,
   computeViewportPageMetrics,
   computeViewportProgressFraction,
+  getFallbackReaderColors,
   getHighlightColorCss,
   mapFoliateTocToChapters,
   resolveChapterIdFromHref,
@@ -303,15 +300,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
     };
 
     const effectiveReaderColors = useMemo(
-      () =>
-        readerColors ??
-        resolveReaderTheme({
-          formatting: {
-            surfaceTheme: resolvedTheme === "dark" ? "obsidian" : "paper",
-            matchSystemTheme: false,
-          },
-          systemPrefersDark: false,
-        }).colors,
+      () => readerColors ?? getFallbackReaderColors(resolvedTheme),
       [readerColors, resolvedTheme],
     );
     const formattingRef = useRef({

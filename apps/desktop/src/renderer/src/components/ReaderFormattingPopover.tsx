@@ -45,27 +45,25 @@ const SURFACE_THEME_VALUES: ReadonlyArray<{
   { value: "obsidian", label: "Obsidian" },
 ];
 
-function buildSurfaceThemeOptions(): ReadonlyArray<{
+const SURFACE_THEME_OPTIONS: ReadonlyArray<{
   value: ReaderSurfaceTheme;
   label: string;
   cardStyle: CSSProperties;
-}> {
-  return SURFACE_THEME_VALUES.map((option) => {
-    const colors = resolveReaderTheme({
-      formatting: { surfaceTheme: option.value, matchSystemTheme: false },
-      systemPrefersDark: false,
-    }).colors;
-    return {
-      ...option,
-      cardStyle: {
-        "--tq-swatch-bg": colors.pageBackground,
-        "--tq-swatch-fg": colors.pageText,
-        backgroundColor: "var(--tq-swatch-bg)",
-        color: "var(--tq-swatch-fg)",
-      } as CSSProperties,
-    };
-  });
-}
+}> = SURFACE_THEME_VALUES.map((option) => {
+  const colors = resolveReaderTheme({
+    formatting: { surfaceTheme: option.value, matchSystemTheme: false },
+    systemPrefersDark: false,
+  }).colors;
+  return {
+    ...option,
+    cardStyle: {
+      "--tq-swatch-bg": colors.pageBackground,
+      "--tq-swatch-fg": colors.pageText,
+      backgroundColor: "var(--tq-swatch-bg)",
+      color: "var(--tq-swatch-fg)",
+    } as CSSProperties,
+  };
+});
 
 const FONT_FAMILY_CYCLE: readonly ReaderFontFamily[] = ["gelasio", "commissioner", "red-hat-mono"];
 
@@ -112,7 +110,6 @@ export function ReaderFormattingPopover({
 }: ReaderFormattingPopoverProps) {
   const currentFontLabel = FONT_FAMILY_LABEL[formatting.fontFamily];
   const currentFontIndex = FONT_FAMILY_CYCLE.indexOf(formatting.fontFamily);
-  const surfaceThemeOptions = buildSurfaceThemeOptions();
 
   const cycleFont = useCallback(() => {
     const next =
@@ -153,7 +150,7 @@ export function ReaderFormattingPopover({
       <fieldset className="flex flex-col gap-gutter-xs border-0 m-0 p-0">
         <legend className="sr-only">Surface Theme</legend>
         <div className="grid grid-cols-3 gap-2">
-          {surfaceThemeOptions.map((option) => {
+          {SURFACE_THEME_OPTIONS.map((option) => {
             const isSelected = formatting.surfaceTheme === option.value;
             return (
               <button
