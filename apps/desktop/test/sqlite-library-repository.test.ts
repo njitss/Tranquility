@@ -785,6 +785,101 @@ describe("SqliteLibraryRepository", () => {
     }
   });
 
+  it("assigns and unassigns book batches atomically in SQLite and rolls back on missing IDs", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const collection = await repo.createCollection({ name: "Batch Reading" });
+    const assigned = await repo.assignBooksToCollection(
+      ["book-sample-1", "book-sample-2", "book-sample-1"],
+      collection.id,
+    );
+    expect(assigned.map((book) => book.id)).toEqual(["book-sample-1", "book-sample-2"]);
+    expect(assigned.every((book) => book.collectionIds.includes(collection.id))).toBe(true);
+    expect((await repo.listBooks({ collectionId: collection.id })).map((book) => book.id)).toEqual([
+      "book-sample-1",
+      "book-sample-2",
+    ]);
+
+    await expect(
+      repo.assignBooksToCollection(["book-sample-3", "missing-book"], collection.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await repo.getBook("book-sample-3"))?.collectionIds).not.toContain(collection.id);
+    await expect(repo.assignBooksToCollection(["book-sample-1"], "missing-col")).rejects.toThrow(
+      /Collection not found/i,
+    );
+
+    await expect(
+      repo.unassignBooksFromCollection(["book-sample-1", "missing-book"], collection.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await repo.getBook("book-sample-1"))?.collectionIds).toContain(collection.id);
+    expect((await repo.getBook("book-sample-2"))?.collectionIds).toContain(collection.id);
+
+    const unassigned = await repo.unassignBooksFromCollection(
+      ["book-sample-1", "book-sample-2", "book-sample-1"],
+      collection.id,
+    );
+    expect(unassigned.map((book) => book.id)).toEqual(["book-sample-1", "book-sample-2"]);
+    expect(unassigned.every((book) => !book.collectionIds.includes(collection.id))).toBe(true);
+    expect(await repo.listBooks({ collectionId: collection.id })).toEqual([]);
+  });
+
+  it("rolls back earlier batch writes when a later write fails inside the SQLite transaction", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const collection = await repo.createCollection({ name: "Rollback Reading" });
+    const adminDb = new Database(join(userDataDir, "library.db"));
+    try {
+      adminDb.exec(`
+        CREATE TRIGGER fail_batch_assign
+        BEFORE INSERT ON book_collections
+        WHEN NEW.book_id = 'book-sample-2' AND NEW.collection_id = '${collection.id}'
+        BEGIN
+          SELECT RAISE(ABORT, 'forced batch assign failure');
+        END;
+      `);
+      await expect(
+        repo.assignBooksToCollection(["book-sample-1", "book-sample-2"], collection.id),
+      ).rejects.toThrow(/forced batch assign failure/i);
+      expect((await repo.getBook("book-sample-1"))?.collectionIds).not.toContain(collection.id);
+      expect(await repo.listBooks({ collectionId: collection.id })).toEqual([]);
+      adminDb.exec("DROP TRIGGER fail_batch_assign");
+
+      await repo.assignBooksToCollection(["book-sample-1", "book-sample-2"], collection.id);
+      adminDb.exec(`
+        CREATE TRIGGER fail_batch_unassign
+        BEFORE UPDATE ON book_collections
+        WHEN OLD.book_id = 'book-sample-2' AND OLD.collection_id = '${collection.id}'
+        BEGIN
+          SELECT RAISE(ABORT, 'forced batch unassign failure');
+        END;
+      `);
+      await expect(
+        repo.unassignBooksFromCollection(["book-sample-1", "book-sample-2"], collection.id),
+      ).rejects.toThrow(/forced batch unassign failure/i);
+      expect((await repo.getBook("book-sample-1"))?.collectionIds).toContain(collection.id);
+      expect((await repo.getBook("book-sample-2"))?.collectionIds).toContain(collection.id);
+      expect(
+        (await repo.listBooks({ collectionId: collection.id })).map((book) => book.id).sort(),
+      ).toEqual(["book-sample-1", "book-sample-2"]);
+    } finally {
+      adminDb.close();
+    }
+  });
+
   it("persists nested Collections, cycle-free moves, same-parent no-ops, and reopen behavior", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);

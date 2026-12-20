@@ -134,6 +134,45 @@ describe("createIpcLibraryRepository", () => {
     expect(emittedEvents.length).toBe(21);
   });
 
+  it("assigns and unassigns book batches atomically over IPC with one Library change event each", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const books = await hostRepo.listBooks();
+    const first = books[0];
+    const second = books[1];
+    const third = books[2];
+    if (!first || !second || !third) {
+      throw new Error("Expected at least three seeded books");
+    }
+    const collection = await hostRepo.createCollection({ name: "Batch Reading" });
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const assigned = await repo.assignBooksToCollection([first.id, second.id], collection.id);
+    expect(assigned.map((book) => book.id)).toEqual([first.id, second.id]);
+    expect(assigned.every((book) => book.collectionIds.includes(collection.id))).toBe(true);
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
+
+    await expect(
+      repo.assignBooksToCollection([third.id, "missing-book"], collection.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await hostRepo.getBook(third.id))?.collectionIds).not.toContain(collection.id);
+    await expect(
+      repo.unassignBooksFromCollection([first.id, "missing-book"], collection.id),
+    ).rejects.toThrow(/Book not found/i);
+    expect((await hostRepo.getBook(first.id))?.collectionIds).toContain(collection.id);
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
+
+    const unassigned = await repo.unassignBooksFromCollection([first.id, second.id], collection.id);
+    expect(unassigned.map((book) => book.id)).toEqual([first.id, second.id]);
+    expect(unassigned.every((book) => !book.collectionIds.includes(collection.id))).toBe(true);
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+  });
+
   it("replaces a Book cover with the reported 758 KB attached JPEG fixture through IPC", async () => {
     const fixture = readFileSync(new URL("./fixtures/holy-bible-cover-758kb.jpg", import.meta.url));
     expect(fixture.length).toBe(758_680);
