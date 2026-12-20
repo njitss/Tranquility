@@ -34,6 +34,7 @@ import {
   type ProviderDescriptor,
   formatNarrationEngineLabel,
   makeNarrationEngineKey,
+  narrationEngineSupportsExpressiveness,
 } from "@tranquility/shared";
 import { useState } from "react";
 import {
@@ -161,7 +162,7 @@ export function ReadAloudSection({
     settings.tts.providerId === "qwen3-tts" && settings.tts.modelId === QWEN3_1_7B_MODEL_ID;
 
   const showNativePitch = Boolean(selectedProvider?.capabilities.native_pitch);
-  const showExpressiveness = Boolean(selectedProvider?.capabilities.expressiveness);
+  const showExpressiveness = narrationEngineSupportsExpressiveness(selectedProvider, selectedModel);
 
   const remainingProperties: Record<string, JsonSchemaProperty> = Object.fromEntries(
     Object.entries({
