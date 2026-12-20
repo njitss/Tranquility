@@ -719,6 +719,48 @@ describe("LibraryView", () => {
     expect(spies.listBooks).toHaveBeenCalledTimes(1);
   });
 
+  it("capitalizes a batch summary that starts with restored outcomes", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected a seeded book");
+    }
+    const restoredOne = { ...first, id: "book-restored-one", title: "Restored One" };
+    const restoredTwo = { ...first, id: "book-restored-two", title: "Restored Two" };
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+    await screen.findByRole("article", { name: first.title });
+
+    spies.listBooks.mockClear();
+    spies.listBooks.mockResolvedValueOnce([...baseBooks, restoredOne, restoredTwo]);
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "restored",
+          book: restoredOne,
+          filePath: "/tmp/restored-one.epub",
+          message: 'Restored "Restored One" to your Library.',
+        },
+        {
+          status: "restored",
+          book: restoredTwo,
+          filePath: "/tmp/restored-two.epub",
+          message: 'Restored "Restored Two" to your Library.',
+        },
+      ],
+      message: "Processed 2 files.",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    const statusBanner = await screen.findByRole("status");
+    expect(statusBanner).toHaveTextContent("Restored");
+    expect(statusBanner).toHaveTextContent("Restored 2 books.");
+    expect(spies.listBooks).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves single-EPUB imported and restored feedback and refresh behavior", async () => {
     const { repository, spies } = createFakeRepository();
     const baseBooks = await repository.listBooks();

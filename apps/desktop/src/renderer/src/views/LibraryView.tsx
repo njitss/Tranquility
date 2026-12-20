@@ -311,7 +311,7 @@ export function LibraryView({
 
     const parts: string[] = [];
     if (imported > 0) {
-      parts.push(`Imported ${imported} ${imported === 1 ? "book" : "books"}`);
+      parts.push(`imported ${imported} ${imported === 1 ? "book" : "books"}`);
     }
     if (restored > 0) {
       parts.push(`restored ${restored} ${restored === 1 ? "book" : "books"}`);
@@ -335,10 +335,11 @@ export function LibraryView({
 
     const badge =
       failed > 0 ? "Error" : imported > 0 ? "Imported" : restored > 0 ? "Restored" : "Duplicate";
+    const summary = parts.join(", ");
     setFeedback({
       tone: failed > 0 ? "error" : "info",
       badge,
-      message: `${parts.join(", ")}.`,
+      message: `${summary.charAt(0).toUpperCase()}${summary.slice(1)}.`,
     });
     if (imported > 0 || restored > 0) {
       loadBooks(false);
