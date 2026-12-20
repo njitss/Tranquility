@@ -2,6 +2,9 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  define: {
+    __TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__: JSON.stringify("test-installed-app-client-secret"),
+  },
   plugins: [react()],
   test: {
     api: { host: "127.0.0.1" },

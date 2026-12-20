@@ -70,6 +70,7 @@ const COVERS_PATH = [
 
 const OAUTH_CONFIG: GoogleDriveOAuthConfig = {
   clientId: "desktop-client-id.apps.googleusercontent.com",
+  clientSecret: "test-desktop-client-secret",
   authorizationEndpoint: "https://accounts.example.test/o/oauth2/v2/auth",
   tokenEndpoint: "https://oauth.example.test/token",
   revokeEndpoint: "https://oauth.example.test/revoke",

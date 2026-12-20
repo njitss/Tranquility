@@ -11,12 +11,15 @@ import type { GoogleDriveTokenStore, GoogleDriveTokens } from "./google-drive-to
 export const GOOGLE_DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 export const DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID =
   "267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com";
+export const DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET =
+  __TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__.trim();
 export const DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 export const DEFAULT_GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 export const DEFAULT_GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
 
 export const GOOGLE_DRIVE_OAUTH_ENV = {
   clientId: "TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID",
+  clientSecret: "TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET",
   authorizationEndpoint: "TRANQUILITY_GOOGLE_OAUTH_AUTH_URI",
   tokenEndpoint: "TRANQUILITY_GOOGLE_OAUTH_TOKEN_URI",
   revokeEndpoint: "TRANQUILITY_GOOGLE_OAUTH_REVOKE_URI",
@@ -25,6 +28,7 @@ export const GOOGLE_DRIVE_OAUTH_ENV = {
 
 export interface GoogleDriveOAuthConfig {
   readonly clientId: string;
+  readonly clientSecret: string;
   readonly authorizationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly revokeEndpoint: string;
@@ -42,6 +46,9 @@ export function resolveGoogleDriveOAuthConfig(
   return {
     clientId:
       envValue(env, GOOGLE_DRIVE_OAUTH_ENV.clientId) ?? DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
+    clientSecret:
+      envValue(env, GOOGLE_DRIVE_OAUTH_ENV.clientSecret) ??
+      DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,
     authorizationEndpoint:
       envValue(env, GOOGLE_DRIVE_OAUTH_ENV.authorizationEndpoint) ??
       DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
@@ -155,8 +162,9 @@ async function parseJsonBody(response: Response): Promise<unknown> {
 }
 
 /**
- * Public installed-app Google OAuth 2.0 Authorization Code + PKCE client using
- * a loopback redirect. No client secret is embedded or sent.
+ * Installed-app Google OAuth 2.0 Authorization Code + PKCE client using a
+ * loopback redirect. The installed-app client secret is non-confidential app
+ * config sent alongside the public client ID on token exchange and refresh.
  */
 export class GoogleDriveOAuthClient {
   private readonly options: GoogleDriveOAuthClientOptions;
@@ -347,6 +355,7 @@ export class GoogleDriveOAuthClient {
       grant_type: "authorization_code",
       code,
       client_id: config.clientId,
+      client_secret: config.clientSecret,
       redirect_uri: redirectUri,
       code_verifier: verifier,
     });
@@ -534,6 +543,7 @@ export class GoogleDriveOAuthClient {
       grant_type: "refresh_token",
       refresh_token: tokens.refreshToken,
       client_id: config.clientId,
+      client_secret: config.clientSecret,
     });
     type RefreshOutcome =
       | { kind: "ok"; parsed: z.infer<typeof RefreshTokenResponseSchema> }

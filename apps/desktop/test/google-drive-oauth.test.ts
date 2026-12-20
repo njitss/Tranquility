@@ -13,6 +13,7 @@ import {
 import {
   DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
   DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
+  DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,
   DEFAULT_GOOGLE_REVOKE_ENDPOINT,
   DEFAULT_GOOGLE_TOKEN_ENDPOINT,
   GOOGLE_DRIVE_APPDATA_SCOPE,
@@ -30,6 +31,7 @@ import {
 
 const CONFIG: GoogleDriveOAuthConfig = {
   clientId: "desktop-client-id.apps.googleusercontent.com",
+  clientSecret: "test-desktop-client-secret",
   authorizationEndpoint: "https://accounts.example.test/o/oauth2/v2/auth",
   tokenEndpoint: "https://oauth.example.test/token",
   revokeEndpoint: "https://oauth.example.test/revoke",
@@ -98,13 +100,15 @@ function parseFormBody(init: RequestInit | undefined): URLSearchParams {
 describe("Google Drive OAuth configuration", () => {
   const __dirname = dirname(fileURLToPath(import.meta.url));
 
-  it("resolves the bundled public client ID and default endpoints when env is unset, with optional env overrides", () => {
+  it("resolves the bundled public client ID, injected installed-app client secret, and default endpoints when env is unset, with optional env overrides", () => {
     expect(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID).toBe(
       "267786132556-r3s7b8ap0vcd0hcemd2vdfg2mvs8ivom.apps.googleusercontent.com",
     );
+    expect(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET).toBe("test-installed-app-client-secret");
 
     const defaults = {
       clientId: DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID,
+      clientSecret: DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET,
       authorizationEndpoint: DEFAULT_GOOGLE_AUTHORIZATION_ENDPOINT,
       tokenEndpoint: DEFAULT_GOOGLE_TOKEN_ENDPOINT,
       revokeEndpoint: DEFAULT_GOOGLE_REVOKE_ENDPOINT,
@@ -114,6 +118,9 @@ describe("Google Drive OAuth configuration", () => {
     expect(resolveGoogleDriveOAuthConfig({ TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID: "   " })).toEqual(
       defaults,
     );
+    expect(
+      resolveGoogleDriveOAuthConfig({ TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: "   " }),
+    ).toEqual(defaults);
 
     expect(
       resolveGoogleDriveOAuthConfig({
@@ -126,7 +133,17 @@ describe("Google Drive OAuth configuration", () => {
 
     expect(
       resolveGoogleDriveOAuthConfig({
+        TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: "client-secret-override",
+      }),
+    ).toEqual({
+      ...defaults,
+      clientSecret: "client-secret-override",
+    });
+
+    expect(
+      resolveGoogleDriveOAuthConfig({
         TRANQUILITY_GOOGLE_OAUTH_CLIENT_ID: "client-id",
+        TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
         TRANQUILITY_GOOGLE_OAUTH_AUTH_URI: "https://auth.test/authorize",
         TRANQUILITY_GOOGLE_OAUTH_TOKEN_URI: "https://token.test/token",
         TRANQUILITY_GOOGLE_OAUTH_REVOKE_URI: "https://revoke.test/revoke",
@@ -134,6 +151,7 @@ describe("Google Drive OAuth configuration", () => {
       }),
     ).toEqual({
       clientId: "client-id",
+      clientSecret: "client-secret",
       authorizationEndpoint: "https://auth.test/authorize",
       tokenEndpoint: "https://token.test/token",
       revokeEndpoint: "https://revoke.test/revoke",
@@ -141,11 +159,12 @@ describe("Google Drive OAuth configuration", () => {
     });
   });
 
-  it("keeps the bundled public client ID as the only Google credential and never configures a client secret", () => {
+  it("injects the installed-app client secret as non-confidential app config at build time without committing a real secret", () => {
     const defaults = resolveGoogleDriveOAuthConfig({});
     expect(Object.keys(defaults).sort()).toEqual([
       "authorizationEndpoint",
       "clientId",
+      "clientSecret",
       "revokeEndpoint",
       "scope",
       "tokenEndpoint",
@@ -153,21 +172,22 @@ describe("Google Drive OAuth configuration", () => {
     expect(Object.keys(GOOGLE_DRIVE_OAUTH_ENV).sort()).toEqual([
       "authorizationEndpoint",
       "clientId",
+      "clientSecret",
       "revokeEndpoint",
       "scope",
       "tokenEndpoint",
     ]);
-    expect(Object.values(defaults).join("\n")).not.toMatch(/GOCSPX-|client_secret/i);
+    expect(GOOGLE_DRIVE_OAUTH_ENV.clientSecret).toBe("TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET");
+    expect(defaults.clientSecret).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET);
+    expect(defaults.clientSecret).toBe("test-installed-app-client-secret");
 
     const oauthSource = readFileSync(
       join(__dirname, "../src/main/core/google-drive-oauth.ts"),
       "utf-8",
     );
-    const mainSource = readFileSync(join(__dirname, "../src/main/index.ts"), "utf-8");
-    for (const source of [oauthSource, mainSource]) {
-      expect(source).not.toMatch(/client_secret|GOOGLE_OAUTH_CLIENT_SECRET/);
-      expect(source).not.toMatch(/GOCSPX-/);
-    }
+    expect(oauthSource).toMatch(/client_secret/);
+    expect(oauthSource).toMatch(/__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__/);
+    expect(oauthSource).not.toMatch(/GOCSPX/);
   });
 });
 
@@ -185,7 +205,7 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     }
   });
 
-  it("authorizes through loopback PKCE, validates state, exchanges without a client secret, and stores tokens", async () => {
+  it("authorizes through loopback PKCE, validates state, sends the installed-app client secret in the exchange, and stores tokens", async () => {
     const tokenStore = makeStore();
     const fakeSession = createFakeSession();
     const events: string[] = [];
@@ -246,7 +266,7 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
       authUrl.searchParams.get("code_challenge"),
     );
-    expect(exchangeBody.has("client_secret")).toBe(false);
+    expect(exchangeBody.get("client_secret")).toBe(CONFIG.clientSecret);
 
     await expect(tokenStore.loadTokens()).resolves.toEqual({
       accessToken: "ya29.access-1",
@@ -395,7 +415,9 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
         });
       },
       fetch: vi.fn(async (_input: string | URL, init?: RequestInit) => {
-        expect(parseFormBody(init).get("client_id")).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+        const body = parseFormBody(init);
+        expect(body.get("client_id")).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID);
+        expect(body.get("client_secret")).toBe(DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET);
         return tokenResponse();
       }),
     }).authorize();
@@ -446,7 +468,7 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
       expect(body.get("grant_type")).toBe("refresh_token");
       expect(body.get("refresh_token")).toBe(tokenCalls === 1 ? "old-refresh" : "new-refresh");
       expect(body.get("client_id")).toBe(CONFIG.clientId);
-      expect(body.has("client_secret")).toBe(false);
+      expect(body.get("client_secret")).toBe(CONFIG.clientSecret);
       if (tokenCalls === 1) {
         await refreshGate.promise;
       }
