@@ -1,5 +1,9 @@
-import type { ReaderFormatting } from "@tranquility/shared";
-import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
+import type { HighlightPaletteEntry, ReaderFormatting } from "@tranquility/shared";
+import {
+  DEFAULT_READER_FORMATTING,
+  HIGHLIGHT_PALETTE_FALLBACK_COLOR,
+  createDefaultHighlightPaletteEntries,
+} from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
 import {
   buildFoliatePaginatorAttributes,
@@ -117,13 +121,36 @@ describe("foliate-helpers", () => {
     expect(resolveChapterIdFromHref("index_split_000.html", mapped.hrefByChapterId)).toBeNull();
   });
 
-  it("returns full-alpha hex colors from getHighlightColorCss so overlayer.js does not double-attenuate opacity", () => {
+  it("resolves full-alpha palette hex colors dynamically and falls back neutrally for unavailable IDs", () => {
+    const palette: HighlightPaletteEntry[] = [
+      ...createDefaultHighlightPaletteEntries(),
+      {
+        id: "hlc-study-blue",
+        name: "Study Blue",
+        color: "#3a7d44",
+        sortOrder: 5,
+        createdAt: "2026-12-20T00:00:00.000Z",
+        updatedAt: "2026-12-20T00:00:00.000Z",
+      },
+    ];
     expect(getHighlightColorCss("botanical-sage")).toBe("#597D58");
     expect(getHighlightColorCss("seafoam-teal")).toBe("#4A9592");
     expect(getHighlightColorCss("cerulean")).toBe("#4A86C4");
     expect(getHighlightColorCss("iris-plum")).toBe("#8A66A8");
     expect(getHighlightColorCss("coral-rose")).toBe("#D46A72");
-    expect(getHighlightColorCss("unknown-token")).toBe("#597D58");
+    expect(getHighlightColorCss("hlc-study-blue", palette)).toBe("#3a7d44");
+    expect(getHighlightColorCss("unknown-token", palette)).toBe(HIGHLIGHT_PALETTE_FALLBACK_COLOR);
+
+    const recolored = palette.map((entry) =>
+      entry.id === "hlc-study-blue" ? { ...entry, color: "#112233" } : entry,
+    );
+    expect(getHighlightColorCss("hlc-study-blue", recolored)).toBe("#112233");
+    expect(
+      getHighlightColorCss(
+        "botanical-sage",
+        palette.filter((entry) => entry.id !== "botanical-sage"),
+      ),
+    ).toBe(HIGHLIGHT_PALETTE_FALLBACK_COLOR);
   });
 
   it("computes viewport-adaptive chapter and book-wide page metrics from foliate-paginator state", () => {

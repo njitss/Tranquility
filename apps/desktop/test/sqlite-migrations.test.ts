@@ -319,8 +319,8 @@ describe("Library database migrations and pre-migration backups", () => {
         "device-local",
         "botanical-sage",
       );
-      const paletteMigration = SQLITE_MIGRATIONS[SQLITE_MIGRATIONS.length - 1];
-      expect(paletteMigration?.to).toBe(CURRENT_SCHEMA_VERSION);
+      const paletteMigration = SQLITE_MIGRATIONS.find((migration) => migration.to === 3);
+      expect(paletteMigration?.to).toBe(3);
       paletteMigration?.up(db);
       const rows = db
         .prepare(

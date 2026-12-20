@@ -172,6 +172,7 @@ describe("SQLite sync storage port", () => {
       "highlightPalette",
       "highlights",
       "notes",
+      "pronunciationEntries",
     ]);
 
     expect(exported.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -829,6 +830,11 @@ describe("SQLite sync storage port", () => {
       {
         entity: "highlightPalette",
         tableName: "highlight_palette",
+        createdAtColumn: "created_at",
+      },
+      {
+        entity: "pronunciationEntries",
+        tableName: "pronunciation_entries",
         createdAtColumn: "created_at",
       },
     ]);

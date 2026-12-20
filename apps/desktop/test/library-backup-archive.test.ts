@@ -294,7 +294,11 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
-    const { highlightPalette: _highlightPalette, ...repoBackupRecords } = repoRecords;
+    const {
+      highlightPalette: _highlightPalette,
+      pronunciationEntries: _pronunciationEntries,
+      ...repoBackupRecords
+    } = repoRecords;
     expect(records).toEqual(repoBackupRecords);
     expect(records.books.map((book) => book.id)).toEqual(["book-real", "book-tombstone"]);
     expect(records.books.find((book) => book.id === "book-tombstone")?.deletedAt).not.toBeNull();
@@ -302,6 +306,8 @@ describe("Library backup archive core", () => {
     expect(recordsBytes.toString("utf8")).not.toContain("book-local-seed");
     expect(recordsBytes.toString("utf8")).not.toContain("reader_formatting");
     expect(recordsBytes.toString("utf8")).not.toContain("pendingBlobs");
+    expect(recordsBytes.toString("utf8")).not.toContain("highlightPalette");
+    expect(recordsBytes.toString("utf8")).not.toContain("pronunciationEntries");
 
     // Exporting again with the same clock produces identical entry order/content.
     const secondPath = join(exportDir, "second.zip");
