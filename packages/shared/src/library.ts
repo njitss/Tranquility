@@ -678,6 +678,8 @@ export interface LibraryRepository {
   unassignBooksFromCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]>;
   updateBook(bookId: string, patch: UpdateBookInput): Promise<Book>;
   removeBook(bookId: string): Promise<void>;
+  removeBooks(bookIds: readonly string[]): Promise<void>;
+  undoLastBookRemoval(): Promise<Book[]>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
   getReaderFormatting(): Promise<ReaderFormatting>;
   updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
@@ -778,6 +780,8 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     patch: UpdateBookInputSchema,
   }),
   z.object({ method: z.literal("removeBook"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("removeBooks"), bookIds: z.array(NonEmptyIdSchema).min(1) }),
+  z.object({ method: z.literal("undoLastBookRemoval") }),
   z.object({
     method: z.literal("updateReadingProgress"),
     bookId: NonEmptyIdSchema,
@@ -950,6 +954,17 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private narrationSettings = new Map<string, NarrationSettings>();
   private spokenPlaces = new Map<string, SpokenPlace>();
+  private pendingBookRemovalUndo: {
+    books: Book[];
+    highlights: Highlight[];
+    notes: Note[];
+    bookmarks: Bookmark[];
+    pronunciationEntries: Array<
+      PronunciationEntry & { deletedAt: string | null; deviceId: string }
+    >;
+    narrationSettings: Array<[string, NarrationSettings]>;
+    spokenPlaces: Array<[string, SpokenPlace]>;
+  } | null = null;
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -1666,6 +1681,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async removeBook(bookId: string): Promise<void> {
     deleteById(this.books, bookId, "Book");
+    this.pendingBookRemovalUndo = null;
     this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
     this.notes = this.notes.filter((item) => item.bookId !== bookId);
     this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
@@ -1674,6 +1690,90 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     );
     this.narrationSettings.delete(bookId);
     this.spokenPlaces.delete(bookId);
+  }
+
+  async removeBooks(bookIds: readonly string[]): Promise<void> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    if (uniqueBookIds.length === 0) {
+      return;
+    }
+    const targets = uniqueBookIds.map((bookId) => requireById(this.books, bookId, "Book"));
+    const targetIds = new Set(uniqueBookIds);
+    this.pendingBookRemovalUndo = {
+      books: targets.map((book) => structuredClone(book)),
+      highlights: this.highlights
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      notes: this.notes
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      bookmarks: this.bookmarks
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      pronunciationEntries: this.pronunciationEntries
+        .filter(
+          (entry) =>
+            entry.bookId !== null && targetIds.has(entry.bookId) && entry.deletedAt === null,
+        )
+        .map((entry) => structuredClone(entry)),
+      narrationSettings: uniqueBookIds.flatMap((bookId) => {
+        const settings = this.narrationSettings.get(bookId);
+        return settings ? [[bookId, structuredClone(settings)] as [string, NarrationSettings]] : [];
+      }),
+      spokenPlaces: uniqueBookIds.flatMap((bookId) => {
+        const place = this.spokenPlaces.get(bookId);
+        return place ? [[bookId, structuredClone(place)] as [string, SpokenPlace]] : [];
+      }),
+    };
+    this.books = this.books.filter((book) => !targetIds.has(book.id));
+    this.highlights = this.highlights.filter((item) => !targetIds.has(item.bookId));
+    this.notes = this.notes.filter((item) => !targetIds.has(item.bookId));
+    this.bookmarks = this.bookmarks.filter((item) => !targetIds.has(item.bookId));
+    this.pronunciationEntries = this.pronunciationEntries.filter(
+      (entry) => entry.bookId === null || !targetIds.has(entry.bookId) || entry.deletedAt !== null,
+    );
+    for (const bookId of uniqueBookIds) {
+      this.narrationSettings.delete(bookId);
+      this.spokenPlaces.delete(bookId);
+    }
+  }
+
+  async undoLastBookRemoval(): Promise<Book[]> {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return [];
+    }
+    const timestamp = this.nowIso();
+    const restoredBooks = pending.books.map((book) => structuredClone(book));
+    const restoredIds = restoredBooks.map((book) => book.id);
+    this.books.push(...restoredBooks);
+    for (const highlight of pending.highlights) {
+      this.highlights.push({ ...structuredClone(highlight), updatedAt: timestamp });
+    }
+    for (const note of pending.notes) {
+      this.notes.push({ ...structuredClone(note), updatedAt: timestamp });
+    }
+    for (const bookmark of pending.bookmarks) {
+      this.bookmarks.push(structuredClone(bookmark));
+    }
+    for (const entry of pending.pronunciationEntries) {
+      this.pronunciationEntries.push({
+        ...structuredClone(entry),
+        updatedAt: timestamp,
+        deletedAt: null,
+        deviceId: "in-memory",
+      });
+    }
+    for (const [bookId, settings] of pending.narrationSettings) {
+      this.narrationSettings.set(bookId, structuredClone(settings));
+    }
+    for (const [bookId, place] of pending.spokenPlaces) {
+      this.spokenPlaces.set(bookId, structuredClone(place));
+    }
+    this.pendingBookRemovalUndo = null;
+    return restoredIds.map((bookId) =>
+      this.toBookSnapshot(requireById(this.books, bookId, "Book")),
+    );
   }
 
   async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {
