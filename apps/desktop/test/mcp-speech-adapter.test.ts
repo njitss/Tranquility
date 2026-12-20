@@ -262,7 +262,6 @@ describe("AppControllerSpeechAdapter", () => {
         model_id: "mlx-community/Kokoro-82M-bf16",
         config: {
           instruct: "Warm and measured",
-          expressiveness: 0.6,
         },
       },
     ]);
@@ -277,7 +276,6 @@ describe("AppControllerSpeechAdapter", () => {
       instruct: "Warm and measured",
       options: {
         instruct: "Warm and measured",
-        expressiveness: 0.6,
       },
     });
 

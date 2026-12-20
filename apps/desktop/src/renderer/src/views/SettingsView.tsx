@@ -10,6 +10,7 @@ import {
   type PartialAppSettings,
   type PronunciationEntry,
   STOPPED_MCP_SERVER_STATUS,
+  type SettingsSection,
   type SyncConnectErrorReason,
   type SyncConnectResult,
   type SyncFolderCandidate,
@@ -36,6 +37,7 @@ export interface SettingsViewProps {
   bridge?: TranquilityBridge;
   settings: AppSettings;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
+  focusRequest?: { section: SettingsSection; token: number } | null;
   updateState?: UpdateStateSnapshot;
   onCheckForUpdates?: () => Promise<void> | void;
   onOpenUpdateRelease?: () => Promise<void> | void;
@@ -125,6 +127,7 @@ export function SettingsView({
   bridge,
   settings,
   onUpdateSettings,
+  focusRequest = null,
   updateState,
   onCheckForUpdates,
   onOpenUpdateRelease,
@@ -153,6 +156,7 @@ export function SettingsView({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
     appearance: true,
@@ -164,6 +168,16 @@ export function SettingsView({
   const [syncCandidates, setSyncCandidates] = useState<SyncFolderCandidate[]>([]);
   const [syncConnecting, setSyncConnecting] = useState(false);
   const [syncConnectError, setSyncConnectError] = useState<SyncConnectErrorReason | null>(null);
+  const readAloudSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (focusRequest?.section !== "read-aloud") {
+      return;
+    }
+    setSearchQuery("");
+    setOpenSections((prev) => (prev.tts ? prev : { ...prev, tts: true }));
+    setPendingReadAloudFocusToken(focusRequest.token);
+  }, [focusRequest]);
 
   useEffect(() => {
     if (!bridge) {
@@ -495,6 +509,20 @@ export function SettingsView({
 
   const anySectionVisible =
     generalMatches || appearanceMatches || storageMatches || ttsMatches || sttMatches;
+
+  useEffect(() => {
+    if (pendingReadAloudFocusToken === null || searchQuery.trim() !== "" || !ttsMatches) {
+      return;
+    }
+    const node = readAloudSectionRef.current;
+    const trigger = node?.querySelector<HTMLElement>("button[aria-controls]");
+    if (!node || !trigger) {
+      return;
+    }
+    trigger.focus();
+    node.scrollIntoView?.({ block: "nearest" });
+    setPendingReadAloudFocusToken(null);
+  }, [pendingReadAloudFocusToken, searchQuery, ttsMatches]);
 
   const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
     setOpenSections((prev) => ({ ...prev, [section]: open }));
@@ -1107,51 +1135,57 @@ export function SettingsView({
       ) : null}
 
       {ttsMatches ? (
-        <ReadAloudSection
-          settings={settings}
-          providers={desktopState.providers.tts}
-          activeSlot={desktopState.workerHealth?.active_tts ?? null}
-          downloadProgress={ttsDownloadProgress}
-          playbackPhase={activePlaybackPhase}
-          hasBridge={Boolean(bridge)}
-          open={isSearching ? true : openSections.tts}
-          onOpenChange={(open) => setSectionOpen("tts", open)}
-          searchQuery={searchQuery}
-          sectionMatches={ttsTitleMatch}
-          modelBusy={ttsModelBusy}
-          cacheBusy={cacheBusy}
-          playbackBusy={playbackBusy}
-          onUpdateSettings={updateSettingsFireAndForget}
-          onLoadModel={() => void handleLoadTtsModel()}
-          onUnloadModel={() => void handleUnloadTtsModel()}
-          onCancelDownload={() => void handleCancelDownload()}
-          onDeleteCache={() => void handleDeleteCache()}
-          onSpeak={(text) => void handleSpeak(text)}
-          onStop={() => void handleStopSpeech()}
-          pronunciationLexicon={{
-            entries: pronunciationEntries,
-            loading: pronunciationLoading,
-            loadError: pronunciationLoadError,
-            saving: pronunciationSaving,
-            saveError: pronunciationSaveError,
-            deleteError: pronunciationDeleteError,
-            previewBusy: playbackBusy,
-            previewError,
-            previewingDraft: previewTarget?.kind === "draft",
-            previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
-            isMockTts: settings.tts.providerId === "mock-tts",
-            disabled: !bridge || typeof bridge.libraryCall !== "function",
-            onRetryLoad: () => void refreshPronunciationEntries(true),
-            onSaveEntry: handleSavePronunciationEntry,
-            onDeleteEntry: handleDeletePronunciationEntry,
-            onPreviewDraft: (draft) => void handlePreviewDraft(draft),
-            onPreviewEntry: (entry) => void handlePreviewEntry(entry),
-            onStopPreview: () => void handleStopPreview(),
-            onClearDeleteError: () => setPronunciationDeleteError(null),
-            onClearSaveError: () => setPronunciationSaveError(null),
-            onClearPreviewError: () => setPreviewError(null),
-          }}
-        />
+        <div
+          ref={readAloudSectionRef}
+          className="rounded-shell"
+          data-testid="read-aloud-settings-anchor"
+        >
+          <ReadAloudSection
+            settings={settings}
+            providers={desktopState.providers.tts}
+            activeSlot={desktopState.workerHealth?.active_tts ?? null}
+            downloadProgress={ttsDownloadProgress}
+            playbackPhase={activePlaybackPhase}
+            hasBridge={Boolean(bridge)}
+            open={isSearching ? true : openSections.tts}
+            onOpenChange={(open) => setSectionOpen("tts", open)}
+            searchQuery={searchQuery}
+            sectionMatches={ttsTitleMatch}
+            modelBusy={ttsModelBusy}
+            cacheBusy={cacheBusy}
+            playbackBusy={playbackBusy}
+            onUpdateSettings={updateSettingsFireAndForget}
+            onLoadModel={() => void handleLoadTtsModel()}
+            onUnloadModel={() => void handleUnloadTtsModel()}
+            onCancelDownload={() => void handleCancelDownload()}
+            onDeleteCache={() => void handleDeleteCache()}
+            onSpeak={(text) => void handleSpeak(text)}
+            onStop={() => void handleStopSpeech()}
+            pronunciationLexicon={{
+              entries: pronunciationEntries,
+              loading: pronunciationLoading,
+              loadError: pronunciationLoadError,
+              saving: pronunciationSaving,
+              saveError: pronunciationSaveError,
+              deleteError: pronunciationDeleteError,
+              previewBusy: playbackBusy,
+              previewError,
+              previewingDraft: previewTarget?.kind === "draft",
+              previewingEntryId: previewTarget?.kind === "entry" ? previewTarget.entryId : null,
+              isMockTts: settings.tts.providerId === "mock-tts",
+              disabled: !bridge || typeof bridge.libraryCall !== "function",
+              onRetryLoad: () => void refreshPronunciationEntries(true),
+              onSaveEntry: handleSavePronunciationEntry,
+              onDeleteEntry: handleDeletePronunciationEntry,
+              onPreviewDraft: (draft) => void handlePreviewDraft(draft),
+              onPreviewEntry: (entry) => void handlePreviewEntry(entry),
+              onStopPreview: () => void handleStopPreview(),
+              onClearDeleteError: () => setPronunciationDeleteError(null),
+              onClearSaveError: () => setPronunciationSaveError(null),
+              onClearPreviewError: () => setPreviewError(null),
+            }}
+          />
+        </div>
       ) : null}
 
       {sttMatches ? (
