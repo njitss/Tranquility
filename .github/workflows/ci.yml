@@ -27,6 +27,9 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Compile macOS helper
+        run: pnpm --filter @tranquility/desktop build:macos-helper
+
       - name: Sync inference dependencies
         run: uv sync --directory services/inference
 
