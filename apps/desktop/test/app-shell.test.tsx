@@ -192,6 +192,7 @@ describe("AppShell", () => {
         const created: Collection = {
           id: `col-${emptyCollections.length + 1}`,
           name: name.trim(),
+          parentId: null,
           createdAt: "2026-12-10T10:00:00.000Z",
         };
         emptyCollections.push(created);

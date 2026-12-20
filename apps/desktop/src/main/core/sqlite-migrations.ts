@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -121,6 +121,17 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
     to: 1,
     up(db: Database.Database): void {
       db.exec(BASELINE_V1_SCHEMA_SQL);
+    },
+  }),
+  Object.freeze({
+    to: 2,
+    up(db: Database.Database): void {
+      const columns = db.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === "parent_id")) {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+      }
     },
   }),
 ]);

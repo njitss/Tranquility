@@ -55,7 +55,7 @@ describe("Library database migrations and pre-migration backups", () => {
     return readdirSync(backupsDir).sort();
   };
 
-  it("initializes a fresh Library database to schema v1 without creating a pre-migration backup", async () => {
+  it("initializes a fresh Library database to the current schema without creating a pre-migration backup", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
     const repo = await SqliteLibraryRepository.open({
@@ -84,6 +84,90 @@ describe("Library database migrations and pre-migration backups", () => {
     expect(listBackups(userDataDir)).toEqual([]);
     expect(existsSync(join(userDataDir, "backups"))).toBe(false);
     expect((await repo.listBooks()).length).toBeGreaterThan(0);
+  });
+
+  it("migrates frozen v1 Collections with nullable parent_id and preserves pre-migration backups", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    createLegacyLibraryDatabase({
+      userDataDir,
+      userVersion: 1,
+      journalMode: "delete",
+      deviceId: "legacy-v1-device",
+      seeded: true,
+      populate: (db) => {
+        db.prepare(`
+          INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
+          VALUES (?, ?, ?, ?, NULL, ?)
+        `).run(
+          "legacy-collection",
+          "Legacy Collection",
+          "2025-01-01T00:00:00.000Z",
+          "2025-01-02T00:00:00.000Z",
+          "legacy-v1-device",
+        );
+        insertLegacyBook(db, { id: "legacy-book", title: "Legacy Book" });
+      },
+    });
+
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    expect(await repo.listCollections()).toEqual([
+      {
+        id: "legacy-collection",
+        name: "Legacy Collection",
+        parentId: null,
+        createdAt: "2025-01-01T00:00:00.000Z",
+      },
+    ]);
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(inspectDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      const columns = inspectDb.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+        notnull: number;
+      }>;
+      expect(columns.find((column) => column.name === "parent_id")).toMatchObject({
+        name: "parent_id",
+        notnull: 0,
+      });
+      const legacyRow = inspectDb
+        .prepare("SELECT parent_id FROM collections WHERE id = ?")
+        .get("legacy-collection") as { parent_id: string | null } | undefined;
+      expect(legacyRow?.parent_id).toBeNull();
+    } finally {
+      inspectDb.close();
+    }
+
+    const backups = listBackups(userDataDir);
+    expect(backups).toHaveLength(1);
+    const backupName = backups[0] ?? "";
+    expect(backupName).toMatch(
+      new RegExp(
+        `^library-pre-v1-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(userDataDir, "backups", backupName), { readonly: true });
+    try {
+      expect(backupDb.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(1);
+      const backupCols = backupDb.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      expect(backupCols.map((column) => column.name)).not.toContain("parent_id");
+      const legacyBackupRow = backupDb
+        .prepare("SELECT name FROM collections WHERE id = ?")
+        .get("legacy-collection") as { name: string } | undefined;
+      expect(legacyBackupRow?.name).toBe("Legacy Collection");
+    } finally {
+      backupDb.close();
+    }
   });
 
   it("refuses a Library database written by a newer app version without modifying it", async () => {
@@ -258,7 +342,11 @@ describe("Library database migrations and pre-migration backups", () => {
     const backupSpy = vi
       .spyOn(Database.prototype, "backup")
       .mockImplementation(async (destinationPath: string) => {
-        expect(destinationPath.startsWith(join(backupsDir, ".library-pre-v0-to-v1-"))).toBe(true);
+        expect(
+          destinationPath.startsWith(
+            join(backupsDir, `.library-pre-v0-to-v${CURRENT_SCHEMA_VERSION}-`),
+          ),
+        ).toBe(true);
         expect(destinationPath.endsWith(".tmp")).toBe(true);
         const fakeBackup = new Database(destinationPath);
         fakeBackup.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -326,40 +414,44 @@ describe("Library database migrations and pre-migration backups", () => {
     const db = new Database(dbPath);
     try {
       let inTransactionDuringMigration = false;
+      const latestVersion = SQLITE_MIGRATIONS[SQLITE_MIGRATIONS.length - 1]?.to ?? 0;
+      const nextVersion = latestVersion + 1;
       runPendingMigrations(db, 1, [
         ...SQLITE_MIGRATIONS,
         {
-          to: 2,
+          to: nextVersion,
           up(database) {
             inTransactionDuringMigration = database.inTransaction;
-            database.exec("CREATE TABLE migration_v2_table (id TEXT PRIMARY KEY)");
+            database.exec("CREATE TABLE migration_next_table (id TEXT PRIMARY KEY)");
           },
         },
       ]);
       expect(inTransactionDuringMigration).toBe(true);
-      expect(db.pragma("user_version", { simple: true })).toBe(2);
+      expect(db.pragma("user_version", { simple: true })).toBe(nextVersion);
 
-      db.prepare("DELETE FROM migration_v2_table").run();
+      db.prepare("DELETE FROM migration_next_table").run();
       const failingMigrations = [
         ...SQLITE_MIGRATIONS,
-        { to: 2, up: () => undefined },
+        { to: nextVersion, up: () => undefined },
         {
-          to: 3,
+          to: nextVersion + 1,
           up(database: Database.Database) {
             database.exec("ALTER TABLE books ADD COLUMN future_column TEXT");
-            database.exec("CREATE TABLE migration_v3_table (id TEXT PRIMARY KEY)");
+            database.exec("CREATE TABLE migration_fail_table (id TEXT PRIMARY KEY)");
             throw new Error("migration boom");
           },
         },
       ];
-      expect(() => runPendingMigrations(db, 2, failingMigrations)).toThrow(
-        /Failed to migrate Library database from schema v2 to v3: migration boom/,
+      expect(() => runPendingMigrations(db, nextVersion, failingMigrations)).toThrow(
+        new RegExp(
+          `Failed to migrate Library database from schema v${nextVersion} to v${nextVersion + 1}: migration boom`,
+        ),
       );
-      expect(db.pragma("user_version", { simple: true })).toBe(2);
+      expect(db.pragma("user_version", { simple: true })).toBe(nextVersion);
       expect(db.inTransaction).toBe(false);
       const failedTable = db
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
-        .get("migration_v3_table");
+        .get("migration_fail_table");
       expect(failedTable).toBeUndefined();
       const columns = db.prepare("PRAGMA table_info(books)").all() as Array<{ name: string }>;
       expect(columns.map((column) => column.name)).not.toContain("future_column");
@@ -372,7 +464,7 @@ describe("Library database migrations and pre-migration backups", () => {
       const asyncMigrations = [
         ...SQLITE_MIGRATIONS,
         {
-          to: 2,
+          to: nextVersion,
           up: (database: Database.Database) => {
             database.exec("CREATE TABLE async_migration_table (id TEXT PRIMARY KEY)");
             const asyncResult: unknown = Promise.resolve();
@@ -381,7 +473,7 @@ describe("Library database migrations and pre-migration backups", () => {
         },
       ];
       expect(() => runPendingMigrations(db, 1, asyncMigrations)).toThrow(/synchronous/i);
-      expect(db.pragma("user_version", { simple: true })).toBe(1);
+      expect(db.pragma("user_version", { simple: true })).toBe(latestVersion);
       const asyncTable = db
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
         .get("async_migration_table");

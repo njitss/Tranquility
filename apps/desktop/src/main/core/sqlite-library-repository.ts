@@ -29,6 +29,8 @@ import {
   type LibrarySeedData,
   type ListBooksQuery,
   ListBooksQuerySchema,
+  type MoveCollectionInput,
+  MoveCollectionInputSchema,
   type Note,
   type PartialReaderFormatting,
   PartialReaderFormattingSchema,
@@ -57,6 +59,7 @@ import {
   decodeBookCoverBase64,
   nextCoverTone,
   normalizeDefinitionTerm,
+  resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { z } from "zod";
@@ -111,6 +114,7 @@ interface BookRow {
 interface CollectionRow {
   id: string;
   name: string;
+  parent_id: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -631,11 +635,11 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     const now = this.nowIso();
     const tx = this.db.transaction(() => {
       const insertCollection = this.db.prepare(`
-        INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, NULL, ?)
       `);
       for (const col of seedCollections) {
-        insertCollection.run(col.id, col.name, col.createdAt, now, this.deviceId);
+        insertCollection.run(col.id, col.name, col.parentId, col.createdAt, now, this.deviceId);
       }
 
       const insertBook = this.db.prepare(`
@@ -756,14 +760,48 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     return row;
   }
 
-  private requireActiveCollectionRow(collectionId: string): CollectionRow {
+  private requireActiveCollectionRow(collectionId: string, label = "Collection"): CollectionRow {
     const row = this.db
       .prepare("SELECT * FROM collections WHERE id = ? AND deleted_at IS NULL")
       .get(collectionId) as CollectionRow | undefined;
     if (!row) {
-      throw new Error(`Collection not found: ${collectionId}`);
+      throw new Error(`${label} not found: ${collectionId}`);
     }
     return row;
+  }
+
+  private listActiveCollectionRows(): CollectionRow[] {
+    return this.db
+      .prepare("SELECT * FROM collections WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC")
+      .all() as CollectionRow[];
+  }
+
+  private effectiveCollectionParentIds(rows: CollectionRow[]): Map<string, string | null> {
+    return resolveEffectiveCollectionParentIds(
+      rows.map((row) => ({ id: row.id, parentId: row.parent_id })),
+    );
+  }
+
+  private toCleanCollection(
+    row: CollectionRow,
+    effectiveParentIds: Map<string, string | null>,
+  ): Collection {
+    return {
+      id: row.id,
+      name: row.name,
+      parentId: effectiveParentIds.get(row.id) ?? null,
+      createdAt: row.created_at,
+    };
+  }
+
+  private getCleanCollection(collectionId: string): Collection {
+    const rows = this.listActiveCollectionRows();
+    const effectiveParentIds = this.effectiveCollectionParentIds(rows);
+    const row = rows.find((item) => item.id === collectionId);
+    if (!row) {
+      throw new Error(`Collection not found: ${collectionId}`);
+    }
+    return this.toCleanCollection(row, effectiveParentIds);
   }
 
   private countAnnotations(bookId: string): number {
@@ -895,31 +933,29 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
   }
 
   async listCollections(): Promise<Collection[]> {
-    const rows = this.db
-      .prepare(
-        "SELECT id, name, created_at FROM collections WHERE deleted_at IS NULL ORDER BY created_at ASC",
-      )
-      .all() as CollectionRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      createdAt: row.created_at,
-    }));
+    const rows = this.listActiveCollectionRows();
+    const effectiveParentIds = this.effectiveCollectionParentIds(rows);
+    return rows.map((row) => this.toCleanCollection(row, effectiveParentIds));
   }
 
   async createCollection(input: CreateCollectionInput): Promise<Collection> {
     const parsed = CreateCollectionInputSchema.parse(input);
+    const parentId = parsed.parentId ?? null;
+    if (parentId !== null) {
+      this.requireActiveCollectionRow(parentId, "Parent Collection");
+    }
     const id = `col-${randomUUID()}`;
     const now = this.nowIso();
     this.db
       .prepare(`
-        INSERT INTO collections (id, name, created_at, updated_at, deleted_at, device_id)
-        VALUES (?, ?, ?, ?, NULL, ?)
+        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, NULL, ?)
       `)
-      .run(id, parsed.name, now, now, this.deviceId);
+      .run(id, parsed.name, parentId, now, now, this.deviceId);
     return {
       id,
       name: parsed.name,
+      parentId,
       createdAt: now,
     };
   }
@@ -935,12 +971,43 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       )
       .run(parsed.name, now, this.deviceId, collectionId);
 
-    const row = this.requireActiveCollectionRow(collectionId);
-    return {
-      id: row.id,
-      name: row.name,
-      createdAt: row.created_at,
-    };
+    return this.getCleanCollection(collectionId);
+  }
+
+  async moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection> {
+    const parsed = MoveCollectionInputSchema.parse(input);
+    this.requireActiveCollectionRow(collectionId);
+    if (parsed.parentId !== null) {
+      this.requireActiveCollectionRow(parsed.parentId, "Parent Collection");
+    }
+    if (parsed.parentId === collectionId) {
+      throw new Error(`Cannot move Collection ${collectionId} under itself.`);
+    }
+    const rows = this.listActiveCollectionRows();
+    const effectiveParentIds = this.effectiveCollectionParentIds(rows);
+    if (parsed.parentId !== null) {
+      let ancestorId: string | null = parsed.parentId;
+      const visited = new Set<string>();
+      while (ancestorId !== null && !visited.has(ancestorId)) {
+        if (ancestorId === collectionId) {
+          throw new Error(
+            `Cannot move Collection ${collectionId} under its descendant ${parsed.parentId}.`,
+          );
+        }
+        visited.add(ancestorId);
+        ancestorId = effectiveParentIds.get(ancestorId) ?? null;
+      }
+    }
+    if ((effectiveParentIds.get(collectionId) ?? null) === parsed.parentId) {
+      return this.getCleanCollection(collectionId);
+    }
+    const now = this.nowIso();
+    this.db
+      .prepare(
+        "UPDATE collections SET parent_id = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+      )
+      .run(parsed.parentId, now, this.deviceId, collectionId);
+    return this.getCleanCollection(collectionId);
   }
 
   async deleteCollection(collectionId: string): Promise<void> {
@@ -948,6 +1015,22 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     const now = this.nowIso();
 
     const tx = this.db.transaction(() => {
+      const rows = this.listActiveCollectionRows();
+      const effectiveParentIds = this.effectiveCollectionParentIds(rows);
+      const promotedParentId = effectiveParentIds.get(collectionId) ?? null;
+      const updatePromotedParent = this.db.prepare(`
+        UPDATE collections SET parent_id = ?, updated_at = ?, device_id = ?
+        WHERE id = ? AND deleted_at IS NULL
+      `);
+      for (const row of rows) {
+        if (
+          row.id !== collectionId &&
+          (effectiveParentIds.get(row.id) ?? null) === collectionId &&
+          row.parent_id !== promotedParentId
+        ) {
+          updatePromotedParent.run(promotedParentId, now, this.deviceId, row.id);
+        }
+      }
       const result = this.db
         .prepare(
           "UPDATE collections SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
