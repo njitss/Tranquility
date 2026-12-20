@@ -120,6 +120,13 @@ export class BookBlobStore {
     return { sha256, path };
   }
 
+  putEpubBytes(bytes: Uint8Array): { sha256: string; path: string } {
+    const sha256 = sha256Hex(bytes);
+    const path = this.getEpubPath(sha256);
+    writeAtomic(path, bytes);
+    return { sha256, path };
+  }
+
   putCover(bytes: Uint8Array, ext: string): { sha256: string; ext: string; path: string } {
     const normalizedExt = normalizeCoverExt(ext);
     const sha256 = sha256Hex(bytes);

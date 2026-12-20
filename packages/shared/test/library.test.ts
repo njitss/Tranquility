@@ -964,6 +964,7 @@ describe("Library domain schemas", () => {
       currentCfi: "epubcfi(/6/2!/4/2/1:0)",
       lastOpenedAt: null,
       annotationCount: 0,
+      pendingBlobs: [],
     });
     expect(welcome.chapters.map((c) => c.title)).toEqual([
       "Getting Started",
@@ -1017,6 +1018,42 @@ describe("Library domain schemas", () => {
     );
     expect(withAssets.coverSha256).toBe("a1b2c3d4");
     expect(withAssets.coverExt).toBe("jpg");
+  });
+
+  it("defaults derived Book.pendingBlobs to an empty list and accepts epub/cover pending kinds", () => {
+    const baseBook = {
+      id: "book-pending-test",
+      title: "Meditations",
+      author: "Marcus Aurelius",
+      category: "Philosophy",
+      totalPages: 100,
+      chapters: [
+        {
+          id: "ch-1",
+          title: "Book One",
+          order: 1,
+          startPage: 1,
+          endPage: 100,
+          pages: [
+            {
+              pageNumber: 1,
+              cfi: "epubcfi(/6/2!/4/2/1:0)",
+              paragraphs: ["From my grandfather Verus."],
+            },
+          ],
+        },
+      ],
+      addedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    expect(BookSchema.parse(baseBook).pendingBlobs).toEqual([]);
+    expect(BookSchema.parse({ ...baseBook, pendingBlobs: ["epub"] }).pendingBlobs).toEqual([
+      "epub",
+    ]);
+    expect(BookSchema.parse({ ...baseBook, pendingBlobs: ["epub", "cover"] }).pendingBlobs).toEqual(
+      ["epub", "cover"],
+    );
+    expect(BookSchema.safeParse({ ...baseBook, pendingBlobs: ["audio"] }).success).toBe(false);
   });
 
   it("removes a book and its annotations via removeBook and validates removeBook RPC", async () => {

@@ -214,6 +214,7 @@ describe("sync snapshot serialization and filenames", () => {
     });
     expect(JSON.stringify(parsed)).not.toContain("collectionIds");
     expect(JSON.stringify(parsed)).not.toContain("annotationCount");
+    expect(JSON.stringify(parsed)).not.toContain("pendingBlobs");
 
     expect(() =>
       serializeSyncSnapshot({

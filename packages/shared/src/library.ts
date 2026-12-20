@@ -204,6 +204,9 @@ export type Chapter = z.infer<typeof ChapterSchema>;
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
 export type BookCoverTone = z.infer<typeof BookCoverToneSchema>;
 
+export const BookPendingBlobSchema = z.enum(["epub", "cover"]);
+export type BookPendingBlob = z.infer<typeof BookPendingBlobSchema>;
+
 /**
  * Cycles through BookCoverTone values deterministically without repeating the previous book's tone.
  */
@@ -230,6 +233,7 @@ export const BookSchema = z.object({
   currentChapterId: z.string().min(1).nullable().default(null),
   currentCfi: EpubCfiSchema.nullable().default(null),
   resumeQuote: z.string().min(1).optional(),
+  pendingBlobs: z.array(BookPendingBlobSchema).default([]),
   annotationCount: z.number().int().nonnegative().default(0),
   chapters: z.array(ChapterSchema).min(1),
   addedAt: z.string().min(1),
@@ -765,6 +769,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   private toBookSnapshot(book: Book): Book {
     const snapshot = structuredClone(book);
+    snapshot.pendingBlobs = snapshot.pendingBlobs ?? [];
     snapshot.annotationCount =
       this.highlights.filter((item) => item.bookId === book.id).length +
       this.notes.filter((item) => item.bookId === book.id).length +

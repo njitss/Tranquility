@@ -20,6 +20,7 @@ export const SEED_BOOKS: readonly Book[] = [
     currentCfi: "epubcfi(/6/2!/4/2/1:0)",
     resumeQuote:
       "Tranquility brings together a calm EPUB Reading Room and local Read-Aloud playback on your desktop.",
+    pendingBlobs: [],
     annotationCount: 0,
     addedAt: "2026-12-17T00:00:00.000Z",
     lastOpenedAt: null,

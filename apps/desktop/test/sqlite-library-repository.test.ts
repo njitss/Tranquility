@@ -1,10 +1,13 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Book } from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
 import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
 import { createZipBuffer } from "./helpers/zip-test-helper.js";
 
@@ -526,6 +529,104 @@ describe("SqliteLibraryRepository", () => {
     } finally {
       inspectDb.close();
     }
+  });
+
+  it("derives read-only pendingBlobs from local blob existence for active real books and excludes them from sync and backup records", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+    const epubBoth = Buffer.from("pending-both-epub");
+    const epubOnly = Buffer.from("pending-only-epub");
+    const coverBoth = Buffer.from("pending-both-cover");
+    const epubBothSha = sha256(epubBoth);
+    const epubOnlySha = sha256(epubOnly);
+    const coverBothSha = sha256(coverBoth);
+    const baseBook = TEST_LIBRARY_SEED.books?.[0];
+    if (!baseBook) {
+      throw new Error("Expected fixture book");
+    }
+    const seedBooks: Book[] = [
+      {
+        ...structuredClone(baseBook),
+        id: "book-both",
+        epubSha256: epubBothSha,
+        coverSha256: coverBothSha,
+        coverExt: "png",
+        collectionIds: [],
+        pendingBlobs: [],
+      },
+      {
+        ...structuredClone(baseBook),
+        id: "book-epub-only",
+        epubSha256: epubOnlySha,
+        coverSha256: null,
+        coverExt: null,
+        collectionIds: [],
+        pendingBlobs: [],
+      },
+      {
+        ...structuredClone(baseBook),
+        id: "book-seed",
+        epubSha256: null,
+        coverSha256: null,
+        coverExt: null,
+        collectionIds: [],
+        pendingBlobs: [],
+      },
+    ];
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: { ...TEST_LIBRARY_SEED, books: seedBooks },
+    });
+    openRepos.push(repo);
+
+    const initial = await repo.listBooks();
+    expect(initial.find((book) => book.id === "book-both")?.pendingBlobs).toEqual([
+      "epub",
+      "cover",
+    ]);
+    expect(initial.find((book) => book.id === "book-epub-only")?.pendingBlobs).toEqual(["epub"]);
+    expect(initial.find((book) => book.id === "book-seed")?.pendingBlobs).toEqual([]);
+    expect((await repo.getBook("book-both"))?.pendingBlobs).toEqual(["epub", "cover"]);
+
+    const epubFile = join(userDataDir, "pending-both.epub");
+    writeFileSync(epubFile, epubBoth);
+    blobStore.putEpubFromFile(epubFile);
+    blobStore.putCover(coverBoth, "png");
+    expect((await repo.getBook("book-both"))?.pendingBlobs).toEqual([]);
+    expect((await repo.getBook("book-epub-only"))?.pendingBlobs).toEqual(["epub"]);
+
+    const epubOnlyFile = join(userDataDir, "pending-only.epub");
+    writeFileSync(epubOnlyFile, epubOnly);
+    blobStore.putEpubFromFile(epubOnlyFile);
+    expect((await repo.listBooks()).every((book) => book.pendingBlobs.length === 0)).toBe(true);
+
+    const exported = repo.exportSyncRecords();
+    const exportedBook = exported.books.find((book) => book.id === "book-both");
+    expect(exportedBook).toBeDefined();
+    expect(exportedBook && "pendingBlobs" in exportedBook).toBe(false);
+    const snapshotText = serializeSyncSnapshot({
+      writerDeviceId: repo.deviceId,
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T10:00:00.000Z",
+      records: exported,
+    });
+    expect(snapshotText).not.toContain("pendingBlobs");
+    const backupSource = repo.readLibraryBackupSource();
+    const backupBook = backupSource.records.books.find((book) => book.id === "book-both");
+    expect(backupBook).toBeDefined();
+    expect(backupBook && "pendingBlobs" in backupBook).toBe(false);
+
+    await repo.removeBook("book-both");
+    expect((await repo.listBooks()).map((book) => book.id)).toEqual([
+      "book-epub-only",
+      "book-seed",
+    ]);
+    const tombstonedBook = repo
+      .readLibraryBackupSource()
+      .records.books.find((book) => book.id === "book-both");
+    expect(tombstonedBook?.deletedAt).not.toBeNull();
   });
 
   it("renames, unassigns, and soft-deletes Collections with tombstones that persist across restarts", async () => {

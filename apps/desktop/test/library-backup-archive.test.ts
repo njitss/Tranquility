@@ -45,6 +45,7 @@ const makeBook = (id: string, sha: string, cover: { sha: string; ext: string } |
   progressPercent: 20,
   currentChapterId: "chapter-1",
   currentCfi: "epubcfi(/6/4!/4/2/1:0)",
+  pendingBlobs: [],
   resumeQuote: "A quiet desk.",
   annotationCount: 0,
   addedAt: "2026-11-16T08:00:00.000Z",
@@ -300,6 +301,7 @@ describe("Library backup archive core", () => {
     expect(records.bookmarks[0]?.deletedAt).not.toBeNull();
     expect(recordsBytes.toString("utf8")).not.toContain("book-local-seed");
     expect(recordsBytes.toString("utf8")).not.toContain("reader_formatting");
+    expect(recordsBytes.toString("utf8")).not.toContain("pendingBlobs");
 
     // Exporting again with the same clock produces identical entry order/content.
     const secondPath = join(exportDir, "second.zip");
