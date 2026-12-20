@@ -151,3 +151,66 @@ describe("SettingsStore", () => {
     expect(readdirSync(dir)).toEqual(["settings.json"]);
   });
 });
+
+describe("SettingsStore storage settings", () => {
+  const dirs: string[] = [];
+  const makeTempDir = () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-settings-storage-"));
+    dirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("inherits storage defaults from legacy settings JSON without migration", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ general: { theme: "dark" } }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+  });
+
+  it("persists storage connection, pause, and last synced fields across reloads", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.update({
+      storage: {
+        syncFolderPath: "/Users/tester/Drive",
+        syncPaused: true,
+        lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      },
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().storage).toEqual({
+      syncFolderPath: "/Users/tester/Drive",
+      syncPaused: true,
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+    });
+
+    const updated = reloaded.update({ storage: { syncPaused: false } });
+    expect(updated.storage).toEqual({
+      syncFolderPath: "/Users/tester/Drive",
+      syncPaused: false,
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+    });
+    expect(new SettingsStore({ storageDir: dir }).get().storage.syncPaused).toBe(false);
+  });
+});

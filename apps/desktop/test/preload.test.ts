@@ -160,6 +160,73 @@ describe("preload bridge", () => {
     );
   });
 
+  it("maps dedicated sync bridge methods to IPC channels and unsubscribes state listeners cleanly", async () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    expect(bridge).not.toBeNull();
+
+    await bridge?.getSyncState?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_STATE_GET);
+
+    await bridge?.detectSyncFolders?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_DETECT_FOLDERS);
+
+    await bridge?.pickSyncFolder?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_PICK_FOLDER);
+
+    await bridge?.connectSyncFolder?.("/Users/tester/Drive");
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_CONNECT,
+      "/Users/tester/Drive",
+    );
+
+    await bridge?.disconnectSyncFolder?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_DISCONNECT);
+
+    await bridge?.setSyncPaused?.(true);
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_SET_PAUSED,
+      true,
+    );
+
+    await bridge?.syncNow?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_NOW);
+
+    const listener = vi.fn();
+    const unsubscribe = bridge?.onSyncStateChanged?.(listener);
+    expect(unsubscribe).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_STATE_CHANGED,
+      expect.any(Function),
+    );
+
+    const state = {
+      phase: "synced" as const,
+      connectedFolderPath: "/Users/tester/Drive",
+      lastSyncedAt: "2026-12-20T05:00:00.000Z",
+      pendingCount: 1,
+      errorReason: null,
+    };
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.SYNC_STATE_CHANGED) ??
+      []) {
+      handler({}, state);
+    }
+    expect(listener).toHaveBeenCalledWith(state);
+
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenCalledWith(
+      IPC_CHANNELS.SYNC_STATE_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(IPC_CHANNELS.SYNC_STATE_CHANGED) ??
+      []) {
+      handler({}, state);
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {
     const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
     expect(preloadSource).not.toMatch(/from\s+["']zod["']/);

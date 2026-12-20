@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { ReadAloudCommand } from "@tranquility/shared";
-import { net, app, dialog, nativeTheme, protocol, shell } from "electron";
+import { IPC_CHANNELS, type LibraryChangeEvent, type ReadAloudCommand } from "@tranquility/shared";
+import { net, BrowserWindow, app, dialog, nativeTheme, protocol, shell } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
@@ -11,17 +11,21 @@ import {
 import { AppController } from "./core/app-controller.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
 import { BookBlobStore } from "./core/book-blob-store.js";
+import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
+import { ConnectedFolderTransport } from "./core/connected-folder-transport.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
 import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
+import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
+import { SyncEngine, type SyncTransport, type SyncTransportContext } from "./core/sync-engine.js";
 import { UpdateService } from "./core/update-service.js";
 import { InferenceWorkerClient } from "./core/worker-client.js";
 import { WorkerManager } from "./core/worker-manager.js";
-import { registerIpcHandlers } from "./ipc-handlers.js";
+import { type StorageSyncIpcPort, registerIpcHandlers } from "./ipc-handlers.js";
 import { createElectronDockPlatformPort } from "./windows/dock-platform.js";
 import { OverlayController } from "./windows/overlay-controller.js";
 import { ReaderWindowManager } from "./windows/reader-window-manager.js";
@@ -222,6 +226,79 @@ async function bootstrapApplication(): Promise<void> {
     },
   });
   cleanupSteps.push(() => libraryRepository.close());
+
+  const broadcastLibraryChanged = (): void => {
+    const changeEvent: LibraryChangeEvent = { kind: "library" };
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
+      }
+    }
+  };
+  const createSyncTransport = (
+    folderPath: string,
+    context: SyncTransportContext,
+  ): SyncTransport => {
+    const providerFs = new WorkerProviderFileSystem();
+    const transport = new ConnectedFolderTransport({
+      folderPath,
+      fs: providerFs,
+      userDataDir: runtime.userDataDir,
+      appBundlePath: app.getAppPath(),
+    });
+    let disposalPromise: Promise<void> | null = null;
+    const onAbort = (): void => {
+      void dispose();
+    };
+    const dispose = (): Promise<void> => {
+      context.signal.removeEventListener("abort", onAbort);
+      disposalPromise ??= providerFs.dispose();
+      return disposalPromise;
+    };
+    if (context.signal.aborted) {
+      void dispose();
+    } else {
+      context.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    return {
+      validateFolder: () => transport.validateFolder(),
+      scanSnapshots: () => transport.scanSnapshots(),
+      readSnapshot: (deviceId) => transport.readSnapshot(deviceId),
+      writeSnapshot: (deviceId, snapshot) => transport.writeSnapshot(deviceId, snapshot),
+      scanBlobs: (kind) => transport.scanBlobs(kind),
+      putBlob: (request) => transport.putBlob(request),
+      readBlob: (request) => transport.readBlob(request),
+      dispose,
+    };
+  };
+  const syncEngine = new SyncEngine({
+    settingsStore,
+    storage: libraryRepository,
+    appVersion: app.getVersion(),
+    createTransport: createSyncTransport,
+    onLibraryChanged: broadcastLibraryChanged,
+  });
+  cleanupSteps.push(() => syncEngine.dispose());
+  const onBrowserWindowFocus = (): void => {
+    if (!isQuitting) {
+      syncEngine.notifyAppFocused();
+    }
+  };
+  app.on("browser-window-focus", onBrowserWindowFocus);
+  cleanupSteps.push(() => {
+    app.removeListener("browser-window-focus", onBrowserWindowFocus);
+  });
+
+  const detectorFs = new WorkerProviderFileSystem();
+  cleanupSteps.push(() => detectorFs.dispose());
+  const syncFolderDetector = new CloudFolderDetector({
+    fs: detectorFs,
+    pickFolder: createNativeSyncFolderPicker(async (options) => {
+      const parent = settingsWindow?.getWindow() ?? undefined;
+      return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options);
+    }),
+  });
+
   const readerWindowManager = new ReaderWindowManager({
     preloadPath,
     rendererHtmlPath,
@@ -313,6 +390,16 @@ async function bootstrapApplication(): Promise<void> {
   );
   cleanupSteps.push(() => trayController.destroy());
 
+  const storageSyncPort: StorageSyncIpcPort = {
+    getSyncState: () => syncEngine.getSyncState(),
+    onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
+    detectSyncFolders: () => syncFolderDetector.detectCandidates(),
+    pickSyncFolder: () => syncFolderDetector.pickFolder(),
+    connectSyncFolder: (folderPath) => syncEngine.connectSyncFolder(folderPath),
+    disconnectSyncFolder: () => syncEngine.disconnectSyncFolder(),
+    setSyncPaused: (paused) => syncEngine.setSyncPaused(paused),
+    syncNow: () => syncEngine.syncNow(),
+  };
   const unregisterIpc = registerIpcHandlers(
     appController,
     async (visible) => {
@@ -333,6 +420,12 @@ async function bootstrapApplication(): Promise<void> {
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
       updateService,
+      sync: storageSyncPort,
+      onLibraryMutated: () => {
+        if (!isQuitting) {
+          syncEngine.notifyLibraryChanged();
+        }
+      },
     },
   );
   cleanupSteps.push(() => unregisterIpc());
@@ -358,6 +451,7 @@ async function bootstrapApplication(): Promise<void> {
     return;
   }
   updateService.scheduleLaunchCheck();
+  syncEngine.start();
 }
 
 app.on("activate", () => {

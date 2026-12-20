@@ -42,4 +42,12 @@ export const IPC_CHANNELS = {
   UPDATE_CHECK: "tranquility:updates:check",
   UPDATE_OPEN_RELEASE: "tranquility:updates:open-release",
   UPDATE_STATE_CHANGED: "tranquility:updates:state-changed",
+  SYNC_STATE_GET: "tranquility:sync:state-get",
+  SYNC_STATE_CHANGED: "tranquility:sync:state-changed",
+  SYNC_DETECT_FOLDERS: "tranquility:sync:detect-folders",
+  SYNC_PICK_FOLDER: "tranquility:sync:pick-folder",
+  SYNC_CONNECT: "tranquility:sync:connect",
+  SYNC_DISCONNECT: "tranquility:sync:disconnect",
+  SYNC_SET_PAUSED: "tranquility:sync:set-paused",
+  SYNC_NOW: "tranquility:sync:now",
 } as const;
