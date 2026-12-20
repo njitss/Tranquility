@@ -214,6 +214,7 @@ export function PronunciationLexiconCard({
   }, [activeScopeKey]);
 
   const busy = saving || submitting;
+  const deleteInFlight = deletingId !== null;
   const atLimit = visibleEntries.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
   const showMockNote = isMockTts && (previewingDraft || previewingEntryId !== null);
   const hasSelectedBook = activeScope === "global" || activeBook !== null;
@@ -279,7 +280,7 @@ export function PronunciationLexiconCard({
   };
 
   const handleOpenAdd = () => {
-    if (!supportsEntries) {
+    if (busy || deleteInFlight || disabled || !supportsEntries) {
       return;
     }
     onClearSaveError?.();
@@ -293,6 +294,9 @@ export function PronunciationLexiconCard({
   };
 
   const handleOpenEdit = (entry: PronunciationEntry) => {
+    if (busy || deleteInFlight || disabled) {
+      return;
+    }
     onClearSaveError?.();
     onClearPreviewError?.();
     setEditingId(entry.id);
@@ -379,7 +383,7 @@ export function PronunciationLexiconCard({
   };
 
   const handlePreviewEntry = async (entry: PronunciationEntry) => {
-    if (busy || previewBusy || disabled) {
+    if (busy || previewBusy || disabled || deleteInFlight) {
       return;
     }
     if (previewingEntryId === entry.id) {
@@ -390,7 +394,7 @@ export function PronunciationLexiconCard({
   };
 
   const handleStartDelete = (entry: PronunciationEntry) => {
-    if (busy || deletingId !== null || disabled) {
+    if (busy || deleteInFlight || disabled || formOpen) {
       return;
     }
     deleteOperationTokenRef.current += 1;
@@ -625,6 +629,12 @@ export function PronunciationLexiconCard({
           </p>
         ) : null}
 
+        {deleteError && confirmingId === null ? (
+          <p role="alert" className="font-ui text-ui-sm text-status-err m-0">
+            {deleteError}
+          </p>
+        ) : null}
+
         {activeScope === "book" && books.length === 0 ? (
           <p className="font-ui text-ui-md text-on-surface-variant m-0">
             {PRONUNCIATION_LEXICON_NO_BOOKS_COPY}
@@ -689,7 +699,13 @@ export function PronunciationLexiconCard({
                             isPreviewing ? `Stop “${entry.phrase}”` : `Preview “${entry.phrase}”`
                           }
                           aria-busy={isPreviewing && previewBusy ? true : undefined}
-                          disabled={disabled || busy || previewBusy || (saving && !isPreviewing)}
+                          disabled={
+                            disabled ||
+                            busy ||
+                            previewBusy ||
+                            deleteInFlight ||
+                            (saving && !isPreviewing)
+                          }
                           onClick={() => void handlePreviewEntry(entry)}
                           className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
                         >
@@ -699,7 +715,7 @@ export function PronunciationLexiconCard({
                           type="button"
                           aria-label={`Edit “${entry.phrase}”`}
                           title={`Edit “${entry.phrase}”`}
-                          disabled={disabled || busy}
+                          disabled={disabled || busy || deleteInFlight}
                           onClick={() => handleOpenEdit(entry)}
                           className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
                         >
@@ -712,7 +728,7 @@ export function PronunciationLexiconCard({
                           type="button"
                           aria-label={`Delete “${entry.phrase}”`}
                           title={`Delete “${entry.phrase}”`}
-                          disabled={disabled || busy || deletingId !== null}
+                          disabled={disabled || busy || deleteInFlight || formOpen}
                           onClick={() => handleStartDelete(entry)}
                           className="w-7 h-7 rounded-default inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
                         >
@@ -771,7 +787,7 @@ export function PronunciationLexiconCard({
             <button
               ref={addButtonRef}
               type="button"
-              disabled={disabled || atLimit || busy}
+              disabled={disabled || atLimit || busy || deleteInFlight}
               onClick={handleOpenAdd}
               className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container-high px-2.5 py-1 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >

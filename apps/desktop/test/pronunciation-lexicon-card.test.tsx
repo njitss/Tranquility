@@ -787,4 +787,98 @@ describe("PronunciationLexiconCard", () => {
     expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete “oneiric”" })).toBeEnabled();
   });
+
+  it("keeps Add and Edit mutually exclusive with an in-flight delete and restores Add focus after success", async () => {
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    const onPreviewEntry = vi.fn();
+    render(
+      <PronunciationLexiconCard
+        {...makeProps({
+          onDeleteEntry,
+          onPreviewEntry,
+          saveError: null,
+        })}
+      />,
+    );
+
+    // Delete is unavailable while an Add/Edit form is open.
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    expect(screen.getByRole("form", { name: "Add pronunciation entry" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete “Siobhan”" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
+    const addButton = screen.getByRole("button", { name: /Add entry/ });
+    expect(addButton).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit “oneiric”" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preview “oneiric”" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete “oneiric”" })).toBeDisabled();
+
+    fireEvent.click(addButton);
+    fireEvent.click(screen.getByRole("button", { name: "Edit “oneiric”" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview “oneiric”" }));
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    expect(onPreviewEntry).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseDelete?.(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Add entry/ })).toHaveFocus());
+  });
+
+  it("preserves delete confirmation and failure alert when Add/Edit are attempted during an in-flight delete", async () => {
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    const { rerender } = render(<PronunciationLexiconCard {...makeProps({ onDeleteEntry })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    const confirmation = screen.getByRole("group", { name: "Confirm removal of “Siobhan”" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Remove" }));
+    expect(screen.getByRole("button", { name: /Add entry/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit “oneiric”" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Add entry/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit “oneiric”" }));
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseDelete?.(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    rerender(
+      <PronunciationLexiconCard
+        {...makeProps({
+          onDeleteEntry,
+          deleteError: PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+        })}
+      />,
+    );
+    const stillOpen = screen.getByRole("group", { name: "Confirm removal of “Siobhan”" });
+    expect(within(stillOpen).getByRole("alert")).toHaveTextContent(
+      PRONUNCIATION_LEXICON_DELETE_ERROR_COPY,
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
 });
