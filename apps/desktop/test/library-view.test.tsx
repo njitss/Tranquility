@@ -2594,4 +2594,613 @@ describe("LibraryView", () => {
     expect(await screen.findByRole("heading", { name: "Orphan" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
   });
+
+  it("toggles book selection with Cmd/Ctrl click without opening and opens on normal click", async () => {
+    const { repository } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const bookButton = within(card).getByRole("button", {
+      name: /Lanterns at Dusk by Clara Vance/,
+    });
+
+    fireEvent.click(bookButton, { metaKey: true });
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(bookButton).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "1 selected",
+    );
+
+    fireEvent.click(bookButton, { ctrlKey: true });
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(bookButton).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(bookButton, { ctrlKey: true });
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "1 selected",
+    );
+    fireEvent.click(bookButton);
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-1");
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a visible selected state on grid cards, list rows, and child Collection previews without Shift-click range selection", async () => {
+    const collections: Collection[] = [
+      testCollection("col-parent", "Parent Shelf", null, "2026-11-01T10:00:00.000Z"),
+      testCollection("col-child", "Child Shelf", "col-parent", "2026-11-02T10:00:00.000Z"),
+    ];
+    const books: Book[] = [
+      makeTestBook("book-parent", "Parent Book", ["col-parent"]),
+      makeTestBook("book-child-1", "Child Book One", ["col-child"]),
+      makeTestBook("book-child-2", "Child Book Two", ["col-child"]),
+    ];
+    const { repository } = createFakeRepository({ collections, books });
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-parent"
+        onOpenBook={onOpenBook}
+      />,
+    );
+
+    const childSection = await screen.findByRole("region", { name: /^Child Shelf/ });
+    const firstCard = within(childSection).getByRole("article", { name: "Child Book One" });
+    const secondCard = within(childSection).getByRole("article", { name: "Child Book Two" });
+    const firstButton = within(firstCard).getByRole("button", { name: /Child Book One by / });
+    const secondButton = within(secondCard).getByRole("button", { name: /Child Book Two by / });
+
+    fireEvent.click(firstButton, { metaKey: true });
+    expect(firstCard).toHaveAttribute("data-selected", "true");
+    expect(firstButton).toHaveAttribute("aria-pressed", "true");
+    expect(within(firstCard).getByRole("img", { name: "Selected" })).toBeInTheDocument();
+    expect(secondCard).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(secondButton, { shiftKey: true });
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "1 selected",
+    );
+    expect(secondCard).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(firstButton, { metaKey: true });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+    expect(firstCard).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Editorial list view" }));
+    const listSection = screen.getByRole("region", { name: /^Child Shelf/ });
+    const previewList = within(listSection).getByRole("list", { name: "Editorial list" });
+    const firstRow = within(previewList).getByRole("listitem", { name: "Child Book One" });
+    const secondRow = within(previewList).getByRole("listitem", { name: "Child Book Two" });
+    const firstRowButton = within(firstRow).getByRole("button", { name: /Child Book One/ });
+    const secondRowButton = within(secondRow).getByRole("button", { name: /Child Book Two/ });
+
+    fireEvent.click(firstRowButton, { ctrlKey: true });
+    expect(firstRow).toHaveAttribute("data-selected", "true");
+    expect(firstRowButton).toHaveAttribute("aria-pressed", "true");
+    expect(within(firstRow).getByRole("img", { name: "Selected" })).toBeInTheDocument();
+    expect(secondRow).not.toHaveAttribute("data-selected");
+
+    fireEvent.click(secondRowButton, { shiftKey: true });
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "1 selected",
+    );
+    expect(secondRow).not.toHaveAttribute("data-selected");
+  });
+
+  it("shows the selection bar above the Library content only while books are selected and clears it via Clear", async () => {
+    const { repository } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const firstCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const secondCard = screen.getByRole("article", { name: "Harbor Sketches" });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(firstCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(secondCard).getByRole("button", { name: /Harbor Sketches by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    expect(bar).toHaveTextContent("2 selected");
+    const addButton = within(bar).getByRole("button", { name: /Add to Collection/i });
+    expect(addButton).toHaveTextContent("Add to Collection");
+    expect(addButton).toHaveAttribute("aria-haspopup", "dialog");
+    expect(addButton).toHaveAttribute("aria-expanded", "false");
+    expect(addButton).toHaveAccessibleName(/2 selected books/i);
+    expect(addButton).toHaveClass("focus-visible:outline-2");
+    const clearButton = within(bar).getByRole("button", { name: /Clear/i });
+    expect(clearButton).toHaveTextContent("Clear");
+    expect(clearButton).toHaveAccessibleName(/2 selected books/i);
+    expect(clearButton).toHaveClass("focus-visible:outline-2");
+
+    const grid = screen.getByRole("region", { name: "Book covers" });
+    expect(bar.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(clearButton);
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+    expect(within(firstCard).getByRole("button", { name: /Lanterns at Dusk by / })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(within(secondCard).getByRole("button", { name: /Harbor Sketches by / })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(onOpenBook).not.toHaveBeenCalled();
+  });
+
+  it("clears book selection on Escape, empty-space click, Collection change, view change, and opening a book", async () => {
+    const { repository } = createFakeRepository();
+    const onOpenBook = vi.fn();
+    const { rerender } = render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const getSelectionBar = () => screen.queryByRole("toolbar", { name: "Book selection actions" });
+    const getCardButton = (title: string) => {
+      const card = screen.getByRole("article", { name: title });
+      return within(card).getByRole("button", { name: new RegExp(`^${title} by `) });
+    };
+
+    await screen.findByRole("article", { name: "Lanterns at Dusk" });
+
+    fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
+    expect(getSelectionBar()).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(getSelectionBar()).not.toBeInTheDocument();
+    expect(getCardButton("Lanterns at Dusk")).toHaveAttribute("aria-pressed", "false");
+    expect(onOpenBook).not.toHaveBeenCalled();
+
+    fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
+    expect(getSelectionBar()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("heading", { name: "All Books" }));
+    expect(getSelectionBar()).not.toBeInTheDocument();
+    expect(getCardButton("Lanterns at Dusk")).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
+    expect(getSelectionBar()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Editorial list view" }));
+    expect(getSelectionBar()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Cover grid view" }));
+
+    fireEvent.click(getCardButton("Lanterns at Dusk"), { metaKey: true });
+    expect(getSelectionBar()).toBeInTheDocument();
+    fireEvent.click(getCardButton("Lanterns at Dusk"));
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-1");
+    expect(getSelectionBar()).not.toBeInTheDocument();
+
+    fireEvent.click(getCardButton("Harbor Sketches"), { metaKey: true });
+    expect(getSelectionBar()).toBeInTheDocument();
+    rerender(
+      <LibraryView repository={repository} activeCollectionId="col-beta" onOpenBook={onOpenBook} />,
+    );
+    await screen.findByRole("heading", { name: "Craft & Design" });
+    expect(getSelectionBar()).not.toBeInTheDocument();
+  });
+
+  it("shows tri-state Collection membership in the bulk menu and removes or adds all selected books while keeping selection", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Add to Collection/i }));
+    const menu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    expect(
+      within(bar).getByRole("button", { name: "Add to Collection for 2 selected books" }),
+    ).toHaveAttribute("aria-expanded", "true");
+
+    const removeFieldNotes = within(menu).getByRole("checkbox", {
+      name: "Remove all selected books from Field Notes",
+    });
+    expect(removeFieldNotes).toHaveAttribute("aria-checked", "true");
+    expect(removeFieldNotes.closest("label")).toHaveTextContent("Field Notes");
+    const addCraft = within(menu).getByRole("checkbox", {
+      name: "Add all selected books to Craft & Design",
+    });
+    expect(addCraft).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(removeFieldNotes);
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-4", "col-alpha");
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", { name: "Add all selected books to Field Notes" }),
+      ).toHaveAttribute("aria-checked", "false");
+    });
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+    expect(bar).toHaveTextContent("2 selected");
+
+    fireEvent.click(
+      within(menu).getByRole("checkbox", { name: "Add all selected books to Field Notes" }),
+    );
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-4", "col-alpha");
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", { name: "Remove all selected books from Field Notes" }),
+      ).toHaveAttribute("aria-checked", "true");
+    });
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain("col-alpha");
+    expect((await repository.getBook("book-sample-4"))?.collectionIds).toContain("col-alpha");
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+  });
+
+  it("shows mixed Collection state and adds only missing selected books while preserving existing memberships", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const harborCard = screen.getByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(harborCard).getByRole("button", { name: /Harbor Sketches by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Add to Collection/i }));
+    const menu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+
+    const mixedFieldNotes = within(menu).getByRole("checkbox", {
+      name: "Add missing selected books to Field Notes",
+    });
+    expect(mixedFieldNotes).toHaveAttribute("aria-checked", "mixed");
+    const mixedCraft = within(menu).getByRole("checkbox", {
+      name: "Add missing selected books to Craft & Design",
+    });
+    expect(mixedCraft).toHaveAttribute("aria-checked", "mixed");
+
+    fireEvent.click(mixedFieldNotes);
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledTimes(1);
+    });
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-2", "col-alpha");
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", {
+          name: "Remove all selected books from Field Notes",
+        }),
+      ).toHaveAttribute("aria-checked", "true");
+    });
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain("col-alpha");
+    expect((await repository.getBook("book-sample-2"))?.collectionIds).toEqual(
+      expect.arrayContaining(["col-alpha", "col-beta"]),
+    );
+    expect(menu).toBeInTheDocument();
+    expect(bar).toHaveTextContent("2 selected");
+
+    fireEvent.click(
+      within(menu).getByRole("checkbox", {
+        name: "Remove all selected books from Field Notes",
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-2", "col-alpha");
+    expect((await repository.getBook("book-sample-2"))?.collectionIds).toEqual(["col-beta"]);
+    expect(menu).toBeInTheDocument();
+    expect(bar).toHaveTextContent("2 selected");
+  });
+
+  it("creates a new Collection from the bulk menu, assigns all selected books, keeps the menu open, and shows it checked", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Add to Collection/i }));
+    const menu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    const newCollectionButton = within(menu).getByRole("button", {
+      name: "New Collection for selected books",
+    });
+    expect(newCollectionButton).toHaveClass("focus-visible:outline-2");
+    expect(newCollectionButton).toHaveAccessibleName(/selected books/i);
+    fireEvent.click(newCollectionButton);
+
+    const input = within(menu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "  Poetry  " } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Poetry" });
+    });
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledTimes(2);
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Poetry",
+    );
+    if (!created) {
+      throw new Error("Expected created Poetry Collection");
+    }
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", created.id);
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-4", created.id);
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", {
+          name: "Remove all selected books from Poetry",
+        }),
+      ).toHaveAttribute("aria-checked", "true");
+    });
+    expect(within(menu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+    expect(bar).toHaveTextContent("2 selected");
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("button", { name: "New Collection for selected books" }),
+      ).toHaveFocus();
+    });
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain(created.id);
+    expect((await repository.getBook("book-sample-4"))?.collectionIds).toContain(created.id);
+  });
+
+  it("keeps the bulk menu open and usable with non-blocking feedback after create and assignment failures", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Add to Collection/i }));
+    const menu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    fireEvent.click(
+      within(menu).getByRole("button", { name: "New Collection for selected books" }),
+    );
+
+    spies.createCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    let input = within(menu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "Poetry" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to create Collection/i);
+    await vi.waitFor(() => {
+      expect(within(menu).getByLabelText("New Collection name")).toBeEnabled();
+    });
+    input = within(menu).getByLabelText("New Collection name");
+    expect(input).toHaveValue("Poetry");
+    await vi.waitFor(() => {
+      expect(input).toHaveFocus();
+    });
+    expect(menu).toBeInTheDocument();
+    expect(bar).toHaveTextContent("2 selected");
+
+    spies.assignBookToCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to add book to Collection/i);
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledTimes(2);
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Poetry",
+    );
+    if (!created) {
+      throw new Error("Expected created Poetry Collection");
+    }
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", created.id);
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-4", created.id);
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", {
+          name: "Add missing selected books to Poetry",
+        }),
+      ).toHaveAttribute("aria-checked", "mixed");
+    });
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+    expect(within(menu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(menu).getByRole("checkbox", {
+        name: "Add missing selected books to Poetry",
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledTimes(3);
+    });
+    expect(spies.assignBookToCollection).toHaveBeenNthCalledWith(1, "book-sample-1", created.id);
+    expect(spies.assignBookToCollection).toHaveBeenNthCalledWith(2, "book-sample-4", created.id);
+    expect(spies.assignBookToCollection).toHaveBeenNthCalledWith(3, "book-sample-1", created.id);
+    await vi.waitFor(() => {
+      expect(
+        within(menu).getByRole("checkbox", {
+          name: "Remove all selected books from Poetry",
+        }),
+      ).toHaveAttribute("aria-checked", "true");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(menu).toBeInTheDocument();
+    expect(bar).toHaveTextContent("2 selected");
+  });
+
+  it("keeps the bulk menu open while toggling and dismisses only via outside click, Escape, or close", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    const anchor = within(bar).getByRole("button", {
+      name: "Add to Collection for 2 selected books",
+    });
+    expect(anchor).toHaveClass("focus-visible:outline-2");
+    fireEvent.click(anchor);
+    const menu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    expect(anchor).toHaveAttribute("aria-expanded", "true");
+    expect(within(menu).getByRole("button", { name: "Close Add to Collection menu" })).toHaveClass(
+      "focus-visible:outline-2",
+    );
+
+    fireEvent.click(anchor);
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+
+    const fieldNotes = within(menu).getByRole("checkbox", {
+      name: "Remove all selected books from Field Notes",
+    });
+    expect(fieldNotes.closest("label")).toHaveClass(
+      "focus-within:outline-2",
+      "focus-within:outline-primary",
+    );
+    fieldNotes.focus();
+    expect(fieldNotes).toHaveFocus();
+    fireEvent.click(fieldNotes);
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+    expect(bar).toHaveTextContent("2 selected");
+
+    fireEvent.click(
+      within(menu).getByRole("button", { name: "New Collection for selected books" }),
+    );
+    expect(within(menu).getByLabelText("New Collection name")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+    fireEvent.keyDown(within(menu).getByLabelText("New Collection name"), { key: "Escape" });
+    expect(within(menu).queryByLabelText("New Collection name")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Add to Collection for 2 selected books" })).toBe(
+      menu,
+    );
+
+    fireEvent.mouseDown(within(bar).getByText("2 selected"));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Add to Collection for 2 selected books" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(anchor).toHaveAttribute("aria-expanded", "false");
+    expect(bar).toHaveTextContent("2 selected");
+
+    fireEvent.click(anchor);
+    await screen.findByRole("dialog", { name: "Add to Collection for 2 selected books" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Add to Collection for 2 selected books" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    const reopenedBar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    const reopenedAnchor = within(reopenedBar).getByRole("button", {
+      name: "Add to Collection for 2 selected books",
+    });
+    fireEvent.click(reopenedAnchor);
+    const reopenedMenu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    fireEvent.click(
+      within(reopenedMenu).getByRole("button", { name: "Close Add to Collection menu" }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Add to Collection for 2 selected books" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(reopenedMenu).not.toBeInTheDocument();
+    expect(reopenedAnchor).toHaveAttribute("aria-expanded", "false");
+    expect(reopenedBar).toHaveTextContent("2 selected");
+    expect(reopenedAnchor).toHaveFocus();
+  });
 });

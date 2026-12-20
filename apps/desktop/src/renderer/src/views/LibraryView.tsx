@@ -22,6 +22,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookGridCard } from "./library/BookGridCard.js";
 import { BookListRow } from "./library/BookListRow.js";
+import { BookSelectionBar } from "./library/BookSelectionBar.js";
 import { ContinueReadingCard } from "./library/ContinueReadingCard.js";
 
 export interface LibraryViewProps {
@@ -86,6 +87,7 @@ export function LibraryView({
   const collections = collectionsProp ?? loadedCollections;
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
@@ -94,6 +96,30 @@ export function LibraryView({
   const activeCollectionIdRef = useRef(activeCollectionId);
   activeCollectionIdRef.current = activeCollectionId;
   const previousActiveCollectionIdRef = useRef(activeCollectionId);
+
+  const clearBookSelection = useCallback(() => {
+    setSelectedBookIds((previous) => (previous.size === 0 ? previous : new Set()));
+  }, []);
+
+  const toggleBookSelection = useCallback((bookId: string) => {
+    setSelectedBookIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(bookId)) {
+        next.delete(bookId);
+      } else {
+        next.add(bookId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenBook = useCallback(
+    (bookId: string) => {
+      clearBookSelection();
+      onOpenBook(bookId);
+    },
+    [clearBookSelection, onOpenBook],
+  );
 
   const loadCollections = useCallback(() => {
     if (collectionsProp) {
@@ -128,9 +154,23 @@ export function LibraryView({
       void Promise.all([directBooksPromise, allBooksPromise])
         .then(([nextBooks, nextAllBooks]) => {
           if (booksSeqRef.current === seq) {
+            const nextAll = nextAllBooks ?? nextBooks;
             setBooks(nextBooks);
-            setAllBooks(nextAllBooks ?? nextBooks);
+            setAllBooks(nextAll);
             setLoading(false);
+            const availableBookIds = new Set(nextAll.map((book) => book.id));
+            setSelectedBookIds((previous) => {
+              if (previous.size === 0) {
+                return previous;
+              }
+              const next = new Set<string>();
+              for (const bookId of previous) {
+                if (availableBookIds.has(bookId)) {
+                  next.add(bookId);
+                }
+              }
+              return next.size === previous.size ? previous : next;
+            });
           }
         })
         .catch(() => {
@@ -162,8 +202,46 @@ export function LibraryView({
     if (previousActiveCollectionIdRef.current !== activeCollectionId) {
       previousActiveCollectionIdRef.current = activeCollectionId;
       setFeedback(null);
+      clearBookSelection();
     }
-  }, [activeCollectionId]);
+  }, [activeCollectionId, clearBookSelection]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearBookSelection();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedBookIds.size, clearBookSelection]);
+
+  useEffect(() => {
+    if (selectedBookIds.size === 0) {
+      return;
+    }
+    const handleOutsidePointer = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("[data-book-item='true'], [data-book-selection-bar='true']")
+      ) {
+        return;
+      }
+      clearBookSelection();
+    };
+    document.addEventListener("mousedown", handleOutsidePointer);
+    document.addEventListener("click", handleOutsidePointer);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsidePointer);
+      document.removeEventListener("click", handleOutsidePointer);
+    };
+  }, [selectedBookIds.size, clearBookSelection]);
 
   useEffect(() => {
     const unsub = window.tranquility?.onLibraryChanged?.((event) => {
@@ -234,6 +312,77 @@ export function LibraryView({
     }
   };
 
+  const handleBulkAssignCollection = async (bookIds: readonly string[], collectionId: string) => {
+    if (bookIds.length === 0) {
+      return;
+    }
+    setFeedback(null);
+    const updatedBooks: Book[] = [];
+    let failed = false;
+    for (const bookId of bookIds) {
+      try {
+        updatedBooks.push(await repository.assignBookToCollection(bookId, collectionId));
+      } catch {
+        failed = true;
+      }
+    }
+    if (updatedBooks.length > 0) {
+      const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+      setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      try {
+        await onLibraryMutated?.();
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to add book to Collection.",
+      });
+    }
+  };
+
+  const handleBulkUnassignCollection = async (bookIds: readonly string[], collectionId: string) => {
+    if (bookIds.length === 0) {
+      return;
+    }
+    setFeedback(null);
+    const updatedBooks: Book[] = [];
+    let failed = false;
+    for (const bookId of bookIds) {
+      try {
+        updatedBooks.push(await repository.unassignBookFromCollection(bookId, collectionId));
+      } catch {
+        failed = true;
+      }
+    }
+    if (updatedBooks.length > 0) {
+      const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+      const updatedIds = new Set(updatedBooks.map((book) => book.id));
+      setBooks((prev) =>
+        activeCollectionIdRef.current === collectionId
+          ? prev.filter((book) => !updatedIds.has(book.id))
+          : prev.map((book) => updatedById.get(book.id) ?? book),
+      );
+      setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
+      try {
+        await onLibraryMutated?.();
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) {
+      setFeedback({
+        tone: "error",
+        badge: "Error",
+        message: "Unable to remove book from Collection.",
+      });
+    }
+  };
+
   const handleUpdateBook = async (bookId: string, patch: UpdateBookInput): Promise<Book> => {
     setFeedback(null);
     try {
@@ -259,6 +408,14 @@ export function LibraryView({
       await repository.removeBook(bookId);
       setBooks((prev) => prev.filter((book) => book.id !== bookId));
       setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
+      setSelectedBookIds((previous) => {
+        if (!previous.has(bookId)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(bookId);
+        return next;
+      });
       await onLibraryMutated?.();
     } catch {
       setFeedback({
@@ -448,6 +605,12 @@ export function LibraryView({
     [activeCollectionId, books],
   );
 
+  const selectedBooks = useMemo(
+    () => allBooks.filter((book) => selectedBookIds.has(book.id)),
+    [allBooks, selectedBookIds],
+  );
+  const selectedCount = selectedBooks.length;
+
   const renderBookCollection = (collectionBooks: readonly Book[]) =>
     viewMode === "grid" ? (
       <section
@@ -459,7 +622,9 @@ export function LibraryView({
             key={book.id}
             book={book}
             collections={collections}
-            onOpenBook={onOpenBook}
+            selected={selectedBookIds.has(book.id)}
+            onToggleSelected={toggleBookSelection}
+            onOpenBook={handleOpenBook}
             onAssignCollection={handleAssignCollection}
             onUnassignCollection={handleUnassignCollection}
             onCreateCollection={handleCreateCollection}
@@ -482,7 +647,9 @@ export function LibraryView({
               key={book.id}
               book={book}
               collections={collections}
-              onOpenBook={onOpenBook}
+              selected={selectedBookIds.has(book.id)}
+              onToggleSelected={toggleBookSelection}
+              onOpenBook={handleOpenBook}
               onAssignCollection={handleAssignCollection}
               onUnassignCollection={handleUnassignCollection}
               onCreateCollection={handleCreateCollection}
@@ -535,7 +702,7 @@ export function LibraryView({
       </header>
 
       {!loading && continueBook ? (
-        <ContinueReadingCard book={continueBook} onResume={onOpenBook} />
+        <ContinueReadingCard book={continueBook} onResume={handleOpenBook} />
       ) : null}
 
       <div className="flex items-center justify-end gap-gutter-sm">
@@ -580,7 +747,10 @@ export function LibraryView({
                   value={option.value}
                   checked={selected}
                   aria-label={option.label}
-                  onChange={() => setViewMode(option.value)}
+                  onChange={() => {
+                    setViewMode(option.value);
+                    clearBookSelection();
+                  }}
                   className="sr-only"
                 />
                 <Icon icon={option.icon} size="sm" />
@@ -604,6 +774,16 @@ export function LibraryView({
       </div>
 
       <div className="flex flex-col gap-gutter-lg">
+        {selectedCount > 0 ? (
+          <BookSelectionBar
+            selectedBooks={selectedBooks}
+            collections={collections}
+            onClear={clearBookSelection}
+            onAssignCollection={handleBulkAssignCollection}
+            onUnassignCollection={handleBulkUnassignCollection}
+            onCreateCollection={handleCreateCollection}
+          />
+        ) : null}
         {feedback ? (
           <LibraryNoticeBanner
             tone={feedback.tone}

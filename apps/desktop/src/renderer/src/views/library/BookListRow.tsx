@@ -1,4 +1,11 @@
-import { Book as BookIcon, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
+import {
+  Book as BookIcon,
+  Check,
+  Icon,
+  LoaderCircle,
+  PenLine,
+  cn,
+} from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -8,6 +15,8 @@ import { COVER_TONE_STYLES, formatAnnotationCount, getBookCoverUrl } from "./cov
 export interface BookListRowProps {
   book: Book;
   collections: readonly Collection[];
+  selected?: boolean;
+  onToggleSelected?: (bookId: string) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
@@ -22,6 +31,8 @@ export interface BookListRowProps {
 export function BookListRow({
   book,
   collections,
+  selected = false,
+  onToggleSelected,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
@@ -38,14 +49,28 @@ export function BookListRow({
     <li
       aria-label={book.title}
       aria-busy={pending || undefined}
+      data-book-item="true"
+      data-selected={selected ? "true" : undefined}
       className={cn(
         "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
         pending && "bg-surface-container-low/40 dark:bg-surface-container/40",
+        selected && "bg-primary/10 ring-1 ring-inset ring-primary",
       )}
     >
       <button
         type="button"
-        onClick={() => onOpenBook(book.id)}
+        onClick={(event) => {
+          if (event.shiftKey) {
+            return;
+          }
+          if (event.metaKey || event.ctrlKey) {
+            event.preventDefault();
+            onToggleSelected?.(book.id);
+            return;
+          }
+          onOpenBook(book.id);
+        }}
+        aria-pressed={selected}
         aria-busy={pending || undefined}
         className="flex-1 min-w-0 flex items-center justify-between gap-gutter-md text-left cursor-pointer rounded-sm py-0.5 focus-visible:outline-2 focus-visible:outline-primary"
       >
@@ -95,6 +120,15 @@ export function BookListRow({
           ) : (
             <BookStatusBadge book={book} />
           )}
+          {selected ? (
+            <span
+              role="img"
+              aria-label="Selected"
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary"
+            >
+              <Icon icon={Check} size="xs" />
+            </span>
+          ) : null}
         </div>
       </button>
 
