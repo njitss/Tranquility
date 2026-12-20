@@ -1,11 +1,18 @@
 import { z } from "zod";
 import {
+  HighlightColorSchema,
+  HighlightPaletteIdSchema,
+  HighlightPaletteNameSchema,
+  HighlightPaletteSortOrderSchema,
+  HighlightPaletteStoredColorSchema,
+  MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
+} from "./highlight-palette.js";
+import {
   AnnotationAnchorSchema,
   BOOK_COVER_EXTENSIONS,
   BookCoverToneSchema,
   ChapterSchema,
   EpubCfiSchema,
-  HighlightColorSchema,
 } from "./library.js";
 import {
   PronunciationPhraseSchema,
@@ -20,6 +27,7 @@ export const SYNC_ENTITY_NAMES = [
   "highlights",
   "notes",
   "bookmarks",
+  "highlightPalette",
   "pronunciationEntries",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
@@ -153,6 +161,18 @@ export const SyncBookmarkRecordSchema = z
   .strict();
 export type SyncBookmarkRecord = z.infer<typeof SyncBookmarkRecordSchema>;
 
+export const SyncHighlightPaletteRecordSchema = z
+  .object({
+    id: HighlightPaletteIdSchema,
+    name: HighlightPaletteNameSchema,
+    color: HighlightPaletteStoredColorSchema,
+    sortOrder: HighlightPaletteSortOrderSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncHighlightPaletteRecord = z.infer<typeof SyncHighlightPaletteRecordSchema>;
+
 export const SyncPronunciationEntryRecordSchema = z
   .object({
     id: z.string().min(1),
@@ -177,6 +197,10 @@ export const SyncRecordsSchema = z
     highlights: z.array(SyncHighlightRecordSchema),
     notes: z.array(SyncNoteRecordSchema),
     bookmarks: z.array(SyncBookmarkRecordSchema),
+    highlightPalette: z
+      .array(SyncHighlightPaletteRecordSchema)
+      .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
+      .default([]),
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
   })
   .strict();
@@ -185,8 +209,9 @@ export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
 
 /**
- * Snapshot format v1 stays on the original six Library entities; Read-Aloud
- * Maturity entities join in a later formatVersion 2 snapshot/backup revision.
+ * Snapshot format v1 stays on the original six Library entities; Highlight
+ * Palette and Pronunciation Lexicon join the snapshot contract in a later
+ * formatVersion revision.
  */
 export const SyncSnapshotRecordsSchema = z
   .object({

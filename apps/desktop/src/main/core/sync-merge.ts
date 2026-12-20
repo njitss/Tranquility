@@ -94,28 +94,24 @@ function mergeEntityRecords<T extends SyncRecordMergeMetadata>(
 export type SyncMergeRecordSet = SyncRecords | SyncSnapshotRecords;
 
 export function mergeSyncRecords(recordSets: ReadonlyArray<SyncMergeRecordSet>): SyncRecords {
+  const highlightPaletteRecordSets: Array<SyncRecords["highlightPalette"]> = [];
   const pronunciationRecordSets: Array<SyncRecords["pronunciationEntries"]> = [];
   for (const records of recordSets) {
+    if ("highlightPalette" in records) {
+      highlightPaletteRecordSets.push(records.highlightPalette);
+    }
     if ("pronunciationEntries" in records) {
       pronunciationRecordSets.push(records.pronunciationEntries);
     }
   }
-  const pronunciationEntries = mergeEntityRecords(pronunciationRecordSets);
-  const merged = {
-    books: mergeEntityRecords(recordSets.map((records) => records.books as SyncRecords["books"])),
-    collections: mergeEntityRecords(
-      recordSets.map((records) => records.collections as SyncRecords["collections"]),
-    ),
-    bookCollections: mergeEntityRecords(
-      recordSets.map((records) => records.bookCollections as SyncRecords["bookCollections"]),
-    ),
-    highlights: mergeEntityRecords(
-      recordSets.map((records) => records.highlights as SyncRecords["highlights"]),
-    ),
-    notes: mergeEntityRecords(recordSets.map((records) => records.notes as SyncRecords["notes"])),
-    bookmarks: mergeEntityRecords(
-      recordSets.map((records) => records.bookmarks as SyncRecords["bookmarks"]),
-    ),
+  return {
+    books: mergeEntityRecords(recordSets.map((records) => records.books)),
+    collections: mergeEntityRecords(recordSets.map((records) => records.collections)),
+    bookCollections: mergeEntityRecords(recordSets.map((records) => records.bookCollections)),
+    highlights: mergeEntityRecords(recordSets.map((records) => records.highlights)),
+    notes: mergeEntityRecords(recordSets.map((records) => records.notes)),
+    bookmarks: mergeEntityRecords(recordSets.map((records) => records.bookmarks)),
+    highlightPalette: mergeEntityRecords(highlightPaletteRecordSets),
+    pronunciationEntries: mergeEntityRecords(pronunciationRecordSets),
   };
-  return { ...merged, pronunciationEntries };
 }

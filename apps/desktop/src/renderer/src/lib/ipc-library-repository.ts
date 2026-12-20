@@ -6,10 +6,14 @@ import type {
   CreateBookmarkInput,
   CreateCollectionInput,
   CreateHighlightInput,
+  CreateHighlightPaletteEntryInput,
   CreateNoteInput,
   CreatePronunciationEntryInput,
   DefinitionLookupResult,
+  DeleteHighlightPaletteEntryOptions,
   Highlight,
+  HighlightPaletteDeleteResult,
+  HighlightPaletteEntry,
   ImportEpubResult,
   LibraryRepository,
   LibraryRpcRequest,
@@ -24,6 +28,7 @@ import type {
   UpdateBookmarkInput,
   UpdateCollectionInput,
   UpdateHighlightInput,
+  UpdateHighlightPaletteEntryInput,
   UpdateNoteInput,
   UpdatePronunciationEntryInput,
   UpdateReadingProgressInput,
@@ -68,6 +73,17 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<ReaderFormatting>({ method: "updateReaderFormatting", patch }),
     resetReaderFormatting: () => call<ReaderFormatting>({ method: "resetReaderFormatting" }),
     listAnnotations: (bookId: string) => call<Annotation[]>({ method: "listAnnotations", bookId }),
+    listHighlightPalette: () => call<HighlightPaletteEntry[]>({ method: "listHighlightPalette" }),
+    createHighlightPaletteEntry: (input: CreateHighlightPaletteEntryInput) =>
+      call<HighlightPaletteEntry>({ method: "createHighlightPaletteEntry", input }),
+    updateHighlightPaletteEntry: (id: string, patch: UpdateHighlightPaletteEntryInput) =>
+      call<HighlightPaletteEntry>({ method: "updateHighlightPaletteEntry", id, patch }),
+    deleteHighlightPaletteEntry: (id: string, options?: DeleteHighlightPaletteEntryOptions) =>
+      call<HighlightPaletteDeleteResult>({
+        method: "deleteHighlightPaletteEntry",
+        id,
+        options,
+      }),
     createHighlight: (input: CreateHighlightInput) =>
       call<Highlight>({ method: "createHighlight", input }),
     updateHighlight: (highlightId: string, patch: UpdateHighlightInput) =>

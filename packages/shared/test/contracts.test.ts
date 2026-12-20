@@ -30,6 +30,7 @@ import {
   TTSStreamAckSchema,
   TTSStreamEventSchema,
   UnloadModelRequestSchema,
+  repairLastHighlightColorSetting,
 } from "../src/index.js";
 import { IPC_CHANNELS as DirectIpcChannels } from "../src/ipc-channels.js";
 
@@ -334,11 +335,31 @@ describe("@tranquility/shared contracts and fixtures", () => {
       AppSettingsSchema.parse({ general: { lastHighlightColor: "coral-rose" } }).general
         .lastHighlightColor,
     ).toBe("coral-rose");
+    const stalePaletteId = "hlc-123e4567-e89b-12d3-a456-426614174000";
+    expect(
+      AppSettingsSchema.parse({ general: { lastHighlightColor: stalePaletteId } }).general
+        .lastHighlightColor,
+    ).toBe(stalePaletteId);
     expect(PartialAppSettingsSchema.parse({ general: { lastHighlightColor: "cerulean" } })).toEqual(
       { general: { lastHighlightColor: "cerulean" } },
     );
     expect(() =>
-      AppSettingsSchema.parse({ general: { lastHighlightColor: "not-a-color" } }),
+      AppSettingsSchema.parse({ general: { lastHighlightColor: "Not A Color" } }),
     ).toThrow();
+    expect(() =>
+      PartialAppSettingsSchema.parse({ general: { lastHighlightColor: "bad_color" } }),
+    ).toThrow();
+    expect(repairLastHighlightColorSetting(undefined)).toEqual({
+      value: "botanical-sage",
+      repaired: false,
+    });
+    expect(repairLastHighlightColorSetting(stalePaletteId)).toEqual({
+      value: stalePaletteId,
+      repaired: false,
+    });
+    expect(repairLastHighlightColorSetting("Bad Color!")).toEqual({
+      value: "botanical-sage",
+      repaired: true,
+    });
   });
 });

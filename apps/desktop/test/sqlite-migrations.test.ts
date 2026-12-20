@@ -10,6 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import {
+  DEFAULT_HIGHLIGHT_PALETTE,
+  HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+  HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+} from "@tranquility/shared";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
@@ -167,6 +172,176 @@ describe("Library database migrations and pre-migration backups", () => {
       expect(legacyBackupRow?.name).toBe("Legacy Collection");
     } finally {
       backupDb.close();
+    }
+  });
+
+  it("migrates a frozen v2 Library to add highlight_palette defaults with fixed seed metadata without rewriting Highlights", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const dbPath = createLegacyLibraryDatabase({
+      userDataDir,
+      userVersion: 1,
+      journalMode: "delete",
+      deviceId: "legacy-v2-device",
+      seeded: true,
+      populate: (db) => {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+        insertLegacyBook(db, { id: "legacy-book", title: "Legacy Book" });
+        db.prepare(`
+          INSERT INTO highlights (id, book_id, anchor_json, color, created_at, updated_at, deleted_at, device_id)
+          VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `).run(
+          "legacy-highlight",
+          "legacy-book",
+          JSON.stringify({
+            cfi: "epubcfi(/6/2!/4/2/1:0)",
+            chapterId: "legacy-chapter",
+            pageNumber: 1,
+            quote: "Legacy quote",
+          }),
+          "botanical-sage",
+          "2025-01-03T00:00:00.000Z",
+          "2025-01-04T00:00:00.000Z",
+          "legacy-v2-device",
+        );
+      },
+    });
+    const frozen = new Database(dbPath);
+    frozen.pragma("user_version = 2");
+    frozen.close();
+
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(inspectDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      const columns = inspectDb.prepare("PRAGMA table_info(highlight_palette)").all() as Array<{
+        name: string;
+        notnull: number;
+      }>;
+      expect(columns.map((column) => column.name)).toEqual([
+        "id",
+        "name",
+        "color",
+        "sort_order",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "device_id",
+      ]);
+      const indexList = inspectDb.prepare("PRAGMA index_list(highlight_palette)").all() as Array<{
+        name: string;
+      }>;
+      const activeIndex = indexList.find((index) => index.name === "idx_highlight_palette_active");
+      expect(activeIndex).toBeTruthy();
+      const indexColumns = inspectDb
+        .prepare("PRAGMA index_info(idx_highlight_palette_active)")
+        .all() as Array<{ name: string }>;
+      expect(indexColumns.map((column) => column.name)).toEqual(["deleted_at", "sort_order", "id"]);
+
+      const paletteRows = inspectDb
+        .prepare(
+          "SELECT id, name, color, sort_order, created_at, updated_at, deleted_at, device_id FROM highlight_palette ORDER BY sort_order ASC, id ASC",
+        )
+        .all();
+      expect(paletteRows).toEqual(
+        DEFAULT_HIGHLIGHT_PALETTE.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          color: entry.color,
+          sort_order: entry.sortOrder,
+          created_at: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+          updated_at: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+          deleted_at: null,
+          device_id: HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+        })),
+      );
+
+      const highlightRow = inspectDb
+        .prepare("SELECT id, color, created_at, updated_at, device_id FROM highlights WHERE id = ?")
+        .get("legacy-highlight");
+      expect(highlightRow).toEqual({
+        id: "legacy-highlight",
+        color: "botanical-sage",
+        created_at: "2025-01-03T00:00:00.000Z",
+        updated_at: "2025-01-04T00:00:00.000Z",
+        device_id: "legacy-v2-device",
+      });
+    } finally {
+      inspectDb.close();
+    }
+
+    expect(await repo.listHighlightPalette()).toEqual(
+      DEFAULT_HIGHLIGHT_PALETTE.map((entry) => ({
+        ...entry,
+        createdAt: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+        updatedAt: HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+      })),
+    );
+
+    const backups = listBackups(userDataDir);
+    expect(backups).toHaveLength(1);
+    expect(backups[0]).toMatch(
+      new RegExp(
+        `^library-pre-v2-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(userDataDir, "backups", backups[0] ?? ""), {
+      readonly: true,
+    });
+    try {
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(2);
+      const paletteTable = backupDb
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+        .get("highlight_palette");
+      expect(paletteTable).toBeUndefined();
+    } finally {
+      backupDb.close();
+    }
+  });
+
+  it("keeps the Highlight palette migration idempotent without resurrecting deleted defaults", async () => {
+    const userDataDir = createTempDir();
+    const dbPath = join(userDataDir, "library.db");
+    const db = new Database(dbPath);
+    try {
+      runPendingMigrations(db, 0);
+      db.prepare(
+        "UPDATE highlight_palette SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ?",
+      ).run(
+        "2026-12-20T00:00:00.000Z",
+        "2026-12-20T00:00:00.000Z",
+        "device-local",
+        "botanical-sage",
+      );
+      const paletteMigration = SQLITE_MIGRATIONS.find((migration) => migration.to === 3);
+      expect(paletteMigration?.to).toBe(3);
+      paletteMigration?.up(db);
+      const rows = db
+        .prepare(
+          "SELECT id, deleted_at, updated_at, device_id FROM highlight_palette ORDER BY sort_order ASC",
+        )
+        .all() as Array<{
+        id: string;
+        deleted_at: string | null;
+        updated_at: string;
+        device_id: string;
+      }>;
+      expect(rows).toHaveLength(DEFAULT_HIGHLIGHT_PALETTE.length);
+      expect(rows[0]).toEqual({
+        id: "botanical-sage",
+        deleted_at: "2026-12-20T00:00:00.000Z",
+        updated_at: "2026-12-20T00:00:00.000Z",
+        device_id: "device-local",
+      });
+      expect(rows.slice(1).every((row) => row.deleted_at === null)).toBe(true);
+    } finally {
+      db.close();
     }
   });
 

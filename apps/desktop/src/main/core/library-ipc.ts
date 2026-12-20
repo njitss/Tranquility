@@ -62,6 +62,22 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     changeEvent: () => ({ kind: "formatting" }),
   },
   listAnnotations: { execute: (repo, req) => repo.listAnnotations(req.bookId) },
+  listHighlightPalette: { execute: (repo) => repo.listHighlightPalette() },
+  createHighlightPaletteEntry: {
+    execute: (repo, req) => repo.createHighlightPaletteEntry(req.input),
+    changeEvent: () => ({ kind: "palette" }),
+  },
+  updateHighlightPaletteEntry: {
+    execute: (repo, req) => repo.updateHighlightPaletteEntry(req.id, req.patch),
+    changeEvent: () => ({ kind: "palette" }),
+  },
+  deleteHighlightPaletteEntry: {
+    execute: (repo, req) => repo.deleteHighlightPaletteEntry(req.id, req.options),
+    changeEvent: (_req, result) => {
+      const status = (result as { status?: string }).status;
+      return status === "deleted" || status === "reassigned" ? { kind: "palette" } : null;
+    },
+  },
   createHighlight: {
     execute: (repo, req) => repo.createHighlight(req.input),
     changeEvent: (req) => ({ kind: "annotations", bookId: req.input.bookId }),

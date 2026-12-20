@@ -61,7 +61,11 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
     const backups = readdirSync(join(userDataDir, "backups"));
     expect(backups).toHaveLength(1);
     const backupName = backups[0] ?? "";
-    expect(backupName).toMatch(/^library-pre-v1-to-v3-\d{8}T\d{9}Z(?:-[0-9a-f]+)?\.db$/);
+    expect(backupName).toMatch(
+      new RegExp(
+        `^library-pre-v1-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
     const backupDb = new Database(join(userDataDir, "backups", backupName), { readonly: true });
     try {
       expect(backupDb.pragma("user_version", { simple: true })).toBe(1);
@@ -77,7 +81,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
 
     const liveDb = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
-      expect(liveDb.pragma("user_version", { simple: true })).toBe(3);
+      expect(liveDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
       const collectionColumns = liveDb.prepare("PRAGMA table_info(collections)").all() as Array<{
         name: string;
       }>;
@@ -206,6 +210,111 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
         .prepare("SELECT parent_id FROM collections WHERE id = ?")
         .get("col-child") as { parent_id: string | null };
       expect(child.parent_id).toBe("col-root");
+    } finally {
+      liveDb.close();
+    }
+  });
+
+  it("migrates a frozen v3 Library without altering highlight_palette and adds pronunciation_entries with a verified backup", async () => {
+    const userDataDir = createTempDir();
+    createLegacyLibraryDatabase({
+      userDataDir,
+      userVersion: 3,
+      journalMode: "delete",
+      deviceId: "legacy-v3-device",
+      populate: (db) => {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+        db.exec(`
+          CREATE TABLE highlight_palette (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT,
+            device_id TEXT NOT NULL
+          );
+          CREATE INDEX idx_highlight_palette_active
+            ON highlight_palette(deleted_at, sort_order, id);
+        `);
+        db.prepare(`
+          INSERT INTO highlight_palette (
+            id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `).run(
+          "hlc-legacy",
+          "Legacy Palette",
+          "#123456",
+          7,
+          "2026-12-01T00:00:00.000Z",
+          "2026-12-02T00:00:00.000Z",
+          "legacy-v3-device",
+        );
+        insertLegacyBook(db, { id: "legacy-book", title: "Legacy Book" });
+      },
+    });
+
+    const { repo } = await openRepo(userDataDir);
+    expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
+    expect(await repo.listHighlightPalette()).toEqual([
+      {
+        id: "hlc-legacy",
+        name: "Legacy Palette",
+        color: "#123456",
+        sortOrder: 7,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      },
+    ]);
+
+    const backups = readdirSync(join(userDataDir, "backups"));
+    expect(backups).toHaveLength(1);
+    const backupName = backups[0] ?? "";
+    expect(backupName).toMatch(
+      new RegExp(
+        `^library-pre-v3-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(userDataDir, "backups", backupName), { readonly: true });
+    try {
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(3);
+      expect(backupDb.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect(
+        backupDb
+          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+          .get("pronunciation_entries"),
+      ).toBeUndefined();
+      const paletteRow = backupDb
+        .prepare("SELECT id, name, color, sort_order FROM highlight_palette WHERE id = ?")
+        .get("hlc-legacy");
+      expect(paletteRow).toEqual({
+        id: "hlc-legacy",
+        name: "Legacy Palette",
+        color: "#123456",
+        sort_order: 7,
+      });
+    } finally {
+      backupDb.close();
+    }
+
+    const liveDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(liveDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      expect(
+        liveDb
+          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+          .get("pronunciation_entries"),
+      ).toBeTruthy();
+      const paletteRow = liveDb
+        .prepare("SELECT id, name, color, sort_order FROM highlight_palette WHERE id = ?")
+        .get("hlc-legacy");
+      expect(paletteRow).toEqual({
+        id: "hlc-legacy",
+        name: "Legacy Palette",
+        color: "#123456",
+        sort_order: 7,
+      });
     } finally {
       liveDb.close();
     }
