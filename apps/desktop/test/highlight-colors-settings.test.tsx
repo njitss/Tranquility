@@ -545,6 +545,28 @@ describe("Highlight Colors Settings subsection", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("falls back to Add color focus when deleting the first of two rows leaves the remaining Delete disabled", async () => {
+    const entries = createDefaultHighlightPaletteEntries().slice(0, 2);
+    const repository = createPaletteRepository({
+      listHighlightPalette: vi.fn().mockResolvedValue(entries),
+    });
+    repository.deleteHighlightPaletteEntry = vi.fn().mockResolvedValue({ status: "deleted" });
+    render(<HighlightColorsSection repository={repository} lastHighlightColor="botanical-sage" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Highlight Colors/i }));
+    await screen.findByRole("list", { name: "Highlight colors" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Botanical Sage" }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByTestId("highlight-color-row-botanical-sage")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("1 / 6")).toBeInTheDocument();
+    const remainingDelete = screen.getByRole("button", { name: "Delete Seafoam Teal" });
+    expect(remainingDelete).toBeDisabled();
+    expect(screen.getByText("You need at least one highlight color.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add color" })).toHaveFocus();
+  });
+
   it("shows an inline alert and keeps the row when an unused delete fails", async () => {
     const entries = createDefaultHighlightPaletteEntries().slice(0, 3);
     const repository = createPaletteRepository({

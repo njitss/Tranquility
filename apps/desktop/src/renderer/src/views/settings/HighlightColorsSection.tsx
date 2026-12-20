@@ -211,17 +211,20 @@ export function HighlightColorsSection({
     if (!focusRequest) {
       return;
     }
-    if (focusRequest.kind === "addName") {
-      addNameRef.current?.focus();
-    } else if (focusRequest.kind === "addHex") {
-      addHexRef.current?.focus();
-    } else if (focusRequest.kind === "addButton") {
+    const focusAddColorControl = () => {
       const button = document.getElementById(addButtonId);
       if (button instanceof HTMLButtonElement && !button.disabled) {
         button.focus();
       } else if (addNameRef.current && !addNameRef.current.disabled) {
         addNameRef.current.focus();
       }
+    };
+    if (focusRequest.kind === "addName") {
+      addNameRef.current?.focus();
+    } else if (focusRequest.kind === "addHex") {
+      addHexRef.current?.focus();
+    } else if (focusRequest.kind === "addButton") {
+      focusAddColorControl();
     } else if (focusRequest.kind === "editName") {
       editNameRef.current?.focus();
     } else if (focusRequest.kind === "editHex") {
@@ -229,7 +232,12 @@ export function HighlightColorsSection({
     } else if (focusRequest.kind === "editButton") {
       editButtonRefs.current.get(focusRequest.id)?.focus();
     } else if (focusRequest.kind === "deleteButton") {
-      deleteButtonRefs.current.get(focusRequest.id)?.focus();
+      const target = deleteButtonRefs.current.get(focusRequest.id);
+      if (target && !target.disabled) {
+        target.focus();
+      } else {
+        focusAddColorControl();
+      }
     }
     setFocusRequest(null);
   }, [focusRequest, addButtonId]);
