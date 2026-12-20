@@ -56,6 +56,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     [],
   );
   const activeRepository = repository ?? defaultRepository;
+  const usesLibraryChangeBroadcast =
+    repository === undefined &&
+    typeof window.tranquility?.libraryCall === "function" &&
+    typeof window.tranquility?.onLibraryChanged === "function";
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [books, setBooks] = useState<Book[]>([]);
@@ -64,6 +68,8 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
+  const [draggedBookIds, setDraggedBookIds] = useState<readonly string[] | null>(null);
+  const [libraryRevision, setLibraryRevision] = useState(0);
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
@@ -418,6 +424,47 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
+  const handleBookDragStart = useCallback((bookIds: readonly string[]) => {
+    setDraggedBookIds(bookIds);
+  }, []);
+
+  const handleBookDragEnd = useCallback(() => {
+    setDraggedBookIds(null);
+  }, []);
+
+  const handleDropBooksOnCollection = useCallback(
+    async (collectionId: string, bookIds: readonly string[]) => {
+      setDraggedBookIds(null);
+      const booksById = new Map(books.map((book) => [book.id, book]));
+      const targetBookIds = bookIds.filter((bookId) => {
+        const book = booksById.get(bookId);
+        return !book || !book.collectionIds.includes(collectionId);
+      });
+      if (targetBookIds.length === 0) {
+        return;
+      }
+      setLibraryFeedback(null);
+      try {
+        const updatedBooks = await activeRepository.assignBooksToCollection(
+          targetBookIds,
+          collectionId,
+        );
+        const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+        setBooks((previous) => previous.map((book) => updatedById.get(book.id) ?? book));
+        if (!usesLibraryChangeBroadcast) {
+          setLibraryRevision((previous) => previous + 1);
+        }
+      } catch {
+        setLibraryFeedback({
+          tone: "error",
+          badge: "Error",
+          message: "Unable to add book to Collection.",
+        });
+      }
+    },
+    [activeRepository, books, usesLibraryChangeBroadcast],
+  );
+
   const handleOpenBook = (bookId: string) => {
     if (onOpenBook) {
       onOpenBook(bookId);
@@ -451,6 +498,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onRenameCollection={handleRenameCollection}
         onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
+        draggingBookIds={draggedBookIds}
+        onCancelBookDrag={handleBookDragEnd}
+        onDropBooksOnCollection={handleDropBooksOnCollection}
         onOpenVoiceDesign={() => {
           setLibraryFeedback(null);
           setRoute("voice-design");
@@ -487,6 +537,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             onSelectCollection={handleSelectCollection}
             collections={collections}
             onLibraryMutated={refreshLibrary}
+            libraryRevision={libraryRevision}
+            onBookDragStart={handleBookDragStart}
+            onBookDragEnd={handleBookDragEnd}
           />
         )}
       </main>

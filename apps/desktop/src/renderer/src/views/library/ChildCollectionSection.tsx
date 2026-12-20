@@ -1,5 +1,6 @@
 import { Card, Text } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent } from "react";
 import { BookCollection } from "./BookCollection.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
 
@@ -18,6 +19,8 @@ export interface ChildCollectionSectionProps {
   onCreateCollection: (name: string) => Promise<Collection> | Collection;
   onUpdateBook: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook: (bookId: string) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }
 
 function formatDirectBookCount(count: number): string {
@@ -39,6 +42,8 @@ export function ChildCollectionSection({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  onDragStart,
+  onDragEnd,
 }: ChildCollectionSectionProps) {
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-gutter-md">
@@ -80,6 +85,8 @@ export function ChildCollectionSection({
           onCreateCollection={onCreateCollection}
           onUpdateBook={onUpdateBook}
           onRemoveBook={onRemoveBook}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
         />
       )}
     </section>

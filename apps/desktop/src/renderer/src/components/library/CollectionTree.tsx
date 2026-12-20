@@ -38,6 +38,7 @@ export interface CollectionTreeProps {
   submitting: boolean;
   collapsedCollectionIds: ReadonlySet<string>;
   draggingCollectionId: string | null;
+  draggingBooksActive: boolean;
   dragTarget: CollectionTreeDropTarget | null;
   movingCollection: Collection | null;
   moving: boolean;
@@ -82,6 +83,7 @@ export function CollectionTree({
   submitting,
   collapsedCollectionIds,
   draggingCollectionId,
+  draggingBooksActive,
   dragTarget,
   movingCollection,
   moving,
@@ -118,7 +120,7 @@ export function CollectionTree({
         const expanded = !collapsedCollectionIds.has(collection.id);
         const isDragging = draggingCollectionId === collection.id;
         const dropState =
-          draggingCollectionId !== null &&
+          (draggingCollectionId !== null || draggingBooksActive) &&
           dragTarget?.kind === "collection" &&
           dragTarget.collectionId === collection.id
             ? dragTarget.valid
@@ -266,6 +268,7 @@ export function CollectionTree({
                   submitting={submitting}
                   collapsedCollectionIds={collapsedCollectionIds}
                   draggingCollectionId={draggingCollectionId}
+                  draggingBooksActive={draggingBooksActive}
                   dragTarget={dragTarget}
                   movingCollection={movingCollection}
                   moving={moving}

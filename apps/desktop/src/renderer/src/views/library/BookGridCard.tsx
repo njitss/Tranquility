@@ -1,5 +1,6 @@
 import { Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -21,6 +22,8 @@ export interface BookGridCardProps {
   onCreateCollection?: (name: string) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }
 
 /**
@@ -37,6 +40,8 @@ export function BookGridCard({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  onDragStart,
+  onDragEnd,
 }: BookGridCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
@@ -48,6 +53,9 @@ export function BookGridCard({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
+      draggable
+      onDragStart={(event) => onDragStart?.(book, event)}
+      onDragEnd={onDragEnd}
       className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
     >
       <button
