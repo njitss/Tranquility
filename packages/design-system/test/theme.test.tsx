@@ -1,0 +1,472 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import {
+  type AppearanceSettings,
+  type CustomAppTheme,
+  type CustomReaderTheme,
+  DEFAULT_APPEARANCE_SETTINGS,
+  pickContrastingTextColor,
+} from "@tranquility/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  THEME_OVERRIDE_PROPERTY_ALLOWLIST,
+  applyThemeOverrides,
+  clearThemeOverrides,
+  resolveAppTheme,
+  resolveReaderTheme,
+  tokens,
+  useThemeOverrides,
+} from "../src/index.js";
+
+function appearanceWith(
+  appTheme?: Partial<AppearanceSettings["appTheme"]>,
+  readerTheme?: Partial<AppearanceSettings["readerTheme"]>,
+): AppearanceSettings {
+  return {
+    appTheme: {
+      activeCustomThemeId: appTheme?.activeCustomThemeId ?? null,
+      customThemes: appTheme?.customThemes ?? [],
+    },
+    readerTheme: {
+      activeCustomThemeId: readerTheme?.activeCustomThemeId ?? null,
+      customThemes: readerTheme?.customThemes ?? [],
+    },
+  };
+}
+
+function appTheme(overrides: Partial<CustomAppTheme> = {}): CustomAppTheme {
+  return {
+    id: "theme-app-1",
+    name: "Cozy Evening",
+    baseMode: "standard",
+    colors: {},
+    ...overrides,
+  };
+}
+
+function readerTheme(overrides: Partial<CustomReaderTheme> = {}): CustomReaderTheme {
+  return {
+    id: "theme-reader-1",
+    name: "Fog",
+    baseMode: "standard",
+    colors: {},
+    ...overrides,
+  };
+}
+
+describe("theme resolvers", () => {
+  it("keeps built-in App presets on baseline tokens without runtime overrides", () => {
+    const systemLight = resolveAppTheme({
+      preset: "system",
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      systemPrefersDark: false,
+    });
+    expect(systemLight.dataTheme).toBe("system");
+    expect(systemLight.scheme).toBe("light");
+    expect(systemLight.overrides).toEqual({});
+    expect(systemLight.colors.accent).toBe(tokens.light.primary);
+
+    const systemDark = resolveAppTheme({
+      preset: "system",
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      systemPrefersDark: true,
+    });
+    expect(systemDark.dataTheme).toBe("system");
+    expect(systemDark.scheme).toBe("dark");
+    expect(systemDark.overrides).toEqual({});
+    expect(systemDark.colors.accent).toBe(tokens.dark.primary);
+
+    const light = resolveAppTheme({
+      preset: "light",
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      systemPrefersDark: true,
+    });
+    expect(light).toMatchObject({ dataTheme: "light", scheme: "light", overrides: {} });
+
+    const dark = resolveAppTheme({
+      preset: "dark",
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+    });
+    expect(dark).toMatchObject({ dataTheme: "dark", scheme: "dark", overrides: {} });
+  });
+
+  it("resolves partial custom App Themes against the fixed base baseline and maps curated roles", () => {
+    const standard = appTheme({
+      baseMode: "standard",
+      colors: { accent: "#123456", primaryText: "#eeeeee", mutedText: "#999999" },
+    });
+    const appearance = appearanceWith({
+      activeCustomThemeId: standard.id,
+      customThemes: [standard],
+    });
+    const resolved = resolveAppTheme({
+      preset: "system",
+      appearance,
+      systemPrefersDark: true,
+    });
+    expect(resolved.dataTheme).toBe("light");
+    expect(resolved.scheme).toBe("light");
+    expect(resolved.activeCustomTheme).toEqual(standard);
+    expect(resolved.colors).toMatchObject({
+      accent: "#123456",
+      onAccent: pickContrastingTextColor("#123456"),
+      background: tokens.light.background,
+      cardSurface: tokens.light["surface-card"],
+      primaryText: "#eeeeee",
+      mutedText: "#999999",
+      selection: tokens.light.selection,
+    });
+    expect(resolved.overrides).toEqual({
+      "--tq-primary": "#123456",
+      "--tq-on-primary": pickContrastingTextColor("#123456"),
+      "--tq-on-surface": "#eeeeee",
+      "--tq-on-background": "#eeeeee",
+      "--tq-on-surface-variant": "#999999",
+      "--tq-on-surface-muted": "#999999",
+    });
+    expect(resolved.overrides).not.toHaveProperty("--tq-background");
+    expect(resolved.overrides).not.toHaveProperty("--tq-secondary");
+
+    const darkBase = appTheme({
+      id: "theme-app-dark",
+      baseMode: "dark",
+      colors: { accent: "#abcdef" },
+    });
+    const darkResolved = resolveAppTheme({
+      preset: "light",
+      appearance: appearanceWith({
+        activeCustomThemeId: darkBase.id,
+        customThemes: [darkBase],
+      }),
+    });
+    expect(darkResolved.dataTheme).toBe("dark");
+    expect(darkResolved.scheme).toBe("dark");
+    expect(darkResolved.colors.background).toBe(tokens.dark.background);
+    expect(darkResolved.overrides).toEqual({
+      "--tq-primary": "#abcdef",
+      "--tq-on-primary": pickContrastingTextColor("#abcdef"),
+    });
+
+    const lightBase = appTheme({
+      id: "theme-app-light",
+      baseMode: "light",
+      colors: { selection: "#456789" },
+    });
+    const lightResolved = resolveAppTheme({
+      preset: "dark",
+      appearance: appearanceWith({
+        activeCustomThemeId: lightBase.id,
+        customThemes: [lightBase],
+      }),
+      systemPrefersDark: true,
+    });
+    expect(lightResolved.dataTheme).toBe("light");
+    expect(lightResolved.overrides).toEqual({ "--tq-selection": "#456789" });
+  });
+
+  it("seeds App Background and Card surface semantic families and glass values with existing alpha", () => {
+    const theme = appTheme({
+      baseMode: "light",
+      colors: {
+        background: "#f0f0f0",
+        cardSurface: "#ffffff",
+        primaryText: "#101010",
+      },
+    });
+    const resolved = resolveAppTheme({
+      preset: "light",
+      appearance: appearanceWith({ activeCustomThemeId: theme.id, customThemes: [theme] }),
+    });
+    expect(resolved.overrides["--tq-background"]).toBe("#f0f0f0");
+    expect(resolved.overrides["--tq-surface"]).toBe("#f0f0f0");
+    expect(resolved.overrides["--tq-surface-dim"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-surface-card"]).toBe("#ffffff");
+    expect(resolved.overrides["--tq-surface-container-lowest"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-surface-container-low"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-surface-low"]).toBe(
+      resolved.overrides["--tq-surface-container-low"],
+    );
+    expect(resolved.overrides["--tq-surface-container"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-surface-container-high"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-surface-container-highest"]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(resolved.overrides["--tq-glass-bg"]).toBe("rgba(255, 255, 255, 0.86)");
+    expect(resolved.overrides["--tq-glass-surface"]).toMatch(/^rgba\(\d+, \d+, \d+, 0\.88\)$/);
+    expect(resolved.overrides["--tq-glass-pill-surface"]).toMatch(/^rgba\(\d+, \d+, \d+, 0\.9\)$/);
+    expect(resolved.overrides).not.toHaveProperty("--tq-outline-variant");
+    expect(resolved.overrides).not.toHaveProperty("--tq-card-shadow");
+    expect(resolved.overrides).not.toHaveProperty("--tq-status-warn");
+    expect(resolved.overrides).not.toHaveProperty("--tq-error");
+  });
+
+  it("falls back to the preset when activeCustomThemeId dangles", () => {
+    const resolved = resolveAppTheme({
+      preset: "light",
+      appearance: appearanceWith({
+        activeCustomThemeId: "missing",
+        customThemes: [appTheme()],
+      }),
+    });
+    expect(resolved.activeCustomTheme).toBeNull();
+    expect(resolved.dataTheme).toBe("light");
+    expect(resolved.overrides).toEqual({});
+
+    const reader = resolveReaderTheme({
+      appearance: appearanceWith(undefined, {
+        activeCustomThemeId: "missing-reader",
+        customThemes: [readerTheme()],
+      }),
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(reader.activeCustomTheme).toBeNull();
+    expect(reader.surface).toBe("paper");
+    expect(reader.overrides["--tq-background"]).toBe(tokens.light.background);
+  });
+
+  it("resolves built-in Reader presets with resolved baseline page roles for every preset", () => {
+    const paper = resolveReaderTheme({
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: true,
+    });
+    expect(paper).toMatchObject({
+      surface: "paper",
+      dataTheme: "light",
+      scheme: "light",
+      activeCustomTheme: null,
+    });
+    expect(paper.colors).toEqual({
+      pageBackground: tokens.light.background,
+      pageText: tokens.light["on-surface"],
+      mutedText: tokens.light["on-surface-variant"],
+      selection: tokens.light.selection,
+    });
+    expect(paper.overrides).toMatchObject({
+      "--tq-background": tokens.light.background,
+      "--tq-surface": tokens.light.background,
+      "--tq-on-surface": tokens.light["on-surface"],
+      "--tq-on-background": tokens.light["on-surface"],
+      "--tq-on-surface-variant": tokens.light["on-surface-variant"],
+      "--tq-on-surface-muted": tokens.light["on-surface-variant"],
+      "--tq-selection": tokens.light.selection,
+    });
+
+    const warm = resolveReaderTheme({
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      formatting: { surfaceTheme: "warm", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(warm.surface).toBe("warm");
+    expect(warm.dataTheme).toBeUndefined();
+    expect(warm.colors.pageBackground).toBe(tokens.light["reader-warm-surface"]);
+    expect(warm.colors.pageText).toBe(tokens.light["reader-warm-on-surface"]);
+    expect(warm.colors.mutedText).toBe(tokens.light["reader-warm-on-surface-variant"]);
+    expect(warm.overrides["--tq-background"]).toBe(tokens.light["reader-warm-surface"]);
+
+    const obsidian = resolveReaderTheme({
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      formatting: { surfaceTheme: "obsidian", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(obsidian).toMatchObject({ surface: "obsidian", dataTheme: "dark", scheme: "dark" });
+    expect(obsidian.colors.pageBackground).toBe(tokens.dark.background);
+    expect(obsidian.overrides["--tq-on-surface"]).toBe(tokens.dark["on-surface"]);
+
+    const matchDark = resolveReaderTheme({
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      formatting: { surfaceTheme: "paper", matchSystemTheme: true },
+      systemPrefersDark: true,
+    });
+    expect(matchDark).toMatchObject({ surface: "system", dataTheme: "dark", scheme: "dark" });
+    expect(matchDark.colors.pageBackground).toBe(tokens.dark.background);
+
+    const matchLight = resolveReaderTheme({
+      appearance: DEFAULT_APPEARANCE_SETTINGS,
+      formatting: { surfaceTheme: "obsidian", matchSystemTheme: true },
+      systemPrefersDark: false,
+    });
+    expect(matchLight).toMatchObject({ surface: "system", dataTheme: "light", scheme: "light" });
+    expect(matchLight.colors.pageBackground).toBe(tokens.light.background);
+  });
+
+  it("resolves custom Reader Themes against Standard/Light/Dark baselines while ignoring legacy presets", () => {
+    const standard = readerTheme({
+      id: "reader-standard",
+      baseMode: "standard",
+      colors: { pageBackground: "#f6efe0", pageText: "#2a2620", selection: "#e2d9c5" },
+    });
+    const resolved = resolveReaderTheme({
+      appearance: appearanceWith(undefined, {
+        activeCustomThemeId: standard.id,
+        customThemes: [standard],
+      }),
+      formatting: { surfaceTheme: "obsidian", matchSystemTheme: true },
+      systemPrefersDark: true,
+    });
+    expect(resolved.surface).toBe("custom");
+    expect(resolved.dataTheme).toBe("light");
+    expect(resolved.scheme).toBe("light");
+    expect(resolved.activeCustomTheme).toEqual(standard);
+    expect(resolved.colors).toEqual({
+      pageBackground: "#f6efe0",
+      pageText: "#2a2620",
+      mutedText: tokens.light["on-surface-variant"],
+      selection: "#e2d9c5",
+    });
+    expect(resolved.overrides).toMatchObject({
+      "--tq-background": "#f6efe0",
+      "--tq-surface": "#f6efe0",
+      "--tq-on-surface": "#2a2620",
+      "--tq-on-background": "#2a2620",
+      "--tq-on-surface-variant": tokens.light["on-surface-variant"],
+      "--tq-on-surface-muted": tokens.light["on-surface-variant"],
+      "--tq-selection": "#e2d9c5",
+    });
+
+    const dark = readerTheme({
+      id: "reader-dark",
+      baseMode: "dark",
+      colors: { pageBackground: "#101112" },
+    });
+    const darkResolved = resolveReaderTheme({
+      appearance: appearanceWith(undefined, {
+        activeCustomThemeId: dark.id,
+        customThemes: [dark],
+      }),
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    expect(darkResolved).toMatchObject({
+      surface: "custom",
+      dataTheme: "dark",
+      scheme: "dark",
+    });
+    expect(darkResolved.colors.pageBackground).toBe("#101112");
+    expect(darkResolved.colors.pageText).toBe(tokens.dark["on-surface"]);
+    expect(darkResolved.overrides["--tq-background"]).toBe("#101112");
+  });
+});
+
+describe("runtime theme override application", () => {
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("writes only allowlisted properties via CSSOM, replaces stale owned values, resets, and rejects unsafe keys/values", () => {
+    const element = document.createElement("div");
+    element.style.setProperty("--tq-background", "#000000");
+
+    applyThemeOverrides(element, {
+      "--tq-primary": "#123456",
+      "--tq-selection": "#abcdef",
+      "--tq-not-real": "#ffffff",
+      "--color-primary": "#ffffff",
+      background: "url(https://example.com/x.png)",
+    });
+
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(element.style.getPropertyValue("--tq-selection")).toBe("#abcdef");
+    expect(element.style.getPropertyValue("--tq-not-real")).toBe("");
+    expect(element.style.getPropertyValue("--color-primary")).toBe("");
+    // Externally owned allowlisted property is not removed by our helper.
+    expect(element.style.getPropertyValue("--tq-background")).toBe("#000000");
+
+    applyThemeOverrides(element, {
+      "--tq-primary": "#654321",
+      "--tq-primary-extra": "#000000",
+    });
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("#654321");
+    expect(element.style.getPropertyValue("--tq-selection")).toBe("");
+    expect(element.style.getPropertyValue("--tq-primary-extra")).toBe("");
+
+    applyThemeOverrides(element, {
+      "--tq-primary": "red; background:url(https://evil.example)",
+      "--tq-selection": "var(--tq-primary)",
+    });
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(element.style.getPropertyValue("--tq-selection")).toBe("");
+    expect(element.style.getPropertyValue("--tq-background")).toBe("#000000");
+
+    applyThemeOverrides(element, { "--tq-primary": "#111111" });
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("#111111");
+    applyThemeOverrides(element, {});
+    expect(element.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(element.style.getPropertyValue("--tq-background")).toBe("#000000");
+
+    const nullable: HTMLElement | null = element;
+    if (nullable) {
+      applyThemeOverrides(nullable, { "--tq-primary": "#222222" });
+      clearThemeOverrides(nullable);
+      expect(element.style.getPropertyValue("--tq-primary")).toBe("");
+    }
+  });
+
+  it("supports document root targets and clears previously owned properties", () => {
+    applyThemeOverrides(document, { "--tq-primary": "#123456" });
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    clearThemeOverrides(document);
+    expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
+  });
+
+  it("applies overrides from the hook, updates them live, and cleans up on unmount", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const { rerender, unmount } = renderHook(
+      ({ overrides }) => useThemeOverrides(overrides, { target }),
+      { initialProps: { overrides: { "--tq-primary": "#111111" } as Record<string, string> } },
+    );
+    expect(target.style.getPropertyValue("--tq-primary")).toBe("#111111");
+
+    rerender({ overrides: { "--tq-selection": "#222222" } });
+    expect(target.style.getPropertyValue("--tq-primary")).toBe("");
+    expect(target.style.getPropertyValue("--tq-selection")).toBe("#222222");
+
+    act(() => {
+      unmount();
+    });
+    expect(target.style.getPropertyValue("--tq-selection")).toBe("");
+    target.remove();
+  });
+
+  it("keeps every resolved override key within the exported allowlist", () => {
+    const fullAppTheme = appTheme({
+      colors: {
+        accent: "#123456",
+        background: "#f0f0f0",
+        cardSurface: "#ffffff",
+        primaryText: "#101010",
+        mutedText: "#555555",
+        selection: "#eeeeee",
+      },
+    });
+    const fullReaderTheme = readerTheme({
+      colors: {
+        pageBackground: "#f6efe0",
+        pageText: "#2a2620",
+        mutedText: "#777777",
+        selection: "#dddddd",
+      },
+    });
+    const app = resolveAppTheme({
+      preset: "system",
+      appearance: appearanceWith({
+        activeCustomThemeId: fullAppTheme.id,
+        customThemes: [fullAppTheme],
+      }),
+    });
+    const reader = resolveReaderTheme({
+      appearance: appearanceWith(undefined, {
+        activeCustomThemeId: fullReaderTheme.id,
+        customThemes: [fullReaderTheme],
+      }),
+      formatting: { surfaceTheme: "paper", matchSystemTheme: false },
+      systemPrefersDark: false,
+    });
+    for (const key of [...Object.keys(app.overrides), ...Object.keys(reader.overrides)]) {
+      expect(THEME_OVERRIDE_PROPERTY_ALLOWLIST).toContain(key);
+    }
+  });
+});

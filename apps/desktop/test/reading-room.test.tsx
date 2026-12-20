@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { tokens } from "@tranquility/design-system";
 import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView, buildSpreads } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -9,6 +10,8 @@ import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 describe("ReadingRoomView", () => {
   afterEach(() => {
     cleanup();
+    document.documentElement.removeAttribute("style");
+    delete document.documentElement.dataset.theme;
   });
 
   it("renders full-bleed Reading Room surface, two-page spread prose, and minimal header/footer without obsolete chrome", async () => {
@@ -430,9 +433,98 @@ describe("ReadingRoomView", () => {
     expect(await screen.findByText("Book not found.")).toBeInTheDocument();
   });
 
+  it("applies App Theme overrides then Reader Theme page overrides on the section with preset precedence and cleans up", async () => {
+    const repository = createTestLibraryRepository();
+    const customAppearance = {
+      appTheme: {
+        activeCustomThemeId: "app-theme",
+        customThemes: [
+          {
+            id: "app-theme",
+            name: "Cozy Evening",
+            baseMode: "standard" as const,
+            colors: {
+              accent: "#123456",
+              background: "#f0f0f0",
+              cardSurface: "#fafafa",
+              primaryText: "#111111",
+              mutedText: "#555555",
+              selection: "#dddddd",
+            },
+          },
+        ],
+      },
+      readerTheme: { activeCustomThemeId: null, customThemes: [] },
+    };
+
+    const { rerender, unmount } = render(
+      <ReadingRoomView
+        repository={repository}
+        bookId="book-sample-1"
+        appearance={customAppearance}
+      />,
+    );
+    const region = await screen.findByRole("region", { name: /Reading Room/i });
+    await within(region).findByText(/A quiet desk by a north window/i);
+    expect(region).toHaveAttribute("data-reader-surface", "paper");
+    expect(region).toHaveAttribute("data-theme", "light");
+    expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
+    // Built-in Paper emits baseline page roles that override App page-role overrides in-surface.
+    expect(region.style.getPropertyValue("--tq-background")).toBe(tokens.light.background);
+    expect(region.style.getPropertyValue("--tq-surface")).toBe(tokens.light.background);
+    expect(region.style.getPropertyValue("--tq-on-surface")).toBe(tokens.light["on-surface"]);
+    expect(region.style.getPropertyValue("--tq-on-surface-variant")).toBe(
+      tokens.light["on-surface-variant"],
+    );
+    expect(region.style.getPropertyValue("--tq-selection")).toBe(tokens.light.selection);
+
+    const customReaderAppearance = {
+      ...customAppearance,
+      readerTheme: {
+        activeCustomThemeId: "reader-theme",
+        customThemes: [
+          {
+            id: "reader-theme",
+            name: "Fog",
+            baseMode: "dark" as const,
+            colors: {
+              pageBackground: "#101112",
+              pageText: "#eeeeee",
+              mutedText: "#aaaaaa",
+              selection: "#334455",
+            },
+          },
+        ],
+      },
+    };
+    rerender(
+      <ReadingRoomView
+        repository={repository}
+        bookId="book-sample-1"
+        appearance={customReaderAppearance}
+      />,
+    );
+    expect(region).toHaveAttribute("data-reader-surface", "custom");
+    expect(region).toHaveAttribute("data-theme", "dark");
+    expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
+    expect(region.style.getPropertyValue("--tq-background")).toBe("#101112");
+    expect(region.style.getPropertyValue("--tq-surface")).toBe("#101112");
+    expect(region.style.getPropertyValue("--tq-on-surface")).toBe("#eeeeee");
+    expect(region.style.getPropertyValue("--tq-on-surface-variant")).toBe("#aaaaaa");
+    expect(region.style.getPropertyValue("--tq-selection")).toBe("#334455");
+    expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
+
+    unmount();
+    expect(region.style.getPropertyValue("--tq-background")).toBe("");
+    expect(region.style.getPropertyValue("--tq-selection")).toBe("");
+    expect(region.style.getPropertyValue("--tq-primary")).toBe("");
+  });
+
   it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
     const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({ matchSystemTheme: true });
+    document.documentElement.dataset.theme = "light";
 
     let prefersDark = false;
     const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -467,6 +559,7 @@ describe("ReadingRoomView", () => {
       await within(region).findByText(/A quiet desk by a north window/i);
       expect(region).toHaveAttribute("data-reader-surface", "system");
       expect(region).toHaveAttribute("data-theme", "light");
+      expect(document.documentElement.dataset.theme).toBe("light");
 
       act(() => {
         prefersDark = true;
@@ -475,6 +568,7 @@ describe("ReadingRoomView", () => {
         }
       });
       expect(region).toHaveAttribute("data-theme", "dark");
+      expect(document.documentElement.dataset.theme).toBe("light");
 
       act(() => {
         prefersDark = false;
@@ -483,6 +577,7 @@ describe("ReadingRoomView", () => {
         }
       });
       expect(region).toHaveAttribute("data-theme", "light");
+      expect(document.documentElement.dataset.theme).toBe("light");
 
       unmount();
       expect(changeListeners.size).toBe(0);

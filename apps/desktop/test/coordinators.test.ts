@@ -504,6 +504,42 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("derives native theme changes from resolved custom App Theme bases, never raw custom modes", async () => {
+    const { controller, themeChangeSpy } = await createHarness();
+    const standardTheme = {
+      id: "theme-standard",
+      name: "Standard",
+      baseMode: "standard" as const,
+      colors: { accent: "#123456" },
+    };
+    await controller.updateSettings({
+      appearance: {
+        appTheme: { activeCustomThemeId: standardTheme.id, customThemes: [standardTheme] },
+      },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("light");
+
+    const darkTheme = {
+      id: "theme-dark",
+      name: "Night",
+      baseMode: "dark" as const,
+      colors: {},
+    };
+    await controller.updateSettings({
+      appearance: {
+        appTheme: { activeCustomThemeId: darkTheme.id, customThemes: [darkTheme] },
+      },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("dark");
+
+    await controller.updateSettings({
+      appearance: { appTheme: { activeCustomThemeId: null, customThemes: [darkTheme] } },
+      general: { theme: "system" },
+    });
+    expect(themeChangeSpy).toHaveBeenLastCalledWith("system");
+    await controller.dispose();
+  });
+
   it("notifies the MCP server lifecycle callback when general.mcpServerEnabled changes", async () => {
     const mcpEnabledChanges = vi.fn(async (_enabled: boolean) => {});
     const { controller } = await createHarness({

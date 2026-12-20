@@ -1,5 +1,6 @@
 import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
+import { buildFoliateStyles } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
 import type { PaginationTarget } from "../src/renderer/src/views/reading-room/page-index.js";
 import {
   type FoliatePageBookLike,
@@ -41,6 +42,7 @@ const targets: PaginationTarget[] = [
 
 function makeRenderer() {
   const events: string[] = [];
+  const styles: string[] = [];
   let currentIndex = -1;
   let currentDoc: Document | undefined;
   let screenCount = 0;
@@ -53,8 +55,9 @@ function makeRenderer() {
     get visibleScreen() {
       return screen;
     },
-    setStyles() {
+    setStyles(css: string) {
       events.push("setStyles");
+      styles.push(css);
     },
     setAttribute(name) {
       events.push(`attr:${name}`);
@@ -98,7 +101,7 @@ function makeRenderer() {
     },
   };
 
-  return { renderer, events };
+  return { renderer, events, styles };
 }
 
 describe("page-measurer", () => {
@@ -123,6 +126,28 @@ describe("page-measurer", () => {
     expect(events).toContain("scroll:href");
     expect(events).toContain("scroll:range");
     expect(events.indexOf("render")).toBeGreaterThan(events.indexOf("attr:max-column-count"));
+  });
+
+  it("applies the exact resolved reader colors to the hidden measurer styles", async () => {
+    const { renderer, styles } = makeRenderer();
+    const readerColors = {
+      pageBackground: "#f6efe0",
+      pageText: "#2a2620",
+      mutedText: "#827a6e",
+      selection: "#e2d9c5",
+    };
+    const coloredLayout: FoliatePageLayout = {
+      ...layout,
+      readerColors,
+    };
+    await measureBookWithPaginator(renderer, coloredLayout, makeBook(), targets, {
+      generation: 1,
+    });
+    expect(styles).toContain(
+      buildFoliateStyles(coloredLayout.formatting, coloredLayout.resolvedTheme, readerColors),
+    );
+    expect(styles.some((css) => css.includes("color: #2a2620 !important;"))).toBe(true);
+    expect(styles.some((css) => css.includes("background: #f6efe0 !important;"))).toBe(true);
   });
 
   it("keeps fragment-less hrefs as section starts and treats missing anchor fragments as unresolved", async () => {

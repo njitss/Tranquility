@@ -37,8 +37,16 @@ A contiguous span of text selected by the user inside the **Reading Room**.
 _Avoid_: Selection, excerpt, snippet
 
 **Settings**:
-The configuration workspace for inference worker status, general preferences, **Dictation**, and **Read-Aloud** parameters.
+The configuration workspace for inference worker status, general preferences, Appearance (**App Theme** and **Reader Theme** customization), **Dictation**, and **Read-Aloud** parameters.
 _Avoid_: Model Deck, Preferences panel
+
+**App Theme**:
+The visual appearance of Tranquility's windows and controls, either a built-in preset (`System`, `Light`, `Dark`) or a custom App Theme with a Standard, Light, or Dark base and curated color roles. Custom variants are adjectives, not separate nouns.
+_Avoid_: App skin, window skin, color catalog
+
+**Reader Theme**:
+The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `Match macOS`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom variants are adjectives, not separate nouns.
+_Avoid_: Page palette, book theme, reader skin
 
 **Dictation**:
 Speech-to-text transcription of spoken audio into text.

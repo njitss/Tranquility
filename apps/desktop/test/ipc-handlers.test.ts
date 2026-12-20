@@ -144,6 +144,16 @@ describe("registerIpcHandlers", () => {
     registerIpcHandlers(controller as unknown as AppController, onToggleOverlay);
 
     expect(() => invoke(IPC_CHANNELS.SETTINGS_UPDATE, { tts: { speed: 99 } })).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.SETTINGS_UPDATE, {
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            customThemes: [{ id: "bad", name: "Bad", colors: { accent: "#ABCDEF" } }],
+          },
+        },
+      }),
+    ).toThrow();
     expect(controller.updateSettings).not.toHaveBeenCalled();
 
     expect(() =>
@@ -264,7 +274,18 @@ describe("registerIpcHandlers", () => {
       vi.fn(async () => true),
     );
 
-    const newSettings = { general: { theme: "dark" } };
+    const newSettings = {
+      general: { theme: "dark" },
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: "theme-1",
+          customThemes: [
+            { id: "theme-1", name: "Cozy", baseMode: "standard", colors: { accent: "#123456" } },
+          ],
+        },
+        readerTheme: { activeCustomThemeId: null, customThemes: [] },
+      },
+    };
     emitSettings(newSettings);
     expect(aliveWin.webContents.send).toHaveBeenCalledWith(
       IPC_CHANNELS.SETTINGS_CHANGED,

@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { ReadAloudCommand } from "@tranquility/shared";
+import { type ReadAloudCommand, resolveNativeThemeSource } from "@tranquility/shared";
 import { net, app, dialog, nativeTheme, protocol } from "electron";
 import {
   createAdaptersForRuntime,
@@ -75,7 +75,7 @@ async function bootstrapApplication(): Promise<void> {
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
-  nativeTheme.themeSource = initialSettings.general.theme;
+  nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
     helperPath: resolveMacHelperPath({
