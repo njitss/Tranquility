@@ -1,0 +1,154 @@
+import { z } from "zod";
+import {
+  AnnotationAnchorSchema,
+  BOOK_COVER_EXTENSIONS,
+  BookCoverToneSchema,
+  ChapterSchema,
+  EpubCfiSchema,
+  HighlightColorSchema,
+} from "./library.js";
+
+export const SYNC_ENTITY_NAMES = [
+  "books",
+  "collections",
+  "bookCollections",
+  "highlights",
+  "notes",
+  "bookmarks",
+] as const;
+export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
+export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
+
+/**
+ * Every future sync-ready table must be explicitly registered and carry these
+ * columns. `books` uses `added_at` as its `created_at` creation timestamp.
+ */
+export const SYNC_READY_REQUIRED_COLUMNS = [
+  "id",
+  "created_at",
+  "updated_at",
+  "deleted_at",
+  "device_id",
+] as const;
+
+export const SyncTimestampSchema = z.string().datetime({ offset: true });
+export const SyncSha256Schema = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/, "Must be a lowercase 64-character SHA-256 digest");
+export const SyncDeviceIdSchema = z.string().min(1);
+export const SyncCoverExtensionSchema = z.enum(BOOK_COVER_EXTENSIONS);
+
+export const SyncRecordMetadataSchema = z
+  .object({
+    updatedAt: SyncTimestampSchema,
+    deletedAt: SyncTimestampSchema.nullable(),
+    deviceId: SyncDeviceIdSchema,
+  })
+  .strict();
+export type SyncRecordMetadata = z.infer<typeof SyncRecordMetadataSchema>;
+
+export const SyncBookRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    author: z.string().min(1),
+    category: z.string().min(1),
+    coverTone: BookCoverToneSchema,
+    epubSha256: SyncSha256Schema,
+    coverSha256: SyncSha256Schema.nullable(),
+    coverExt: SyncCoverExtensionSchema.nullable(),
+    totalPages: z.number().int().positive(),
+    currentPage: z.number().int().positive(),
+    progressPercent: z.number().min(0).max(100),
+    currentChapterId: z.string().min(1).nullable(),
+    currentCfi: EpubCfiSchema.nullable(),
+    resumeQuote: z.string().min(1).optional(),
+    chapters: z.array(ChapterSchema).min(1),
+    addedAt: SyncTimestampSchema,
+    lastOpenedAt: SyncTimestampSchema.nullable(),
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if ((value.coverSha256 === null) !== (value.coverExt === null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "coverSha256 and coverExt must both be set or both be null",
+        path: ["coverExt"],
+      });
+    }
+  });
+export type SyncBookRecord = z.infer<typeof SyncBookRecordSchema>;
+
+export const SyncCollectionRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncCollectionRecord = z.infer<typeof SyncCollectionRecordSchema>;
+
+export const SyncBookCollectionRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    collectionId: z.string().min(1),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict()
+  .refine((value) => value.id === `${value.bookId}::${value.collectionId}`, {
+    message: "Book-Collection association id must equal bookId::collectionId",
+    path: ["id"],
+  });
+export type SyncBookCollectionRecord = z.infer<typeof SyncBookCollectionRecordSchema>;
+
+export const SyncHighlightRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    color: HighlightColorSchema,
+    anchor: AnnotationAnchorSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncHighlightRecord = z.infer<typeof SyncHighlightRecordSchema>;
+
+export const SyncNoteRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    highlightId: z.string().min(1),
+    body: z.string().min(1),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncNoteRecord = z.infer<typeof SyncNoteRecordSchema>;
+
+export const SyncBookmarkRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    bookId: z.string().min(1),
+    anchor: AnnotationAnchorSchema,
+    label: z.string().min(1).nullable().optional(),
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncBookmarkRecord = z.infer<typeof SyncBookmarkRecordSchema>;
+
+export const SyncRecordsSchema = z
+  .object({
+    books: z.array(SyncBookRecordSchema),
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: z.array(SyncBookCollectionRecordSchema),
+    highlights: z.array(SyncHighlightRecordSchema),
+    notes: z.array(SyncNoteRecordSchema),
+    bookmarks: z.array(SyncBookmarkRecordSchema),
+  })
+  .strict();
+export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
