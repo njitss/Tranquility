@@ -16,6 +16,7 @@ import {
   TTSStreamAckSchema,
   UnloadModelRequestSchema,
   UpdateCustomVoiceRequestSchema,
+  type UpdateStateSnapshot,
   VoiceDesignPreviewRequestSchema,
 } from "@tranquility/shared";
 import { BrowserWindow, type WebContents, ipcMain } from "electron";
@@ -33,10 +34,18 @@ export interface McpServerIpcPort {
   onStatusChanged(listener: (status: McpServerStatus) => void): () => void;
 }
 
+export interface UpdateServiceIpcPort {
+  getSnapshot(): UpdateStateSnapshot;
+  checkForUpdates(): Promise<UpdateStateSnapshot>;
+  openUpdateRelease(): Promise<void>;
+  onStateChanged(listener: (state: UpdateStateSnapshot) => void): () => void;
+}
+
 export interface IpcHandlerOptions {
   onOpenSettings?: () => Promise<void>;
   resolveOwnerBookId?: (webContentsId: number) => string | null;
   mcpServer?: McpServerIpcPort;
+  updateService?: UpdateServiceIpcPort;
 }
 
 export function registerIpcHandlers(
@@ -216,6 +225,25 @@ export function registerIpcHandlers(
     return options.mcpServer.regenerateToken();
   });
 
+  ipcMain.handle(IPC_CHANNELS.UPDATE_STATE_GET, () => {
+    if (!options.updateService) {
+      return Promise.reject(new Error("Update service is unavailable."));
+    }
+    return options.updateService.getSnapshot();
+  });
+  ipcMain.handle(IPC_CHANNELS.UPDATE_CHECK, () => {
+    if (!options.updateService) {
+      return Promise.reject(new Error("Update service is unavailable."));
+    }
+    return options.updateService.checkForUpdates();
+  });
+  ipcMain.handle(IPC_CHANNELS.UPDATE_OPEN_RELEASE, () => {
+    if (!options.updateService) {
+      return Promise.resolve();
+    }
+    return options.updateService.openUpdateRelease();
+  });
+
   const unsubSettings = controller.onSettingsChanged((settings) => {
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
@@ -230,11 +258,18 @@ export function registerIpcHandlers(
       })
     : () => {};
 
+  const unsubUpdateState = options.updateService
+    ? options.updateService.onStateChanged((state) => {
+        broadcast(IPC_CHANNELS.UPDATE_STATE_CHANGED, state);
+      })
+    : () => {};
+
   return () => {
     detachAudioHost();
     unsubSettings();
     unsubState();
     unsubMcpStatus();
+    unsubUpdateState();
     for (const channel of Object.values(IPC_CHANNELS)) {
       ipcMain.removeHandler(channel);
     }
