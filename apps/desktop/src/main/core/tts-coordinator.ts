@@ -33,6 +33,7 @@ export const TTS_MODEL_DOWNLOADING_MESSAGE =
   "Read-Aloud Model is downloading. Wait for it to finish in Settings.";
 export const TRANSIENT_OVERLAY_ERROR_MS = 2500;
 const TTS_MODEL_READY_POLL_MS = 500;
+const MAX_BOOK_PRONUNCIATION_CACHE_ENTRIES = 16;
 const PREPARING_SPEECH_SUBTITLE = "Preparing speech…";
 
 class TtsModelDownloadingError extends Error {
@@ -111,6 +112,10 @@ export interface NarrationSettingsReader {
   getNarrationSettings(bookId: string): Promise<NarrationSettings | null>;
 }
 
+export interface PreviewBookReader {
+  getBook(bookId: string): Promise<{ id: string } | null> | { id: string } | null;
+}
+
 export interface TTSQueueCoordinatorDeps {
   settingsStore: SettingsStore;
   workerClient: InferenceWorkerClientPort;
@@ -118,10 +123,11 @@ export interface TTSQueueCoordinatorDeps {
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
   cancelDictation?: () => Promise<void> | void;
-  getPronunciationEntries?: () =>
-    | Promise<readonly PronunciationEntry[]>
-    | readonly PronunciationEntry[];
+  getPronunciationEntries?: (
+    bookId?: string | null,
+  ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
   narrationSettingsReader?: NarrationSettingsReader;
+  previewBookReader?: PreviewBookReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
   onActiveOwnerChanged?: (ownerBookId: string | null) => void;
   onEffectivePlaybackConfig?: (config: TTSPlaybackConfig) => void;
@@ -178,6 +184,14 @@ export class TTSQueueCoordinator {
     readonly revision: number;
     readonly promise: Promise<PronunciationLexiconCacheEntry>;
   } | null = null;
+  private readonly bookPronunciationLexiconCache = new Map<
+    string,
+    PronunciationLexiconCacheEntry
+  >();
+  private readonly bookPronunciationLexiconPromises = new Map<
+    string,
+    { readonly revision: number; readonly promise: Promise<PronunciationLexiconCacheEntry> }
+  >();
   private readonly pronunciationOverlayLexicons = new Map<string, CompiledPronunciationLexicon>();
 
   constructor(deps: TTSQueueCoordinatorDeps) {
@@ -1068,11 +1082,73 @@ export class TTSQueueCoordinator {
     this.pronunciationLexiconRevision += 1;
     this.pronunciationLexiconCache = null;
     this.pronunciationLexiconPromise = null;
+    this.bookPronunciationLexiconCache.clear();
+    this.bookPronunciationLexiconPromises.clear();
     this.pronunciationOverlayLexicons.clear();
   }
 
-  private async loadPronunciationLexiconBase(): Promise<PronunciationLexiconCacheEntry> {
+  private async loadPronunciationLexiconBase(
+    ownerBookId: string | null = null,
+  ): Promise<PronunciationLexiconCacheEntry> {
     const revision = this.pronunciationLexiconRevision;
+    if (ownerBookId !== null) {
+      const cachedBook = this.bookPronunciationLexiconCache.get(ownerBookId);
+      if (cachedBook?.revision === revision) {
+        return cachedBook;
+      }
+      const pendingBook = this.bookPronunciationLexiconPromises.get(ownerBookId);
+      if (pendingBook?.revision === revision) {
+        return pendingBook.promise;
+      }
+      const bookPromise = this.loadPronunciationLexiconBase(null)
+        .then(async (globalBase) => {
+          const rawBookEntries = await Promise.resolve(
+            this.deps.getPronunciationEntries?.(ownerBookId) ?? [],
+          );
+          const bookEntries = rawBookEntries.filter((entry) => entry.bookId === ownerBookId);
+          const overriddenKeys = new Set(
+            bookEntries.map((entry) => normalizePronunciationKey(entry.phrase)),
+          );
+          const effectiveEntries = [
+            ...globalBase.entries.filter(
+              (entry) => !overriddenKeys.has(normalizePronunciationKey(entry.phrase)),
+            ),
+            ...bookEntries,
+          ];
+          const cacheEntry: PronunciationLexiconCacheEntry = Object.freeze({
+            revision,
+            entries: effectiveEntries,
+            lexicon: compilePronunciationLexicon(effectiveEntries),
+          });
+          if (this.pronunciationLexiconRevision === revision) {
+            if (
+              !this.bookPronunciationLexiconCache.has(ownerBookId) &&
+              this.bookPronunciationLexiconCache.size >= MAX_BOOK_PRONUNCIATION_CACHE_ENTRIES
+            ) {
+              const oldestKey = this.bookPronunciationLexiconCache.keys().next().value;
+              if (oldestKey !== undefined) {
+                this.bookPronunciationLexiconCache.delete(oldestKey);
+              }
+            }
+            this.bookPronunciationLexiconCache.set(ownerBookId, cacheEntry);
+          }
+          if (this.bookPronunciationLexiconPromises.get(ownerBookId)?.revision === revision) {
+            this.bookPronunciationLexiconPromises.delete(ownerBookId);
+          }
+          return cacheEntry;
+        })
+        .catch((error: unknown) => {
+          if (this.bookPronunciationLexiconPromises.get(ownerBookId)?.revision === revision) {
+            this.bookPronunciationLexiconPromises.delete(ownerBookId);
+          }
+          throw error;
+        });
+      this.bookPronunciationLexiconPromises.set(ownerBookId, {
+        revision,
+        promise: bookPromise,
+      });
+      return bookPromise;
+    }
     if (this.pronunciationLexiconCache?.revision === revision) {
       return this.pronunciationLexiconCache;
     }
@@ -1107,15 +1183,17 @@ export class TTSQueueCoordinator {
   }
 
   private async resolvePronunciationLexicon(
+    ownerBookId: string | null,
     overlayInput?: PronunciationDraft,
   ): Promise<CompiledPronunciationLexicon> {
-    const base = await this.loadPronunciationLexiconBase();
+    const base = await this.loadPronunciationLexiconBase(ownerBookId);
     if (overlayInput === undefined) {
       return base.lexicon;
     }
     const overlay = PronunciationDraftSchema.parse(overlayInput);
     const overlayKey = normalizePronunciationKey(overlay.phrase);
-    const cacheKey = `${base.revision}:${base.lexicon.version}:${overlayKey}:${overlay.respelling}`;
+    const scopeKey = ownerBookId === null ? "global" : `book:${ownerBookId}`;
+    const cacheKey = `${scopeKey}:${base.revision}:${base.lexicon.version}:${overlayKey}:${overlay.respelling}`;
     const cached = this.pronunciationOverlayLexicons.get(cacheKey);
     if (cached) {
       return cached;
@@ -1124,7 +1202,7 @@ export class TTSQueueCoordinator {
       ...base.entries.filter((entry) => normalizePronunciationKey(entry.phrase) !== overlayKey),
       {
         id: `pronunciation::overlay::${overlayKey}`,
-        bookId: null,
+        bookId: ownerBookId,
         phrase: overlay.phrase,
         respelling: overlay.respelling,
         createdAt: "",
@@ -1156,6 +1234,30 @@ export class TTSQueueCoordinator {
     ownerBookId: string | null,
     selectionToken: number | null,
   ): Promise<TTSSpeakResponse> {
+    if (this.disposed) {
+      return createCancelledSpeakResponse();
+    }
+    const previewBookId =
+      request.preview_book_id === undefined ? null : request.preview_book_id.trim();
+    if (previewBookId !== null) {
+      if (previewBookId.length === 0) {
+        throw new Error("Preview book id is required.");
+      }
+      if (ownerBookId !== null) {
+        throw new Error(
+          "Preview book scope cannot be combined with an owned Reading Room request.",
+        );
+      }
+      if (request.policy === "append") {
+        throw new Error("Preview book scope cannot be used with append speech.");
+      }
+      if (this.deps.previewBookReader) {
+        const book = await this.deps.previewBookReader.getBook(previewBookId);
+        if (!book) {
+          throw new Error(`Preview book not found: ${previewBookId}`);
+        }
+      }
+    }
     if (this.disposed) {
       return createCancelledSpeakResponse();
     }
@@ -1194,9 +1296,11 @@ export class TTSQueueCoordinator {
       !isAppend &&
       (seq !== this.speakSeq || (selectionToken !== null && selectionToken !== this.selectionSeq));
 
+    const effectiveOwnerBookId = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
+    const effectiveSettingsBookId = previewBookId ?? effectiveOwnerBookId;
     let effective: EffectiveSpeechSettings;
     try {
-      effective = await this.resolveSpeechSettings(ownerBookId ?? null);
+      effective = await this.resolveSpeechSettings(effectiveSettingsBookId);
     } catch {
       effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
     }
@@ -1249,9 +1353,16 @@ export class TTSQueueCoordinator {
           Object.entries(request.options ?? {}).filter(([key]) => key !== "expressiveness"),
         );
     const rawDisplayText = request.display_text ?? request.text;
-    const lexicon = await this.resolvePronunciationLexicon(request.pronunciation_overlay);
+    const lexicon = await this.resolvePronunciationLexicon(
+      previewBookId ?? effectiveOwnerBookId,
+      request.pronunciation_overlay,
+    );
     const spokenText = lexicon.rewrite(rawDisplayText);
-    const { pronunciation_overlay: _pronunciationOverlay, ...workerRequestBase } = request;
+    const {
+      pronunciation_overlay: _pronunciationOverlay,
+      preview_book_id: _previewBookId,
+      ...workerRequestBase
+    } = request;
     this.deps.onEffectivePlaybackConfig?.(this.buildPlaybackConfig(effective, ownerBookId ?? null));
     let response: TTSSpeakResponse;
     try {

@@ -53,7 +53,11 @@ import {
 } from "./dictation-coordinator.js";
 import { MockDictationEngine } from "./dictation-engine.js";
 import type { SettingsStore } from "./settings-store.js";
-import { type NarrationSettingsReader, TTSQueueCoordinator } from "./tts-coordinator.js";
+import {
+  type NarrationSettingsReader,
+  type PreviewBookReader,
+  TTSQueueCoordinator,
+} from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
 
 const KOKORO_FALLBACK_TTS = {
@@ -72,6 +76,7 @@ export interface AppControllerDeps {
   settingsStore: SettingsStore;
   customVoiceStore?: CustomVoiceStore;
   narrationSettingsReader?: NarrationSettingsReader;
+  previewBookReader?: PreviewBookReader;
   workerClient: InferenceWorkerClientPort;
   adapters: PlatformAdapterSet;
   dictationEngine?: DictationEngine;
@@ -81,9 +86,9 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
-  getPronunciationEntries?: () =>
-    | Promise<readonly PronunciationEntry[]>
-    | readonly PronunciationEntry[];
+  getPronunciationEntries?: (
+    bookId?: string | null,
+  ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
 }
 
 function deriveDictationShortcutState(
@@ -226,6 +231,7 @@ export class AppController {
         this.dictation.isActive() ? this.dictation.cancelActive() : undefined,
       getPronunciationEntries: deps.getPronunciationEntries,
       narrationSettingsReader: deps.narrationSettingsReader,
+      previewBookReader: deps.previewBookReader,
       getTtsProviders: () => this.state.providers.tts,
       onActiveOwnerChanged: () => {
         this.refreshTtsPlaybackConfig();

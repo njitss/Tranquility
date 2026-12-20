@@ -122,6 +122,24 @@ export function registerIpcHandlers(
       typeof event?.sender?.id === "number"
         ? (options.resolveOwnerBookId?.(event.sender.id) ?? undefined)
         : undefined;
+    if (req.preview_book_id !== undefined) {
+      if (ownerBookId !== undefined) {
+        throw new Error(
+          "Preview book scope cannot be combined with an owned Reading Room request.",
+        );
+      }
+      if (req.policy === "append") {
+        throw new Error("Preview book scope cannot be used with append speech.");
+      }
+      return Promise.resolve()
+        .then(() => libraryRepository.getBook(req.preview_book_id as string))
+        .then((book) => {
+          if (!book) {
+            throw new Error(`Preview book not found: ${req.preview_book_id}`);
+          }
+          return controller.speak(req);
+        });
+    }
     return ownerBookId !== undefined ? controller.speak(req, ownerBookId) : controller.speak(req);
   });
 

@@ -396,7 +396,12 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
 
     // Open Formatting (Aa), switch to Obsidian surface, and toggle Bookmark
     await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();
-    await readerPage.getByRole("button", { name: /Obsidian/i }).click();
+    const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
+    await expect(formattingDialog).toBeVisible();
+    const obsidianRadio = formattingDialog.getByRole("radio", { name: /Obsidian/i });
+    await expect(obsidianRadio).not.toBeChecked();
+    await formattingDialog.getByText("Obsidian", { exact: true }).click();
+    await expect(obsidianRadio).toBeChecked();
     await expect(readerPage.getByRole("region", { name: "Reading Room" })).toHaveAttribute(
       "data-reader-surface",
       "obsidian",
