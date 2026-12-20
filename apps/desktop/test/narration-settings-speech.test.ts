@@ -6,6 +6,7 @@ import {
   type NarrationSettings,
   type OverlayViewState,
   type ProviderDescriptor,
+  type TTSAudioStreamFrame,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
 } from "@tranquility/shared";
@@ -99,6 +100,12 @@ async function createHarness(
   overrides: Record<string, NarrationSettings> = {},
   settings = structuredClone(DEFAULT_APP_SETTINGS),
   onActiveOwnerChanged?: (ownerBookId: string | null) => void,
+  onEffectivePlaybackConfig?: (config: {
+    speed: number;
+    volume: number;
+    nativeSpeed: boolean;
+    ownerBookId: string | null;
+  }) => void,
 ) {
   let activeSlot: HealthResponse["active_tts"] = {
     provider_id: null,
@@ -109,6 +116,7 @@ async function createHarness(
   const speakCalls: TTSSpeakRequest[] = [];
   const loadCalls: LoadModelRequest[] = [];
   const overlays: OverlayViewState[] = [];
+  const audioListeners = new Set<(frame: TTSAudioStreamFrame) => void>();
   const adapters = createMockAdapters();
   const reader: NarrationSettingsReader = {
     getNarrationSettings: vi.fn(async (bookId: string) => overrides[bookId] ?? null),
@@ -164,6 +172,10 @@ async function createHarness(
       sentence_index: request.sentence_index ?? 0,
     })),
     subscribeToTtsStream: () => () => {},
+    subscribeToTtsAudioStream: (listener) => {
+      audioListeners.add(listener);
+      return () => audioListeners.delete(listener);
+    },
     close: vi.fn(),
   };
   const coordinator = new TTSQueueCoordinator({
@@ -175,9 +187,23 @@ async function createHarness(
     narrationSettingsReader: reader,
     getTtsProviders: () => PROVIDERS,
     onActiveOwnerChanged,
+    onEffectivePlaybackConfig,
   });
   coordinator.start();
-  return { coordinator, workerClient, reader, adapters, speakCalls, loadCalls, overlays };
+  return {
+    coordinator,
+    workerClient,
+    reader,
+    adapters,
+    speakCalls,
+    loadCalls,
+    overlays,
+    emitAudioFrame: (frame: TTSAudioStreamFrame) => {
+      for (const listener of audioListeners) {
+        listener(frame);
+      }
+    },
+  };
 }
 
 describe("Narration Settings resolution at the main speech seam", () => {
@@ -345,6 +371,110 @@ describe("Narration Settings resolution at the main speech seam", () => {
       ownerBookId: null,
     });
     expect(settings.tts.speed).toBe(1.2);
+    coordinator.dispose();
+  });
+
+  it("enriches audio frames with session playback metadata and buffers early frames until the speak response maps the session", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.speed = 1.2;
+    settings.tts.volume = 0.8;
+    const playbackConfigs: Array<{
+      speed: number;
+      volume: number;
+      nativeSpeed: boolean;
+      ownerBookId: string | null;
+    }> = [];
+    const { coordinator, workerClient, emitAudioFrame } = await createHarness(
+      {
+        "book-native": {
+          id: "book-native",
+          bookId: "book-native",
+          providerId: "kokoro-tts",
+          modelId: "mlx-community/Kokoro-82M-bf16",
+          voiceId: "af_bella",
+          speed: 1.4,
+          expressiveness: null,
+        },
+      },
+      settings,
+      undefined,
+      (config) => playbackConfigs.push(config),
+    );
+
+    let resolveSpeak!: (response: TTSSpeakResponse) => void;
+    vi.mocked(workerClient.speak).mockImplementationOnce(
+      () =>
+        new Promise<TTSSpeakResponse>((resolve) => {
+          resolveSpeak = resolve;
+        }),
+    );
+    const frames: TTSAudioStreamFrame[] = [];
+    const unsubscribe = coordinator.subscribeToTtsAudioStream((frame) => frames.push(frame));
+    const pending = coordinator.speakText({ text: "Owned sentence." }, "book-native");
+    await vi.waitFor(() => expect(workerClient.speak).toHaveBeenCalled());
+    // Effective playback config is broadcast before worker synthesis can emit audio frames.
+    expect(playbackConfigs).toEqual([
+      {
+        speed: 1.4,
+        volume: 0.8,
+        nativeSpeed: false,
+        ownerBookId: "book-native",
+      },
+    ]);
+
+    const startedEvent = {
+      type: "started" as const,
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 10,
+    };
+    emitAudioFrame({ event: startedEvent });
+    // Audio frames can race ahead of the speak HTTP response; hold them until session metadata is known.
+    expect(frames).toEqual([]);
+
+    resolveSpeak({ session_id: "sess-1", sentence_count: 1, status: "started" });
+    await pending;
+    expect(frames).toEqual([
+      {
+        event: startedEvent,
+        playbackConfig: {
+          speed: 1.4,
+          volume: 0.8,
+          nativeSpeed: false,
+          ownerBookId: "book-native",
+        },
+      },
+    ]);
+
+    const sentenceFrame: TTSAudioStreamFrame = {
+      event: {
+        type: "sentence",
+        session_id: "sess-1",
+        sentence_index: 0,
+        total_sentences: 1,
+        text: "Owned sentence.",
+        sample_rate: 24000,
+        channels: 1,
+        sample_format: "f32le",
+        byte_length: 4,
+        timestamp_ms: 11,
+      },
+      pcmBytes: new Uint8Array(4),
+    };
+    emitAudioFrame(sentenceFrame);
+    expect(frames[1]).toEqual({
+      ...sentenceFrame,
+      playbackConfig: {
+        speed: 1.4,
+        volume: 0.8,
+        nativeSpeed: false,
+        ownerBookId: "book-native",
+      },
+    });
+
+    unsubscribe();
+    emitAudioFrame({ event: { ...startedEvent, session_id: "sess-2" } });
+    expect(frames).toHaveLength(2);
     coordinator.dispose();
   });
 

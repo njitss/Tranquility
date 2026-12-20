@@ -592,6 +592,105 @@ describe("WebAudioPlaybackHost", () => {
     nativeHost.dispose();
   });
 
+  it("seeds authoritative session speed and native capability from started-frame metadata even when host config is stale", () => {
+    const ctx = new FakeAudioContext();
+    const controls: TTSControlRequest[] = [];
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: (req) => controls.push(req),
+    });
+    const samples = Array.from({ length: 4800 }, (_, i) =>
+      Math.sin((2 * Math.PI * 220 * i) / 24000),
+    );
+
+    // Stale global config: 1x, native-speed engine, ownerless.
+    host.setPlaybackConfig({ speed: 1.0, volume: 1.0, nativeSpeed: true, ownerBookId: null });
+    host.handleFrame({
+      event: {
+        type: "started",
+        session_id: "sess-stale-config",
+        total_sentences: 1,
+        timestamp_ms: 10,
+      },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 0.7,
+        nativeSpeed: false,
+        ownerBookId: "book-client-stretched",
+      },
+    });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-stale-config",
+        index: 0,
+        total: 1,
+        text: "Client stretched session metadata.",
+        sampleRate: 24000,
+        samples,
+      }),
+    );
+
+    expect(ctx.gainNode.gain.value).toBe(0.7);
+    // Authoritative nativeSpeed=false + speed=2.0 => client stretch to half length.
+    expect(ctx.createdBuffers[0]?.length).toBeCloseTo(2400, -1);
+
+    // A live same-owner broadcast remains live for desired speed but keeps actual session capability.
+    ctx.currentTime = 0.05;
+    host.setPlaybackConfig({
+      speed: 1.0,
+      volume: 0.7,
+      nativeSpeed: true,
+      ownerBookId: "book-client-stretched",
+    });
+    expect(ctx.sources[0]?.stopped).toBe(true);
+    expect(ctx.createdBuffers[1]?.length).toBe(4800);
+    expect(controls).toEqual([]);
+    host.dispose();
+
+    // Native-speed session with stale client-stretched global config adopts native ratio 2.0/2.0 = 1.0.
+    const nativeCtx = new FakeAudioContext();
+    const nativeHost = new WebAudioPlaybackHost({
+      createAudioContext: () => nativeCtx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    nativeHost.setPlaybackConfig({
+      speed: 1.0,
+      volume: 1.0,
+      nativeSpeed: false,
+      ownerBookId: null,
+    });
+    nativeHost.handleFrame({
+      event: {
+        type: "started",
+        session_id: "sess-stale-native",
+        total_sentences: 1,
+        timestamp_ms: 10,
+      },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 1.0,
+        nativeSpeed: true,
+        ownerBookId: "book-native",
+      },
+    });
+    nativeHost.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-stale-native",
+        index: 0,
+        total: 1,
+        text: "Native session metadata.",
+        sampleRate: 24000,
+        samples,
+      }),
+    );
+    expect(nativeCtx.createdBuffers[0]?.length).toBe(4800);
+    nativeHost.dispose();
+  });
+
   it("registers navigator.mediaSession handlers and dispatches play, pause, stop, nexttrack, previoustrack", () => {
     const ctx = new FakeAudioContext();
     const mediaSession = new FakeMediaSession();

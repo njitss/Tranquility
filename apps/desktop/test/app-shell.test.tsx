@@ -2353,6 +2353,130 @@ describe("AppShell", () => {
     }
   });
 
+  it("ignores an older initial playback-config retrieval after a newer broadcast has applied", async () => {
+    const repository = createTestLibraryRepository();
+    let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
+    let configListener: ((config: TTSPlaybackConfig) => void) | null = null;
+    const buffers: Array<{ length: number }> = [];
+    let activeContext: { currentTime: number; gainNode: { gain: { value: number } } } | null = null;
+    let resolveInitialConfig!: (config: TTSPlaybackConfig) => void;
+
+    const originalAudioContext = window.AudioContext;
+    class MockAudioContext {
+      currentTime = 0;
+      state = "running";
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      gainNode = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+
+      constructor() {
+        activeContext = this;
+      }
+      createGain() {
+        return this.gainNode;
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        const buffer = { length: len, sampleRate: sr, duration: len / sr, copyToChannel: vi.fn() };
+        buffers.push(buffer);
+        return buffer;
+      }
+      createBufferSource() {
+        return {
+          buffer: null as { length: number } | null,
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: MockAudioContext,
+    });
+
+    const getTtsPlaybackConfig = vi.fn(
+      () =>
+        new Promise<TTSPlaybackConfig>((resolve) => {
+          resolveInitialConfig = resolve;
+        }),
+    );
+    const { restore } = installBridgeMock({
+      getTtsPlaybackConfig,
+      onTtsPlaybackConfigChanged: vi.fn().mockImplementation((listener) => {
+        configListener = listener;
+        return () => {
+          configListener = null;
+        };
+      }),
+      onTtsAudioFrame: vi.fn().mockImplementation((listener) => {
+        audioListener = listener;
+        return () => {
+          audioListener = null;
+        };
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => expect(getTtsPlaybackConfig).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(configListener).not.toBeNull());
+
+      act(() => {
+        configListener?.({
+          speed: 2.0,
+          volume: 0.75,
+          nativeSpeed: false,
+          ownerBookId: "book-a",
+        });
+      });
+      await act(async () => {
+        resolveInitialConfig({
+          speed: 0.5,
+          volume: 1.0,
+          nativeSpeed: false,
+          ownerBookId: null,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const pcm = new Uint8Array(new Float32Array(4800).fill(0.25).buffer);
+      act(() => {
+        audioListener?.({
+          event: {
+            type: "sentence",
+            session_id: "sess-guard",
+            sentence_index: 0,
+            total_sentences: 1,
+            text: "Guard sentence.",
+            sample_rate: 24000,
+            channels: 1,
+            sample_format: "f32le",
+            byte_length: pcm.byteLength,
+            timestamp_ms: 100,
+          },
+          pcmBytes: pcm,
+        });
+      });
+
+      expect(activeContext?.gainNode.gain.value).toBe(0.75);
+      // Broadcast speed 2.0 -> 2400 output samples; stale initial 0.5 would produce 9600.
+      expect(buffers[0]?.length).toBeCloseTo(2400, -1);
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        value: originalAudioContext,
+      });
+      restore();
+    }
+  });
+
   it("owns a single update-state subscription, shows and clears the sidebar Settings dot, and routes Updates actions through the bridge", async () => {
     const repository = createTestLibraryRepository();
     const idleState: UpdateStateSnapshot = {

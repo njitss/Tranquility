@@ -225,6 +225,9 @@ export class AppController {
       onActiveOwnerChanged: () => {
         this.refreshTtsPlaybackConfig();
       },
+      onEffectivePlaybackConfig: (config) => {
+        this.applyTtsPlaybackConfig(config);
+      },
     });
     ttsCoordinator = this.tts;
   }
@@ -630,7 +633,7 @@ export class AppController {
   }
 
   subscribeToTtsAudioStream(listener: (frame: TTSAudioStreamFrame) => void): () => void {
-    return this.workerClient.subscribeToTtsAudioStream?.(listener) ?? (() => {});
+    return this.tts.subscribeToTtsAudioStream(listener);
   }
 
   sendTtsAck(ack: TTSStreamAck): void {
@@ -645,6 +648,17 @@ export class AppController {
     return this.tts.getEffectivePlaybackConfig();
   }
 
+  private applyTtsPlaybackConfig(config: TTSPlaybackConfig): void {
+    const key = JSON.stringify(config);
+    if (key === this.lastPlaybackConfigKey) {
+      return;
+    }
+    this.lastPlaybackConfigKey = key;
+    for (const listener of this.playbackConfigListeners) {
+      listener(config);
+    }
+  }
+
   refreshTtsPlaybackConfig(): void {
     const seq = ++this.playbackConfigSeq;
     void this.tts
@@ -653,14 +667,7 @@ export class AppController {
         if (seq !== this.playbackConfigSeq) {
           return;
         }
-        const key = JSON.stringify(config);
-        if (key === this.lastPlaybackConfigKey) {
-          return;
-        }
-        this.lastPlaybackConfigKey = key;
-        for (const listener of this.playbackConfigListeners) {
-          listener(config);
-        }
+        this.applyTtsPlaybackConfig(config);
       })
       .catch(() => {});
   }

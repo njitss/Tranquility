@@ -358,7 +358,7 @@ export function NarrationPopover({
         </div>
       </div>
 
-      <div className="tq-nested-card bg-surface-container-lowest/90 p-3">
+      <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2.5">
         <Slider
           id={speedInputId}
           label="Speed"

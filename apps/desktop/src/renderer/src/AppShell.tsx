@@ -176,11 +176,13 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     audioHostRef.current = host;
 
     let active = true;
+    let playbackConfigRevision = 0;
     const applyPlaybackConfig = (config: TTSPlaybackConfig) => {
       audioHostRef.current?.setPlaybackConfig({
         speed: config.speed,
         volume: config.volume,
         nativeSpeed: config.nativeSpeed,
+        ownerBookId: config.ownerBookId,
       });
     };
     const unsubAudio = bridge.onTtsAudioFrame((frame) => {
@@ -188,14 +190,16 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     });
     const unsubPlaybackConfig = bridge.onTtsPlaybackConfigChanged?.((config) => {
       if (active && config) {
+        playbackConfigRevision += 1;
         applyPlaybackConfig(config);
       }
     });
     if (typeof bridge.getTtsPlaybackConfig === "function") {
+      const retrievalRevision = playbackConfigRevision;
       void bridge
         .getTtsPlaybackConfig()
         .then((config) => {
-          if (active && config) {
+          if (active && config && playbackConfigRevision === retrievalRevision) {
             applyPlaybackConfig(config);
           }
         })

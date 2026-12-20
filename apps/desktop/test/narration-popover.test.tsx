@@ -536,6 +536,7 @@ describe("NarrationPopover", () => {
     expect(within(dialog).getByText("Speed")).toBeInTheDocument();
     const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
     const card = slider.closest(".tq-nested-card") as HTMLElement;
+    expect(card).toHaveClass("flex", "flex-col", "gap-2.5");
     expect(slider).toHaveAttribute("min", "0.25");
     expect(slider).toHaveAttribute("max", "4");
     expect(slider).toHaveAttribute("step", "0.05");

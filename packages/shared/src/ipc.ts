@@ -125,6 +125,7 @@ export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 export interface TTSAudioStreamFrame {
   event: TTSStreamEvent;
   pcmBytes?: Uint8Array;
+  playbackConfig?: TTSPlaybackConfig;
 }
 
 export interface TranquilityBridge {
