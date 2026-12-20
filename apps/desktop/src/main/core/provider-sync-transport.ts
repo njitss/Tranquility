@@ -14,6 +14,11 @@ export interface ProviderSyncTransportFactoryOptions {
   createFileSystem?: () => DisposableProviderFileSystem;
 }
 
+// Dispose cleanup runs on a fresh worker, so its first unlink also pays worker
+// startup latency. Keep a wider but still bounded per-path budget than the
+// 250ms in-flight temp cleanup used elsewhere.
+const FRESH_WORKER_CLEANUP_TIMEOUT_MS = 1_500;
+
 function createWorkerFileSystem(): DisposableProviderFileSystem {
   return new WorkerProviderFileSystem();
 }
@@ -57,7 +62,11 @@ export function createProviderSyncTransportFactory(
           let cleanupFs: DisposableProviderFileSystem | null = null;
           try {
             cleanupFs = createFileSystem();
-            await transport.cleanupTempPaths([...tempPaths], cleanupFs);
+            await transport.cleanupTempPaths(
+              [...tempPaths],
+              cleanupFs,
+              FRESH_WORKER_CLEANUP_TIMEOUT_MS,
+            );
           } catch {
             // Best-effort cleanup; hidden temp files are ignored by scans.
           } finally {

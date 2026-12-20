@@ -141,8 +141,18 @@ describe("Library backup shared contracts", () => {
       highlights: [],
       notes: [],
       bookmarks: [],
-      highlightPalette: [],
     });
+    expect(
+      LibraryBackupRecordsSchema.safeParse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+        highlightPalette: [],
+      }).success,
+    ).toBe(false);
     expect(
       LibraryBackupRecordsSchema.safeParse({
         books: [],
