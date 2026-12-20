@@ -3,8 +3,7 @@ import { cn } from "../utils/cn.js";
 
 export type FabPillOpenWidth = "default" | "wide" | "wider" | "widest";
 
-const FAB_PILL_OPEN_WIDTH_VARS: Record<FabPillOpenWidth, string> = {
-  default: "var(--tq-fab-open-width)",
+const FAB_PILL_OPEN_WIDTH_VARS: Record<Exclude<FabPillOpenWidth, "default">, string> = {
   wide: "var(--tq-fab-open-width-wide)",
   wider: "var(--tq-fab-open-width-wider)",
   widest: "var(--tq-fab-open-width-widest)",
@@ -32,14 +31,20 @@ export function FabPill({
   children,
   ...props
 }: FabPillProps) {
+  const resolvedStyle =
+    openWidth === "default"
+      ? style
+      : ({
+          "--tq-fab-open-width": FAB_PILL_OPEN_WIDTH_VARS[openWidth],
+          ...style,
+        } as CSSProperties);
+
   return (
     <div
       role={role}
       tabIndex={tabIndex}
       data-expanded={expanded ? "true" : undefined}
-      style={
-        { "--tq-fab-open-width": FAB_PILL_OPEN_WIDTH_VARS[openWidth], ...style } as CSSProperties
-      }
+      style={resolvedStyle}
       className={cn(
         "tq-fab-pill relative flex items-center justify-center overflow-hidden rounded-pill tq-glass border border-outline-variant/85",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",

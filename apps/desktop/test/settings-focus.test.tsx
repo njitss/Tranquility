@@ -107,6 +107,23 @@ describe("SettingsView Read-Aloud focus request", () => {
       "true",
     );
     expect(within(readAloudSection).getByTestId("sleep-timer-panel")).toBeVisible();
+
+    rerender(
+      <SettingsView
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+        focusRequest={{ section: "read-aloud", token: 3 }}
+      />,
+    );
+    expect(within(readAloudSection).getByRole("button", { name: "Sleep timer" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(within(readAloudSection).getByTestId("sleep-timer-panel")).not.toBeVisible();
+    expect(
+      within(readAloudSection).getByRole("button", { name: "Provider & Voice" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(readAloudSection).getByTestId("provider-voice-panel")).toBeVisible();
   });
 
   it("clears a search that hides the deep-linked section and switches back to Read-Aloud", () => {

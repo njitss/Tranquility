@@ -579,6 +579,7 @@ describe("@tranquility/design-system primitives", () => {
 
     const region = screen.getByRole("region", { name: "Read-Aloud playback controls" });
     expect(region).toHaveAttribute("tabindex", "0");
+    expect(region.style.getPropertyValue("--tq-fab-open-width")).toBe("");
     expect(region).toHaveClass(
       "tq-fab-pill",
       "tq-glass",
