@@ -151,6 +151,20 @@ export class TTSQueueCoordinator {
     return this.lastOwnerPlayback ? { ...this.lastOwnerPlayback } : null;
   }
 
+  getTerminalErrorPlayback(): { sessionId: string; ownerBookId: string } | null {
+    if (
+      this.activeSessionId === null &&
+      this.lastErrorSessionId !== null &&
+      this.lastErrorOwnerBookId !== null
+    ) {
+      return {
+        sessionId: this.lastErrorSessionId,
+        ownerBookId: this.lastErrorOwnerBookId,
+      };
+    }
+    return null;
+  }
+
   private rememberCompletedOwnerForLateStop(): void {
     if (this.activeSessionId && this.activeOwnerBookId) {
       this.lastOwnerPlayback = {
@@ -1331,13 +1345,15 @@ export class TTSQueueCoordinator {
     const sessionId = this.activeSessionId;
     const run = async (): Promise<void> => {
       if (expectedSessionId !== undefined && this.activeSessionId !== expectedSessionId) {
-        if (
-          command === "stop" &&
-          this.activeSessionId === null &&
-          expectedSessionId === this.lastErrorSessionId &&
-          (requesterBookId === undefined || requesterBookId === this.lastErrorOwnerBookId)
-        ) {
-          await this.control({ action: "cancel", session_id: expectedSessionId });
+        if (command === "stop" && this.activeSessionId === null) {
+          if (
+            expectedSessionId === this.lastErrorSessionId &&
+            (requesterBookId === undefined || requesterBookId === this.lastErrorOwnerBookId)
+          ) {
+            await this.control({ action: "cancel", session_id: expectedSessionId });
+            return;
+          }
+          this.cancelPendingSpeechPreparation(requesterBookId);
         }
         return;
       }

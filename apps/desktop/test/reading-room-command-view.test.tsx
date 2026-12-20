@@ -151,17 +151,17 @@ describe("ReadingRoomView Read-Aloud command subscription", () => {
       expect(controller?.stop).toHaveBeenCalledTimes(2);
       expect(stopReadAloud).toHaveBeenCalledTimes(1);
 
-      // Loading/Preparing FAB Stop lets the owner-aware stop command drive reset and cancel.
+      // Loading/Preparing FAB Stop resets the requester locally and sends the owner-aware stop too.
       controller?.getSnapshot.mockReturnValue({ status: "loading" });
       fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(2);
+      expect(controller?.stop).toHaveBeenCalledTimes(3);
       expect(stopReadAloud).toHaveBeenLastCalledWith({});
 
       // Error FAB Stop resets locally and routes the error session to clear shared overlay state.
       controller?.getSnapshot.mockReturnValue({ status: "error" });
       controller?.getErrorSessionId.mockReturnValue("sess-error");
       fireEvent.click(fab.querySelector('button[aria-label="Stop Read-Aloud"]') as HTMLElement);
-      expect(controller?.stop).toHaveBeenCalledTimes(3);
+      expect(controller?.stop).toHaveBeenCalledTimes(4);
       expect(stopReadAloud).toHaveBeenLastCalledWith({ expectedSessionId: "sess-error" });
 
       unmount();

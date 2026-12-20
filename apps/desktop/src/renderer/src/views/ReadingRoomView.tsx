@@ -1739,14 +1739,12 @@ export function ReadingRoomView({
     const expectedSessionId = controller.getActiveSessionId();
     const bridge = window.tranquility;
     if (snapshot.status === "loading") {
-      if (typeof bridge?.stopReadAloud === "function") {
-        // Let the owner-aware stop command drive the loading controller reset and immediate cancel.
-        void bridge.stopReadAloud({}).catch(() => {
-          void controller.stop();
-        });
-        return;
-      }
+      // Always reset/cancel the requesting controller's own loading attempt; main applies ownership
+      // guards before canceling any attributed pending preparation.
       void controller.stop();
+      if (typeof bridge?.stopReadAloud === "function") {
+        void bridge.stopReadAloud({}).catch(() => {});
+      }
       return;
     }
     if (snapshot.status === "error") {

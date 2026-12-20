@@ -579,6 +579,10 @@ export class AppController {
     return this.tts.getLastOwnerPlayback();
   }
 
+  getTerminalErrorPlayback(): { sessionId: string; ownerBookId: string } | null {
+    return this.tts.getTerminalErrorPlayback();
+  }
+
   getActiveSpeechSessionId(): string | null {
     return this.tts.getActiveSessionId();
   }

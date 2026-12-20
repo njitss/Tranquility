@@ -65,6 +65,7 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   public speakCalls: TTSSpeakRequest[] = [];
   public controlCalls: TTSControlRequest[] = [];
   public ttsState: "ready" | "loading" = "ready";
+  public speakHook?: (request: TTSSpeakRequest) => Promise<TTSSpeakResponse>;
   private sessionCounter = 0;
   private readonly streamListeners = new Set<(event: TTSStreamEvent) => void>();
 
@@ -121,6 +122,9 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
 
   async speak(request: TTSSpeakRequest): Promise<TTSSpeakResponse> {
     this.speakCalls.push(request);
+    if (this.speakHook) {
+      return this.speakHook(request);
+    }
     if (request.policy === "append" && request.session_id) {
       return {
         session_id: request.session_id,
@@ -237,7 +241,7 @@ interface SentCommand {
   message: ReadAloudCommandMessage;
 }
 
-async function createStopHarness(options: { openBooks?: string[] } = {}) {
+async function createStopHarness(options: { openBooks?: string[]; chapterPauseMs?: number } = {}) {
   const workerClient = new FakeWorkerClient();
   const adapters = createMockAdapters();
   const overlays: OverlayViewState[] = [];
@@ -285,7 +289,7 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
       },
       controlSpeech: (request) => coordinator.control(request),
     },
-    chapterPauseMs: 10,
+    chapterPauseMs: options.chapterPauseMs ?? 10,
     onChange: (snapshot) => snapshots.push(snapshot),
   });
 
@@ -304,6 +308,7 @@ async function createStopHarness(options: { openBooks?: string[] } = {}) {
   const dispatcher = new ReadAloudCommandDispatcher({
     getActivePlayback: () => coordinator.getActivePlayback(),
     getLastOwnerPlayback: () => coordinator.getLastOwnerPlayback(),
+    getTerminalErrorPlayback: () => coordinator.getTerminalErrorPlayback(),
     sendToReadingRoomWindow: (bookId, message) => {
       if (!openBooks.has(bookId)) {
         return false;
@@ -494,14 +499,20 @@ describe("owner-aware Read-Aloud manual stop path", () => {
           await harness.dispatcher.dispatch("stop");
           await harness.flushDeliveries();
         } else if (surface === "FAB") {
+          const localStop = harness.controller.stop();
           await harness.invokeStop(undefined, "book-1");
+          await localStop;
         } else {
           await harness.invokeStop({ expectedSessionId: "sess-1" });
         }
 
-        expect(harness.sent).toEqual([
-          { bookId: "book-1", message: { command: "stop", expectedSessionId: "sess-1" } },
-        ]);
+        if (surface === "FAB") {
+          expect(harness.sent.every((entry) => entry.bookId === "book-1")).toBe(true);
+        } else {
+          expect(harness.sent).toEqual([
+            { bookId: "book-1", message: { command: "stop", expectedSessionId: "sess-1" } },
+          ]);
+        }
         expect(harness.controller.getSnapshot().status).toBe("idle");
         expect(harness.reader.highlighted.at(-1)).toBeNull();
         expect(harness.workerClient.controlCalls).toEqual([
@@ -581,7 +592,8 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       const book2Play = book2Controller.play();
       await vi.waitFor(() => expect(book2Controller?.getSnapshot().status).toBe("loading"));
 
-      // Book 2 FAB loading Stop is payload-free but attributed to Book 2 and must not cancel Book 1.
+      // Book 2 FAB loading Stop resets Book 2 locally and must not cancel Book 1's pending prep.
+      await book2Controller.stop();
       await harness.invokeStop(undefined, "book-2");
       expect(harness.overlays.at(-1)).toMatchObject({
         phase: "speaking",
@@ -590,7 +602,11 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       });
       expect(harness.workerClient.controlCalls).toEqual([]);
       expect(harness.workerClient.speakCalls).toEqual([]);
-      expect(book2Controller.getSnapshot().status).toBe("loading");
+      expect(book2Controller.getSnapshot().status).toBe("idle");
+
+      resolveBook2Speak({ session_id: "sess-book-2", sentence_count: 1, status: "started" });
+      await book2Play;
+      expect(book2Controller.getSnapshot().status).toBe("idle");
 
       // Book 1 owner FAB loading Stop still cancels its own pending preparation.
       await harness.invokeStop(undefined, "book-1");
@@ -606,10 +622,6 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       });
       expect(harness.workerClient.controlCalls).toEqual([]);
       expect(harness.workerClient.speakCalls).toEqual([]);
-
-      book2Controller.dispose();
-      resolveBook2Speak({ session_id: "sess-book-2", sentence_count: 1, status: "started" });
-      await book2Play;
     } finally {
       book2Controller?.dispose();
       await harness.cleanup();
@@ -651,6 +663,91 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         sessionId: null,
         errorMessage: null,
       });
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it.each(["media-session", "Overlay Pill", "Settings"])(
+    "cancels chapter auto-advance on %s Stop after natural completion while forwarding shared idle overlays",
+    async (surface) => {
+      const harness = await createStopHarness({ chapterPauseMs: 250 });
+      try {
+        await harness.controller.play();
+        await flushPromises();
+        const speakCountBeforeStop = harness.workerClient.speakCalls.length;
+
+        harness.workerClient.emitStreamEvent({
+          type: "completed",
+          session_id: "sess-1",
+          total_sentences: 1,
+          timestamp_ms: 80,
+        });
+        // Real overlay forwarding consumes idle and enters the chapter-pause auto-advance window.
+        await flushPromises();
+        expect(harness.controller.getSnapshot().status).toBe("playing");
+        expect(harness.controller.getActiveSessionId()).toBeNull();
+        expect(harness.controller.getSnapshot().activeCfi).not.toBeNull();
+        expect(harness.overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
+
+        await harness.invokeStop({ expectedSessionId: "sess-1" });
+
+        expect(harness.sent).toEqual([
+          { bookId: "book-1", message: { command: "stop", expectedSessionId: "sess-1" } },
+        ]);
+        expect(harness.controller.getSnapshot()).toMatchObject({
+          status: "idle",
+          activeCfi: null,
+          errorMessage: null,
+        });
+        expect(harness.reader.highlighted.at(-1)).toBeNull();
+        await new Promise((resolve) => setTimeout(resolve, 320));
+        expect(harness.controller.getSnapshot().status).toBe("idle");
+        expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
+      } finally {
+        await harness.cleanup();
+      }
+    },
+  );
+
+  it("cancels pending auto-advance preparation on a stale expected-session Stop while loading", async () => {
+    const harness = await createStopHarness({ chapterPauseMs: 10 });
+    let resolveSecondSpeak!: (response: TTSSpeakResponse) => void;
+    try {
+      await harness.controller.play();
+      await flushPromises();
+      harness.workerClient.speakHook = () =>
+        new Promise<TTSSpeakResponse>((resolve) => {
+          resolveSecondSpeak = resolve;
+        });
+
+      harness.workerClient.emitStreamEvent({
+        type: "completed",
+        session_id: "sess-1",
+        total_sentences: 1,
+        timestamp_ms: 90,
+      });
+      await vi.waitFor(() => {
+        expect(harness.workerClient.speakCalls).toHaveLength(2);
+        expect(harness.controller.getSnapshot().status).toBe("loading");
+        expect(harness.controller.getActiveSessionId()).toBeNull();
+      });
+
+      await harness.invokeStop({ expectedSessionId: "sess-1" });
+      expect(harness.controller.getSnapshot().status).toBe("loading");
+
+      resolveSecondSpeak({ session_id: "sess-2", sentence_count: 1, status: "started" });
+      await vi.waitFor(() => expect(harness.controller.getSnapshot().status).toBe("idle"));
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect(harness.controller.getSnapshot().status).toBe("idle");
+      expect(harness.coordinator.getActivePlayback()).toEqual({
+        sessionId: null,
+        ownerBookId: null,
+      });
+      expect(harness.workerClient.speakCalls).toHaveLength(2);
+      expect(harness.overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
     } finally {
       await harness.cleanup();
     }
@@ -865,6 +962,23 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         status: "error",
         errorMessage: "Owned Read-Aloud failed",
       });
+      expect(harness.controller.getSnapshot().activeCfi).not.toBeNull();
+
+      // An unrelated idle overlay must not silently dismiss the owned error state.
+      harness.controller.handleOverlayState({
+        phase: "idle",
+        subtitle: null,
+        sessionId: null,
+        ownerBookId: null,
+        sentenceIndex: null,
+        totalSentences: null,
+        activeWord: null,
+        errorMessage: null,
+      });
+      expect(harness.controller.getSnapshot()).toMatchObject({
+        status: "error",
+        errorMessage: "Owned Read-Aloud failed",
+      });
 
       await harness.invokeStop({ expectedSessionId: "sess-1" });
       expect(harness.overlays.at(-1)).toMatchObject({
@@ -875,6 +989,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       expect(harness.controller.getSnapshot()).toMatchObject({
         status: "idle",
         errorMessage: null,
+        activeCfi: null,
       });
       expect(harness.coordinator.getLastOwnerPlayback()).toBeNull();
     } finally {

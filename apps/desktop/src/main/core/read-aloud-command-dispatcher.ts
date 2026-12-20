@@ -8,6 +8,7 @@ export interface ActiveReadAloudPlayback {
 export interface ReadAloudCommandDispatcherPorts {
   getActivePlayback(): ActiveReadAloudPlayback;
   getLastOwnerPlayback?(): ActiveReadAloudPlayback | null;
+  getTerminalErrorPlayback?(): ActiveReadAloudPlayback | null;
   sendToReadingRoomWindow(bookId: string, message: ReadAloudCommandMessage): boolean;
   dispatchGeneric(command: ReadAloudCommand, options?: ReadAloudDispatchOptions): Promise<void>;
 }
@@ -58,6 +59,34 @@ export class ReadAloudCommandDispatcher {
       }
       if (delivered) {
         return;
+      }
+    }
+    if (
+      command === "stop" &&
+      sessionId === null &&
+      ownerBookId === null &&
+      options.expectedSessionId !== undefined
+    ) {
+      const terminalError = this.ports.getTerminalErrorPlayback?.() ?? null;
+      if (
+        terminalError?.sessionId &&
+        terminalError.ownerBookId &&
+        terminalError.sessionId === options.expectedSessionId &&
+        (requesterBookId === undefined || requesterBookId === terminalError.ownerBookId)
+      ) {
+        let delivered = false;
+        try {
+          delivered = this.ports.sendToReadingRoomWindow(terminalError.ownerBookId, {
+            command,
+            expectedSessionId: terminalError.sessionId,
+          });
+        } catch {
+          delivered = false;
+        }
+        if (delivered) {
+          await this.ports.dispatchGeneric(command, options);
+          return;
+        }
       }
     }
     if (command === "stop" && sessionId === null && ownerBookId === null) {
