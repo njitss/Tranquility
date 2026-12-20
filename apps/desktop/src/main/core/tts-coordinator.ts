@@ -9,8 +9,10 @@ import {
   type PronunciationEntry,
   type ProviderDescriptor,
   type ReadAloudCommand,
+  type TTSAudioStreamFrame,
   type TTSControlRequest,
   type TTSControlResponse,
+  type TTSPlaybackConfig,
   type TTSPlaybackProgress,
   type TTSSpeakRequest,
   type TTSSpeakResponse,
@@ -127,6 +129,8 @@ export interface TTSQueueCoordinatorDeps {
   narrationSettingsReader?: NarrationSettingsReader;
   previewBookReader?: PreviewBookReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
+  onActiveOwnerChanged?: (ownerBookId: string | null) => void;
+  onEffectivePlaybackConfig?: (config: TTSPlaybackConfig) => void;
 }
 
 interface EffectiveSpeechSettings {
@@ -146,6 +150,10 @@ export class TTSQueueCoordinator {
   private readonly deps: TTSQueueCoordinatorDeps;
   private unsubHotkey: (() => void) | null = null;
   private unsubStream: (() => void) | null = null;
+  private unsubAudioStream: (() => void) | null = null;
+  private readonly audioStreamListeners = new Set<(frame: TTSAudioStreamFrame) => void>();
+  private readonly sessionPlaybackConfigs = new Map<string, TTSPlaybackConfig>();
+  private readonly pendingAudioFrames = new Map<string, TTSAudioStreamFrame[]>();
   private activeSessionId: string | null = null;
   private activeOwnerBookId: string | null = null;
   private pendingOwnerBookId: string | null = null;
@@ -196,6 +204,95 @@ export class TTSQueueCoordinator {
 
   getActiveOwnerBookId(): string | null {
     return this.activeOwnerBookId;
+  }
+
+  private setActiveOwnerBookId(ownerBookId: string | null): void {
+    if (this.activeOwnerBookId === ownerBookId) {
+      return;
+    }
+    this.activeOwnerBookId = ownerBookId;
+    this.deps.onActiveOwnerChanged?.(ownerBookId);
+  }
+
+  private buildPlaybackConfig(
+    effective: EffectiveSpeechSettings,
+    ownerBookId: string | null,
+  ): TTSPlaybackConfig {
+    const providers = this.deps.getTtsProviders?.() ?? [];
+    const provider = providers.find((candidate) => candidate.id === effective.providerId);
+    return {
+      speed: effective.speed,
+      volume: effective.volume,
+      nativeSpeed: provider?.capabilities.native_speed ?? true,
+      ownerBookId,
+    };
+  }
+
+  async getEffectivePlaybackConfig(ownerBookId?: string | null): Promise<TTSPlaybackConfig> {
+    const resolvedOwner = ownerBookId === undefined ? this.activeOwnerBookId : ownerBookId;
+    let effective: EffectiveSpeechSettings;
+    try {
+      effective = await this.resolveSpeechSettings(resolvedOwner);
+    } catch {
+      effective = this.resolveGlobalTtsSettings(this.deps.settingsStore.get());
+    }
+    return this.buildPlaybackConfig(effective, resolvedOwner);
+  }
+
+  subscribeToTtsAudioStream(listener: (frame: TTSAudioStreamFrame) => void): () => void {
+    this.audioStreamListeners.add(listener);
+    if (!this.unsubAudioStream) {
+      this.unsubAudioStream =
+        this.deps.workerClient.subscribeToTtsAudioStream?.((frame) => {
+          this.handleAudioStreamFrame(frame);
+        }) ?? null;
+    }
+    return () => {
+      this.audioStreamListeners.delete(listener);
+      if (this.audioStreamListeners.size === 0) {
+        this.unsubAudioStream?.();
+        this.unsubAudioStream = null;
+      }
+    };
+  }
+
+  private forwardAudioStreamFrame(frame: TTSAudioStreamFrame, config: TTSPlaybackConfig): void {
+    const enriched: TTSAudioStreamFrame = { ...frame, playbackConfig: config };
+    for (const listener of this.audioStreamListeners) {
+      listener(enriched);
+    }
+  }
+
+  private handleAudioStreamFrame(frame: TTSAudioStreamFrame): void {
+    const sessionId = frame.event.session_id;
+    const config = this.sessionPlaybackConfigs.get(sessionId);
+    if (!config) {
+      const pending = this.pendingAudioFrames.get(sessionId) ?? [];
+      pending.push(frame);
+      this.pendingAudioFrames.set(sessionId, pending);
+      return;
+    }
+    this.forwardAudioStreamFrame(frame, config);
+  }
+
+  private registerSessionPlaybackConfig(sessionId: string, config: TTSPlaybackConfig): void {
+    if (!this.sessionPlaybackConfigs.has(sessionId)) {
+      if (this.sessionPlaybackConfigs.size >= 32) {
+        const oldest = this.sessionPlaybackConfigs.keys().next().value;
+        if (oldest !== undefined) {
+          this.sessionPlaybackConfigs.delete(oldest);
+        }
+      }
+      this.sessionPlaybackConfigs.set(sessionId, config);
+    }
+    const activeConfig = this.sessionPlaybackConfigs.get(sessionId) ?? config;
+    const pending = this.pendingAudioFrames.get(sessionId);
+    if (pending) {
+      this.pendingAudioFrames.delete(sessionId);
+      for (const frame of pending) {
+        this.forwardAudioStreamFrame(frame, activeConfig);
+      }
+    }
   }
 
   getActivePlayback(): { sessionId: string | null; ownerBookId: string | null } {
@@ -287,7 +384,7 @@ export class TTSQueueCoordinator {
       this.sentenceCache.delete(this.activeSessionId);
     }
     this.activeSessionId = null;
-    this.activeOwnerBookId = null;
+    this.setActiveOwnerBookId(null);
     this.lastErrorSessionId = null;
     this.lastErrorOwnerBookId = null;
     this.lastSubtitle = null;
@@ -440,7 +537,7 @@ export class TTSQueueCoordinator {
       case "started": {
         const alreadyActive = this.activeSessionId === event.session_id;
         if (!alreadyActive) {
-          this.activeOwnerBookId = this.pendingOwnerBookId;
+          this.setActiveOwnerBookId(this.pendingOwnerBookId);
         }
         this.activeSessionId = event.session_id;
         this.isPaused = false;
@@ -461,7 +558,7 @@ export class TTSQueueCoordinator {
       }
       case "sentence":
         if (this.activeSessionId !== event.session_id) {
-          this.activeOwnerBookId = this.pendingOwnerBookId;
+          this.setActiveOwnerBookId(this.pendingOwnerBookId);
         }
         this.activeSessionId = event.session_id;
         this.recordSessionState(event.session_id, "active");
@@ -1266,6 +1363,7 @@ export class TTSQueueCoordinator {
       preview_book_id: _previewBookId,
       ...workerRequestBase
     } = request;
+    this.deps.onEffectivePlaybackConfig?.(this.buildPlaybackConfig(effective, ownerBookId ?? null));
     let response: TTSSpeakResponse;
     try {
       response = await this.deps.workerClient.speak({
@@ -1305,6 +1403,7 @@ export class TTSQueueCoordinator {
     if (isSuperseded()) {
       finishPendingInterrupt();
       this.recordSessionState(response.session_id, "terminal");
+      this.pendingAudioFrames.delete(response.session_id);
       // Stale or cancelled-while-loading speak: cancel ghost session if it started while no newer session owns it.
       if (this.activeSessionId === null) {
         void this.deps.workerClient
@@ -1315,6 +1414,10 @@ export class TTSQueueCoordinator {
     }
 
     const resolvedOwner = isAppend ? this.activeOwnerBookId : (ownerBookId ?? null);
+    this.registerSessionPlaybackConfig(
+      response.session_id,
+      this.buildPlaybackConfig(effective, resolvedOwner),
+    );
     if (!isAppend) {
       this.pendingOwnerBookId = null;
     }
@@ -1327,7 +1430,7 @@ export class TTSQueueCoordinator {
 
     if (streamState !== "active") {
       this.activeSessionId = response.session_id;
-      this.activeOwnerBookId = resolvedOwner;
+      this.setActiveOwnerBookId(resolvedOwner);
       this.lastSubtitle = rawDisplayText;
       this.lastTotalSentences = response.sentence_count;
       this.lastSentenceIndex = 0;
@@ -1742,7 +1845,7 @@ export class TTSQueueCoordinator {
       return;
     }
     if (this.activeSessionId !== progress.session_id) {
-      this.activeOwnerBookId = this.pendingOwnerBookId;
+      this.setActiveOwnerBookId(this.pendingOwnerBookId);
       this.activeSessionId = progress.session_id;
       this.isPaused = false;
       this.recordSessionState(progress.session_id, "active");
@@ -1790,6 +1893,11 @@ export class TTSQueueCoordinator {
     this.unsubHotkey = null;
     this.unsubStream?.();
     this.unsubStream = null;
+    this.unsubAudioStream?.();
+    this.unsubAudioStream = null;
+    this.audioStreamListeners.clear();
+    this.sessionPlaybackConfigs.clear();
+    this.pendingAudioFrames.clear();
     this.cancelActiveModelOperations();
     this.handledSessions.clear();
     this.sentenceCache.clear();

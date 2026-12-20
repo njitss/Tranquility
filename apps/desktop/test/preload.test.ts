@@ -169,6 +169,34 @@ describe("preload bridge", () => {
       method: "deletePronunciationEntry",
       entryId: "pronunciation::global::siobhan",
     });
+    await bridge?.libraryCall?.({ method: "getSpokenPlace", bookId: "book-1" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "getSpokenPlace",
+      bookId: "book-1",
+    });
+    await bridge?.libraryCall?.({
+      method: "saveSpokenPlace",
+      bookId: "book-1",
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space transcends geometrical space.",
+        sectionIndex: 2,
+      },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "saveSpokenPlace",
+      bookId: "book-1",
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space transcends geometrical space.",
+        sectionIndex: 2,
+      },
+    });
+    await bridge?.libraryCall?.({ method: "clearSpokenPlace", bookId: "book-1" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "clearSpokenPlace",
+      bookId: "book-1",
+    });
 
     await bridge?.getMcpServerStatus?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
@@ -212,6 +240,51 @@ describe("preload bridge", () => {
       IPC_CHANNELS.MCP_SERVER_STATUS_CHANGED,
       expect.any(Function),
     );
+  });
+
+  it("retrieves and subscribes to active-book TTS playback config", async () => {
+    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
+    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+
+    const { bridge } = electronPreloadMocks.getExposed();
+    expect(bridge).not.toBeNull();
+
+    const config = {
+      speed: 1.25,
+      volume: 0.8,
+      nativeSpeed: false,
+      ownerBookId: "book-1",
+    };
+    await bridge?.getTtsPlaybackConfig?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET,
+    );
+
+    const listener = vi.fn();
+    const unsubscribe = bridge?.onTtsPlaybackConfigChanged?.(listener);
+    expect(unsubscribe).toBeTypeOf("function");
+    expect(electronPreloadMocks.on).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+    ) ?? []) {
+      handler({}, config);
+    }
+    expect(listener).toHaveBeenCalledWith(config);
+
+    unsubscribe?.();
+    expect(electronPreloadMocks.removeListener).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+      expect.any(Function),
+    );
+    for (const handler of electronPreloadMocks.listeners.get(
+      IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED,
+    ) ?? []) {
+      handler({}, config);
+    }
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("maps dedicated sync bridge methods to IPC channels and unsubscribes state listeners cleanly", async () => {

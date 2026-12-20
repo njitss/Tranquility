@@ -549,7 +549,6 @@ export function ReadingRoomView({
   const [highlightColorOrder, setHighlightColorOrder] = useState<HighlightColor[]>(() => [
     ...DEFAULT_HIGHLIGHT_PALETTE_IDS,
   ]);
-  const [readAloudSpeed, setReadAloudSpeed] = useState(1.0);
   const [readAloudState, setReadAloudState] = useState<ReadAloudSnapshot>({
     status: "idle",
     autoFollow: true,
@@ -557,6 +556,8 @@ export function ReadingRoomView({
     isUnsupportedLanguage: false,
     activeCfi: null,
     resumeCfi: null,
+    hasSpokenPlace: false,
+    spokenPlaceNotice: null,
   });
   const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
     structuredClone(DEFAULT_APP_SETTINGS.tts),
@@ -927,9 +928,6 @@ export function ReadingRoomView({
         if (settings?.tts) {
           setTtsDefaults(structuredClone(settings.tts));
         }
-        if (typeof settings?.tts?.speed === "number") {
-          setReadAloudSpeed(settings.tts.speed);
-        }
         if (
           highlightColorMutationSeqRef.current === initialColorMutationSeq &&
           !settingsEventReceivedRef.current
@@ -941,9 +939,6 @@ export function ReadingRoomView({
     const unsub = bridge.onSettingsChanged((settings) => {
       if (settings?.tts) {
         setTtsDefaults(structuredClone(settings.tts));
-      }
-      if (typeof settings?.tts?.speed === "number") {
-        setReadAloudSpeed(settings.tts.speed);
       }
       settingsEventReceivedRef.current = true;
       syncLatestHighlightColor(settings);
@@ -1052,12 +1047,20 @@ export function ReadingRoomView({
           return window.tranquility.controlSpeech(request);
         },
       },
+      spokenPlace: repository,
       onChange: (snapshot) => {
         setReadAloudState(snapshot);
       },
     });
 
     readAloudControllerRef.current = controller;
+    const flushSpokenPlace = () => {
+      if (typeof controller.flushSpokenPlace === "function") {
+        void controller.flushSpokenPlace();
+      }
+    };
+    window.addEventListener("beforeunload", flushSpokenPlace);
+    window.addEventListener("pagehide", flushSpokenPlace);
     const unsubState = window.tranquility?.onStateChanged?.((nextState) => {
       if (nextState?.overlay) {
         controller.handleOverlayState(nextState.overlay);
@@ -1073,6 +1076,8 @@ export function ReadingRoomView({
     });
 
     return () => {
+      window.removeEventListener("beforeunload", flushSpokenPlace);
+      window.removeEventListener("pagehide", flushSpokenPlace);
       unsubState?.();
       unsubCommand?.();
       controller.dispose();
@@ -2550,7 +2555,7 @@ export function ReadingRoomView({
         <ReadAloudFab
           status={readAloudState.status}
           autoFollow={readAloudState.autoFollow}
-          speed={readAloudSpeed}
+          speed={narrationEffective.speed}
           errorMessage={readAloudState.errorMessage}
           isUnsupportedLanguage={readAloudState.isUnsupportedLanguage}
           onPlay={() => void readAloudControllerRef.current?.play()}
@@ -2560,13 +2565,11 @@ export function ReadingRoomView({
           onNext={() => void readAloudControllerRef.current?.nextSentence()}
           onPrevParagraph={() => void readAloudControllerRef.current?.prevParagraph()}
           onNextParagraph={() => void readAloudControllerRef.current?.nextParagraph()}
-          onSpeedChange={(nextSpeed) => {
-            setReadAloudSpeed(nextSpeed);
-            void window.tranquility?.updateSettings({ tts: { speed: nextSpeed } }).catch(() => {});
-          }}
+          onSpeedChange={(nextSpeed) => handleUpdateNarrationOverrides({ speed: nextSpeed })}
           onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
           onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
           onDismissError={() => readAloudControllerRef.current?.dismissError()}
+          hasSpokenPlace={readAloudState.hasSpokenPlace}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
           narrationTriggerRef={narrationTriggerRef}
@@ -2581,6 +2584,8 @@ export function ReadingRoomView({
             providers={narrationProviders}
             customVoiceIds={narrationCustomVoiceIds}
             readiness={narrationReadiness}
+            hasSpokenPlace={readAloudState.hasSpokenPlace}
+            spokenPlaceNotice={readAloudState.spokenPlaceNotice}
             onUpdateOverrides={handleUpdateNarrationOverrides}
             onResetOverrides={handleResetNarrationOverrides}
             onOpenReadAloudSettings={handleOpenReadAloudSettings}

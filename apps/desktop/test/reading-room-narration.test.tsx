@@ -7,6 +7,8 @@ import {
   type NarrationSettings,
   type OverlayViewState,
   type ProvidersResponse,
+  SPOKEN_PLACE_RESUME_CAPTION,
+  SPOKEN_PLACE_UNRESOLVED_NOTICE,
   type TranquilityBridge,
 } from "@tranquility/shared";
 import { forwardRef } from "react";
@@ -20,6 +22,11 @@ import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtu
 const controllerMocks = vi.hoisted(() => {
   const instances: Array<{
     options: {
+      spokenPlace?: {
+        getSpokenPlace: (bookId: string) => Promise<unknown>;
+        saveSpokenPlace: (bookId: string, input: unknown) => Promise<unknown>;
+        clearSpokenPlace: (bookId: string) => Promise<void>;
+      };
       onChange: (snapshot: {
         status: "idle" | "loading" | "playing" | "paused" | "error";
         autoFollow: boolean;
@@ -27,17 +34,21 @@ const controllerMocks = vi.hoisted(() => {
         isUnsupportedLanguage: boolean;
         activeCfi: null;
         resumeCfi: null;
+        hasSpokenPlace?: boolean;
+        spokenPlaceNotice?: string | null;
       }) => void;
     };
     handleOverlayState: ReturnType<typeof vi.fn>;
     handleReadAloudCommand: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
+    flushSpokenPlace?: ReturnType<typeof vi.fn>;
   }> = [];
   class MockReadingRoomReadAloudController {
     options: (typeof instances)[number]["options"];
     handleOverlayState = vi.fn();
     handleReadAloudCommand = vi.fn(async () => {});
     dispose = vi.fn();
+    flushSpokenPlace = vi.fn(async () => {});
     constructor(options: (typeof instances)[number]["options"]) {
       this.options = options;
       instances.push(this);
@@ -186,7 +197,9 @@ describe("Reading Room Narration settings", () => {
       expect(canvas.innerHTML).toBe(canvasHtmlBefore);
       expect(trigger).toHaveAttribute("aria-expanded", "true");
       expect(within(dialog).getByText("For this book")).toBeInTheDocument();
-      expect(within(dialog).queryByRole("slider", { name: /speed/i })).toBeNull();
+      expect(
+        within(dialog).getByRole("slider", { name: "Book narration speed" }),
+      ).toBeInTheDocument();
 
       const voiceSelect = within(dialog).getByLabelText("Voice");
       fireEvent.change(voiceSelect, { target: { value: "alba-en" } });
@@ -210,6 +223,174 @@ describe("Reading Room Narration settings", () => {
       fireEvent.keyDown(document, { key: "Escape" });
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
       expect(trigger).toHaveFocus();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("cycles the FAB speed into a per-book override without mutating global Settings and restores inherited speed", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    globalSettings.tts.speed = 1.5;
+    const updateSettings = vi.fn(async () => globalSettings);
+    const updateSpy = vi.spyOn(repository, "updateNarrationSettings");
+    const { bridge } = createBridgeMock({
+      getSettings: vi.fn(async () => structuredClone(globalSettings)),
+      updateSettings,
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fab = await screen.findByTestId("read-aloud-fab");
+      const speedButton = within(fab).getByRole("button", {
+        name: "Read-Aloud playback speed",
+      });
+      await waitFor(() => expect(speedButton).toHaveTextContent("1.5×"));
+
+      fireEvent.click(speedButton);
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(epubBook.id, { speed: 2.0 }));
+      await waitFor(() => expect(speedButton).toHaveTextContent("2.0×"));
+      expect(updateSettings).not.toHaveBeenCalled();
+      expect(updateSettings).not.toHaveBeenCalledWith({ tts: { speed: expect.anything() } });
+
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
+      await waitFor(() => expect(slider).toHaveValue("2"));
+      expect(within(dialog).getByRole("button", { name: "Use global" })).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Use global" }));
+      await waitFor(() => expect(slider).toHaveValue("1.5"));
+      expect(
+        within(slider.closest(".tq-nested-card") as HTMLElement).getByText("Using global"),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(speedButton).toHaveTextContent("1.5×"));
+      expect(await repository.getNarrationSettings(epubBook.id)).toBeNull();
+      expect(updateSettings).not.toHaveBeenCalled();
+      expect(globalSettings.tts.speed).toBe(1.5);
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("keeps global Settings speed as the default for books without an override", async () => {
+    const seedBook = TEST_BOOKS[0];
+    if (!seedBook) {
+      throw new Error("Expected seed book");
+    }
+    const bookA = {
+      ...seedBook,
+      id: "book-speed-a",
+      title: "Speed Book A",
+      epubSha256: "a".repeat(64),
+    };
+    const bookB = {
+      ...seedBook,
+      id: "book-speed-b",
+      title: "Speed Book B",
+      epubSha256: "b".repeat(64),
+    };
+    const repository = createTestLibraryRepository({ books: [bookA, bookB] });
+    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    globalSettings.tts.speed = 1.25;
+    const updateSettings = vi.fn(async () => globalSettings);
+    const { bridge } = createBridgeMock({
+      getSettings: vi.fn(async () => structuredClone(globalSettings)),
+      updateSettings,
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      const first = render(<ReadingRoomView repository={repository} bookId={bookA.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fabA = await screen.findByTestId("read-aloud-fab");
+      const speedA = within(fabA).getByRole("button", { name: "Read-Aloud playback speed" });
+      await waitFor(() => expect(speedA).toHaveTextContent("1.25×"));
+      fireEvent.click(speedA);
+      await waitFor(() => expect(speedA).toHaveTextContent("1.5×"));
+      await waitFor(async () =>
+        expect(await repository.getNarrationSettings(bookA.id)).toMatchObject({ speed: 1.5 }),
+      );
+      first.unmount();
+
+      render(<ReadingRoomView repository={repository} bookId={bookB.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fabB = await screen.findByTestId("read-aloud-fab");
+      const speedB = within(fabB).getByRole("button", { name: "Read-Aloud playback speed" });
+      await waitFor(() => expect(speedB).toHaveTextContent("1.25×"));
+      expect(await repository.getNarrationSettings(bookB.id)).toBeNull();
+      expect(updateSettings).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("creates an explicit speed override from presets and slider even when equal to global, clearing only speed", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    globalSettings.tts.speed = 1.25;
+    const { bridge } = createBridgeMock({
+      getSettings: vi.fn(async () => structuredClone(globalSettings)),
+    });
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fab = await screen.findByTestId("read-aloud-fab");
+      await waitFor(() =>
+        expect(
+          within(fab).getByRole("button", { name: "Read-Aloud playback speed" }),
+        ).toHaveTextContent("1.25×"),
+      );
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      const slider = within(dialog).getByRole("slider", { name: "Book narration speed" });
+      await waitFor(() => expect(slider).toHaveValue("1.25"));
+
+      const preset = within(dialog).getByRole("button", { name: "1.25×" });
+      expect(preset).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(preset);
+      await waitFor(async () =>
+        expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({ speed: 1.25 }),
+      );
+      expect(within(dialog).getByRole("button", { name: "Use global" })).toBeInTheDocument();
+
+      fireEvent.change(within(dialog).getByLabelText("Voice"), {
+        target: { value: "alba-en" },
+      });
+      await waitFor(() => expect(within(dialog).getByLabelText("Voice")).toHaveValue("alba-en"));
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Use global" }));
+      await waitFor(async () =>
+        expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({
+          speed: null,
+          voiceId: "alba-en",
+        }),
+      );
+      expect(
+        within(slider.closest(".tq-nested-card") as HTMLElement).getByText("Using global"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Voice")).toHaveValue("alba-en");
+      expect(slider).toHaveValue("1.25");
+
+      fireEvent.change(slider, { target: { value: "1.75" } });
+      await waitFor(async () =>
+        expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({
+          speed: 1.75,
+          voiceId: "alba-en",
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          within(fab).getByRole("button", { name: "Read-Aloud playback speed" }),
+        ).toHaveTextContent("1.75×"),
+      );
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }
@@ -346,6 +527,94 @@ describe("Reading Room Narration settings", () => {
       });
       await waitFor(() => expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument());
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
+  it("wires persisted Spoken Place hydration, resume cue/Play state, inline unresolved status, and close/quit flushes", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const savedPlace = await repository.saveSpokenPlace(epubBook.id, {
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Saved spoken sentence.",
+      sectionIndex: 1,
+    });
+    const { bridge } = createBridgeMock();
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      const { unmount } = render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const controller = controllerMocks.instances.at(-1);
+      if (!controller) {
+        throw new Error("Expected read-aloud controller");
+      }
+      expect(controller.options.spokenPlace).toBe(repository);
+      await expect(controller.options.spokenPlace?.getSpokenPlace(epubBook.id)).resolves.toEqual(
+        savedPlace,
+      );
+
+      act(() => {
+        controller.options.onChange({
+          status: "idle",
+          autoFollow: true,
+          errorMessage: null,
+          isUnsupportedLanguage: false,
+          activeCfi: null,
+          resumeCfi: savedPlace.cfi,
+          hasSpokenPlace: true,
+          spokenPlaceNotice: null,
+        });
+      });
+      const fab = await screen.findByTestId("read-aloud-fab");
+      const resumeButton = within(fab).getByRole("button", { name: "Resume Read-Aloud" });
+      expect(resumeButton).toHaveAttribute("title", "Resume from last spoken sentence");
+
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      let dialog = await screen.findByRole("dialog", { name: "Narration" });
+      expect(within(dialog).getByText(SPOKEN_PLACE_RESUME_CAPTION)).toBeInTheDocument();
+      expect(within(dialog).queryByText(SPOKEN_PLACE_UNRESOLVED_NOTICE)).not.toBeInTheDocument();
+
+      act(() => {
+        controller.options.onChange({
+          status: "playing",
+          autoFollow: true,
+          errorMessage: null,
+          isUnsupportedLanguage: false,
+          activeCfi: savedPlace.cfi,
+          resumeCfi: savedPlace.cfi,
+          hasSpokenPlace: true,
+          spokenPlaceNotice: SPOKEN_PLACE_UNRESOLVED_NOTICE,
+        });
+      });
+      dialog = await screen.findByRole("dialog", { name: "Narration" });
+      expect(within(dialog).getByText(SPOKEN_PLACE_UNRESOLVED_NOTICE)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      expect(controller.flushSpokenPlace).toHaveBeenCalledTimes(0);
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(controller.flushSpokenPlace).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        controller.options.onChange({
+          status: "idle",
+          autoFollow: true,
+          errorMessage: null,
+          isUnsupportedLanguage: false,
+          activeCfi: null,
+          resumeCfi: null,
+          hasSpokenPlace: false,
+          spokenPlaceNotice: null,
+        });
+      });
+      expect(within(fab).getByRole("button", { name: "Play Read-Aloud" })).toHaveAttribute(
+        "title",
+        "Play Read-Aloud",
+      );
+      expect(within(dialog).queryByText(SPOKEN_PLACE_RESUME_CAPTION)).not.toBeInTheDocument();
+      unmount();
     } finally {
       Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
     }

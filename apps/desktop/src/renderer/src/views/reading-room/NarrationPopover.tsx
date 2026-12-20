@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Bookmark,
   Button,
   Icon,
   Info,
@@ -13,6 +14,7 @@ import {
   type NarrationSettings,
   type ProviderDescriptor,
   type ResolvedNarrationSettings,
+  SPOKEN_PLACE_RESUME_CAPTION,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   formatNarrationEngineKeyLabel,
@@ -23,6 +25,11 @@ import {
   makeNarrationEngineKey,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useId, useRef } from "react";
+import {
+  NARRATION_SPEED_PRESETS,
+  formatNarrationSpeed,
+  isNarrationSpeedPresetActive,
+} from "./narration-speed.js";
 
 export type NarrationReadinessState = "downloading" | "load-failed" | "will-load-on-play" | null;
 
@@ -36,6 +43,8 @@ export interface NarrationPopoverProps {
   providers: readonly ProviderDescriptor[];
   customVoiceIds?: readonly string[];
   readiness?: NarrationReadinessState;
+  hasSpokenPlace?: boolean;
+  spokenPlaceNotice?: string | null;
   onUpdateOverrides: (patch: UpdateNarrationSettingsInput) => void;
   onResetOverrides: () => void;
   onOpenReadAloudSettings: () => void;
@@ -72,6 +81,8 @@ export function NarrationPopover({
   providers,
   customVoiceIds = [],
   readiness = null,
+  hasSpokenPlace = false,
+  spokenPlaceNotice = null,
   onUpdateOverrides,
   onResetOverrides,
   onOpenReadAloudSettings,
@@ -80,6 +91,7 @@ export function NarrationPopover({
   const subtitleId = useId();
   const engineSelectId = useId();
   const voiceSelectId = useId();
+  const speedInputId = useId();
   const expressivenessInputId = useId();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -152,6 +164,8 @@ export function NarrationPopover({
   const builtinVoiceOptions = voiceOptions.filter((option) => !option.custom);
   const customVoiceOptions = voiceOptions.filter((option) => option.custom);
   const hasExplicitOverrides = hasNarrationOverrides(overrides);
+  const speedValue = effective.speed;
+  const hasSpeedOverride = overrides?.speed != null;
   const globalSupportsExpressiveness = Boolean(globalProvider?.capabilities.expressiveness);
   const hasStoredExpressivenessOverride = overrides?.expressiveness != null;
   const showUnsupportedExpressivenessNote =
@@ -350,6 +364,58 @@ export function NarrationPopover({
         </div>
       </div>
 
+      <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2.5">
+        <Slider
+          id={speedInputId}
+          label="Speed"
+          aria-label="Book narration speed"
+          className="gap-2.5"
+          min={0.25}
+          max={4.0}
+          step={0.05}
+          value={speedValue}
+          displayValue={formatNarrationSpeed(speedValue)}
+          headerAction={
+            hasSpeedOverride ? (
+              <Button
+                variant="utility"
+                size="sm"
+                className="px-1.5 py-0.5 text-[11px] text-primary hover:text-primary"
+                onClick={() => onUpdateOverrides({ speed: null })}
+              >
+                Use global
+              </Button>
+            ) : (
+              <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                Using global
+              </span>
+            )
+          }
+          onChange={(event) => onUpdateOverrides({ speed: Number(event.target.value) })}
+        />
+        <div className="grid grid-cols-6 gap-1">
+          {NARRATION_SPEED_PRESETS.map((preset) => {
+            const active = isNarrationSpeedPresetActive(speedValue, preset);
+            return (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onUpdateOverrides({ speed: preset })}
+                className={cn(
+                  "py-1 rounded-sm font-mono text-[11px] tabular-nums transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  active
+                    ? "bg-primary text-on-primary"
+                    : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {formatNarrationSpeed(preset)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {effective.supportsExpressiveness ? (
         <div className="tq-nested-card bg-surface-container-lowest/90 p-3">
           <Slider
@@ -401,6 +467,20 @@ export function NarrationPopover({
             </p>
           ))}
         </div>
+      ) : null}
+
+      {hasSpokenPlace ? (
+        <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+          <Icon icon={Bookmark} size="xs" className="mt-0.5 shrink-0" />
+          <span>{SPOKEN_PLACE_RESUME_CAPTION}</span>
+        </p>
+      ) : null}
+
+      {spokenPlaceNotice ? (
+        <output className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
+          <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
+          <span>{spokenPlaceNotice}</span>
+        </output>
       ) : null}
 
       <div className="flex items-center justify-center pt-1 border-t border-outline-variant/60">

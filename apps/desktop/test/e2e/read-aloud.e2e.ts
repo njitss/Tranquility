@@ -399,7 +399,7 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
       .toBe(true);
 
     // Play resumes from the paused-Paragraph target.
-    await clickFabButton(fab, "Play Read-Aloud");
+    await clickFabButton(fab, "Resume Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
     await expect
       .poll(readOverlaySubtitle, { timeout: 10_000 })
@@ -671,11 +671,23 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     await expect(speedBtn).toHaveText("1.0×");
     await clickFabButton(fab, "Read-Aloud playback speed");
     await expect(speedBtn).toHaveText("1.25×");
+    // FAB speed cycles a per-book override and leaves global Settings speed untouched.
+    const settingsAfterSpeed = await mainPage.evaluate(() => window.tranquility.getSettings());
+    expect(settingsAfterSpeed.tts.speed).toBe(1.0);
     await expect
-      .poll(async () => (await mainPage.evaluate(() => window.tranquility.getSettings())).tts.speed)
-      .toBe(1.25);
+      .poll(async () =>
+        mainPage.evaluate(
+          (id) =>
+            window.tranquility.libraryCall?.({
+              method: "getNarrationSettings",
+              bookId: id,
+            }),
+          bookId as string,
+        ),
+      )
+      .toMatchObject({ speed: 1.25 });
 
-    await clickFabButton(fab, "Play Read-Aloud");
+    await clickFabButton(fab, "Resume Read-Aloud");
     await expect(fab).toHaveAttribute("data-status", "playing", { timeout: 10_000 });
 
     // Focusing the main window puts Reading Room Read-Aloud in the background -> Overlay Pill appears.

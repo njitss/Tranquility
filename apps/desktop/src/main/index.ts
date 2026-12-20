@@ -246,6 +246,7 @@ async function bootstrapApplication(): Promise<void> {
 
   const broadcastLibraryChanged = (): void => {
     appController.invalidatePronunciationLexiconCache();
+    appController.refreshTtsPlaybackConfig();
     const changeEvent: LibraryChangeEvent = { kind: "library" };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
