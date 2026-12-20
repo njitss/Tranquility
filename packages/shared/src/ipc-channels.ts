@@ -55,4 +55,8 @@ export const IPC_CHANNELS = {
   SYNC_DISCONNECT: "tranquility:sync:disconnect",
   SYNC_SET_PAUSED: "tranquility:sync:set-paused",
   SYNC_NOW: "tranquility:sync:now",
+  LIBRARY_BACKUP_EXPORT: "tranquility:library-backup:export",
+  LIBRARY_BACKUP_RESTORE_PREPARE: "tranquility:library-backup:restore-prepare",
+  LIBRARY_BACKUP_RESTORE_CONFIRM: "tranquility:library-backup:restore-confirm",
+  LIBRARY_BACKUP_RESTORE_CANCEL: "tranquility:library-backup:restore-cancel",
 } as const;

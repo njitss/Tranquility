@@ -81,6 +81,7 @@ export {
   Globe,
   Headphones,
   Highlighter,
+  History,
   Info,
   Languages,
   Library,
