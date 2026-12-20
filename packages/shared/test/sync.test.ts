@@ -1,19 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
+  AppSettingsSchema,
+  DEFAULT_APP_SETTINGS,
   MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
+  PartialAppSettingsSchema,
   SYNC_ENTITY_NAMES,
   SyncBookCollectionRecordSchema,
   SyncBookRecordSchema,
   SyncBookmarkRecordSchema,
   SyncCollectionRecordSchema,
+  SyncConnectResultSchema,
   SyncDeviceIdSchema,
+  SyncErrorReasonSchema,
+  SyncFolderCandidateSchema,
+  SyncFolderPickResultSchema,
   SyncHighlightPaletteRecordSchema,
   SyncHighlightRecordSchema,
   SyncNoteRecordSchema,
   SyncPronunciationEntryRecordSchema,
   SyncRecordsSchema,
   SyncSnapshotSchema,
+  SyncStateSnapshotSchema,
 } from "../src/index.js";
+import { IPC_CHANNELS } from "../src/ipc-channels.js";
 
 const REAL_SHA = "a".repeat(64);
 const COVER_SHA = "b".repeat(64);
@@ -427,5 +436,123 @@ describe("Sync record contracts", () => {
         records: { ...snapshot.records, books: [{ ...baseBook, epubSha256: null }] },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("Sync state, folder, and storage settings contracts", () => {
+  it("parses every sync phase and structured error reason in strict state snapshots", () => {
+    const phases = ["not-connected", "syncing", "synced", "paused", "error"] as const;
+    for (const phase of phases) {
+      const snapshot = {
+        phase,
+        connectedFolderPath: phase === "not-connected" ? null : "/Users/tester/Drive",
+        lastSyncedAt: "2026-12-20T05:00:00.000Z",
+        pendingCount: 2,
+        errorReason: phase === "error" ? "newer-format" : null,
+      };
+      expect(SyncStateSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    }
+
+    for (const reason of [
+      "folder-unavailable",
+      "permission-denied",
+      "provider-timeout",
+      "newer-format",
+      "corrupt-remote",
+      "write-failed",
+    ]) {
+      expect(SyncErrorReasonSchema.parse(reason)).toBe(reason);
+    }
+
+    const base = {
+      phase: "synced",
+      connectedFolderPath: "/Users/tester/Drive",
+      lastSyncedAt: null,
+      pendingCount: 0,
+      errorReason: null,
+    };
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, phase: "connecting" }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, errorReason: "unknown" }).success).toBe(
+      false,
+    );
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, pendingCount: -1 }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, pendingCount: 1.5 }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, extra: true }).success).toBe(false);
+    expect(SyncStateSnapshotSchema.safeParse({ ...base, connectedFolderPath: "" }).success).toBe(
+      false,
+    );
+  });
+
+  it("validates folder candidates, folder pick results, and connect results", () => {
+    expect(
+      SyncFolderCandidateSchema.parse({ label: "iCloud Drive", path: "/Users/tester/iCloud" }),
+    ).toEqual({ label: "iCloud Drive", path: "/Users/tester/iCloud" });
+    expect(SyncFolderCandidateSchema.safeParse({ label: "", path: "/x" }).success).toBe(false);
+    expect(SyncFolderCandidateSchema.safeParse({ label: "x", path: "/x", extra: 1 }).success).toBe(
+      false,
+    );
+
+    expect(SyncFolderPickResultSchema.parse({ status: "picked", path: "/x" })).toEqual({
+      status: "picked",
+      path: "/x",
+    });
+    expect(SyncFolderPickResultSchema.parse({ status: "cancelled" })).toEqual({
+      status: "cancelled",
+    });
+    expect(SyncFolderPickResultSchema.safeParse({ status: "picked", path: "" }).success).toBe(
+      false,
+    );
+
+    expect(SyncConnectResultSchema.parse({ status: "connected" })).toEqual({
+      status: "connected",
+    });
+    expect(SyncConnectResultSchema.parse({ status: "error", reason: "newer-format" })).toEqual({
+      status: "error",
+      reason: "newer-format",
+    });
+    expect(SyncConnectResultSchema.parse({ status: "error", reason: "invalid-folder" })).toEqual({
+      status: "error",
+      reason: "invalid-folder",
+    });
+    expect(SyncConnectResultSchema.safeParse({ status: "error", reason: "nope" }).success).toBe(
+      false,
+    );
+    expect(SyncConnectResultSchema.safeParse({ status: "connected", reason: null }).success).toBe(
+      false,
+    );
+  });
+
+  it("adds local storage settings defaults without migrating legacy settings", () => {
+    expect(DEFAULT_APP_SETTINGS.storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(AppSettingsSchema.parse({ general: { theme: "dark" } }).storage).toEqual({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+    expect(
+      PartialAppSettingsSchema.parse({
+        storage: { syncFolderPath: "/Users/tester/Drive", syncPaused: true },
+      }),
+    ).toEqual({
+      storage: { syncFolderPath: "/Users/tester/Drive", syncPaused: true },
+    });
+    expect(AppSettingsSchema.safeParse({ storage: { lastSyncedAt: "not-a-date" } }).success).toBe(
+      false,
+    );
+  });
+
+  it("declares dedicated sync IPC channels", () => {
+    expect(IPC_CHANNELS.SYNC_STATE_GET).toBe("tranquility:sync:state-get");
+    expect(IPC_CHANNELS.SYNC_STATE_CHANGED).toBe("tranquility:sync:state-changed");
+    expect(IPC_CHANNELS.SYNC_DETECT_FOLDERS).toBe("tranquility:sync:detect-folders");
+    expect(IPC_CHANNELS.SYNC_PICK_FOLDER).toBe("tranquility:sync:pick-folder");
+    expect(IPC_CHANNELS.SYNC_CONNECT).toBe("tranquility:sync:connect");
+    expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
+    expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
+    expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
   });
 });

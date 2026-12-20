@@ -6,6 +6,7 @@ import {
   resolveActiveCustomTheme,
 } from "./appearance.js";
 import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
+import { SyncTimestampSchema } from "./sync.js";
 
 export const DictationModeSchema = z.enum(["hold", "toggle"]);
 export type DictationMode = z.infer<typeof DictationModeSchema>;
@@ -57,6 +58,12 @@ export const TTSSettingsSchema = z.object({
   providerConfig: z.record(z.record(z.unknown())).default({}),
 });
 
+export const StorageSettingsSchema = z.object({
+  syncFolderPath: z.string().min(1).nullable().default(null),
+  syncPaused: z.boolean().default(false),
+  lastSyncedAt: SyncTimestampSchema.nullable().default(null),
+});
+
 const stripUndefined = <T extends Record<string, unknown>>(obj: T): T =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
 
@@ -68,6 +75,7 @@ export const AppSettingsSchema = z
     general: GeneralSettingsSchema.default({}),
     stt: STTSettingsSchema.default({}),
     tts: TTSSettingsSchema.default({}),
+    storage: StorageSettingsSchema.default({}),
     appearance: AppearanceSettingsSchema.default({}),
   })
   .default({});
@@ -78,6 +86,7 @@ export const PartialAppSettingsSchema = z
     general: partialSection(GeneralSettingsSchema),
     stt: partialSection(STTSettingsSchema),
     tts: partialSection(TTSSettingsSchema),
+    storage: partialSection(StorageSettingsSchema),
     appearance: PartialAppearanceSettingsSchema.optional(),
   })
   .transform(stripUndefined);

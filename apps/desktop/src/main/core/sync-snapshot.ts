@@ -17,6 +17,7 @@ import {
   SyncNoteRecordSchema,
   type SyncRecords,
   type SyncSnapshot,
+  type SyncSnapshotRecords,
   SyncSnapshotRecordsSchema,
   SyncSnapshotSchema,
   SyncTimestampSchema,
@@ -73,7 +74,7 @@ export interface SyncSnapshotWriteInput {
   readonly writerDeviceId: string;
   readonly appVersion: string;
   readonly exportedAt: string;
-  readonly records: SyncRecords;
+  readonly records: SyncRecords | SyncSnapshotRecords;
 }
 
 export type SyncSnapshotInvalidReason =

@@ -150,7 +150,7 @@ describe("Library backup shared contracts", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
-        readerFormatting: {},
+        highlightPalette: [],
       }).success,
     ).toBe(false);
     expect(
@@ -161,7 +161,7 @@ describe("Library backup shared contracts", () => {
         highlights: [],
         notes: [],
         bookmarks: [],
-        highlightPalette: [],
+        readerFormatting: {},
       }).success,
     ).toBe(false);
     expect(
