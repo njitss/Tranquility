@@ -12,9 +12,15 @@ import {
   Popover,
   Text,
   Trash2,
+  cn,
 } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CollectionTreeNode,
+  MAX_COLLECTION_INDENT_STEPS,
+  buildCollectionTree,
+} from "../../lib/collection-tree.js";
 import { BookDetailsModal } from "./BookDetailsModal.js";
 
 export interface BookOptionsMenuProps {
@@ -158,6 +164,50 @@ export function BookOptionsMenu({
     }
   };
 
+  const collectionTree = buildCollectionTree(collections);
+
+  const renderCollectionOptions = (
+    nodes: readonly CollectionTreeNode[],
+    depth: number,
+  ): ReactNode => (
+    <ul
+      className={cn(
+        "m-0 list-none flex flex-col gap-0.5",
+        depth === 0 ? "p-0" : depth <= MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md" : "pl-0",
+      )}
+    >
+      {nodes.map((node) => {
+        const { collection, children } = node;
+        const assigned = book.collectionIds.includes(collection.id);
+        return (
+          <li key={collection.id} className="min-w-0">
+            <button
+              type="button"
+              disabled={pendingCollectionId !== null || submittingCollection}
+              aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
+              onClick={() => void handleToggleCollection(collection)}
+              className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <span className="inline-flex items-center gap-gutter-sm min-w-0">
+                <Icon icon={Folder} size="xs" />
+                <span className="truncate">{collection.name}</span>
+              </span>
+              {assigned ? (
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  <Icon icon={Check} size="xs" className="text-primary" />
+                  <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                    Remove
+                  </span>
+                </span>
+              ) : null}
+            </button>
+            {children.length > 0 ? renderCollectionOptions(children, depth + 1) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div className="relative">
       <button
@@ -256,7 +306,7 @@ export function BookOptionsMenu({
           aria-label="Add to Collection"
           onMouseEnter={cancelSubmenuClose}
           onMouseLeave={scheduleCollectionSubmenuClose}
-          className="absolute left-full top-0 ml-2 z-40 w-56 p-gutter-sm flex flex-col gap-gutter-xs"
+          className="absolute left-full top-0 ml-2 z-40 w-64 p-gutter-sm flex flex-col gap-gutter-xs"
         >
           <Text as="p" variant="label-sm" tone="muted" className="px-gutter-sm py-0.5">
             Collections
@@ -266,32 +316,7 @@ export function BookOptionsMenu({
               No collections yet
             </Text>
           ) : (
-            collections.map((collection) => {
-              const assigned = book.collectionIds.includes(collection.id);
-              return (
-                <button
-                  key={collection.id}
-                  type="button"
-                  disabled={pendingCollectionId !== null || submittingCollection}
-                  aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
-                  onClick={() => void handleToggleCollection(collection)}
-                  className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                    <Icon icon={Folder} size="xs" />
-                    <span className="truncate">{collection.name}</span>
-                  </span>
-                  {assigned ? (
-                    <span className="inline-flex items-center gap-1 shrink-0">
-                      <Icon icon={Check} size="xs" className="text-primary" />
-                      <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                        Remove
-                      </span>
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })
+            renderCollectionOptions(collectionTree, 0)
           )}
 
           {onCreateCollection ? (

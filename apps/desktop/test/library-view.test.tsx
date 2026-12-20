@@ -5,8 +5,11 @@ import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   Book,
+  Collection,
+  CreateCollectionInput,
   LibraryChangeEvent,
   LibraryRepository,
+  LibrarySeedData,
   ListBooksQuery,
   UpdateBookInput,
 } from "@tranquility/shared";
@@ -19,8 +22,8 @@ import {
 } from "../src/renderer/src/views/library/coverTones.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
-function createFakeRepository() {
-  const inner = createTestLibraryRepository();
+function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
+  const inner = createTestLibraryRepository(overrides);
   const listBooks = vi.fn((query?: ListBooksQuery) => inner.listBooks(query));
   const listCollections = vi.fn(() => inner.listCollections());
   const assignBookToCollection = vi.fn((bookId: string, collectionId: string) =>
@@ -33,7 +36,7 @@ function createFakeRepository() {
     inner.renameCollection(collectionId, input),
   );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
-  const createCollection = vi.fn((input: { name: string }) => inner.createCollection(input));
+  const createCollection = vi.fn((input: CreateCollectionInput) => inner.createCollection(input));
   const updateBook = vi.fn((bookId: string, patch: UpdateBookInput) =>
     inner.updateBook(bookId, patch),
   );
@@ -604,6 +607,142 @@ describe("LibraryView", () => {
     fireEvent.click(removeButton);
     await vi.waitFor(() => {
       expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-alpha");
+    });
+  });
+
+  it("renders the full indented Collection tree in Add to Collection with hierarchy toggling, removal, and pending disable", async () => {
+    const nestedCollections: Collection[] = [
+      {
+        id: "col-alpha",
+        name: "Field Notes",
+        parentId: null,
+        createdAt: "2026-11-15T10:00:00.000Z",
+      },
+      {
+        id: "col-beta",
+        name: "Craft & Design",
+        parentId: null,
+        createdAt: "2026-11-18T11:30:00.000Z",
+      },
+      {
+        id: "col-architecture",
+        name: "Architecture",
+        parentId: null,
+        createdAt: "2026-11-20T10:00:00.000Z",
+      },
+      {
+        id: "col-ceramics",
+        name: "Ceramics",
+        parentId: "col-beta",
+        createdAt: "2026-11-19T10:00:00.000Z",
+      },
+      {
+        id: "col-glaze",
+        name: "Glaze",
+        parentId: "col-ceramics",
+        createdAt: "2026-11-21T10:00:00.000Z",
+      },
+    ];
+    const { repository, spies } = createFakeRepository({ collections: nestedCollections });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+
+    const fieldButton = within(collectionMenu).getByRole("button", {
+      name: "Remove from Field Notes",
+    });
+    const craftButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Craft & Design",
+    });
+    const architectureButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Architecture",
+    });
+    const ceramicsButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Ceramics",
+    });
+    const glazeButton = within(collectionMenu).getByRole("button", { name: "Add to Glaze" });
+    expect(
+      fieldButton.compareDocumentPosition(craftButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      craftButton.compareDocumentPosition(architectureButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(collectionMenu).queryByRole("button", { name: /Expand|Collapse/ }),
+    ).not.toBeInTheDocument();
+
+    const craftItem = craftButton.closest("li");
+    const ceramicsItem = ceramicsButton.closest("li");
+    const ceramicsList = ceramicsButton.closest("ul");
+    const glazeList = glazeButton.closest("ul");
+    expect(craftItem).not.toBeNull();
+    expect(ceramicsItem).not.toBeNull();
+    expect(ceramicsList).not.toBeNull();
+    expect(glazeList).not.toBeNull();
+    expect(craftItem).toContainElement(ceramicsList);
+    expect(ceramicsItem).toContainElement(glazeList);
+    expect(ceramicsList).toHaveClass("pl-gutter-md");
+    expect(glazeList).toHaveClass("pl-gutter-md");
+    expect(
+      ceramicsButton.compareDocumentPosition(glazeButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(glazeButton);
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-sample-1", "col-glaze");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+    });
+    const assignedBook = await repository.getBook("book-sample-1");
+    expect(assignedBook?.collectionIds).toContain("col-glaze");
+    expect(assignedBook?.collectionIds).not.toContain("col-ceramics");
+    expect(assignedBook?.collectionIds).not.toContain("col-beta");
+
+    const { collectionMenu: assignedMenu } = await openBookCollectionMenu(card);
+    const removeGlaze = within(assignedMenu).getByRole("button", { name: "Remove from Glaze" });
+    expect(removeGlaze).toHaveTextContent("Remove");
+    expect(
+      within(assignedMenu).getByRole("button", { name: "Add to Ceramics" }),
+    ).toBeInTheDocument();
+    expect(
+      within(assignedMenu).getByRole("button", { name: "Add to Craft & Design" }),
+    ).toBeInTheDocument();
+    fireEvent.click(removeGlaze);
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledWith("book-sample-1", "col-glaze");
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+    });
+    expect((await repository.getBook("book-sample-1"))?.collectionIds).not.toContain("col-glaze");
+
+    let resolveAssign: ((value: Book) => void) | undefined;
+    spies.assignBookToCollection.mockImplementationOnce(
+      () =>
+        new Promise<Book>((resolve) => {
+          resolveAssign = resolve;
+        }),
+    );
+    const { collectionMenu: pendingMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(pendingMenu).getByRole("button", { name: "Add to Ceramics" }));
+    await vi.waitFor(() => {
+      expect(
+        within(pendingMenu).getByRole("button", { name: "Add to Architecture" }),
+      ).toBeDisabled();
+    });
+    expect(within(pendingMenu).getByRole("button", { name: "Add to Glaze" })).toBeDisabled();
+    const currentBook = await repository.getBook("book-sample-1");
+    if (!currentBook) {
+      throw new Error("Expected fixture book-sample-1");
+    }
+    await act(async () => {
+      resolveAssign?.({
+        ...currentBook,
+        collectionIds: [...currentBook.collectionIds, "col-ceramics"],
+      });
     });
   });
 

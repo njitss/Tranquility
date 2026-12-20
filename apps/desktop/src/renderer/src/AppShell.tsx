@@ -298,10 +298,13 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   }, []);
 
-  const handleCreateCollection = async (name: string) => {
+  const handleCreateCollection = async (name: string, parentId?: string | null) => {
     setLibraryFeedback(null);
     try {
-      const created = await activeRepository.createCollection({ name });
+      const created = await activeRepository.createCollection({
+        name,
+        ...(parentId ? { parentId } : {}),
+      });
       setCollections((prev) => [...prev, created]);
     } catch (error) {
       setLibraryFeedback({
