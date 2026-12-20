@@ -182,6 +182,8 @@ export function registerIpcHandlers(
     controller.sendTtsAck(ack);
   });
 
+  ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_GET, () => controller.getTtsPlaybackConfig());
+
   ipcMain.handle(IPC_CHANNELS.TTS_PLAYBACK_PROGRESS, (_event, rawProgress: unknown) => {
     const progress = TTSPlaybackProgressSchema.parse(rawProgress);
     controller.reportTtsPlaybackProgress(progress);
@@ -196,6 +198,9 @@ export function registerIpcHandlers(
     dispatchLibraryRpc(libraryRepository, rawRequest, (changeEvent) => {
       if (changeEvent.kind === "pronunciation" || changeEvent.kind === "library") {
         controller.invalidatePronunciationLexiconCache?.();
+      }
+      if (changeEvent.kind === "narration") {
+        controller.refreshTtsPlaybackConfig?.();
       }
       broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
       if (changeEvent.kind !== "formatting") {
@@ -344,6 +349,11 @@ export function registerIpcHandlers(
     broadcast(IPC_CHANNELS.SETTINGS_CHANGED, settings);
   });
 
+  const unsubPlaybackConfig =
+    controller.onTtsPlaybackConfigChanged?.((config) => {
+      broadcast(IPC_CHANNELS.TTS_PLAYBACK_CONFIG_CHANGED, config);
+    }) ?? (() => {});
+
   const unsubState = controller.onStateChanged((state) => {
     broadcast(IPC_CHANNELS.STATE_CHANGED, state);
   });
@@ -369,6 +379,7 @@ export function registerIpcHandlers(
   return () => {
     detachAudioHost();
     unsubSettings();
+    unsubPlaybackConfig();
     unsubState();
     unsubMcpStatus();
     unsubUpdateState();

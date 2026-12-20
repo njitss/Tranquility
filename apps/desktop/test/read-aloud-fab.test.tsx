@@ -15,6 +15,10 @@ describe("ReadAloudFab", () => {
     vi.useRealTimers();
   });
 
+  it("exposes the six Stitch speed presets and cycles through them", () => {
+    expect(READ_ALOUD_SPEEDS).toEqual([0.75, 1.0, 1.25, 1.5, 2.0, 2.5]);
+  });
+
   it("renders Idle, Loading, Playing, and Paused states and invokes Prev, Play/Pause, Next, Stop, and Speed controls", () => {
     const onPlay = vi.fn();
     const onPause = vi.fn();
@@ -172,8 +176,35 @@ describe("ReadAloudFab", () => {
     fireEvent.click(nextParagraph);
     expect(onNextParagraph).toHaveBeenCalledTimes(1);
 
-    // Speed wraps from 2.0× back to 0.75×
-    fireEvent.click(screen.getByRole("button", { name: /Read-Aloud playback speed/i }));
+    // Speed cycles from 2.0× to 2.5×, then wraps back to 0.75×.
+    const playingSpeedBtn = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    fireEvent.click(playingSpeedBtn);
+    expect(onSpeedChange).toHaveBeenLastCalledWith(2.5);
+    rerender(
+      <ReadAloudFab
+        status="playing"
+        autoFollow={true}
+        speed={2.5}
+        errorMessage={null}
+        isUnsupportedLanguage={false}
+        onPlay={onPlay}
+        onPause={onPause}
+        onStop={onStop}
+        onPrev={onPrev}
+        onNext={onNext}
+        onPrevParagraph={onPrevParagraph}
+        onNextParagraph={onNextParagraph}
+        onSpeedChange={onSpeedChange}
+        onReturnToAudio={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onDismissError={vi.fn()}
+        narrationSettingsOpen={false}
+        onOpenNarrationSettings={vi.fn()}
+      />,
+    );
+    const wrappedSpeedBtn = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    expect(wrappedSpeedBtn).toHaveTextContent("2.5×");
+    fireEvent.click(wrappedSpeedBtn);
     expect(onSpeedChange).toHaveBeenLastCalledWith(READ_ALOUD_SPEEDS[0]);
   });
 
