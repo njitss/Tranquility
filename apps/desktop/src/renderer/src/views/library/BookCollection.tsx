@@ -1,4 +1,5 @@
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent } from "react";
 import { BookGridCard } from "./BookGridCard.js";
 import { BookListRow } from "./BookListRow.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
@@ -15,6 +16,8 @@ export interface BookCollectionProps {
   onCreateCollection: (name: string) => Promise<Collection> | Collection;
   onUpdateBook: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook: (bookId: string) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }
 
 export function BookCollection({
@@ -29,6 +32,8 @@ export function BookCollection({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  onDragStart,
+  onDragEnd,
 }: BookCollectionProps) {
   return viewMode === "grid" ? (
     <section
@@ -48,6 +53,8 @@ export function BookCollection({
           onCreateCollection={onCreateCollection}
           onUpdateBook={onUpdateBook}
           onRemoveBook={onRemoveBook}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
         />
       ))}
     </section>
@@ -73,6 +80,8 @@ export function BookCollection({
             onCreateCollection={onCreateCollection}
             onUpdateBook={onUpdateBook}
             onRemoveBook={onRemoveBook}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
           />
         ))}
       </ul>

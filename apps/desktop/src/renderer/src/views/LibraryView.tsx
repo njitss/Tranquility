@@ -8,7 +8,7 @@ import type {
   UpdateBookInput,
 } from "@tranquility/shared";
 import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type DragEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookCollection } from "./library/BookCollection.js";
 import { BookSelectionBar } from "./library/BookSelectionBar.js";
@@ -24,6 +24,9 @@ export interface LibraryViewProps {
   onSelectCollection?: (collectionId: string) => void;
   collections?: readonly Collection[];
   onLibraryMutated?: () => Promise<void> | void;
+  libraryRevision?: number;
+  onBookDragStart?: (bookIds: readonly string[]) => void;
+  onBookDragEnd?: () => void;
 }
 
 function isFocusInBookSelectionBar(): boolean {
@@ -65,6 +68,9 @@ export function LibraryView({
   onSelectCollection,
   collections: collectionsProp,
   onLibraryMutated,
+  libraryRevision,
+  onBookDragStart,
+  onBookDragEnd,
 }: LibraryViewProps) {
   const viewModeGroupName = useId();
   const childSectionIdPrefix = useId();
@@ -75,6 +81,10 @@ export function LibraryView({
   const [sortBy, setSortBy] = useState<BookSortBy>("recent");
   const [viewMode, setViewMode] = useState<LibraryViewMode>("grid");
   const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(() => new Set());
+  const [bookDragNotice, setBookDragNotice] = useState<{
+    count: number;
+    fromSelection: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
@@ -179,6 +189,15 @@ export function LibraryView({
       booksSeqRef.current += 1;
     };
   }, [loadBooks]);
+
+  const lastLibraryRevisionRef = useRef(libraryRevision);
+  useEffect(() => {
+    if (lastLibraryRevisionRef.current === libraryRevision) {
+      return;
+    }
+    lastLibraryRevisionRef.current = libraryRevision;
+    loadBooks(false);
+  }, [libraryRevision, loadBooks]);
 
   useEffect(() => {
     if (previousActiveCollectionIdRef.current !== activeCollectionId) {
@@ -600,6 +619,38 @@ export function LibraryView({
   );
   const selectedCount = selectedBooks.length;
 
+  const handleBookDragStart = useCallback(
+    (book: Book, event: DragEvent<HTMLElement>) => {
+      const target = event.target;
+      if (
+        (target instanceof Element &&
+          target.closest("[role='dialog'], [role='alertdialog']") !== null) ||
+        event.currentTarget.querySelector("[role='dialog'], [role='alertdialog']") !== null
+      ) {
+        event.preventDefault();
+        return;
+      }
+      const fromSelection = selectedBookIds.has(book.id);
+      const draggedBookIds = fromSelection ? selectedBooks.map((entry) => entry.id) : [book.id];
+      if (!fromSelection) {
+        clearBookSelection();
+      }
+      setBookDragNotice({ count: draggedBookIds.length, fromSelection });
+      const dataTransfer = event.dataTransfer;
+      if (dataTransfer) {
+        dataTransfer.effectAllowed = "copy";
+        dataTransfer.setData("text/plain", draggedBookIds.join(","));
+      }
+      onBookDragStart?.(draggedBookIds);
+    },
+    [clearBookSelection, onBookDragStart, selectedBookIds, selectedBooks],
+  );
+
+  const handleBookDragEnd = useCallback(() => {
+    setBookDragNotice(null);
+    onBookDragEnd?.();
+  }, [onBookDragEnd]);
+
   const bookCollectionProps = {
     viewMode,
     collections,
@@ -611,6 +662,8 @@ export function LibraryView({
     onCreateCollection: handleCreateCollection,
     onUpdateBook: handleUpdateBook,
     onRemoveBook: handleRemoveBook,
+    onDragStart: handleBookDragStart,
+    onDragEnd: handleBookDragEnd,
   } as const;
 
   return (
@@ -620,6 +673,21 @@ export function LibraryView({
       tabIndex={-1}
       className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
     >
+      {bookDragNotice ? (
+        <output
+          aria-live="polite"
+          aria-label={
+            bookDragNotice.fromSelection
+              ? `Dragging ${bookDragNotice.count} selected ${bookDragNotice.count === 1 ? "book" : "books"}`
+              : `Dragging ${bookDragNotice.count} ${bookDragNotice.count === 1 ? "book" : "books"}`
+          }
+          className="pointer-events-none fixed left-1/2 top-14 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-primary text-on-primary shadow-card font-label text-label-md"
+        >
+          {bookDragNotice.fromSelection
+            ? `${bookDragNotice.count} selected`
+            : `${bookDragNotice.count} ${bookDragNotice.count === 1 ? "book" : "books"}`}
+        </output>
+      ) : null}
       <header className="flex flex-col gap-2">
         <CollectionBreadcrumb breadcrumb={breadcrumb} onSelectCollection={onSelectCollection} />
         <Text as="h1" variant="headline-md">

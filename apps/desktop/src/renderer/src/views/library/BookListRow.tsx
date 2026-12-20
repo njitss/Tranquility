@@ -7,6 +7,7 @@ import {
   cn,
 } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -23,6 +24,8 @@ export interface BookListRowProps {
   onCreateCollection?: (name: string) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook?: (bookId: string) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }
 
 /**
@@ -39,6 +42,8 @@ export function BookListRow({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  onDragStart,
+  onDragEnd,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
@@ -50,6 +55,9 @@ export function BookListRow({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
+      draggable
+      onDragStart={(event) => onDragStart?.(book, event)}
+      onDragEnd={onDragEnd}
       className={cn(
         "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
         pending && "bg-surface-container-low/40 dark:bg-surface-container/40",

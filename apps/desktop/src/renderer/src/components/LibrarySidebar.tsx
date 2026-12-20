@@ -95,6 +95,12 @@ export interface LibrarySidebarProps {
     options?: MoveCollectionOptions,
   ) => Promise<void> | void;
   onDeleteCollection: (collectionId: string) => Promise<void> | void;
+  draggingBookIds?: readonly string[] | null;
+  onCancelBookDrag?: () => void;
+  onDropBooksOnCollection?: (
+    collectionId: string,
+    bookIds: readonly string[],
+  ) => Promise<void> | void;
   onOpenVoiceDesign?: () => void;
   onCycleTheme: () => void;
   onOpenSettings: () => void;
@@ -119,6 +125,9 @@ export function LibrarySidebar({
   onRenameCollection,
   onMoveCollection,
   onDeleteCollection,
+  draggingBookIds = null,
+  onCancelBookDrag,
+  onDropBooksOnCollection,
   onOpenVoiceDesign,
   onCycleTheme,
   onOpenSettings,
@@ -145,6 +154,7 @@ export function LibrarySidebar({
   const [draggingCollectionId, setDraggingCollectionId] = useState<string | null>(null);
   const [dragTarget, setDragTarget] = useState<CollectionDragTarget | null>(null);
   const [dragMoveInFlight, setDragMoveInFlight] = useState(false);
+  const draggingBooksActive = (draggingBookIds?.length ?? 0) > 0;
   const creationInputRef = useRef<HTMLInputElement | null>(null);
   const collectionTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const hoverExpandTimerRef = useRef<{
@@ -363,13 +373,13 @@ export function LibrarySidebar({
     }
   };
 
-  const cancelHoverExpand = () => {
+  const cancelHoverExpand = useCallback(() => {
     const pending = hoverExpandTimerRef.current;
     if (pending) {
       clearTimeout(pending.timeoutId);
       hoverExpandTimerRef.current = null;
     }
-  };
+  }, []);
 
   useEffect(
     () => () => {
@@ -380,6 +390,33 @@ export function LibrarySidebar({
     },
     [],
   );
+
+  useEffect(() => {
+    if (draggingBooksActive) {
+      return;
+    }
+    cancelHoverExpand();
+    setDragTarget((prev) => (prev?.kind === "collection" ? null : prev));
+  }, [cancelHoverExpand, draggingBooksActive]);
+
+  const scheduleHoverExpand = (collectionId: string) => {
+    if (hoverExpandTimerRef.current?.collectionId === collectionId) {
+      return;
+    }
+    cancelHoverExpand();
+    const timeoutId = setTimeout(() => {
+      hoverExpandTimerRef.current = null;
+      setCollapsedCollectionIds((prev) => {
+        if (!prev.has(collectionId)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(collectionId);
+        return next;
+      });
+    }, COLLECTION_HOVER_EXPAND_DELAY_MS);
+    hoverExpandTimerRef.current = { collectionId, timeoutId };
+  };
 
   const clearCollectionDrag = () => {
     cancelHoverExpand();
@@ -430,6 +467,7 @@ export function LibrarySidebar({
     }
     event.stopPropagation();
     cancelHoverExpand();
+    onCancelBookDrag?.();
     setDraggingCollectionId(collectionId);
     setDragTarget(null);
     const dataTransfer = event.dataTransfer;
@@ -439,12 +477,34 @@ export function LibrarySidebar({
     }
   };
 
+  const setCollectionDropTarget = (collectionId: string, valid: boolean) => {
+    setDragTarget((prev) =>
+      prev?.kind === "collection" && prev.collectionId === collectionId && prev.valid === valid
+        ? prev
+        : { kind: "collection", collectionId, valid },
+    );
+  };
+
   const handleCollectionDragOver = (
     event: DragEvent<HTMLFieldSetElement>,
     collectionId: string,
     hasChildren: boolean,
     expanded: boolean,
   ) => {
+    if (draggingBooksActive) {
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "copy";
+      }
+      setCollectionDropTarget(collectionId, true);
+      if (hasChildren && !expanded) {
+        scheduleHoverExpand(collectionId);
+      } else {
+        cancelHoverExpand();
+      }
+      return;
+    }
     if (!draggingCollectionId || dragMoveInFlight) {
       return;
     }
@@ -455,39 +515,16 @@ export function LibrarySidebar({
       if (event.dataTransfer) {
         event.dataTransfer.dropEffect = "none";
       }
-      setDragTarget((prev) =>
-        prev?.kind === "collection" && prev.collectionId === collectionId && !prev.valid
-          ? prev
-          : { kind: "collection", collectionId, valid: false },
-      );
+      setCollectionDropTarget(collectionId, false);
       return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = "move";
     }
-    setDragTarget((prev) =>
-      prev?.kind === "collection" && prev.collectionId === collectionId && prev.valid
-        ? prev
-        : { kind: "collection", collectionId, valid: true },
-    );
+    setCollectionDropTarget(collectionId, true);
     if (hasChildren && !expanded) {
-      if (hoverExpandTimerRef.current?.collectionId === collectionId) {
-        return;
-      }
-      cancelHoverExpand();
-      const timeoutId = setTimeout(() => {
-        hoverExpandTimerRef.current = null;
-        setCollapsedCollectionIds((prev) => {
-          if (!prev.has(collectionId)) {
-            return prev;
-          }
-          const next = new Set(prev);
-          next.delete(collectionId);
-          return next;
-        });
-      }, COLLECTION_HOVER_EXPAND_DELAY_MS);
-      hoverExpandTimerRef.current = { collectionId, timeoutId };
+      scheduleHoverExpand(collectionId);
     } else {
       cancelHoverExpand();
     }
@@ -497,7 +534,7 @@ export function LibrarySidebar({
     event: DragEvent<HTMLFieldSetElement>,
     collectionId: string,
   ) => {
-    if (!draggingCollectionId) {
+    if (!draggingCollectionId && !draggingBooksActive) {
       return;
     }
     event.stopPropagation();
@@ -512,6 +549,19 @@ export function LibrarySidebar({
   };
 
   const handleCollectionDrop = (event: DragEvent<HTMLFieldSetElement>, destinationId: string) => {
+    if (draggingBooksActive) {
+      event.stopPropagation();
+      event.preventDefault();
+      const bookIds = draggingBookIds ?? [];
+      cancelHoverExpand();
+      setDragTarget((prev) =>
+        prev?.kind === "collection" && prev.collectionId === destinationId ? null : prev,
+      );
+      if (bookIds.length > 0) {
+        void onDropBooksOnCollection?.(destinationId, bookIds);
+      }
+      return;
+    }
     if (!draggingCollectionId || dragMoveInFlight) {
       return;
     }
@@ -767,6 +817,7 @@ export function LibrarySidebar({
                         submitting={submitting}
                         collapsedCollectionIds={collapsedCollectionIds}
                         draggingCollectionId={draggingCollectionId}
+                        draggingBooksActive={draggingBooksActive}
                         dragTarget={dragTarget}
                         movingCollection={movingCollection}
                         moving={moving}
