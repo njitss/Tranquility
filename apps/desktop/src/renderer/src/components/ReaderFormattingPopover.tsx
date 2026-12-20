@@ -6,12 +6,15 @@ import {
   Card,
   ChevronDown,
   Columns2,
+  Contrast,
   Icon,
   Maximize2,
   Minimize2,
   Popover,
   SegmentedControl,
   Slider,
+  SunDim,
+  SunMedium,
   Switch,
   Text,
   cn,
@@ -25,7 +28,7 @@ import type {
   ReaderMargins,
   ReaderSurfaceTheme,
 } from "@tranquility/shared";
-import { type CSSProperties, type RefObject, useCallback } from "react";
+import { type CSSProperties, type RefObject, useCallback, useId } from "react";
 
 export interface ReaderFormattingPopoverProps {
   open: boolean;
@@ -34,6 +37,8 @@ export interface ReaderFormattingPopoverProps {
   formatting: ReaderFormatting;
   onUpdateFormatting: (patch: PartialReaderFormatting) => void;
   onResetFormatting: () => void;
+  customReaderThemeName?: string | null;
+  onClearCustomReaderTheme?: () => void;
 }
 
 const SURFACE_THEME_VALUES: ReadonlyArray<{
@@ -107,7 +112,11 @@ export function ReaderFormattingPopover({
   formatting,
   onUpdateFormatting,
   onResetFormatting,
+  customReaderThemeName = null,
+  onClearCustomReaderTheme,
 }: ReaderFormattingPopoverProps) {
+  const themeGroupName = useId();
+  const hasCustomTheme = Boolean(customReaderThemeName);
   const currentFontLabel = FONT_FAMILY_LABEL[formatting.fontFamily];
   const currentFontIndex = FONT_FAMILY_CYCLE.indexOf(formatting.fontFamily);
 
@@ -129,6 +138,27 @@ export function ReaderFormattingPopover({
     }
   };
 
+  const selectSurfaceTheme = (surfaceTheme: ReaderSurfaceTheme) => {
+    onUpdateFormatting({ surfaceTheme, matchSystemTheme: false });
+    if (hasCustomTheme) {
+      onClearCustomReaderTheme?.();
+    }
+  };
+
+  const selectMatchSystemTheme = () => {
+    onUpdateFormatting({ matchSystemTheme: true });
+    if (hasCustomTheme) {
+      onClearCustomReaderTheme?.();
+    }
+  };
+
+  const clearCustomReaderTheme = () => {
+    onUpdateFormatting({ surfaceTheme: "paper", matchSystemTheme: false });
+    onClearCustomReaderTheme?.();
+  };
+
+  const brightnessPct = `${Math.min(100, Math.max(0, ((formatting.brightness - 40) / 60) * 100))}%`;
+
   return (
     <Popover
       open={open}
@@ -137,44 +167,100 @@ export function ReaderFormattingPopover({
       aria-label="Themes and Settings"
       className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-[min(32rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain flex flex-col gap-3"
     >
-      <Slider
-        label="Page Brightness"
-        min={40}
-        max={100}
-        step={5}
-        value={formatting.brightness}
-        displayValue={`${formatting.brightness}%`}
-        onChange={(event) => onUpdateFormatting({ brightness: Number(event.target.value) })}
-      />
+      <div className="flex items-center gap-2.5 px-1">
+        <Icon icon={SunDim} size="xs" className="text-on-surface-variant" />
+        <input
+          type="range"
+          min={40}
+          max={100}
+          step={5}
+          value={formatting.brightness}
+          aria-label="Page Brightness"
+          style={{ "--pct": brightnessPct } as CSSProperties}
+          onChange={(event) => onUpdateFormatting({ brightness: Number(event.target.value) })}
+          className="tq-slider flex-1 cursor-pointer rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        />
+        <Icon icon={SunMedium} size="sm" className="text-on-surface-variant" />
+      </div>
 
-      <fieldset className="flex flex-col gap-gutter-xs border-0 m-0 p-0">
-        <legend className="sr-only">Surface Theme</legend>
-        <div className="grid grid-cols-3 gap-2">
+      {hasCustomTheme ? (
+        <div
+          data-testid="custom-reader-theme-banner"
+          className="px-2.5 py-1.5 rounded bg-primary/10 border border-primary/30 flex items-center justify-between gap-2"
+        >
+          <span className="font-label text-[11px] font-medium text-on-surface truncate">
+            {`Custom Reader Theme: ${customReaderThemeName}`}
+          </span>
+          <button
+            type="button"
+            onClick={clearCustomReaderTheme}
+            className="font-label text-[11px] font-semibold text-primary hover:underline shrink-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Clear
+          </button>
+        </div>
+      ) : null}
+
+      <fieldset className="border-0 m-0 p-0">
+        <legend className="sr-only">Reader themes</legend>
+        <div role="radiogroup" aria-label="Reader themes" className="grid grid-cols-4 gap-1.5">
           {SURFACE_THEME_OPTIONS.map((option) => {
-            const isSelected = formatting.surfaceTheme === option.value;
+            const isSelected =
+              !hasCustomTheme &&
+              !formatting.matchSystemTheme &&
+              formatting.surfaceTheme === option.value;
             return (
-              <button
+              <label
                 key={option.value}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => onUpdateFormatting({ surfaceTheme: option.value })}
                 style={option.cardStyle}
                 className={cn(
-                  "flex flex-col items-center gap-0.5 py-2 rounded border transition-colors duration-state-change cursor-pointer",
-                  "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                  "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded border transition-colors duration-state-change cursor-pointer",
+                  "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
                   isSelected
                     ? "border-2 border-primary"
                     : "border border-outline-variant hover:border-primary/60",
-                  formatting.matchSystemTheme && "opacity-65",
                 )}
               >
-                <span aria-hidden="true" className="font-body text-ui-md">
+                <input
+                  type="radio"
+                  name={themeGroupName}
+                  value={option.value}
+                  checked={isSelected}
+                  aria-checked={isSelected}
+                  style={option.cardStyle}
+                  onChange={() => selectSurfaceTheme(option.value)}
+                  className="sr-only"
+                />
+                <span aria-hidden="true" className="font-body text-ui-md leading-none">
                   Aa
                 </span>
-                <span className="font-label text-label-sm font-medium">{option.label}</span>
-              </button>
+                <span className="font-label text-[10px] font-medium">{option.label}</span>
+              </label>
             );
           })}
+          <label
+            className={cn(
+              "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded border bg-surface-container-low transition-colors duration-state-change cursor-pointer",
+              "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
+              !hasCustomTheme && formatting.matchSystemTheme
+                ? "border-2 border-primary"
+                : "border border-outline-variant hover:border-primary/60",
+            )}
+          >
+            <input
+              type="radio"
+              name={themeGroupName}
+              value="match-system"
+              checked={!hasCustomTheme && formatting.matchSystemTheme}
+              aria-checked={!hasCustomTheme && formatting.matchSystemTheme}
+              onChange={selectMatchSystemTheme}
+              className="sr-only"
+            />
+            <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
+            <span className="font-label text-[10px] font-medium whitespace-nowrap">
+              Match macOS
+            </span>
+          </label>
         </div>
       </fieldset>
 
@@ -295,14 +381,6 @@ export function ReaderFormattingPopover({
             label="Zen Mode"
             checked={formatting.zenMode}
             onCheckedChange={(checked) => onUpdateFormatting({ zenMode: checked })}
-          />
-        </div>
-
-        <div className="px-3 py-2">
-          <Switch
-            label="Match macOS"
-            checked={formatting.matchSystemTheme}
-            onCheckedChange={(checked) => onUpdateFormatting({ matchSystemTheme: checked })}
           />
         </div>
       </Card>

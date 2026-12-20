@@ -2,6 +2,7 @@ import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquili
 import {
   type AppSettings,
   DEFAULT_DICTATION_STATUS,
+  DEFAULT_READER_FORMATTING,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
   type McpServerStatus,
@@ -9,7 +10,10 @@ import {
   type NarrationSettings,
   type OverlayPhase,
   type PartialAppSettings,
+  type PartialReaderFormatting,
   type PronunciationEntry,
+  type ReaderFormatting,
+  ReaderFormattingSchema,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
   type SyncConnectErrorReason,
@@ -179,6 +183,8 @@ export function SettingsView({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewRequestSeq = useRef(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [readerFormatting, setReaderFormatting] =
+    useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
   const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
@@ -250,6 +256,66 @@ export function SettingsView({
       unsubscribe?.();
     };
   }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || typeof bridge.libraryCall !== "function") {
+      return;
+    }
+    const libraryCall = bridge.libraryCall;
+    let active = true;
+    const loadReaderFormatting = () => {
+      void libraryCall({ method: "getReaderFormatting" })
+        .then((raw) => {
+          if (!active) {
+            return;
+          }
+          const parsed = ReaderFormattingSchema.safeParse(raw);
+          setReaderFormatting(parsed.success ? parsed.data : DEFAULT_READER_FORMATTING);
+        })
+        .catch(() => {
+          if (active) {
+            setReaderFormatting(DEFAULT_READER_FORMATTING);
+          }
+        });
+    };
+    loadReaderFormatting();
+    const unsubscribe =
+      typeof bridge.onLibraryChanged === "function"
+        ? bridge.onLibraryChanged((event) => {
+            if (event.kind === "formatting") {
+              loadReaderFormatting();
+            }
+          })
+        : undefined;
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [bridge]);
+
+  const handleUpdateReaderFormatting = async (patch: PartialReaderFormatting) => {
+    let optimistic: ReaderFormatting | null = null;
+    setReaderFormatting((prev) => {
+      const parsed = ReaderFormattingSchema.safeParse({ ...prev, ...patch });
+      optimistic = parsed.success ? parsed.data : prev;
+      return optimistic;
+    });
+    const libraryCall = bridge?.libraryCall;
+    if (typeof libraryCall !== "function") {
+      return optimistic ?? undefined;
+    }
+    try {
+      const raw = await libraryCall({ method: "updateReaderFormatting", patch });
+      const parsed = ReaderFormattingSchema.safeParse(raw);
+      if (parsed.success) {
+        setReaderFormatting(parsed.data);
+        return parsed.data;
+      }
+      return optimistic ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   useEffect(() => {
     if (!bridge) {
@@ -603,6 +669,11 @@ export function SettingsView({
       "App Appearance",
       "App Theme",
       "app theme",
+      "E-Reader Appearance",
+      "E-Reader Themes",
+      "Reader Theme",
+      "Reader Themes",
+      "Reader Formatting",
       "theme",
       "color",
       "contrast",
@@ -610,6 +681,17 @@ export function SettingsView({
       "custom theme",
       "palette",
       "swatch",
+      "preset",
+      "role",
+      "page background",
+      "page text",
+      "muted text",
+      "text selection",
+      "EPUB",
+      "Paper",
+      "Warm",
+      "Obsidian",
+      "Match macOS",
       "Light",
       "Dark",
       "System",
@@ -1445,6 +1527,8 @@ export function SettingsView({
           searchQuery={searchQuery}
           sectionMatches={appearanceTitleMatch}
           onUpdateSettings={onUpdateSettings}
+          readerFormatting={readerFormatting}
+          onUpdateReaderFormatting={handleUpdateReaderFormatting}
         />
       ) : null}
 
