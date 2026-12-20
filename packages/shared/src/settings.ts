@@ -125,8 +125,10 @@ export function repairLastHighlightColorSetting(value: unknown): LastHighlightCo
 export type NativeThemeSource = "system" | "light" | "dark";
 
 /**
- * Derives Electron nativeTheme.themeSource from the resolved App Theme base. Custom themes map
- * Standard/Light to light and Dark to dark; raw custom/standard values never reach Electron.
+ * Derives Electron nativeTheme.themeSource from the resolved App Theme base. Single custom App
+ * Themes map Standard/Light to light and Dark to dark; active App or Reader Theme light/dark pairs
+ * return "system" so `prefers-color-scheme` follows the OS appearance. Raw custom/standard values
+ * never reach Electron.
  */
 export function resolveNativeThemeSource(
   settings: Pick<AppSettings, "general" | "appearance">,

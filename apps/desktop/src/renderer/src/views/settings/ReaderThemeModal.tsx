@@ -303,7 +303,12 @@ function ReaderThemeModalContent({
   );
 
   useEffect(() => {
-    if (selectionMode !== "pair" || manuallySelectedRef.current) {
+    if (
+      selectionMode !== "pair" ||
+      manuallySelectedRef.current ||
+      creating ||
+      confirmMode !== null
+    ) {
       return;
     }
     const active = resolveActiveCustomTheme(
@@ -325,7 +330,16 @@ function ReaderThemeModalContent({
     setHexDrafts(makeHexDrafts(active));
     setHexErrors({});
     setSaveError(null);
-  }, [selectionMode, systemPrefersDark, lightId, darkId, themes, selectedId]);
+  }, [
+    selectionMode,
+    systemPrefersDark,
+    lightId,
+    darkId,
+    themes,
+    selectedId,
+    creating,
+    confirmMode,
+  ]);
   const isThemeActive = (theme: CustomReaderTheme): boolean =>
     selectionMode === "pair" ? lightId === theme.id || darkId === theme.id : activeId === theme.id;
   const buildLibrary = (
@@ -422,6 +436,7 @@ function ReaderThemeModalContent({
   };
 
   const openNewThemeForm = () => {
+    manuallySelectedRef.current = true;
     setCreating(true);
     setCreateName("");
     setCreateBase("standard");
@@ -539,6 +554,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const validationError = validateThemeName(nameDraft, themes, selectedTheme.id);
     if (validationError) {
       setNameError(validationError);
@@ -560,6 +576,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const nextTheme: CustomReaderTheme = { ...selectedTheme, baseMode };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
@@ -572,6 +589,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setHexDrafts((prev) => ({ ...prev, [role]: rawValue }));
     const normalized = normalizeHexColor(rawValue);
     if (!normalized) {
@@ -603,6 +621,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme || !hasColorOverrides(selectedTheme)) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("reset");
@@ -644,6 +663,7 @@ function ReaderThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("delete");
@@ -1037,6 +1057,7 @@ function ReaderThemeModalContent({
                     aria-invalid={nameError ? true : undefined}
                     aria-describedby={nameError ? nameErrorId : undefined}
                     onChange={(event) => {
+                      manuallySelectedRef.current = true;
                       setNameDraft(event.target.value);
                       if (nameError) {
                         setNameError(null);

@@ -509,6 +509,99 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
     );
   });
 
+  it("keeps in-progress name drafts and open delete confirmations pinned to the selected theme when OS appearance changes", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.appearance.readerTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "reader-day",
+      darkCustomThemeId: "reader-night",
+      customThemes: [
+        {
+          id: "reader-day",
+          name: "Day",
+          baseMode: "light",
+          colors: { pageBackground: "#fefefc", pageText: "#111111" },
+        },
+        {
+          id: "reader-night",
+          name: "Night",
+          baseMode: "dark",
+          colors: { pageBackground: "#101112", pageText: "#eeeeee" },
+        },
+      ],
+    };
+
+    try {
+      renderSettingsWithFormatting(structuredClone(settings));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      let dialog = openReaderThemeModal();
+      const nameInput = within(dialog).getByLabelText("Theme name");
+      fireEvent.change(nameInput, { target: { value: "Day Draft" } });
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Day Draft");
+      expect(within(dialog).getByTestId("reader-theme-preview")).toHaveStyle({
+        backgroundColor: "#fefefc",
+      });
+
+      cleanup();
+      prefersDark = false;
+      renderSettingsWithFormatting(structuredClone(settings));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      dialog = openReaderThemeModal();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Day”?" });
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(screen.getByRole("alertdialog", { name: "Delete “Day”?" })).toBe(confirmDialog);
+      expect(confirmDialog).toHaveTextContent("Delete “Day”?");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it("matches essential E-Reader Appearance, Reader Theme, preset, role, contrast, and preview search terms", () => {
     renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
     const search = screen.getByLabelText("Search settings");

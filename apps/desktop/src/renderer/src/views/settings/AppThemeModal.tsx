@@ -296,7 +296,12 @@ function AppThemeModalContent({
   );
 
   useEffect(() => {
-    if (selectionMode !== "pair" || manuallySelectedRef.current) {
+    if (
+      selectionMode !== "pair" ||
+      manuallySelectedRef.current ||
+      creating ||
+      confirmMode !== null
+    ) {
       return;
     }
     const active = resolveActiveCustomTheme(
@@ -318,7 +323,16 @@ function AppThemeModalContent({
     setHexDrafts(makeHexDrafts(active));
     setHexErrors({});
     setSaveError(null);
-  }, [selectionMode, systemPrefersDark, lightId, darkId, themes, selectedId]);
+  }, [
+    selectionMode,
+    systemPrefersDark,
+    lightId,
+    darkId,
+    themes,
+    selectedId,
+    creating,
+    confirmMode,
+  ]);
   const isThemeActive = (theme: CustomAppTheme): boolean =>
     selectionMode === "pair" ? lightId === theme.id || darkId === theme.id : activeId === theme.id;
   const buildLibrary = (
@@ -415,6 +429,7 @@ function AppThemeModalContent({
   };
 
   const openNewThemeForm = () => {
+    manuallySelectedRef.current = true;
     setCreating(true);
     setCreateName("");
     setCreateBase("standard");
@@ -532,6 +547,7 @@ function AppThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const validationError = validateThemeName(nameDraft, themes, selectedTheme.id);
     if (validationError) {
       setNameError(validationError);
@@ -553,6 +569,7 @@ function AppThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     const nextTheme: CustomAppTheme = { ...selectedTheme, baseMode };
     const nextThemes = themes.map((theme) => (theme.id === selectedTheme.id ? nextTheme : theme));
     setThemes(nextThemes);
@@ -565,6 +582,7 @@ function AppThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setHexDrafts((prev) => ({ ...prev, [role]: rawValue }));
     const normalized = normalizeHexColor(rawValue);
     if (!normalized) {
@@ -596,6 +614,7 @@ function AppThemeModalContent({
     if (!selectedTheme || !hasColorOverrides(selectedTheme)) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("reset");
@@ -637,6 +656,7 @@ function AppThemeModalContent({
     if (!selectedTheme) {
       return;
     }
+    manuallySelectedRef.current = true;
     setDeleteError(null);
     setSaveError(null);
     setConfirmMode("delete");
@@ -1050,6 +1070,7 @@ function AppThemeModalContent({
                     aria-invalid={nameError ? true : undefined}
                     aria-describedby={nameError ? nameErrorId : undefined}
                     onChange={(event) => {
+                      manuallySelectedRef.current = true;
                       setNameDraft(event.target.value);
                       if (nameError) {
                         setNameError(null);

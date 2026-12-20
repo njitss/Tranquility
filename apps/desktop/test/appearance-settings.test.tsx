@@ -1164,6 +1164,97 @@ describe("Settings Appearance App Theme row and modal", () => {
     }
   });
 
+  it("keeps in-progress edits and open delete confirmations pinned to the selected theme when OS appearance changes", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let prefersDark = false;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: prefersDark,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        addListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.add(listener);
+        },
+        removeListener: (listener: (event: MediaQueryListEvent) => void) => {
+          changeListeners.delete(listener);
+        },
+        dispatchEvent: () => true,
+      })),
+    });
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.appearance.appTheme = {
+      activeCustomThemeId: null,
+      selectionMode: "pair",
+      lightCustomThemeId: "app-day",
+      darkCustomThemeId: "app-night",
+      customThemes: [
+        {
+          id: "app-day",
+          name: "Day",
+          baseMode: "light",
+          colors: { background: "#fefefc", accent: "#123456" },
+        },
+        {
+          id: "app-night",
+          name: "Night",
+          baseMode: "dark",
+          colors: { background: "#101010", accent: "#abcdef" },
+        },
+      ],
+    };
+
+    try {
+      renderSettings(structuredClone(settings));
+      let dialog = openThemeModal();
+      const accentHex = within(dialog).getByLabelText("Accent hex color");
+      fireEvent.change(accentHex, { target: { value: "#12" } });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Enter a 6-digit hex color like #3A7D44.",
+      );
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Day");
+      expect(accentHex).toHaveValue("#12");
+      expect(within(dialog).getByTestId("app-theme-preview")).toHaveStyle({
+        backgroundColor: "#fefefc",
+      });
+
+      cleanup();
+      prefersDark = false;
+      renderSettings(structuredClone(settings));
+      dialog = openThemeModal();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Day”?" });
+
+      act(() => {
+        prefersDark = true;
+        for (const listener of changeListeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+      expect(screen.getByRole("alertdialog", { name: "Delete “Day”?" })).toBe(confirmDialog);
+      expect(confirmDialog).toHaveTextContent("Delete “Day”?");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it("creates a new App Theme into the matching pair slot when editing a light/dark pair", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const day = createCustomTheme("theme-app-day", "Day", { baseMode: "light" });

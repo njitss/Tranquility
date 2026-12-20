@@ -259,13 +259,6 @@ export function resolveActiveCustomTheme<T extends { id: string; baseMode?: stri
   return findTheme(library.activeCustomThemeId);
 }
 
-export function isCustomThemeActive<T extends { id: string; baseMode?: string }>(
-  library: ThemeSelectionLibrary<T> | null | undefined,
-  options: ResolveActiveCustomThemeOptions = {},
-): boolean {
-  return resolveActiveCustomTheme(library, options) !== null;
-}
-
 export function generateCustomThemeId(
   kind: "app" | "reader",
   generateUuid: () => string = () =>
