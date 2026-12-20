@@ -752,4 +752,39 @@ describe("PronunciationLexiconCard", () => {
     });
     expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
   });
+
+  it("prevents opening a second delete confirmation in the same book while a delete is in flight", async () => {
+    let releaseDelete: ((value: boolean) => void) | null = null;
+    const onDeleteEntry = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          releaseDelete = resolve;
+        }),
+    );
+    render(<PronunciationLexiconCard {...makeProps({ onDeleteEntry })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete “Siobhan”" }));
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Confirm removal of “Siobhan”" })).getByRole(
+        "button",
+        { name: "Remove" },
+      ),
+    );
+    expect(onDeleteEntry).toHaveBeenCalledWith(SAVED[0]?.id);
+    const otherDelete = screen.getByRole("button", { name: "Delete “oneiric”" });
+    expect(otherDelete).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete “Siobhan”" })).toBeDisabled();
+    fireEvent.click(otherDelete);
+    expect(
+      screen.queryByRole("group", { name: "Confirm removal of “oneiric”" }),
+    ).not.toBeInTheDocument();
+    expect(onDeleteEntry).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      releaseDelete?.(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("group", { name: /Confirm removal/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete “oneiric”" })).toBeEnabled();
+  });
 });

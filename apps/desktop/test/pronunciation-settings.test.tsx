@@ -1264,4 +1264,117 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(base.speak).toHaveBeenCalledTimes(1);
     expect(within(card).queryByTestId("mock-tts-note")).not.toBeInTheDocument();
   });
+
+  it("ignores delayed A->B->A preview narration lookups so stale drafts neither speak nor overwrite Mock note state", async () => {
+    const globalKokoro = structuredClone(customizedSettings);
+    globalKokoro.tts.providerId = "kokoro-tts";
+    globalKokoro.tts.modelId = "mlx-community/Kokoro-82M-bf16";
+    globalKokoro.tts.voiceId = "af_heart";
+    const mockOverride: NarrationSettings = {
+      id: "book-1",
+      bookId: "book-1",
+      providerId: "mock-tts",
+      modelId: "mock-tts-qwen-warm",
+      voiceId: "alba-en",
+      speed: 1.0,
+      expressiveness: 0.4,
+    };
+    const staleKokoroOverride: NarrationSettings = {
+      id: "book-1",
+      bookId: "book-1",
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+      speed: 1.0,
+      expressiveness: null,
+    };
+    const base = createBridge({
+      initialEntries: [],
+      initialBookEntries: {
+        "book-1": [makeEntry("Siobhan", "Sho-vawn", "book-1")],
+        "book-2": [makeEntry("Oneiric", "oh-nye-rik", "book-2")],
+      },
+      books: [
+        { id: "book-1", title: "Lanterns at Dusk", author: "Clara Vance" },
+        { id: "book-2", title: "Ways of Seeing", author: "John Berger" },
+      ],
+      providersTts: TEST_PROVIDERS,
+    });
+    const defaultCall = base.bridge.libraryCall as (request: LibraryRpcRequest) => Promise<unknown>;
+    let book1NarrationLookups = 0;
+    let releaseStaleLookup: (() => void) | null = null;
+    let staleLookupRequested = false;
+    const libraryCall = vi.fn(async (request: LibraryRpcRequest) => {
+      if (request.method === "getNarrationSettings" && request.bookId === "book-1") {
+        book1NarrationLookups += 1;
+        if (book1NarrationLookups === 1) {
+          return structuredClone(mockOverride);
+        }
+        if (book1NarrationLookups === 2) {
+          staleLookupRequested = true;
+          await new Promise<void>((resolve) => {
+            releaseStaleLookup = resolve;
+          });
+          return structuredClone(staleKokoroOverride);
+        }
+        return structuredClone(mockOverride);
+      }
+      return defaultCall(request);
+    });
+    base.bridge.libraryCall = libraryCall as TranquilityBridge["libraryCall"];
+    render(
+      <SettingsView bridge={base.bridge} settings={globalKokoro} onUpdateSettings={vi.fn()} />,
+    );
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    fireEvent.click(within(card).getByRole("tab", { name: "Per-book" }));
+    const bookSelect = await within(card).findByRole("combobox", { name: "Book" });
+    await waitFor(() =>
+      expect(
+        within(bookSelect).getByRole("option", { name: "Lanterns at Dusk — Clara Vance" }),
+      ).toBeVisible(),
+    );
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    await waitFor(() => expect(book1NarrationLookups).toBe(1));
+
+    fireEvent.click(within(card).getByRole("button", { name: /Add entry/ }));
+    const form = within(card).getByRole("form", { name: "Add pronunciation entry" });
+    fireEvent.change(within(form).getByLabelText("Word or phrase"), {
+      target: { value: "Bachelard" },
+    });
+    fireEvent.change(within(form).getByLabelText("Phonetic respelling"), {
+      target: { value: "Bah-shuh-lar" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(staleLookupRequested).toBe(true));
+    expect(base.speak).not.toHaveBeenCalled();
+
+    fireEvent.change(bookSelect, { target: { value: "book-2" } });
+    await waitFor(() => expect(within(card).getByText("Oneiric")).toBeVisible());
+    fireEvent.change(bookSelect, { target: { value: "book-1" } });
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    await waitFor(() => expect(book1NarrationLookups).toBe(3));
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Preview “Siobhan”" }));
+    });
+    expect(base.speak).toHaveBeenCalledTimes(1);
+    expect(base.speak).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "Siobhan",
+        preview_book_id: "book-1",
+        pronunciation_overlay: { phrase: "Siobhan", respelling: "Sho-vawn" },
+      }),
+    );
+    expect(await within(card).findByTestId("mock-tts-note")).toBeVisible();
+
+    await act(async () => {
+      releaseStaleLookup?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(base.speak).toHaveBeenCalledTimes(1);
+    expect(base.speak.mock.calls.at(-1)?.[0].text).toBe("Siobhan");
+    expect(within(card).getByTestId("mock-tts-note")).toBeVisible();
+  });
 });

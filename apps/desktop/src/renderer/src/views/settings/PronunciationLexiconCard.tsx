@@ -390,6 +390,10 @@ export function PronunciationLexiconCard({
   };
 
   const handleStartDelete = (entry: PronunciationEntry) => {
+    if (busy || deletingId !== null || disabled) {
+      return;
+    }
+    deleteOperationTokenRef.current += 1;
     onClearDeleteError?.();
     setConfirmingId(entry.id);
     setFocusRequest({ type: "confirm" });
@@ -708,7 +712,7 @@ export function PronunciationLexiconCard({
                           type="button"
                           aria-label={`Delete “${entry.phrase}”`}
                           title={`Delete “${entry.phrase}”`}
-                          disabled={disabled || busy}
+                          disabled={disabled || busy || deletingId !== null}
                           onClick={() => handleStartDelete(entry)}
                           className="w-7 h-7 rounded-default inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
                         >

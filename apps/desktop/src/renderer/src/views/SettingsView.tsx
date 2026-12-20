@@ -858,6 +858,9 @@ export function SettingsView({
       pronunciationScopeRef.current === "book" ? (selectedBookIdRef.current ?? "") : ""
     }`;
 
+  const isCurrentPreviewAttempt = (selectionKey: string, generation: number): boolean =>
+    currentPronunciationSelectionKey() === selectionKey && previewRequestSeq.current === generation;
+
   const buildScopedPreviewRequest = async (
     text: string,
     pronunciationOverlay: PronunciationLexiconDraft | undefined,
@@ -867,6 +870,7 @@ export function SettingsView({
       return buildSpeakRequest(text, pronunciationOverlay);
     }
     const selectionKeyAtStart = currentPronunciationSelectionKey();
+    const previewGenerationAtStart = previewRequestSeq.current;
     let override: NarrationSettings | null = null;
     if (bridge && typeof bridge.libraryCall === "function") {
       try {
@@ -875,7 +879,7 @@ export function SettingsView({
           bookId,
         });
         override = (result as NarrationSettings | null) ?? null;
-        if (currentPronunciationSelectionKey() === selectionKeyAtStart) {
+        if (isCurrentPreviewAttempt(selectionKeyAtStart, previewGenerationAtStart)) {
           setSelectedBookNarration(override);
         }
       } catch {
@@ -1059,8 +1063,9 @@ export function SettingsView({
       return;
     }
     const selectionKeyAtStart = currentPronunciationSelectionKey();
+    const previewGenerationAtStart = previewRequestSeq.current;
     const request = await buildScopedPreviewRequest(draft.phrase, draft, scopeBookId);
-    if (currentPronunciationSelectionKey() !== selectionKeyAtStart) {
+    if (!isCurrentPreviewAttempt(selectionKeyAtStart, previewGenerationAtStart)) {
       return;
     }
     await runPreviewRequest(request, { kind: "draft" });
@@ -1073,12 +1078,13 @@ export function SettingsView({
       return;
     }
     const selectionKeyAtStart = currentPronunciationSelectionKey();
+    const previewGenerationAtStart = previewRequestSeq.current;
     const request = await buildScopedPreviewRequest(
       entry.phrase,
       scopeBookId ? { phrase: entry.phrase, respelling: entry.respelling } : undefined,
       scopeBookId,
     );
-    if (currentPronunciationSelectionKey() !== selectionKeyAtStart) {
+    if (!isCurrentPreviewAttempt(selectionKeyAtStart, previewGenerationAtStart)) {
       return;
     }
     await runPreviewRequest(request, {
