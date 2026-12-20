@@ -189,7 +189,7 @@ async function bootstrapApplication(): Promise<void> {
     protocol.unhandle("tranquility-blob");
   });
 
-  const libraryRepository = new SqliteLibraryRepository({
+  const libraryRepository = await SqliteLibraryRepository.open({
     userDataDir: runtime.userDataDir,
     blobStore,
     pickEpubFile: async () => {
