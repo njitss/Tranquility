@@ -424,6 +424,7 @@ export function ReadingRoomView({
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
+  const [clearedReaderThemeId, setClearedReaderThemeId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -1297,6 +1298,23 @@ export function ReadingRoomView({
     setFocusedEdge(null);
   }, [formatting.zenMode]);
 
+  const handleClearCustomReaderTheme = useCallback(() => {
+    const readerTheme = appearance?.readerTheme;
+    const activeCustomThemeId = readerTheme?.activeCustomThemeId ?? null;
+    if (!readerTheme || !activeCustomThemeId) {
+      return;
+    }
+    setClearedReaderThemeId(activeCustomThemeId);
+    const result = window.tranquility?.updateSettings?.({
+      appearance: {
+        readerTheme: { ...readerTheme, activeCustomThemeId: null },
+      },
+    });
+    if (result && typeof result.catch === "function") {
+      void result.catch(() => {});
+    }
+  }, [appearance]);
+
   const handleResetFormatting = () => {
     setFormatting(DEFAULT_READER_FORMATTING);
     const seq = ++formattingSeqRef.current;
@@ -1308,6 +1326,7 @@ export function ReadingRoomView({
         }
       })
       .catch(() => {});
+    handleClearCustomReaderTheme();
   };
 
   const handleFoliateRelocate = useCallback(
@@ -1372,6 +1391,28 @@ export function ReadingRoomView({
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
+  useEffect(() => {
+    if ((appearance?.readerTheme.activeCustomThemeId ?? null) === null) {
+      setClearedReaderThemeId(null);
+    }
+  }, [appearance?.readerTheme.activeCustomThemeId]);
+
+  const effectiveAppearance = useMemo(() => {
+    if (!appearance) {
+      return appearance;
+    }
+    if (
+      clearedReaderThemeId === null ||
+      appearance.readerTheme.activeCustomThemeId !== clearedReaderThemeId
+    ) {
+      return appearance;
+    }
+    return {
+      ...appearance,
+      readerTheme: { ...appearance.readerTheme, activeCustomThemeId: null },
+    };
+  }, [appearance, clearedReaderThemeId]);
+
   const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
     () =>
@@ -1385,11 +1426,11 @@ export function ReadingRoomView({
   const resolvedReaderTheme = useMemo(
     () =>
       resolveReaderTheme({
-        appearance,
+        appearance: effectiveAppearance,
         formatting,
         systemPrefersDark,
       }),
-    [appearance, formatting, systemPrefersDark],
+    [effectiveAppearance, formatting, systemPrefersDark],
   );
   const resolvedFoliateTheme = resolvedReaderTheme.scheme;
   const readerSurface = resolvedReaderTheme.surface;
@@ -1880,6 +1921,8 @@ export function ReadingRoomView({
                   formatting={formatting}
                   onUpdateFormatting={handleUpdateFormatting}
                   onResetFormatting={handleResetFormatting}
+                  customReaderThemeName={resolvedReaderTheme.activeCustomTheme?.name ?? null}
+                  onClearCustomReaderTheme={handleClearCustomReaderTheme}
                 />
               </div>
               {isFoliateBook ? (
