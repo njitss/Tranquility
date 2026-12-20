@@ -8,6 +8,13 @@ export interface OverlayControllerOptions {
   headlessE2e?: boolean;
 }
 
+const DICTATION_OVERLAY_MAX_WIDTH = 600;
+// Matches the Read-Aloud pill max width (368px) plus the 6px p-1.5 gutter on each side.
+const READ_ALOUD_OVERLAY_WIDTH = 380;
+const OVERLAY_HEIGHT = 84;
+const OVERLAY_SCREEN_MARGIN = 24;
+const OVERLAY_BOTTOM_MARGIN = 24;
+
 export class OverlayController {
   private window: BrowserWindow | null = null;
   private enabled = true;
@@ -17,8 +24,10 @@ export class OverlayController {
   private ignoreMouseEvents = true;
   private overlayPhase: OverlayPhase = "idle";
   private overlaySessionId: string | null = null;
+  private overlaySource: "dictation" | "read-aloud" | null = null;
   private ownerBookId: string | null = null;
   private focusedReaderBookId: string | null = null;
+  private windowWidth: number | null = null;
   private readonly options: OverlayControllerOptions;
 
   constructor(options: OverlayControllerOptions) {
@@ -27,6 +36,51 @@ export class OverlayController {
 
   isVisible(): boolean {
     return this.visible;
+  }
+
+  private usesWideDictationBounds(): boolean {
+    if (this.overlaySessionId !== null) {
+      return false;
+    }
+    return (
+      this.overlayPhase === "recording" ||
+      this.overlayPhase === "transcribing" ||
+      (this.overlayPhase === "error" && this.overlaySource === "dictation")
+    );
+  }
+
+  private computeWindowWidth(display: Electron.Display): number {
+    const maxWidth = this.usesWideDictationBounds()
+      ? DICTATION_OVERLAY_MAX_WIDTH
+      : READ_ALOUD_OVERLAY_WIDTH;
+    return Math.min(maxWidth, Math.max(1, display.workArea.width - OVERLAY_SCREEN_MARGIN));
+  }
+
+  private computeWindowBounds(
+    display: Electron.Display,
+    width: number,
+  ): { x: number; y: number; width: number; height: number } {
+    return {
+      width,
+      height: OVERLAY_HEIGHT,
+      x: Math.round(display.workArea.x + (display.workArea.width - width) / 2),
+      y: Math.round(
+        display.workArea.y + display.workArea.height - OVERLAY_HEIGHT - OVERLAY_BOTTOM_MARGIN,
+      ),
+    };
+  }
+
+  private syncWindowBounds(): void {
+    if (!this.window || this.window.isDestroyed()) {
+      return;
+    }
+    const display = screen.getPrimaryDisplay();
+    const width = this.computeWindowWidth(display);
+    if (width === this.windowWidth) {
+      return;
+    }
+    this.windowWidth = width;
+    this.window.setBounds(this.computeWindowBounds(display, width));
   }
 
   async create(showOverlay: boolean): Promise<BrowserWindow> {
@@ -40,10 +94,11 @@ export class OverlayController {
     this.ignoreMouseEvents = true;
 
     const display = screen.getPrimaryDisplay();
-    const width = 380;
-    const height = 84;
-    const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
-    const y = Math.round(display.workArea.y + display.workArea.height - height - 24);
+    const width = this.computeWindowWidth(display);
+    const height = OVERLAY_HEIGHT;
+    const bounds = this.computeWindowBounds(display, width);
+    const x = bounds.x;
+    const y = bounds.y;
 
     const win = new BrowserWindow({
       width,
@@ -81,6 +136,7 @@ export class OverlayController {
     });
 
     this.window = win;
+    this.windowWidth = width;
     this.syncWindow();
 
     if (this.options.overlayDevUrl) {
@@ -107,6 +163,7 @@ export class OverlayController {
   setOverlayState(overlay: OverlayViewState): void {
     this.overlayPhase = overlay.phase;
     this.overlaySessionId = overlay.sessionId ?? null;
+    this.overlaySource = overlay.source ?? null;
     this.ownerBookId = overlay.ownerBookId ?? null;
     this.syncWindow();
   }
@@ -141,6 +198,7 @@ export class OverlayController {
   }
 
   private syncWindow(): void {
+    this.syncWindowBounds();
     const nextVisible = this.shouldShowWindow();
     const nextIgnoreMouse = !this.shouldAcceptMouseEvents();
     this.visible = nextVisible;

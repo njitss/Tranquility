@@ -144,6 +144,16 @@ describe("registerIpcHandlers", () => {
     registerIpcHandlers(controller as unknown as AppController, onToggleOverlay);
 
     expect(() => invoke(IPC_CHANNELS.SETTINGS_UPDATE, { tts: { speed: 99 } })).toThrow();
+    expect(() =>
+      invoke(IPC_CHANNELS.SETTINGS_UPDATE, {
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            customThemes: [{ id: "bad", name: "Bad", colors: { accent: "#ABCDEF" } }],
+          },
+        },
+      }),
+    ).toThrow();
     expect(controller.updateSettings).not.toHaveBeenCalled();
 
     expect(() =>
@@ -264,7 +274,18 @@ describe("registerIpcHandlers", () => {
       vi.fn(async () => true),
     );
 
-    const newSettings = { general: { theme: "dark" } };
+    const newSettings = {
+      general: { theme: "dark" },
+      appearance: {
+        appTheme: {
+          activeCustomThemeId: "theme-1",
+          customThemes: [
+            { id: "theme-1", name: "Cozy", baseMode: "standard", colors: { accent: "#123456" } },
+          ],
+        },
+        readerTheme: { activeCustomThemeId: null, customThemes: [] },
+      },
+    };
     emitSettings(newSettings);
     expect(aliveWin.webContents.send).toHaveBeenCalledWith(
       IPC_CHANNELS.SETTINGS_CHANGED,
@@ -421,6 +442,25 @@ describe("registerIpcHandlers", () => {
       kind: "library",
     });
 
+    const childCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Nested Notes", parentId: "col-alpha" },
+    })) as { id: string; parentId: string | null };
+    expect(childCollection.parentId).toBe("col-alpha");
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+
+    const movedCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "moveCollection",
+      collectionId: childCollection.id,
+      input: { parentId: null },
+    })) as { id: string; parentId: string | null };
+    expect(movedCollection.parentId).toBeNull();
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+
     await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "unassignBookFromCollection",
       bookId: "book-sample-1",
@@ -446,6 +486,13 @@ describe("registerIpcHandlers", () => {
         method: "updateReadingProgress",
         bookId: "missing-book",
         progress: { currentPage: 1 },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "moveCollection",
+        collectionId: "missing-col",
+        input: { parentId: null },
       }),
     ).rejects.toThrow();
     expect(aliveWin.webContents.send).not.toHaveBeenCalled();

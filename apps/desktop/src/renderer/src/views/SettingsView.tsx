@@ -1,6 +1,7 @@
 import { AlertCircle, Button, Card, Icon, Input, Search, Text } from "@tranquility/design-system";
 import {
   type AppSettings,
+  DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DesktopAppState,
   type McpServerStatus,
@@ -48,10 +49,12 @@ const DEFAULT_DESKTOP_STATE: DesktopAppState = {
   permissions: {
     microphone: "prompt",
     accessibility: "prompt",
+    speechRecognition: "prompt",
     inputMonitoring: "prompt",
     postEvent: "prompt",
   },
   readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
+  dictation: { ...DEFAULT_DICTATION_STATUS },
 };
 
 function playbackStatusToPhase(status: PlaybackStatus): OverlayPhase {

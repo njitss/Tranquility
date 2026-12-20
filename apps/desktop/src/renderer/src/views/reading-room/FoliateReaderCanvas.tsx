@@ -1,4 +1,4 @@
-import { tokens } from "@tranquility/design-system";
+import { type ResolvedReaderRoleColors, tokens } from "@tranquility/design-system";
 import type { Bookmark, Chapter, EpubCfi, Highlight, ReaderFormatting } from "@tranquility/shared";
 import {
   forwardRef,
@@ -15,6 +15,7 @@ import {
   buildFoliateStyles,
   computeViewportPageMetrics,
   computeViewportProgressFraction,
+  getFallbackReaderColors,
   getHighlightColorCss,
   mapFoliateTocToChapters,
   resolveChapterIdFromHref,
@@ -40,8 +41,11 @@ const PAGE_MEASURE_DEBOUNCE_MS = 150;
 export const TRANSIENT_READ_ALOUD_KEY = "tranquility-read-aloud-active";
 export const TRANSIENT_SEARCH_MATCH_KEY = "tranquility-search-match";
 
-export function getTransientReadAloudColor(theme: "light" | "dark"): string {
-  return theme === "dark" ? tokens.dark.primary : tokens.light.primary;
+export function getTransientReadAloudColor(
+  theme: "light" | "dark",
+  resolvedSelectionColor?: string,
+): string {
+  return resolvedSelectionColor ?? tokens[theme].selection;
 }
 
 export function getTransientSearchMatchColor(theme: "light" | "dark"): string {
@@ -131,6 +135,7 @@ export interface FoliateReaderCanvasProps {
   initialCfi: EpubCfi | null;
   formatting: ReaderFormatting;
   resolvedTheme: "light" | "dark";
+  readerColors?: ResolvedReaderRoleColors;
   viewportWidth: number;
   highlights: readonly Highlight[];
   bookmarks?: readonly Bookmark[];
@@ -179,11 +184,12 @@ function applyFoliateRendererSettings(
   formatting: ReaderFormatting,
   resolvedTheme: "light" | "dark",
   viewportWidth: number,
+  readerColors?: ResolvedReaderRoleColors,
 ): void {
   if (!renderer) {
     return;
   }
-  renderer.setStyles?.(buildFoliateStyles(formatting, resolvedTheme));
+  renderer.setStyles?.(buildFoliateStyles(formatting, resolvedTheme, readerColors));
   const attrs = buildFoliatePaginatorAttributes(formatting, viewportWidth);
   renderer.setAttribute("gap", attrs.gap);
   renderer.setAttribute("margin", attrs.margin);
@@ -262,6 +268,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       initialCfi,
       formatting,
       resolvedTheme,
+      readerColors,
       viewportWidth,
       highlights,
       bookmarks = [],
@@ -347,8 +354,17 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       onPageCounterChange,
     };
 
-    const formattingRef = useRef({ formatting, resolvedTheme, viewportWidth });
-    formattingRef.current = { formatting, resolvedTheme, viewportWidth };
+    const effectiveReaderColors = useMemo(
+      () => readerColors ?? getFallbackReaderColors(resolvedTheme),
+      [readerColors, resolvedTheme],
+    );
+    const formattingRef = useRef({
+      formatting,
+      resolvedTheme,
+      viewportWidth,
+      effectiveReaderColors,
+    });
+    formattingRef.current = { formatting, resolvedTheme, viewportWidth, effectiveReaderColors };
 
     const annotationTargetSignature = useMemo(() => {
       const cfis = new Set<string>();
@@ -514,7 +530,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         if (target?.overlayer) {
           try {
             target.overlayer.add(TRANSIENT_READ_ALOUD_KEY, range, drawFn, {
-              color: getTransientReadAloudColor(formattingRef.current.resolvedTheme),
+              color: getTransientReadAloudColor(
+                formattingRef.current.resolvedTheme,
+                formattingRef.current.effectiveReaderColors.selection,
+              ),
               opacity: getTransientReadAloudOpacity(formattingRef.current.resolvedTheme),
               ...TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS,
             });
@@ -1100,8 +1119,9 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             formatting: fmt,
             resolvedTheme: theme,
             viewportWidth: width,
+            effectiveReaderColors: colors,
           } = formattingRef.current;
-          applyFoliateRendererSettings(view.renderer, fmt, theme, width);
+          applyFoliateRendererSettings(view.renderer, fmt, theme, width, colors);
           setReady(true);
         } catch (err) {
           if (!cancelled) {
@@ -1139,7 +1159,13 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       if (!ready || !view?.renderer) {
         return;
       }
-      applyFoliateRendererSettings(view.renderer, formatting, resolvedTheme, viewportWidth);
+      applyFoliateRendererSettings(
+        view.renderer,
+        formatting,
+        resolvedTheme,
+        viewportWidth,
+        effectiveReaderColors,
+      );
       const activeTransient = activeTransientRef.current;
       if (activeTransient) {
         applyTransientHighlightToOverlayer(activeTransient.sectionIndex, activeTransient.range);
@@ -1152,6 +1178,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       formatting,
       resolvedTheme,
       viewportWidth,
+      effectiveReaderColors,
       applyTransientHighlightToOverlayer,
       reapplySearchHighlight,
     ]);
@@ -1200,6 +1227,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
         signature,
         formatting,
         resolvedTheme,
+        readerColors: effectiveReaderColors,
         box: readerBox,
         attributes,
       };
@@ -1241,6 +1269,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
       readerBox,
       annotationTargetSignature,
       emitPageCounter,
+      effectiveReaderColors,
     ]);
 
     useEffect(() => {

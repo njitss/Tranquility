@@ -50,6 +50,10 @@
     overflow: hidden;
   }
 
+  ::selection {
+    background-color: var(--tq-selection);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -241,6 +245,6 @@
   --tq-on-surface: var(--tq-reader-warm-on-surface);
   --tq-on-surface-variant: var(--tq-reader-warm-on-surface-variant);
   --tq-outline-variant: var(--tq-reader-warm-border);
-  background-color: var(--tq-reader-warm-surface);
-  color: var(--tq-reader-warm-on-surface);
+  background-color: var(--tq-background);
+  color: var(--tq-on-surface);
 }

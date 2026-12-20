@@ -190,6 +190,7 @@ export class DarwinPermissionAdapter implements PermissionAdapter {
     return {
       microphone,
       accessibility,
+      speechRecognition: "prompt",
       inputMonitoring: helper?.inputMonitoring ? "granted" : "prompt",
       postEvent: helper?.postEvent ? "granted" : "prompt",
     };

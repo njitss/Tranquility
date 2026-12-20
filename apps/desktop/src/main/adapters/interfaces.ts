@@ -1,4 +1,4 @@
-import type { PermissionStatus } from "@tranquility/shared";
+import type { PermissionStatus, TextInjectionResult } from "@tranquility/shared";
 
 export type HotkeyAction = "dictate" | "speak_selection";
 
@@ -34,7 +34,7 @@ export interface HotkeyAdapter {
 }
 
 export interface TextInjectorAdapter {
-  injectText(text: string): Promise<void>;
+  injectText(text: string): Promise<TextInjectionResult>;
 }
 
 export interface SelectionCaptureAdapter {
@@ -56,6 +56,7 @@ export interface AudioCaptureAdapter {
 export interface PermissionCheckResult {
   microphone: PermissionStatus;
   accessibility: PermissionStatus;
+  speechRecognition: PermissionStatus;
   inputMonitoring: PermissionStatus;
   postEvent: PermissionStatus;
 }

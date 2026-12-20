@@ -137,6 +137,7 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "prompt",
       accessibility: "granted",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "granted",
     });
@@ -154,6 +155,7 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "denied",
       accessibility: "prompt",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "prompt",
     });
@@ -268,6 +270,7 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "prompt",
       accessibility: "granted",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "prompt",
     });
@@ -299,6 +302,7 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(overrideLive.permissions.checkPermissions()).resolves.toEqual({
       microphone: "denied",
       accessibility: "granted",
+      speechRecognition: "granted",
       inputMonitoring: "granted",
       postEvent: "granted",
     });
@@ -349,6 +353,7 @@ describe("bootstrap macOS microphone permissions", () => {
     await expect(adapters.permissions.checkPermissions()).resolves.toEqual({
       microphone: "denied",
       accessibility: "granted",
+      speechRecognition: "granted",
       inputMonitoring: "granted",
       postEvent: "granted",
     });

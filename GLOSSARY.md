@@ -9,8 +9,8 @@ The main catalog of books available to the user, organized across **Collections*
 _Avoid_: Library Shelf, E-Books view, Dashboard
 
 **Collection**:
-A user-defined grouping of books inside the **Library**.
-_Avoid_: Section, folder, tag, shelf
+A user-defined grouping of books inside the **Library** that may contain child **Collections**.
+_Avoid_: Section, folder, subcollection, nested folder, tag, shelf
 
 **Reading Room**:
 The focused workspace for reading a book, adjusting typography and page layout, and managing **Annotations**.
@@ -37,12 +37,24 @@ A contiguous span of text selected by the user inside the **Reading Room**.
 _Avoid_: Selection, excerpt, snippet
 
 **Settings**:
-The configuration workspace for inference worker status, general preferences, **Dictation**, and **Read-Aloud** parameters.
+The configuration workspace for inference worker status, general preferences, Appearance (**App Theme** and **Reader Theme** customization), **Dictation**, and **Read-Aloud** parameters.
 _Avoid_: Model Deck, Preferences panel
 
+**App Theme**:
+The visual appearance of Tranquility's windows and controls, either a built-in preset (`System`, `Light`, `Dark`) or a custom App Theme with a Standard, Light, or Dark base and curated color roles. Custom variants are adjectives, not separate nouns.
+_Avoid_: App skin, window skin, color catalog
+
+**Reader Theme**:
+The page colors used for the **Reading Room** reading surface and EPUB content, either a built-in preset (`Paper`, `Warm`, `Obsidian`, `Match macOS`) or a custom Reader Theme with a Standard, Light, or Dark base and curated page roles. Custom variants are adjectives, not separate nouns.
+_Avoid_: Page palette, book theme, reader skin
+
 **Dictation**:
-Speech-to-text transcription of spoken audio into text.
+Speech-to-text transcription of spoken audio into text using a **Dictation Engine**.
 _Avoid_: Voice typing, STT capture
+
+**Dictation Engine**:
+The backend system that converts spoken audio into text for **Dictation**, such as Apple on-device speech recognition. Distinct from **Speech Engine**, which converts text into spoken audio for **Read-Aloud**.
+_Avoid_: STT engine, STT provider, speech recognition provider, STT backend
 
 **Read-Aloud**:
 Text-to-speech playback of written text.

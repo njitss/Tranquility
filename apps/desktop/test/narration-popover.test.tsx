@@ -488,6 +488,27 @@ describe("NarrationPopover", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     unmount();
 
+    const voiceFallback = render(
+      <NarrationHarness
+        initialOverrides={{
+          id: "book-1",
+          bookId: "book-1",
+          providerId: null,
+          modelId: null,
+          voiceId: "missing-voice",
+          speed: null,
+          expressiveness: null,
+        }}
+      />,
+    );
+    ({ dialog } = openDialog());
+    expect(
+      within(dialog).getByText(
+        "This book’s narration choice isn’t available on this Mac. Using Alba (English) instead.",
+      ),
+    ).toBeInTheDocument();
+    voiceFallback.unmount();
+
     const cases: Array<[NarrationReadinessState, string]> = [
       ["downloading", "This book’s Speech Engine is downloading. Check Read-Aloud Settings."],
       ["load-failed", "This book’s Speech Engine couldn’t load. Check Read-Aloud Settings."],

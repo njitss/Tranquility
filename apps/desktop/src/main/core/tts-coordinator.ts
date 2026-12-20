@@ -49,6 +49,10 @@ interface ModelLoadOperation {
   promise: Promise<void>;
 }
 
+function sanitizeProviderConfig(config: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(config).filter(([key]) => key !== "expressiveness"));
+}
+
 function createCancelledSpeakResponse(): TTSSpeakResponse {
   return { session_id: "cancelled", sentence_count: 0, status: "queued" };
 }
@@ -99,6 +103,7 @@ export interface TTSQueueCoordinatorDeps {
   hotkeys: HotkeyAdapter;
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  cancelDictation?: () => Promise<void> | void;
   narrationSettingsReader?: NarrationSettingsReader;
   getTtsProviders?: () => readonly ProviderDescriptor[];
 }
@@ -132,6 +137,7 @@ export class TTSQueueCoordinator {
   private audioHostConnected = false;
   private isPaused = false;
   private disposed = false;
+  private pendingReadAloudStarts = 0;
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly modelLoadOperations = new Map<string, ModelLoadOperation>();
   private commandChain: Promise<void> = Promise.resolve();
@@ -162,6 +168,32 @@ export class TTSQueueCoordinator {
 
   getActiveSessionId(): string | null {
     return this.activeSessionId;
+  }
+
+  isActivelySpeakingOrPaused(): boolean {
+    return this.activeSessionId !== null || this.pendingReadAloudStarts > 0;
+  }
+
+  private async trackReadAloudStart<T>(operation: () => Promise<T>): Promise<T> {
+    this.pendingReadAloudStarts += 1;
+    try {
+      return await operation();
+    } finally {
+      this.pendingReadAloudStarts -= 1;
+    }
+  }
+
+  private cancelDictationBeforeReadAloud(): Promise<void> | null {
+    let pending: Promise<void> | void;
+    try {
+      pending = this.deps.cancelDictation?.();
+    } catch {
+      return null;
+    }
+    if (!pending) {
+      return null;
+    }
+    return Promise.resolve(pending).catch(() => {});
   }
 
   private clearSessionCache(): void {
@@ -453,7 +485,9 @@ export class TTSQueueCoordinator {
       speed: settings.tts.speed,
       expressiveness: supportsExpressiveness ? settings.tts.expressiveness : null,
       supportsExpressiveness,
-      providerConfig: settings.tts.providerConfig[settings.tts.providerId] ?? {},
+      providerConfig: sanitizeProviderConfig(
+        settings.tts.providerConfig[settings.tts.providerId] ?? {},
+      ),
       pitch: settings.tts.pitch,
       volume: settings.tts.volume,
       sentencePauseMs: settings.tts.sentencePauseMs,
@@ -486,7 +520,9 @@ export class TTSQueueCoordinator {
       speed: resolved.speed,
       expressiveness: resolved.expressiveness,
       supportsExpressiveness: resolved.supportsExpressiveness,
-      providerConfig: settings.tts.providerConfig[resolved.providerId] ?? {},
+      providerConfig: sanitizeProviderConfig(
+        settings.tts.providerConfig[resolved.providerId] ?? {},
+      ),
       pitch: settings.tts.pitch,
       volume: settings.tts.volume,
       sentencePauseMs: settings.tts.sentencePauseMs,
@@ -836,11 +872,28 @@ export class TTSQueueCoordinator {
     return this.speakTextRequest(request, ownerBookId ?? null, selectionToken ?? null);
   }
 
-  private async speakTextRequest(
+  private speakTextRequest(
     request: TTSSpeakRequest,
     ownerBookId: string | null,
     selectionToken: number | null,
   ): Promise<TTSSpeakResponse> {
+    return this.trackReadAloudStart(() =>
+      this.speakTextRequestInner(request, ownerBookId, selectionToken),
+    );
+  }
+
+  private async speakTextRequestInner(
+    request: TTSSpeakRequest,
+    ownerBookId: string | null,
+    selectionToken: number | null,
+  ): Promise<TTSSpeakResponse> {
+    if (this.disposed) {
+      return createCancelledSpeakResponse();
+    }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
     if (this.disposed) {
       return createCancelledSpeakResponse();
     }
@@ -1146,6 +1199,20 @@ export class TTSQueueCoordinator {
   }
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
+    if (this.disposed) {
+      return null;
+    }
+    return this.trackReadAloudStart(() => this.speakSelectionInner());
+  }
+
+  private async speakSelectionInner(): Promise<TTSSpeakResponse | null> {
+    if (this.disposed) {
+      return null;
+    }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
     if (this.disposed) {
       return null;
     }

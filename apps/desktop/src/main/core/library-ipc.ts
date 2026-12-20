@@ -24,6 +24,10 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
     execute: (repo, req) => repo.renameCollection(req.collectionId, req.input),
     changeEvent: () => ({ kind: "library" }),
   },
+  moveCollection: {
+    execute: (repo, req) => repo.moveCollection(req.collectionId, req.input),
+    changeEvent: () => ({ kind: "library" }),
+  },
   deleteCollection: {
     execute: (repo, req) => repo.deleteCollection(req.collectionId),
     changeEvent: () => ({ kind: "library" }),

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -112,10 +112,10 @@ CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 `;
 
 /**
- * Append-only migration 2 (v2 narration_settings).
+ * Append-only migration 3 (v3 narration_settings).
  * Never edit after release; append a new migration instead.
  */
-const NARRATION_SETTINGS_V2_SCHEMA_SQL = `
+const NARRATION_SETTINGS_V3_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS narration_settings (
   id TEXT PRIMARY KEY,
   book_id TEXT NOT NULL UNIQUE,
@@ -148,7 +148,18 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
   Object.freeze({
     to: 2,
     up(db: Database.Database): void {
-      db.exec(NARRATION_SETTINGS_V2_SCHEMA_SQL);
+      const columns = db.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === "parent_id")) {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+      }
+    },
+  }),
+  Object.freeze({
+    to: 3,
+    up(db: Database.Database): void {
+      db.exec(NARRATION_SETTINGS_V3_SCHEMA_SQL);
     },
   }),
 ]);

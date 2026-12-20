@@ -6,6 +6,7 @@ import {
   DEFAULT_APP_SETTINGS,
   type PartialAppSettings,
   PartialAppSettingsSchema,
+  repairAppearanceSettings,
 } from "@tranquility/shared";
 import { ZodError } from "zod";
 
@@ -27,26 +28,57 @@ export class SettingsStore {
     this.current = this.loadFromDisk();
   }
 
+  private quarantineCorruptFile(): void {
+    const corruptBackup = `${this.filePath}.corrupt.${Date.now()}.json`;
+    try {
+      renameSync(this.filePath, corruptBackup);
+    } catch {
+      // Ignore if backup rename fails; overwrite with defaults below.
+    }
+  }
+
   private loadFromDisk(): AppSettings {
     if (!existsSync(this.filePath)) {
       this.writeAtomically(DEFAULT_APP_SETTINGS);
       return structuredClone(DEFAULT_APP_SETTINGS);
     }
 
+    let parsed: unknown;
     try {
       const raw = readFileSync(this.filePath, "utf-8");
-      const parsed = JSON.parse(raw) as unknown;
-      return AppSettingsSchema.parse(parsed);
+      parsed = JSON.parse(raw) as unknown;
     } catch (err) {
-      if (!(err instanceof SyntaxError || err instanceof ZodError)) {
+      if (!(err instanceof SyntaxError)) {
         throw err;
       }
-      const corruptBackup = `${this.filePath}.corrupt.${Date.now()}.json`;
-      try {
-        renameSync(this.filePath, corruptBackup);
-      } catch {
-        // Ignore if backup rename fails; overwrite with defaults below.
+      this.quarantineCorruptFile();
+      const fallback = structuredClone(DEFAULT_APP_SETTINGS);
+      this.writeAtomically(fallback);
+      return fallback;
+    }
+
+    let normalized = parsed;
+    let repairedAppearance = false;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const rawRecord = parsed as Record<string, unknown>;
+      const repair = repairAppearanceSettings(rawRecord.appearance);
+      if (repair.repaired) {
+        normalized = { ...rawRecord, appearance: repair.appearance };
+        repairedAppearance = true;
       }
+    }
+
+    try {
+      const settings = AppSettingsSchema.parse(normalized);
+      if (repairedAppearance) {
+        this.writeAtomically(settings);
+      }
+      return settings;
+    } catch (err) {
+      if (!(err instanceof ZodError)) {
+        throw err;
+      }
+      this.quarantineCorruptFile();
       const fallback = structuredClone(DEFAULT_APP_SETTINGS);
       this.writeAtomically(fallback);
       return fallback;
@@ -84,6 +116,10 @@ export class SettingsStore {
         providerConfig: validatedPatch.tts?.providerConfig
           ? { ...this.current.tts.providerConfig, ...validatedPatch.tts.providerConfig }
           : this.current.tts.providerConfig,
+      },
+      appearance: {
+        ...this.current.appearance,
+        ...(validatedPatch.appearance ?? {}),
       },
     });
 

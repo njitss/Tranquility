@@ -18,6 +18,7 @@ import {
   type TTSStreamEvent,
   type UnloadModelRequest,
 } from "./api.js";
+import { DictationStatusSchema } from "./dictation.js";
 import type { LibraryChangeEvent, LibraryRpcRequest } from "./library.js";
 import type { McpServerStatus } from "./mcp.js";
 import { type ProvidersResponse, ProvidersResponseSchema } from "./providers.js";
@@ -86,6 +87,7 @@ export const OverlayViewStateSchema = z.object({
   phase: OverlayPhaseSchema,
   subtitle: z.string().nullable(),
   sessionId: z.string().nullable(),
+  source: z.enum(["dictation", "read-aloud"]).optional(),
   ownerBookId: z.string().nullable().optional(),
   sentenceIndex: z.number().int().nonnegative().nullable(),
   totalSentences: z.number().int().nonnegative().nullable(),
@@ -102,10 +104,12 @@ export const DesktopAppStateSchema = z.object({
   permissions: z.object({
     microphone: PermissionStatusSchema,
     accessibility: PermissionStatusSchema,
+    speechRecognition: PermissionStatusSchema.default("prompt"),
     inputMonitoring: PermissionStatusSchema.default("prompt"),
     postEvent: PermissionStatusSchema.default("prompt"),
   }),
   readAloudShortcut: ReadAloudShortcutStateSchema.default(DEFAULT_READ_ALOUD_SHORTCUT_STATE),
+  dictation: DictationStatusSchema.default({}),
   modelDownloads: z.record(ModelDownloadProgressEventSchema).optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;

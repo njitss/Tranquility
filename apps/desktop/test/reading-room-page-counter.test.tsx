@@ -41,6 +41,7 @@ class FakeFoliateView extends HTMLElement {
   atStart = false;
   atEnd = false;
   lastLocation?: { range?: Range };
+  styles: string[] = [];
   renderer: unknown;
 
   constructor() {
@@ -65,7 +66,9 @@ class FakeFoliateView extends HTMLElement {
       get visibleScreenCount() {
         return self.screenTotal;
       },
-      setStyles: () => {},
+      setStyles: (css: string) => {
+        self.styles.push(css);
+      },
       setAttribute: () => {},
       getContents: () => [{ index: self.currentIndex }],
       scrollToAnchor: async () => {},
@@ -335,6 +338,87 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
 
     unmount();
     expect(dispose).toHaveBeenCalled();
+  });
+
+  it("updates iframe reader colors live without re-paginating when only Reader Theme colors change", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    const { measurer, calls } = createFakeMeasurer();
+    const baseAppearance = {
+      appTheme: { activeCustomThemeId: null, customThemes: [] },
+      readerTheme: {
+        activeCustomThemeId: "reader-theme",
+        customThemes: [
+          {
+            id: "reader-theme",
+            name: "Fog",
+            baseMode: "standard" as const,
+            colors: {
+              pageBackground: "#f6efe0",
+              pageText: "#2a2620",
+              mutedText: "#827a6e",
+              selection: "#e2d9c5",
+            },
+          },
+        ],
+      },
+    };
+
+    const { rerender } = render(
+      <ReadingRoomView
+        repository={repository}
+        bookId={epubBook.id}
+        appearance={baseAppearance}
+        pageMeasurer={measurer}
+      />,
+    );
+
+    const foliateHost = await screen.findByTestId("foliate-host");
+    const foliateView = await waitFor(() => {
+      const el = foliateHost.querySelector("foliate-view");
+      expect(el).not.toBeNull();
+      return el as FakeFoliateView;
+    });
+    await waitForMeasureCall(calls, 1);
+    await waitFor(() => {
+      expect(foliateView.styles.some((css) => css.includes("color: #2a2620 !important;"))).toBe(
+        true,
+      );
+    });
+    expect(foliateView.styles.some((css) => css.includes("background: #f6efe0 !important;"))).toBe(
+      true,
+    );
+    expect(calls[0]?.layout.readerColors).toEqual({
+      pageBackground: "#f6efe0",
+      pageText: "#2a2620",
+      mutedText: "#827a6e",
+      selection: "#e2d9c5",
+    });
+
+    const nextAppearance = structuredClone(baseAppearance);
+    const nextReaderTheme = nextAppearance.readerTheme.customThemes[0];
+    if (!nextReaderTheme) {
+      throw new Error("Expected custom reader theme");
+    }
+    nextReaderTheme.colors.pageBackground = "#e8dfcf";
+    nextReaderTheme.colors.selection = "#d0c5ad";
+    rerender(
+      <ReadingRoomView
+        repository={repository}
+        bookId={epubBook.id}
+        appearance={nextAppearance}
+        pageMeasurer={measurer}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        foliateView.styles.some((css) => css.includes("background: #e8dfcf !important;")),
+      ).toBe(true);
+      expect(
+        foliateView.styles.some((css) => css.includes("background-color: #d0c5ad !important;")),
+      ).toBe(true);
+    });
+    // Colors are excluded from the layout signature, so no new hidden pagination measurement runs.
+    expect(calls).toHaveLength(1);
   });
 
   it("falls back to finite page totals when measurement rejects and persists exact relocate metrics", async () => {

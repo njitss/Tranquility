@@ -13,6 +13,7 @@ import type {
   LibraryRepository,
   LibraryRpcRequest,
   ListBooksQuery,
+  MoveCollectionInput,
   NarrationSettings,
   NarrationSettingsField,
   Note,
@@ -49,6 +50,8 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<Collection>({ method: "createCollection", input }),
     renameCollection: (collectionId: string, input: UpdateCollectionInput) =>
       call<Collection>({ method: "renameCollection", collectionId, input }),
+    moveCollection: (collectionId: string, input: MoveCollectionInput) =>
+      call<Collection>({ method: "moveCollection", collectionId, input }),
     deleteCollection: (collectionId: string) =>
       call<void>({ method: "deleteCollection", collectionId }),
     assignBookToCollection: (bookId: string, collectionId: string) =>

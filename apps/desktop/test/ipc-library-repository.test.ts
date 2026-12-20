@@ -34,7 +34,16 @@ describe("createIpcLibraryRepository", () => {
 
     const collection = await repo.createCollection({ name: "Architecture" });
     expect(collection.name).toBe("Architecture");
+    expect(collection.parentId).toBeNull();
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(true);
+
+    const childCollection = await repo.createCollection({
+      name: "Architecture Details",
+      parentId: collection.id,
+    });
+    expect(childCollection.parentId).toBe(collection.id);
+    const movedChild = await repo.moveCollection(childCollection.id, { parentId: null });
+    expect(movedChild.parentId).toBeNull();
 
     const assigned = await repo.assignBookToCollection(firstBookId, collection.id);
     expect(assigned.collectionIds).toContain(collection.id);
@@ -111,8 +120,8 @@ describe("createIpcLibraryRepository", () => {
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(29);
-    expect(emittedEvents.length).toBe(19);
+    expect(libraryCall).toHaveBeenCalledTimes(31);
+    expect(emittedEvents.length).toBe(21);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {
