@@ -5,7 +5,7 @@ import {
   PartialAppearanceSettingsSchema,
   resolveActiveCustomTheme,
 } from "./appearance.js";
-import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./library.js";
+import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./highlight-palette.js";
 
 export const DictationModeSchema = z.enum(["hold", "toggle"]);
 export type DictationMode = z.infer<typeof DictationModeSchema>;
@@ -84,6 +84,26 @@ export const PartialAppSettingsSchema = z
 export type PartialAppSettings = z.infer<typeof PartialAppSettingsSchema>;
 
 export const DEFAULT_APP_SETTINGS: AppSettings = AppSettingsSchema.parse({});
+
+export interface LastHighlightColorRepairResult {
+  value: string;
+  repaired: boolean;
+}
+
+/**
+ * Repairs only the persisted lastHighlightColor field when it is syntactically malformed.
+ * Valid IDs are preserved (including stale or tombstoned palette IDs); updates remain strict.
+ */
+export function repairLastHighlightColorSetting(value: unknown): LastHighlightColorRepairResult {
+  if (value === undefined) {
+    return { value: DEFAULT_HIGHLIGHT_COLOR, repaired: false };
+  }
+  const parsed = HighlightColorSchema.safeParse(value);
+  if (parsed.success) {
+    return { value: parsed.data, repaired: false };
+  }
+  return { value: DEFAULT_HIGHLIGHT_COLOR, repaired: true };
+}
 
 export type NativeThemeSource = "system" | "light" | "dark";
 

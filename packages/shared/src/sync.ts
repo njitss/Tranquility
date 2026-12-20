@@ -1,11 +1,18 @@
 import { z } from "zod";
 import {
+  HighlightColorSchema,
+  HighlightPaletteColorSchema,
+  HighlightPaletteIdSchema,
+  HighlightPaletteNameSchema,
+  HighlightPaletteSortOrderSchema,
+  MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
+} from "./highlight-palette.js";
+import {
   AnnotationAnchorSchema,
   BOOK_COVER_EXTENSIONS,
   BookCoverToneSchema,
   ChapterSchema,
   EpubCfiSchema,
-  HighlightColorSchema,
 } from "./library.js";
 
 export const SYNC_ENTITY_NAMES = [
@@ -15,6 +22,7 @@ export const SYNC_ENTITY_NAMES = [
   "highlights",
   "notes",
   "bookmarks",
+  "highlightPalette",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
@@ -147,7 +155,41 @@ export const SyncBookmarkRecordSchema = z
   .strict();
 export type SyncBookmarkRecord = z.infer<typeof SyncBookmarkRecordSchema>;
 
+export const SyncHighlightPaletteRecordSchema = z
+  .object({
+    id: HighlightPaletteIdSchema,
+    name: HighlightPaletteNameSchema,
+    color: HighlightPaletteColorSchema,
+    sortOrder: HighlightPaletteSortOrderSchema,
+    createdAt: SyncTimestampSchema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncHighlightPaletteRecord = z.infer<typeof SyncHighlightPaletteRecordSchema>;
+
 export const SyncRecordsSchema = z
+  .object({
+    books: z.array(SyncBookRecordSchema),
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: z.array(SyncBookCollectionRecordSchema),
+    highlights: z.array(SyncHighlightRecordSchema),
+    notes: z.array(SyncNoteRecordSchema),
+    bookmarks: z.array(SyncBookmarkRecordSchema),
+    highlightPalette: z
+      .array(SyncHighlightPaletteRecordSchema)
+      .max(MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS)
+      .default([]),
+  })
+  .strict();
+export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
+
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+
+/**
+ * Snapshot format v1 stays on the original six Library entities; Highlight
+ * Palette joins the snapshot contract in a later formatVersion revision.
+ */
+export const SyncSnapshotRecordsSchema = z
   .object({
     books: z.array(SyncBookRecordSchema),
     collections: z.array(SyncCollectionRecordSchema),
@@ -157,9 +199,7 @@ export const SyncRecordsSchema = z
     bookmarks: z.array(SyncBookmarkRecordSchema),
   })
   .strict();
-export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
-
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+export type SyncSnapshotRecords = z.infer<typeof SyncSnapshotRecordsSchema>;
 
 export const SyncSnapshotSchema = z
   .object({
@@ -167,7 +207,7 @@ export const SyncSnapshotSchema = z
     writerDeviceId: SyncDeviceIdSchema,
     appVersion: z.string().min(1),
     exportedAt: SyncTimestampSchema,
-    records: SyncRecordsSchema,
+    records: SyncSnapshotRecordsSchema,
   })
   .strict();
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;

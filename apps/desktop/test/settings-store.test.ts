@@ -362,4 +362,46 @@ describe("SettingsStore", () => {
     expect(store.get().appearance.readerTheme.activeCustomThemeId).toBeNull();
     expect(store.get().appearance.readerTheme.customThemes).toHaveLength(1);
   });
+
+  it("repairs malformed persisted lastHighlightColor without quarantining unrelated settings", () => {
+    const dir = makeTempDir();
+    const validTts = { ...DEFAULT_APP_SETTINGS.tts, speed: 1.4 };
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: {
+          theme: "dark",
+          launchAtLogin: true,
+          lastHighlightColor: "Not A Valid Color!",
+        },
+        tts: validTts,
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.theme).toBe("dark");
+    expect(store.get().general.launchAtLogin).toBe(true);
+    expect(store.get().general.lastHighlightColor).toBe("botanical-sage");
+    expect(store.get().tts.speed).toBe(1.4);
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
+  });
+
+  it("preserves valid stale or custom palette IDs and rejects malformed updates strictly", () => {
+    const dir = makeTempDir();
+    const customId = "hlc-123e4567-e89b-12d3-a456-426614174000";
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ general: { lastHighlightColor: customId } }),
+      "utf-8",
+    );
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.lastHighlightColor).toBe(customId);
+    expect(
+      store.update({ general: { lastHighlightColor: "cerulean" } }).general.lastHighlightColor,
+    ).toBe("cerulean");
+    expect(() => store.update({ general: { lastHighlightColor: "bad color" } })).toThrow();
+    expect(store.get().general.lastHighlightColor).toBe("cerulean");
+  });
 });

@@ -514,6 +514,30 @@ describe("registerIpcHandlers", () => {
       kind: "library",
     });
 
+    const createdPaletteEntry = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createHighlightPaletteEntry",
+      input: { name: "Study Blue", color: "#3a7d44" },
+    })) as { id: string };
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "palette",
+    });
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "updateHighlightPaletteEntry",
+      id: createdPaletteEntry.id,
+      patch: { name: "Ocean" },
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "palette",
+    });
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "deleteHighlightPaletteEntry",
+      id: createdPaletteEntry.id,
+      options: {},
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "palette",
+    });
+
     // Failed mutations do not broadcast LIBRARY_CHANGED
     aliveWin.webContents.send.mockClear();
     await expect(

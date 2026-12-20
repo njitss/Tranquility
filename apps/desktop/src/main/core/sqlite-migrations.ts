@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
+import {
+  DEFAULT_HIGHLIGHT_PALETTE,
+  HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+  HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+} from "@tranquility/shared";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -111,6 +116,22 @@ CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 `;
 
+const HIGHLIGHT_PALETTE_V3_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS highlight_palette (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_highlight_palette_active
+  ON highlight_palette(deleted_at, sort_order, id);
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -131,6 +152,28 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
       }>;
       if (!columns.some((column) => column.name === "parent_id")) {
         db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+      }
+    },
+  }),
+  Object.freeze({
+    to: 3,
+    up(db: Database.Database): void {
+      db.exec(HIGHLIGHT_PALETTE_V3_SCHEMA_SQL);
+      const insertDefault = db.prepare(`
+        INSERT OR IGNORE INTO highlight_palette (
+          id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+      `);
+      for (const entry of DEFAULT_HIGHLIGHT_PALETTE) {
+        insertDefault.run(
+          entry.id,
+          entry.name,
+          entry.color,
+          entry.sortOrder,
+          HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+          HIGHLIGHT_PALETTE_SEED_TIMESTAMP,
+          HIGHLIGHT_PALETTE_SEED_DEVICE_ID,
+        );
       }
     },
   }),

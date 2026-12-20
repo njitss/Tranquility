@@ -15,20 +15,30 @@ import {
   CreateCollectionInputSchema,
   type CreateHighlightInput,
   CreateHighlightInputSchema,
+  type CreateHighlightPaletteEntryInput,
+  CreateHighlightPaletteEntryInputSchema,
   type CreateNoteInput,
   CreateNoteInputSchema,
   DEFAULT_READER_FORMATTING,
   type DefinitionDictionary,
   type DefinitionLookupResult,
   DefinitionLookupResultSchema,
+  type DeleteHighlightPaletteEntryOptions,
+  DeleteHighlightPaletteEntryOptionsSchema,
   type Highlight,
   HighlightColorSchema,
+  type HighlightPaletteDeleteResult,
+  HighlightPaletteDeleteResultSchema,
+  type HighlightPaletteEntry,
+  HighlightPaletteEntrySchema,
+  HighlightPaletteIdSchema,
   type ImportEpubResult,
   ImportEpubResultSchema,
   type LibraryRepository,
   type LibrarySeedData,
   type ListBooksQuery,
   ListBooksQuerySchema,
+  MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES,
   type MoveCollectionInput,
   MoveCollectionInputSchema,
   type Note,
@@ -51,6 +61,8 @@ import {
   UpdateCollectionInputSchema,
   type UpdateHighlightInput,
   UpdateHighlightInputSchema,
+  type UpdateHighlightPaletteEntryInput,
+  UpdateHighlightPaletteEntryInputSchema,
   type UpdateNoteInput,
   UpdateNoteInputSchema,
   type UpdateReadingProgressInput,
@@ -141,6 +153,17 @@ interface HighlightRow {
   book_id: string;
   anchor_json: string;
   color: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
+interface HighlightPaletteRow {
+  id: string;
+  name: string;
+  color: string;
+  sort_order: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -317,6 +340,9 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         ORDER BY id ASC
       `)
       .all() as BookmarkRow[];
+    const highlightPaletteRows = this.db
+      .prepare("SELECT * FROM highlight_palette ORDER BY id ASC")
+      .all() as HighlightPaletteRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -389,6 +415,16 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deletedAt: row.deleted_at,
         deviceId: row.device_id,
       })),
+      highlightPalette: highlightPaletteRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        color: row.color,
+        sortOrder: row.sort_order,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at,
+        deviceId: row.device_id,
+      })),
     });
   }
 
@@ -414,6 +450,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       bookmarks: parsedRecords.bookmarks.filter(
         (bookmark) => !localSeedBookIds.has(bookmark.bookId),
       ),
+      highlightPalette: parsedRecords.highlightPalette,
     };
     const records = mergeSyncRecords([filteredRecords]);
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
@@ -507,6 +544,19 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertHighlightPalette = this.db.prepare(`
+      INSERT INTO highlight_palette (
+        id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        color = excluded.color,
+        sort_order = excluded.sort_order,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -522,6 +572,10 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       const winningHighlights = selectWinningRecords(records.highlights, localRecords.highlights);
       const winningNotes = selectWinningRecords(records.notes, localRecords.notes);
       const winningBookmarks = selectWinningRecords(records.bookmarks, localRecords.bookmarks);
+      const winningHighlightPalette = selectWinningRecords(
+        records.highlightPalette,
+        localRecords.highlightPalette,
+      );
 
       for (const book of winningBooks) {
         upsertBook.run(
@@ -605,13 +659,26 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
           bookmark.deviceId,
         );
       }
+      for (const paletteEntry of winningHighlightPalette) {
+        upsertHighlightPalette.run(
+          paletteEntry.id,
+          paletteEntry.name,
+          paletteEntry.color,
+          paletteEntry.sortOrder,
+          paletteEntry.createdAt,
+          paletteEntry.updatedAt,
+          paletteEntry.deletedAt,
+          paletteEntry.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
           winningBookCollections.length +
           winningHighlights.length +
           winningNotes.length +
-          winningBookmarks.length >
+          winningBookmarks.length +
+          winningHighlightPalette.length >
         0
       );
     });
@@ -635,6 +702,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       records.highlights,
       records.notes,
       records.bookmarks,
+      records.highlightPalette,
     ];
     for (const group of recordGroups) {
       for (const record of group) {
@@ -1336,6 +1404,210 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
     return this.updateReaderFormatting(DEFAULT_READER_FORMATTING);
   }
 
+  private listActiveHighlightPaletteRows(): HighlightPaletteRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM highlight_palette WHERE deleted_at IS NULL ORDER BY sort_order ASC, id ASC",
+      )
+      .all() as HighlightPaletteRow[];
+  }
+
+  private toCleanHighlightPaletteEntry(row: HighlightPaletteRow): HighlightPaletteEntry {
+    return HighlightPaletteEntrySchema.parse({
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      sortOrder: row.sort_order,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  }
+
+  private requireActiveHighlightPaletteRow(id: string): HighlightPaletteRow {
+    const row = this.db
+      .prepare("SELECT * FROM highlight_palette WHERE id = ? AND deleted_at IS NULL")
+      .get(id) as HighlightPaletteRow | undefined;
+    if (!row) {
+      throw new Error(`Highlight palette entry not found: ${id}`);
+    }
+    return row;
+  }
+
+  private requireActiveHighlightColor(colorId: string): void {
+    const row = this.db
+      .prepare("SELECT id FROM highlight_palette WHERE id = ? AND deleted_at IS NULL")
+      .get(colorId) as { id: string } | undefined;
+    if (!row) {
+      throw new Error(`Highlight color not found: ${colorId}`);
+    }
+  }
+
+  async listHighlightPalette(): Promise<HighlightPaletteEntry[]> {
+    return this.listActiveHighlightPaletteRows().map((row) =>
+      this.toCleanHighlightPaletteEntry(row),
+    );
+  }
+
+  async createHighlightPaletteEntry(
+    input: CreateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    const parsed = CreateHighlightPaletteEntryInputSchema.parse(input);
+    const tx = this.db.transaction((): HighlightPaletteEntry => {
+      const activeRows = this.listActiveHighlightPaletteRows();
+      if (activeRows.length >= MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES) {
+        throw new Error(
+          `Maximum of ${MAX_ACTIVE_HIGHLIGHT_PALETTE_ENTRIES} highlight colors reached.`,
+        );
+      }
+      const normalizedName = parsed.name.toLowerCase();
+      if (activeRows.some((row) => row.name.trim().toLowerCase() === normalizedName)) {
+        throw new Error("A highlight color with this name already exists.");
+      }
+      const maxRow = this.db
+        .prepare("SELECT COALESCE(MAX(sort_order), -1) AS max_sort_order FROM highlight_palette")
+        .get() as { max_sort_order: number };
+      let id = `hlc-${randomUUID()}`;
+      while (
+        this.db.prepare("SELECT 1 FROM highlight_palette WHERE id = ?").get(id) !== undefined
+      ) {
+        id = `hlc-${randomUUID()}`;
+      }
+      const now = this.nowIso();
+      const entry = HighlightPaletteEntrySchema.parse({
+        id,
+        name: parsed.name,
+        color: parsed.color,
+        sortOrder: maxRow.max_sort_order + 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+      this.db
+        .prepare(`
+          INSERT INTO highlight_palette (
+            id, name, color, sort_order, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          entry.id,
+          entry.name,
+          entry.color,
+          entry.sortOrder,
+          entry.createdAt,
+          entry.updatedAt,
+          this.deviceId,
+        );
+      return entry;
+    });
+    return tx();
+  }
+
+  async updateHighlightPaletteEntry(
+    id: string,
+    patch: UpdateHighlightPaletteEntryInput,
+  ): Promise<HighlightPaletteEntry> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsed = UpdateHighlightPaletteEntryInputSchema.parse(patch);
+    const tx = this.db.transaction((): HighlightPaletteEntry => {
+      const row = this.requireActiveHighlightPaletteRow(id);
+      if (parsed.name !== undefined) {
+        const normalizedName = parsed.name.toLowerCase();
+        const activeRows = this.listActiveHighlightPaletteRows();
+        if (
+          activeRows.some(
+            (candidate) =>
+              candidate.id !== id && candidate.name.trim().toLowerCase() === normalizedName,
+          )
+        ) {
+          throw new Error("A highlight color with this name already exists.");
+        }
+      }
+      const nextName = parsed.name ?? row.name;
+      const nextColor = parsed.color ?? row.color;
+      const now = this.nowIso();
+      this.db
+        .prepare(`
+          UPDATE highlight_palette
+          SET name = ?, color = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(nextName, nextColor, now, this.deviceId, id);
+      return this.toCleanHighlightPaletteEntry({
+        ...row,
+        name: nextName,
+        color: nextColor,
+        updated_at: now,
+        device_id: this.deviceId,
+      });
+    });
+    return tx();
+  }
+
+  async deleteHighlightPaletteEntry(
+    id: string,
+    options?: DeleteHighlightPaletteEntryOptions,
+  ): Promise<HighlightPaletteDeleteResult> {
+    HighlightPaletteIdSchema.parse(id);
+    const parsedOptions = DeleteHighlightPaletteEntryOptionsSchema.parse(options ?? {});
+    const tx = this.db.transaction((): HighlightPaletteDeleteResult => {
+      this.requireActiveHighlightPaletteRow(id);
+      const activeCount = (
+        this.db
+          .prepare("SELECT COUNT(*) AS count FROM highlight_palette WHERE deleted_at IS NULL")
+          .get() as { count: number }
+      ).count;
+      if (activeCount === 1) {
+        return { status: "last-entry" };
+      }
+      if (parsedOptions.reassignTo !== undefined) {
+        if (parsedOptions.reassignTo === id) {
+          throw new Error("Cannot reassign Highlights to the color being deleted.");
+        }
+        this.requireActiveHighlightPaletteRow(parsedOptions.reassignTo);
+      }
+      const highlightCount = (
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM highlights WHERE color = ? AND deleted_at IS NULL",
+          )
+          .get(id) as { count: number }
+      ).count;
+      if (highlightCount === 0) {
+        const now = this.nowIso();
+        this.db
+          .prepare(`
+            UPDATE highlight_palette
+            SET deleted_at = ?, updated_at = ?, device_id = ?
+            WHERE id = ? AND deleted_at IS NULL
+          `)
+          .run(now, now, this.deviceId, id);
+        return { status: "deleted" };
+      }
+      if (parsedOptions.reassignTo === undefined) {
+        return { status: "in-use", highlightCount };
+      }
+      const now = this.nowIso();
+      const updateResult = this.db
+        .prepare(`
+          UPDATE highlights
+          SET color = ?, updated_at = ?, device_id = ?
+          WHERE color = ? AND deleted_at IS NULL
+        `)
+        .run(parsedOptions.reassignTo, now, this.deviceId, id);
+      if (updateResult.changes !== highlightCount) {
+        throw new Error("Highlight reassignment count mismatch.");
+      }
+      this.db
+        .prepare(`
+          UPDATE highlight_palette
+          SET deleted_at = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(now, now, this.deviceId, id);
+      return { status: "reassigned", reassignedHighlightCount: highlightCount };
+    });
+    return HighlightPaletteDeleteResultSchema.parse(tx());
+  }
+
   async listAnnotations(bookId: string): Promise<Annotation[]> {
     this.requireActiveBookRow(bookId);
 
@@ -1399,6 +1671,7 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
   async createHighlight(input: CreateHighlightInput): Promise<Highlight> {
     const parsed = CreateHighlightInputSchema.parse(input);
     this.requireActiveBookRow(parsed.bookId);
+    this.requireActiveHighlightColor(parsed.color);
     const id = `hl-${randomUUID()}`;
     const now = this.nowIso();
 
@@ -1429,6 +1702,9 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
       throw new Error(`Highlight not found: ${highlightId}`);
     }
 
+    if (parsed.color !== undefined) {
+      this.requireActiveHighlightColor(parsed.color);
+    }
     const nextColor = parsed.color ?? row.color;
     const nextAnchor = parsed.anchor ?? AnnotationAnchorSchema.parse(JSON.parse(row.anchor_json));
     const now = this.nowIso();
