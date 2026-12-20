@@ -586,10 +586,11 @@ describe("beforePack hook", () => {
 describe("macOS packaging configuration", () => {
   const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-  it("ships and explicitly signs the bundled runtime and helpers with hardened runtime", () => {
+  it("ships and explicitly ad-hoc signs the bundled runtime and helpers", () => {
     const config = readFileSync(path.join(desktopDir, "electron-builder.yml"), "utf8");
 
     expect(config).toMatch(/^beforePack:\s*\.\/scripts\/before-pack\.cjs$/m);
+    expect(config).toMatch(/asarUnpack:\s*\n\s*-\s*"?\*\*\/node_modules\/better-sqlite3\/\*\*"?/);
     expect(config).toMatch(/from:\s*resources\/tray\s*\n\s*to:\s*tray/);
 
     const macConfig = config.slice(config.indexOf("\nmac:"));
@@ -597,8 +598,9 @@ describe("macOS packaging configuration", () => {
       /from:\s*native\/macos\/build\/tranquility-macos-helper\s*\n\s*to:\s*native\/macos\/tranquility-macos-helper/,
     );
     expect(macConfig).toMatch(/from:\s*build\/inference\s*\n\s*to:\s*inference/);
-    expect(macConfig).toMatch(/hardenedRuntime:\s*true/);
-    expect(macConfig).toMatch(/notarize:\s*true/);
+    expect(macConfig).toMatch(/identity:\s*"-"/);
+    expect(macConfig).toMatch(/hardenedRuntime:\s*false/);
+    expect(macConfig).toMatch(/notarize:\s*false/);
     expect(macConfig).toMatch(
       /binaries:\s*\n\s*-\s*Contents\/Resources\/native\/macos\/tranquility-macos-helper\s*\n\s*-\s*Contents\/Resources\/inference\/python\/bin\/python3\s*\n\s*-\s*Contents\/Resources\/inference\/bin\/tranquility-avspeech/,
     );
@@ -608,9 +610,11 @@ describe("macOS packaging configuration", () => {
     const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
       devDependencies: Record<string, string>;
+      build?: unknown;
     };
 
     expect(pkg.devDependencies["electron-builder"]).toBeTruthy();
     expect(pkg.scripts["dist:mac"]).toBe("electron-vite build && electron-builder --mac --arm64");
+    expect(pkg.build).toBeUndefined();
   });
 });

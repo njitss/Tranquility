@@ -41,13 +41,15 @@ pnpm dev
 
 ## macOS Distribution Packaging (Bundled Inference Runtime)
 
-Build a distributable macOS Apple Silicon `.app` bundle on a macOS arm64 host with Xcode Command Line Tools (`swiftc`), `uv`, Node, and pnpm installed:
+Build distributable ad-hoc signed macOS Apple Silicon `.app`, DMG, and ZIP artifacts on a macOS arm64 host with Xcode Command Line Tools (`swiftc`), `uv`, Node, and pnpm installed. From a fresh clone, build the workspace packages before packaging the desktop app:
 
 ```bash
+pnpm install --frozen-lockfile
+pnpm build
 pnpm --filter @tranquility/desktop dist:mac
 ```
 
-This runs `electron-vite build` and `electron-builder --mac --arm64`. The `beforePack` hook (`apps/desktop/scripts/before-pack.cjs`) compiles the Swift macOS helper and runs `apps/desktop/scripts/bundle-inference-runtime.cjs`, which stages a relocatable inference runtime at `apps/desktop/build/inference/` containing:
+`pnpm build` populates the workspace `dist/` exports consumed by the desktop build. `dist:mac` runs `electron-vite build` and `electron-builder --mac --arm64`. The `beforePack` hook (`apps/desktop/scripts/before-pack.cjs`) compiles the Swift macOS helper and runs `apps/desktop/scripts/bundle-inference-runtime.cjs`, which stages a relocatable inference runtime at `apps/desktop/build/inference/` containing:
 
 - a uv-managed standalone CPython (`python/`), validated with `/usr/bin/lipo -archs` to be `arm64`;
 - lock-reproducible dependencies from `services/inference/uv.lock` (exported with `uv export --locked --extra mlx --no-dev --no-emit-project` and installed with `--no-deps --require-hashes`) plus the local `tranquility-inference` package in `site-packages/`;
@@ -58,22 +60,38 @@ The `mlx` extra includes the embedded `espeakng_loader` library/data used for Ko
 
 Packaged macOS builds resolve `Contents/Resources/inference` and launch `python/bin/python3` with an isolated environment (`PYTHONPATH=site-packages`, `PYTHONNOUSERSITE=1`, `PYTHONDONTWRITEBYTECODE=1`, and no inherited `PYTHONHOME`) so Python never writes bytecode into the signed bundle. Development mode continues to use `services/inference` with its `.venv` or `uv` fallback, and `TRANQUILITY_INFERENCE_DIR` / `TRANQUILITY_PYTHON_BIN` still override both modes independently.
 
-### Signing, notarization, and verification
+### Ad-hoc signing and verification
 
-`apps/desktop/electron-builder.yml` enables `hardenedRuntime: true` and `notarize: true`. Electron-builder 26 signs through `@electron/osx-sign`, whose recursive `walkAsync` traversal discovers and signs Mach-O binaries under `Contents` (including the bundled Python executable, `libpython`, and the `.so`/`.dylib` libraries in `site-packages`) using the Developer ID Application identity and hardened runtime. `mac.binaries` additionally lists the top-level executables explicitly: `Contents/Resources/native/macos/tranquility-macos-helper`, `Contents/Resources/inference/python/bin/python3`, and `Contents/Resources/inference/bin/tranquility-avspeech`.
+`apps/desktop/electron-builder.yml` configures ad-hoc signing with `identity: "-"`, `hardenedRuntime: false`, and `notarize: false`. No Apple signing credentials or secrets are required or used. Electron-builder 26 signs through `@electron/osx-sign`, whose recursive `walkAsync` traversal discovers and signs Mach-O binaries under `Contents` (including the bundled Python executable, `libpython`, and the `.so`/`.dylib` libraries in `site-packages`) with an ad-hoc signature. `mac.binaries` additionally lists the top-level executables explicitly: `Contents/Resources/native/macos/tranquility-macos-helper`, `Contents/Resources/inference/python/bin/python3`, and `Contents/Resources/inference/bin/tranquility-avspeech`.
 
-Provide Developer ID signing credentials through the login keychain or `CSC_LINK` / `CSC_KEY_PASSWORD`. Notarization uses one of the electron-builder credential sets: `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` (preferred); `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`; or `APPLE_KEYCHAIN` and `APPLE_KEYCHAIN_PROFILE`. Without notarization credentials, electron-builder logs a warning and skips notarization.
+Expected `dist:mac` outputs on an arm64 macOS host are `dist/mac-arm64/Tranquility.app`, `dist/Tranquility-<version>-arm64.dmg`, and `dist/Tranquility-<version>-arm64-mac.zip` under `apps/desktop/`. Blockmaps may also be produced but are not published.
 
-After packaging, verify the signed bundle and bundled tools:
+After packaging, verify the ad-hoc signed bundle, architecture, and containers from `apps/desktop`:
 
 ```bash
-codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Tranquility.app
-codesign -dv --verbose=4 dist/mac-arm64/Tranquility.app/Contents/Resources/inference/python/bin/python3
-codesign -dv --verbose=4 dist/mac-arm64/Tranquility.app/Contents/Resources/inference/bin/tranquility-avspeech
-spctl --assess --type execute --verbose=2 dist/mac-arm64/Tranquility.app
-xcrun stapler validate dist/mac-arm64/Tranquility.app
-dist/mac-arm64/Tranquility.app/Contents/Resources/inference/bin/tranquility-avspeech voices
+APP=dist/mac-arm64/Tranquility.app
+
+# App signature and nested ad-hoc signatures (expect Signature=adhoc and TeamIdentifier=not set)
+codesign --verify --deep --strict --verbose=2 "$APP"
+for binary in \
+  "$APP/Contents/MacOS/Tranquility" \
+  "$APP/Contents/Resources/native/macos/tranquility-macos-helper" \
+  "$APP/Contents/Resources/inference/bin/tranquility-avspeech" \
+  "$APP/Contents/Resources/inference/python/bin/python3"; do
+  codesign -dv --verbose=4 "$binary"
+done
+lipo -archs "$APP/Contents/MacOS/Tranquility"
+lipo -archs "$APP/Contents/Resources/native/macos/tranquility-macos-helper"
+lipo -archs "$APP/Contents/Resources/inference/bin/tranquility-avspeech"
+lipo -archs "$APP/Contents/Resources/inference/python/bin/python3"
+"$APP/Contents/Resources/inference/bin/tranquility-avspeech" voices
+
+# Container integrity
+hdiutil verify dist/Tranquility-*-arm64.dmg
+unzip -tq dist/Tranquility-*-arm64-mac.zip
 ```
+
+`spctl --assess` rejection and `xcrun stapler validate` failure are expected for ad-hoc builds and are not verification gates.
 
 ## macOS Read-Aloud Shortcut (Option+Fn / Option+S)
 
@@ -88,7 +106,7 @@ Settings → General → **Read-Aloud Shortcut** shows the active shortcut, sile
 
 If Input Monitoring is not granted, Globe/Fn is remapped under Keyboard Shortcuts → Modifier Keys, the keyboard does not emit Fn, or the helper cannot start, Tranquility keeps working with the Option+S fallback and shows: “Option+Fn is unavailable. Using Option+S. Allow Input Monitoring and set Press 🌐/fn key to Do Nothing to use Option+Fn.”
 
-Packaged builds must compile and sign the nested helper with the same Developer ID Application identity, hardened runtime options, and notarization pass as Tranquility; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
+Packaged builds compile and ad-hoc sign the nested helper as part of electron-builder's app signing pass; spawn it directly as a child process (never via `open`, `NSWorkspace`, or a launch agent) so macOS attributes TCC grants to Tranquility's responsible process. In `electron-vite dev`, grant permissions to the launcher/terminal or unsigned Electron binary rather than a packaged app identity.
 
 ## MCP Integration
 
