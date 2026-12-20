@@ -6,6 +6,7 @@ import {
   AnnotationAnchorSchema,
   type Book,
   BookCoverToneSchema,
+  type BookPendingBlob,
   type Bookmark,
   type Chapter,
   type Collection,
@@ -1076,6 +1077,36 @@ export class SqliteLibraryRepository
     return row.total;
   }
 
+  private pendingBlobsForBookRow(row: BookRow): BookPendingBlob[] {
+    if (row.deleted_at !== null || row.epub_sha256 === null) {
+      return [];
+    }
+    const pending: BookPendingBlob[] = [];
+    let hasEpub = false;
+    try {
+      hasEpub = this.blobStore.hasEpub(row.epub_sha256);
+    } catch {
+      hasEpub = false;
+    }
+    if (!hasEpub) {
+      pending.push("epub");
+    }
+    if (row.cover_sha256 !== null) {
+      let hasCover = false;
+      if (row.cover_ext !== null) {
+        try {
+          hasCover = this.blobStore.hasCover(row.cover_sha256, row.cover_ext);
+        } catch {
+          hasCover = false;
+        }
+      }
+      if (!hasCover) {
+        pending.push("cover");
+      }
+    }
+    return pending;
+  }
+
   private toBook(
     row: BookRow,
     preloadedCollectionIds?: string[],
@@ -1110,6 +1141,7 @@ export class SqliteLibraryRepository
       currentChapterId: row.current_chapter_id,
       currentCfi: row.current_cfi,
       ...(row.resume_quote ? { resumeQuote: row.resume_quote } : {}),
+      pendingBlobs: this.pendingBlobsForBookRow(row),
       annotationCount: preloadedAnnotationCount ?? this.countAnnotations(row.id),
       chapters: JSON.parse(row.chapters_json) as Chapter[],
       addedAt: row.added_at,
