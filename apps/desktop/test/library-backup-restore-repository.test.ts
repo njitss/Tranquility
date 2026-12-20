@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -10,7 +10,7 @@ import type {
   SyncCollectionRecord,
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
 
@@ -533,6 +533,15 @@ describe("SQLite Library restore transaction", () => {
     blobStore.putEpubBytes(sharedEpubBytes);
     blobStore.putEpubBytes(oldEpubBytes);
     blobStore.putCover(oldCoverBytes, "jpg");
+    const sharedFolderDir = createTempDir();
+    const sharedEpubDir = join(sharedFolderDir, "Tranquility", "blobs", "epubs");
+    const sharedCoverDir = join(sharedFolderDir, "Tranquility", "blobs", "covers");
+    mkdirSync(sharedEpubDir, { recursive: true });
+    mkdirSync(sharedCoverDir, { recursive: true });
+    const sharedFolderEpubPath = join(sharedEpubDir, `${oldEpubSha}.epub`);
+    const sharedFolderCoverPath = join(sharedCoverDir, `${oldCoverSha}.jpg`);
+    writeFileSync(sharedFolderEpubPath, oldEpubBytes);
+    writeFileSync(sharedFolderCoverPath, oldCoverBytes);
     const seed: LibrarySeedData = {
       books: [
         makeBook("book-old-shared", {
@@ -597,9 +606,65 @@ describe("SQLite Library restore transaction", () => {
     expect(blobStore.hasCover(ARCHIVE_COVER_SHA, "png")).toBe(true);
     expect(blobStore.hasEpub(oldEpubSha)).toBe(false);
     expect(blobStore.hasCover(oldCoverSha, "jpg")).toBe(false);
+    expect(readFileSync(sharedFolderEpubPath)).toEqual(oldEpubBytes);
+    expect(readFileSync(sharedFolderCoverPath)).toEqual(oldCoverBytes);
     expect(existsSync(join(userDataDir, "backups"))).toBe(false);
     const records = repo.exportSyncRecords();
     expect(records.books.every((book) => book.deviceId === repo.deviceId)).toBe(true);
+  });
+
+  it("keeps the restored Library committed when post-commit old-local-blob cleanup fails", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const oldBytes = Buffer.from("old-local-blob-cleanup-failure");
+    const oldSha = blobStore.putEpubBytes(oldBytes).sha256;
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: {
+        books: [
+          makeBook("book-old", {
+            epubSha256: oldSha,
+            coverSha256: null,
+            coverExt: null,
+          }),
+        ],
+        collections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      },
+    });
+    repos.push(repo);
+    const deleteSpy = vi
+      .spyOn(blobStore, "deleteIfUnreferenced")
+      .mockImplementation((kind, sha256, isReferenced, ext) => {
+        if (sha256 === oldSha) {
+          throw new Error("old blob delete failed");
+        }
+        return false;
+      });
+
+    expect(() =>
+      repo.restoreLibraryBackup(
+        emptyRecords({
+          books: [
+            makeArchiveBook("book-archive", {
+              coverSha256: null,
+              coverExt: null,
+            }),
+          ],
+        }),
+      ),
+    ).not.toThrow();
+
+    expect(deleteSpy).toHaveBeenCalledWith("epub", oldSha, false, undefined);
+    await expect(repo.getBook("book-archive")).resolves.toMatchObject({
+      title: "Archive book-archive",
+    });
+    await expect(repo.getBook("book-old")).resolves.toBeNull();
+    expect(blobStore.hasEpub(oldSha)).toBe(true);
+    deleteSpy.mockRestore();
   });
 
   it("rolls back the database transaction on failure and keeps existing Library and blobs intact", async () => {

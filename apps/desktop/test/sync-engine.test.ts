@@ -1784,4 +1784,117 @@ describe("SyncEngine restore hold", () => {
     });
     expect(harness.settings.get().storage.syncPaused).toBe(false);
   });
+
+  it("aborts and awaits an in-flight connect during a restore hold without persisting partial connection state", async () => {
+    const gate = deferred<void>();
+    const harness = createHarness({ folderPath: null });
+    harness.world.hooks.onValidate = async () => {
+      await gate.promise;
+    };
+
+    let connectSettled = false;
+    const connectPromise = harness.engine.connectSyncFolder(FOLDER).then((result) => {
+      connectSettled = true;
+      return result;
+    });
+    expect(harness.world.bindings).toHaveLength(1);
+    expect(harness.world.lastBinding().signal.aborted).toBe(false);
+
+    let holdSettled = false;
+    const holdPromise = harness.engine.beginRestoreHold().then((hold) => {
+      holdSettled = true;
+      return hold;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(harness.world.lastBinding().signal.aborted).toBe(true);
+    expect(holdSettled).toBe(false);
+    expect(connectSettled).toBe(false);
+
+    await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
+      status: "error",
+      reason: "folder-unavailable",
+    });
+    await harness.engine.setSyncPaused(true);
+    await harness.engine.disconnectSyncFolder();
+    expect(harness.world.bindings).toHaveLength(1);
+    expect(harness.settings.get().storage).toMatchObject({
+      syncFolderPath: null,
+      syncPaused: false,
+      lastSyncedAt: null,
+    });
+
+    gate.resolve();
+    const hold = await holdPromise;
+    expect(holdSettled).toBe(true);
+    await expect(connectPromise).resolves.toEqual({
+      status: "error",
+      reason: "folder-unavailable",
+    });
+    expect(connectSettled).toBe(true);
+    expect(harness.settings.get().storage.syncFolderPath).toBeNull();
+    expect(harness.engine.getSyncState()).toEqual({
+      phase: "not-connected",
+      connectedFolderPath: null,
+      lastSyncedAt: null,
+      pendingCount: 0,
+      errorReason: null,
+    });
+
+    await harness.engine.syncNow();
+    expect(harness.world.bindings).toHaveLength(1);
+    await hold.cancel();
+    expect(harness.engine.getSyncState()).toEqual({
+      phase: "not-connected",
+      connectedFolderPath: null,
+      lastSyncedAt: null,
+      pendingCount: 0,
+      errorReason: null,
+    });
+  });
+
+  it("rejects pause, disconnect, and connect mutations while restore validation is holding sync and restores consistent state on cancel", async () => {
+    const harness = createHarness({ lastSyncedAt: "2026-12-19T00:00:00.000Z" });
+    const startup = waitForState(
+      harness.engine,
+      (state) => state.phase === "synced" && state.lastSyncedAt === FIXED_NOW,
+    );
+    harness.engine.start();
+    await startup;
+    const validateBeforeHold = harness.world.ops("validate").length;
+
+    const hold = await harness.engine.beginRestoreHold();
+    await expect(harness.engine.setSyncPaused(true)).resolves.toMatchObject({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+    });
+    await expect(harness.engine.disconnectSyncFolder()).resolves.toMatchObject({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+    });
+    await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
+      status: "error",
+      reason: "folder-unavailable",
+    });
+    expect(harness.settings.get().storage).toMatchObject({
+      syncFolderPath: FOLDER,
+      syncPaused: false,
+      lastSyncedAt: FIXED_NOW,
+    });
+    expect(harness.world.bindings).toHaveLength(1);
+    expect(harness.world.ops("validate")).toHaveLength(validateBeforeHold);
+
+    await hold.cancel();
+
+    expect(harness.engine.getSyncState()).toMatchObject({
+      phase: "synced",
+      connectedFolderPath: FOLDER,
+      lastSyncedAt: FIXED_NOW,
+      errorReason: null,
+    });
+    expect(harness.settings.get().storage.syncPaused).toBe(false);
+    expect(harness.settings.get().storage.syncFolderPath).toBe(FOLDER);
+    await harness.engine.syncNow();
+    expect(harness.world.ops("validate")).toHaveLength(validateBeforeHold + 1);
+  });
 });

@@ -109,11 +109,12 @@ interface SyncCycle {
 
 interface ConnectOperation {
   readonly controller: AbortController;
+  readonly done: Promise<void>;
 }
 
 interface RestoreHoldState {
   depth: number;
-  readonly priorState: SyncStateSnapshot;
+  priorState: SyncStateSnapshot;
   completed: boolean;
   ready: Promise<void>;
 }
@@ -291,7 +292,7 @@ export class SyncEngine {
   }
 
   start(): void {
-    if (this.disposed) {
+    if (this.disposed || this.restoreHold) {
       return;
     }
     const storage = this.options.settingsStore.get().storage;
@@ -402,19 +403,61 @@ export class SyncEngine {
   private async suspendForRestore(state: RestoreHoldState): Promise<void> {
     this.clearDebounceTimer();
     this.dirty = false;
+    const pending: Promise<unknown>[] = [];
     const cycle = this.cycle;
     if (cycle) {
       cycle.controller.abort();
-      try {
-        await cycle.promise;
-      } catch {
-        // An aborted in-flight cycle settling with failure is still awaited.
-      }
+      pending.push(cycle.promise.catch(() => undefined));
+    }
+    const connectOperation = this.connectOperation;
+    if (connectOperation) {
+      connectOperation.controller.abort();
+      pending.push(connectOperation.done.catch(() => undefined));
+    }
+    if (pending.length > 0) {
+      await Promise.all(pending);
     }
     if (this.restoreHold !== state || this.disposed) {
       return;
     }
+    state.priorState = this.stateAfterRestoreSuspension(this.restorableState());
     this.updateState(state.priorState);
+  }
+
+  private stateAfterRestoreSuspension(fallback: SyncStateSnapshot): SyncStateSnapshot {
+    const storage = this.options.settingsStore.get().storage;
+    if (storage.syncFolderPath === null) {
+      return {
+        phase: "not-connected",
+        connectedFolderPath: null,
+        lastSyncedAt: storage.lastSyncedAt,
+        pendingCount: 0,
+        errorReason: null,
+      };
+    }
+    if (storage.syncPaused) {
+      return {
+        phase: "paused",
+        connectedFolderPath: storage.syncFolderPath,
+        lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
+        pendingCount: fallback.pendingCount,
+        errorReason: null,
+      };
+    }
+    if (fallback.connectedFolderPath === storage.syncFolderPath && fallback.phase === "error") {
+      return {
+        ...fallback,
+        connectedFolderPath: storage.syncFolderPath,
+        lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
+      };
+    }
+    return {
+      phase: "synced",
+      connectedFolderPath: storage.syncFolderPath,
+      lastSyncedAt: storage.lastSyncedAt ?? fallback.lastSyncedAt,
+      pendingCount: fallback.pendingCount,
+      errorReason: null,
+    };
   }
 
   private async releaseRestoreHold(state: RestoreHoldState, completed: boolean): Promise<void> {
@@ -433,7 +476,7 @@ export class SyncEngine {
       return;
     }
     if (!state.completed) {
-      this.updateState(state.priorState);
+      this.updateState(this.stateAfterRestoreSuspension(state.priorState));
       return;
     }
     const storage = this.options.settingsStore.get().storage;
@@ -461,7 +504,7 @@ export class SyncEngine {
   }
 
   async setSyncPaused(paused: boolean): Promise<SyncStateSnapshot> {
-    if (this.disposed || this.connectOperation) {
+    if (this.disposed || this.connectOperation || this.restoreHold) {
       return this.getSyncState();
     }
     const storage = this.options.settingsStore.get().storage;
@@ -487,7 +530,7 @@ export class SyncEngine {
   }
 
   async connectSyncFolder(folderPath: string): Promise<SyncConnectResult> {
-    if (this.disposed) {
+    if (this.disposed || this.restoreHold) {
       return { status: "error", reason: "folder-unavailable" };
     }
     this.abortCurrentWork();
@@ -497,7 +540,32 @@ export class SyncEngine {
     const previousState = this.restorableState();
     const previousStoragePath = this.options.settingsStore.get().storage.syncFolderPath;
     const controller = new AbortController();
-    this.connectOperation = { controller };
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    this.connectOperation = { controller, done };
+    try {
+      return await this.runConnectSyncFolder(
+        folderPath,
+        controller,
+        previousState,
+        previousStoragePath,
+      );
+    } finally {
+      if (this.connectOperation?.controller === controller) {
+        this.connectOperation = null;
+      }
+      resolveDone();
+    }
+  }
+
+  private async runConnectSyncFolder(
+    folderPath: string,
+    controller: AbortController,
+    previousState: SyncStateSnapshot,
+    previousStoragePath: string | null,
+  ): Promise<SyncConnectResult> {
     const signal = controller.signal;
     let transport: SyncTransport | null = null;
     let abortListener: (() => void) | null = null;
@@ -656,7 +724,7 @@ export class SyncEngine {
   }
 
   async disconnectSyncFolder(): Promise<SyncStateSnapshot> {
-    if (this.disposed) {
+    if (this.disposed || this.restoreHold) {
       return this.getSyncState();
     }
     this.clearDebounceTimer();

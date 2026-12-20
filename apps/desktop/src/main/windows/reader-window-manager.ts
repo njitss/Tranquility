@@ -25,6 +25,7 @@ export class ReaderWindowManager {
   private readonly options: ReaderWindowManagerOptions;
   private focusedBookId: string | null = null;
   private destroyed = false;
+  private openGeneration = 0;
 
   constructor(options: ReaderWindowManagerOptions) {
     this.options = options;
@@ -85,10 +86,14 @@ export class ReaderWindowManager {
     if (this.destroyed) {
       throw new Error("ReaderWindowManager has been destroyed");
     }
+    const openGeneration = this.openGeneration;
 
     const book = await this.options.libraryRepository.getBook(bookId);
     if (this.destroyed) {
       throw new Error("ReaderWindowManager has been destroyed");
+    }
+    if (openGeneration !== this.openGeneration) {
+      throw new Error("Reading Room window open was cancelled.");
     }
     if (!book) {
       throw new Error(`Book not found: ${bookId}`);
@@ -151,14 +156,15 @@ export class ReaderWindowManager {
     });
 
     win.on("closed", () => {
-      if (this.windows.get(bookId) === win) {
-        this.windows.delete(bookId);
-        if (this.focusedBookId === bookId) {
-          this.setFocusedBookId(null);
-        }
-        this.notifyWindowCountChange();
-        this.options.onBookWindowClosed?.(bookId);
+      if (this.windows.get(bookId) !== win) {
+        return;
       }
+      this.windows.delete(bookId);
+      if (this.focusedBookId === bookId) {
+        this.setFocusedBookId(null);
+      }
+      this.notifyWindowCountChange();
+      this.options.onBookWindowClosed?.(bookId);
     });
 
     const loadTask = this.options.rendererDevUrl
@@ -203,13 +209,16 @@ export class ReaderWindowManager {
   }
 
   closeAllReaderWindows(): void {
+    this.openGeneration += 1;
+    this.pendingOpens.clear();
     this.setFocusedBookId(null);
-    const activeWindows = [...this.windows.values()];
+    const activeWindows = [...this.windows.entries()];
     this.windows.clear();
-    for (const win of activeWindows) {
+    for (const [bookId, win] of activeWindows) {
       if (!win.isDestroyed()) {
         win.destroy();
       }
+      this.options.onBookWindowClosed?.(bookId);
     }
     this.notifyWindowCountChange();
   }
