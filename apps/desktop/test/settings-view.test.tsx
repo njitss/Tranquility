@@ -597,7 +597,15 @@ describe("SettingsView", () => {
     });
 
     // Search terms reveal the card from General search
-    for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
+    for (const term of [
+      "MCP",
+      "server",
+      "Claude Code",
+      "Claude Desktop",
+      "Cursor",
+      "Codex",
+      "Gemini",
+    ]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("mcp-server-card")).toBeVisible();
       expect(screen.queryByTestId("read-aloud-section")).not.toBeInTheDocument();
@@ -710,9 +718,31 @@ describe("SettingsView", () => {
     expect(guidance).toHaveTextContent(/Windows/i);
     expect(guidance).toHaveTextContent(/ACLs/i);
 
-    // Collapsible Connect an AI client section reveals snippets using the current URL/token
+    // Collapsible Connect an AI client section shows a client dropdown with one snippet at a time
     expect(within(card).queryByTestId("mcp-snippet-claude-code-cli")).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: /^Connect an AI client$/i }));
+
+    const securityNote = within(card).getByTestId("mcp-connect-security-note");
+    expect(securityNote).toHaveAttribute("role", "note");
+    expect(securityNote).toHaveTextContent(
+      "These snippets include your current URL and token for local setup. Do not paste the token into shared or committed configuration files; prefer environment variables or your client's secret prompt, and regenerate the token if it is exposed.",
+    );
+
+    const clientSelect = within(card).getByLabelText("AI client");
+    expect(clientSelect).toHaveValue("claude-code-cli");
+    expect(
+      within(clientSelect)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "Claude Code CLI",
+      "Claude Code .mcp.json",
+      "Cursor / VS Code / Copilot JSON",
+      "Codex TOML",
+      "Gemini CLI",
+      "Generic Streamable HTTP",
+      "Claude Desktop (stdio bridge)",
+    ]);
 
     const snippetIds = [
       "claude-code-cli",
@@ -723,40 +753,59 @@ describe("SettingsView", () => {
       "generic-http",
     ];
     for (const id of snippetIds) {
+      fireEvent.change(clientSelect, { target: { value: id } });
       const snippet = within(card).getByTestId(`mcp-snippet-${id}`);
       expect(snippet.textContent).toContain(url);
       expect(snippet.textContent).toContain(rotatedToken);
       expect(snippet.textContent).not.toContain(token);
+      for (const otherId of [...snippetIds, "claude-desktop-stdio"]) {
+        if (otherId !== id) {
+          expect(within(card).queryByTestId(`mcp-snippet-${otherId}`)).not.toBeInTheDocument();
+        }
+      }
+      expect(securityNote).toBeVisible();
     }
+    expect(within(card).queryByTestId("mcp-snippet-claude-code-cli")).not.toBeInTheDocument();
+    fireEvent.change(clientSelect, { target: { value: "claude-code-cli" } });
     expect(within(card).getByTestId("mcp-snippet-claude-code-cli")).toHaveTextContent(
       "claude mcp add --transport http tranquility",
     );
+    fireEvent.change(clientSelect, { target: { value: "claude-code-json" } });
     expect(within(card).getByTestId("mcp-snippet-claude-code-json")).toHaveTextContent(
       '"mcpServers"',
     );
+    fireEvent.change(clientSelect, { target: { value: "cursor-vscode-copilot-json" } });
     expect(within(card).getByTestId("mcp-snippet-cursor-vscode-copilot-json")).toHaveTextContent(
       '"servers"',
     );
+    fireEvent.change(clientSelect, { target: { value: "codex-toml" } });
     expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent(
       "bearer_token_env_var",
     );
     expect(within(card).getByTestId("mcp-snippet-codex-toml")).toHaveTextContent("http_headers");
+    fireEvent.change(clientSelect, { target: { value: "gemini-cli" } });
     expect(within(card).getByTestId("mcp-snippet-gemini-cli")).toHaveTextContent(
       "gemini mcp add --transport http",
     );
+    fireEvent.change(clientSelect, { target: { value: "generic-http" } });
     expect(within(card).getByTestId("mcp-snippet-generic-http")).toHaveTextContent(
       "Authorization: Bearer <token>",
     );
-    expect(within(card).getByTestId("mcp-connect-security-note")).toHaveTextContent(
-      /Do not paste the token into shared or committed configuration files/i,
+    fireEvent.change(clientSelect, { target: { value: "claude-desktop-stdio" } });
+    expect(within(card).getByTestId("mcp-snippet-claude-desktop-stdio")).toHaveTextContent(
+      '"command": "tranquility-mcp"',
     );
 
-    // Snippet Copy action copies the exact snippet including the current URL/token
+    // Snippet Copy action copies the selected snippet including the current URL/token
+    fireEvent.change(clientSelect, { target: { value: "claude-code-cli" } });
     const claudeCode = within(card).getByTestId("mcp-snippet-code-claude-code-cli-0").textContent;
     await act(async () => {
       fireEvent.click(within(card).getByTestId("mcp-snippet-copy-claude-code-cli-0"));
     });
     expect(writeText).toHaveBeenLastCalledWith(claudeCode);
+    expect(within(card).getByTestId("mcp-snippet-copy-claude-code-cli-0")).toHaveTextContent(
+      "Copied",
+    );
   });
 
   it("renders the Preload Read-Aloud Model General switch with tooltip copy, toggle states, and search terms", () => {

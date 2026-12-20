@@ -17,6 +17,14 @@ describe("MCP documentation", () => {
     expect(readme).toMatch(/not both/i);
   });
 
+  it("documents the client dropdown, single-snippet view, and security banner", () => {
+    expect(readme).toMatch(/pick your AI client from a dropdown/i);
+    expect(readme).toMatch(/shows only that client's copyable setup snippet/i);
+    expect(readme).toMatch(/current URL and token/i);
+    expect(readme).toMatch(/Do not paste the token into shared or committed configuration files/i);
+    expect(readme).toMatch(/regenerate the token if it is exposed/i);
+  });
+
   it("documents client snippets without encouraging literal tokens in committed configs", () => {
     expect(readme).toMatch(/claude mcp add --transport http/);
     expect(readme).toMatch(/\.mcp\.json/);
