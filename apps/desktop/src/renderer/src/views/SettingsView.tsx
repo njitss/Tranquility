@@ -35,6 +35,7 @@ import {
   type PartialAppSettings,
   type PartialReaderFormatting,
   type PronunciationEntry,
+  type ReadAloudSleepTimerMode,
   type ReaderFormatting,
   ReaderFormattingSchema,
   STOPPED_MCP_SERVER_STATUS,
@@ -267,6 +268,14 @@ const SETTINGS_NAV_SECTIONS = [
       "Per-book",
       "Book override",
       "Preview",
+      "Sleep timer",
+      "Sleep",
+      "Timer",
+      "End of chapter",
+      "15m",
+      "30m",
+      "45m",
+      "60m",
     ],
     icon: AudioLines,
   },
@@ -1467,6 +1476,23 @@ export function SettingsView({
     }
   };
 
+  const handleSelectSleepTimer = useCallback(
+    (mode: ReadAloudSleepTimerMode) => {
+      if (!bridge || typeof bridge.setReadAloudSleepTimer !== "function") {
+        return;
+      }
+      void bridge
+        .setReadAloudSleepTimer({ mode })
+        .then((snapshot) => {
+          if (snapshot) {
+            setDesktopState((prev) => ({ ...prev, readAloudTimer: snapshot }));
+          }
+        })
+        .catch(() => {});
+    },
+    [bridge],
+  );
+
   const handleRequestMicrophonePermission = async () => {
     if (!bridge || typeof bridge.requestMicrophonePermission !== "function") {
       return;
@@ -1907,6 +1933,8 @@ export function SettingsView({
                 onDeleteCache={() => void handleDeleteCache()}
                 onSpeak={(text) => void handleSpeak(text)}
                 onStop={() => void handleStopSpeech()}
+                sleepTimer={desktopState.readAloudTimer}
+                onSelectSleepTimer={handleSelectSleepTimer}
                 pronunciationLexicon={{
                   entries: pronunciationEntries,
                   bookEntries: pronunciationBookEntries,

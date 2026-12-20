@@ -21,7 +21,14 @@ import {
   type ReadAloudSleepTimerSnapshot,
   formatReadAloudSleepTimerRemaining,
 } from "@tranquility/shared";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { NARRATION_SPEED_PRESETS, formatNarrationSpeed } from "./narration-speed.js";
 import type { ReadAloudStatus } from "./read-aloud-controller.js";
 
@@ -148,11 +155,20 @@ export function ReadAloudFab({
     sleepTimer.mode === "end-of-chapter"
       ? null
       : formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs);
-  const timerLabel = !timerArmed
-    ? "Sleep timer off"
-    : sleepTimer.mode === "end-of-chapter"
+  const timerLabel =
+    sleepTimer.mode === "end-of-chapter"
       ? "Sleep timer: stops at the end of this chapter"
-      : `Sleep timer: ${timerReadout} remaining`;
+      : sleepTimer.mode !== "off"
+        ? `Sleep timer: ${timerReadout} remaining`
+        : "Sleep timer off";
+  // Keep Stitch pill padding/gap while widening for the extra narration and active timer controls.
+  const pillStyle = {
+    "--tq-fab-open-width": !timerArmed
+      ? "340px"
+      : sleepTimer.mode === "end-of-chapter"
+        ? "368px"
+        : "404px",
+  } as CSSProperties;
 
   const renderSpinner = (className?: string) => (
     <svg
@@ -261,6 +277,7 @@ export function ReadAloudFab({
         expanded={expanded}
         rest={restIcon}
         className="border-outline-variant/85"
+        style={pillStyle}
       >
         <button
           type="button"
@@ -268,7 +285,7 @@ export function ReadAloudFab({
           aria-label="Previous paragraph"
           title="Previous paragraph"
           onClick={onPrevParagraph}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={PilcrowLeft} size="sm" />
         </button>
@@ -278,10 +295,10 @@ export function ReadAloudFab({
           aria-label="Previous sentence"
           title="Previous sentence"
           onClick={onPrev}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <svg
-            className="w-5 h-5"
+            className="w-[18px] h-[18px]"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -301,9 +318,9 @@ export function ReadAloudFab({
           aria-label={playButtonLabel}
           title={playButtonTitle}
           onClick={isPlaying ? onPause : onPlay}
-          className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shadow-sm hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shadow-sm hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          {isLoading ? renderSpinner() : <Icon icon={isPlaying ? Pause : Play} size="sm" />}
+          {isLoading ? renderSpinner() : <Icon icon={isPlaying ? Pause : Play} size="lg" />}
         </button>
 
         <button
@@ -311,10 +328,10 @@ export function ReadAloudFab({
           aria-label="Next sentence"
           title="Next sentence"
           onClick={onNext}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <svg
-            className="w-5 h-5"
+            className="w-[18px] h-[18px]"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -334,7 +351,7 @@ export function ReadAloudFab({
           aria-label="Next paragraph"
           title="Next paragraph"
           onClick={onNextParagraph}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high active:scale-90 transition-all duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           <Icon icon={PilcrowRight} size="sm" />
         </button>
@@ -343,9 +360,9 @@ export function ReadAloudFab({
           type="button"
           aria-label="Stop Read-Aloud"
           onClick={onStop}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-error active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-error active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          <Icon icon={Square} size="xs" />
+          <Icon icon={Square} size="md" />
         </button>
 
         <span aria-hidden="true" className="w-px h-4 bg-outline-variant/80 shrink-0" />
@@ -354,27 +371,24 @@ export function ReadAloudFab({
           type="button"
           aria-label="Read-Aloud playback speed"
           onClick={() => onSpeedChange(nextSpeed(speed))}
-          className="px-1.5 py-0.5 rounded-full font-mono text-mono-sm font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="shrink-0 whitespace-nowrap px-2 py-1 rounded-full font-mono text-[11px] font-medium tabular-nums text-primary hover:bg-surface-container-high active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
           {formatNarrationSpeed(speed)}
         </button>
 
-        <button
-          type="button"
-          aria-label={timerLabel}
-          title={timerLabel}
-          aria-haspopup="dialog"
-          aria-expanded={narrationSettingsOpen}
-          onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
-          className={
-            timerArmed
-              ? "px-2 py-1 rounded-full inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-on-surface bg-primary/10 hover:bg-primary/18 active:scale-95 transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              : "inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          }
-        >
-          <Icon icon={Clock} size={timerArmed ? "xs" : "sm"} />
-          {timerArmed && timerReadout !== null ? <span>{timerReadout}</span> : null}
-        </button>
+        {timerArmed ? (
+          <button
+            type="button"
+            aria-label={timerLabel}
+            title={timerLabel}
+            aria-haspopup="dialog"
+            onClick={onOpenSleepTimer ?? onOpenNarrationSettings}
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-primary/10 px-2 font-mono text-[11px] font-medium tabular-nums text-on-surface transition-colors duration-state-change hover:bg-primary/18 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Icon icon={Clock} size="xs" />
+            {timerReadout !== null ? <span>{timerReadout}</span> : null}
+          </button>
+        ) : null}
 
         <button
           ref={narrationTriggerRef}
@@ -384,9 +398,9 @@ export function ReadAloudFab({
           aria-haspopup="dialog"
           aria-expanded={narrationSettingsOpen}
           onClick={onOpenNarrationSettings}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary shrink-0"
+          className="inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-full text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         >
-          <Icon icon={MoreHorizontal} size="sm" />
+          <Icon icon={MoreHorizontal} size="md" />
         </button>
       </FabPill>
       {children}

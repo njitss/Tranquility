@@ -2243,21 +2243,6 @@ export function ReadingRoomView({
     void window.tranquility?.openSettings?.({ section: "read-aloud" }).catch(() => {});
   }, []);
 
-  const handleSelectSleepTimer = useCallback((mode: ReadAloudSleepTimerMode) => {
-    const bridge = window.tranquility;
-    if (typeof bridge?.setReadAloudSleepTimer !== "function") {
-      return;
-    }
-    void bridge
-      .setReadAloudSleepTimer({ mode })
-      .then((snapshot) => {
-        if (snapshot) {
-          setReadAloudTimer(snapshot);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   useEffect(() => {
     if (!readAloudFabVisible && narrationPopoverOpen) {
       setNarrationPopoverOpen(false);
@@ -2727,7 +2712,7 @@ export function ReadingRoomView({
           sleepTimer={readAloudTimer}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
-          onOpenSleepTimer={() => setNarrationPopoverOpen(true)}
+          onOpenSleepTimer={handleOpenReadAloudSettings}
           narrationTriggerRef={narrationTriggerRef}
         >
           <NarrationPopover
@@ -2742,8 +2727,6 @@ export function ReadingRoomView({
             readiness={narrationReadiness}
             hasSpokenPlace={readAloudState.hasSpokenPlace}
             spokenPlaceNotice={readAloudState.spokenPlaceNotice}
-            sleepTimer={readAloudTimer}
-            onSelectSleepTimer={handleSelectSleepTimer}
             onUpdateOverrides={handleUpdateNarrationOverrides}
             onResetOverrides={handleResetNarrationOverrides}
             onOpenReadAloudSettings={handleOpenReadAloudSettings}

@@ -6,6 +6,7 @@ import {
   Card,
   ChevronRight,
   CircleCheck,
+  Clock,
   Cpu,
   Field,
   FieldLabel,
@@ -29,6 +30,7 @@ import {
 import {
   type ActiveSlotStatus,
   type AppSettings,
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type JsonSchemaProperty,
   type ModelDescriptor,
   type ModelDownloadProgressEvent,
@@ -37,7 +39,10 @@ import {
   type OverlayPhase,
   type PartialAppSettings,
   type ProviderDescriptor,
+  type ReadAloudSleepTimerMode,
+  type ReadAloudSleepTimerSnapshot,
   formatNarrationEngineLabel,
+  formatReadAloudSleepTimerRemaining,
   makeNarrationEngineKey,
   narrationEngineSupportsExpressiveness,
 } from "@tranquility/shared";
@@ -70,6 +75,8 @@ export interface ReadAloudSectionProps {
   onDeleteCache: () => void;
   onSpeak: (text: string) => void;
   onStop: () => void;
+  sleepTimer?: ReadAloudSleepTimerSnapshot;
+  onSelectSleepTimer?: (mode: ReadAloudSleepTimerMode) => void;
   pronunciationLexicon: PronunciationLexiconCardProps;
 }
 
@@ -77,6 +84,20 @@ const QWEN3_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
 
 const PROVIDER_SUBSECTION_TITLE = "Provider & Voice";
 const TUNE_SUBSECTION_TITLE = "Tune your model";
+const SLEEP_TIMER_SUBSECTION_TITLE = "Sleep timer";
+
+const SLEEP_TIMER_OPTIONS: ReadonlyArray<{
+  mode: ReadAloudSleepTimerMode;
+  label: string;
+  ariaLabel?: string;
+}> = [
+  { mode: "off", label: "Off" },
+  { mode: "end-of-chapter", label: "End of chapter" },
+  { mode: "15m", label: "15m", ariaLabel: "15m — 15 minutes" },
+  { mode: "30m", label: "30m", ariaLabel: "30m — 30 minutes" },
+  { mode: "45m", label: "45m", ariaLabel: "45m — 45 minutes" },
+  { mode: "60m", label: "60m", ariaLabel: "60m — 60 minutes" },
+];
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) {
@@ -125,7 +146,7 @@ function statusBadge(slotState: ModelLifecycleState) {
 }
 
 /**
- * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, and Pronunciation Lexicon subsections.
+ * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, Sleep timer, and Pronunciation Lexicon subsections.
  */
 export function ReadAloudSection({
   settings,
@@ -147,11 +168,14 @@ export function ReadAloudSection({
   onDeleteCache,
   onSpeak,
   onStop,
+  sleepTimer = DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  onSelectSleepTimer,
   pronunciationLexicon,
 }: ReadAloudSectionProps) {
   const [testText, setTestText] = useState("Tranquility reads aloud with calm local precision.");
   const [providerExpanded, setProviderExpanded] = useState(false);
   const [tuneExpanded, setTuneExpanded] = useState(false);
+  const [sleepTimerExpanded, setSleepTimerExpanded] = useState(false);
 
   useEffect(() => {
     if (deepLinkToken !== null) {
@@ -307,6 +331,34 @@ export function ReadAloudSection({
     showPause ||
     showTestPlayback ||
     Object.keys(remainingProperties).length > 0;
+  const sleepTimerTitleMatches =
+    sectionMatches ||
+    matchesSearch(
+      searchQuery,
+      SLEEP_TIMER_SUBSECTION_TITLE,
+      "Sleep timer",
+      "End of chapter",
+      "Timer",
+    );
+  const showSleepTimerSubsection =
+    sleepTimerTitleMatches ||
+    shouldShowRow(
+      searchQuery,
+      false,
+      "Sleep timer",
+      "Sleep",
+      "Timer",
+      "Off",
+      "End of chapter",
+      "15m",
+      "30m",
+      "45m",
+      "60m",
+      "15 minutes",
+      "30 minutes",
+      "45 minutes",
+      "60 minutes",
+    );
   const showPronunciationLexicon = shouldShowRow(
     searchQuery,
     sectionMatches,
@@ -323,6 +375,7 @@ export function ReadAloudSection({
   );
   const providerBodyOpen = providerExpanded || (isSearching && showProviderSubsection);
   const tuneBodyOpen = tuneExpanded || (isSearching && showTuneSubsection);
+  const sleepTimerBodyOpen = sleepTimerExpanded || (isSearching && showSleepTimerSubsection);
 
   const showEngineSelect = shouldShowRow(searchQuery, providerTitleMatches, "Speech Engine");
   const showVoiceSelect = shouldShowRow(searchQuery, providerTitleMatches, "Voice");
@@ -740,6 +793,100 @@ export function ReadAloudSection({
                     </div>
                   </div>
                 ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {showSleepTimerSubsection ? (
+            <div
+              data-testid="sleep-timer-subsection"
+              className="flex flex-col gap-2 border-t border-outline-variant/60 px-2 py-1.5"
+            >
+              <div className="flex flex-col gap-0.5">
+                <div className="flex min-w-0 items-center gap-0.5 self-start">
+                  <button
+                    type="button"
+                    data-testid="sleep-timer-disclosure"
+                    aria-expanded={sleepTimerBodyOpen}
+                    aria-controls="sleep-timer-panel"
+                    onClick={() => setSleepTimerExpanded((expanded) => !expanded)}
+                    className="group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon
+                      icon={Clock}
+                      size="xs"
+                      className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
+                    />
+                    <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+                      {SLEEP_TIMER_SUBSECTION_TITLE}
+                    </h3>
+                    <Icon
+                      icon={ChevronRight}
+                      size="xs"
+                      className={cn(
+                        "shrink-0 text-on-surface-variant transition-transform duration-state-change",
+                        sleepTimerBodyOpen && "rotate-90",
+                      )}
+                    />
+                  </button>
+                  <InfoTooltip label="About Sleep timer">
+                    <span>
+                      Stop Read-Aloud automatically after a set time or at the end of the chapter.
+                    </span>
+                  </InfoTooltip>
+                </div>
+                <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+                  Stop Read-Aloud automatically after a set time or at the end of the chapter.
+                </p>
+              </div>
+
+              <div
+                id="sleep-timer-panel"
+                hidden={!sleepTimerBodyOpen}
+                data-testid="sleep-timer-panel"
+                className="flex flex-col gap-2.5 pt-1"
+              >
+                {sleepTimer.mode !== "off" ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-ui text-[12px] text-on-surface-variant">
+                      Active timer
+                    </span>
+                    <span
+                      role="timer"
+                      aria-live="off"
+                      className="text-right font-mono text-[11px] tabular-nums text-primary"
+                    >
+                      {sleepTimer.mode === "end-of-chapter"
+                        ? "Stops at the end of this chapter."
+                        : `Stops in ${formatReadAloudSleepTimerRemaining(sleepTimer.remainingMs)}.`}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-3 gap-1">
+                  {SLEEP_TIMER_OPTIONS.map((option) => {
+                    const selected = sleepTimer.mode === option.mode;
+                    return (
+                      <button
+                        key={option.mode}
+                        type="button"
+                        aria-label={option.ariaLabel}
+                        aria-pressed={selected}
+                        disabled={!sleepTimer.available}
+                        onClick={() => onSelectSleepTimer?.(option.mode)}
+                        className={cn(
+                          "py-1 rounded-sm font-label text-[11px] transition-colors duration-state-change cursor-pointer",
+                          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                          "disabled:opacity-50 disabled:cursor-not-allowed",
+                          selected
+                            ? "bg-primary text-on-primary"
+                            : "bg-surface-container text-on-surface-variant hover:text-on-surface",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : null}
