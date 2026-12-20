@@ -340,6 +340,7 @@ describe("AppShell", () => {
       const fieldNotes = within(destinations).getByRole("radio", { name: "Field Notes" });
       const craft = within(destinations).getByRole("radio", { name: "Craft & Design" });
       const studio = within(destinations).getByRole("radio", { name: "Studio" });
+      expect(studio).toBeDisabled();
       expect(
         within(destinations).queryByRole("radio", { name: "Ceramics" }),
       ).not.toBeInTheDocument();
@@ -431,23 +432,25 @@ describe("AppShell", () => {
       const topLevel = within(dialog).getByRole("radio", { name: "Top level" });
       const currentParent = within(dialog).getByRole("radio", { name: "Craft & Design" });
       const aesthetics = within(dialog).getByRole("radio", { name: "Aesthetics" });
+      const philosophy = within(dialog).getByRole("radio", { name: "Philosophy" });
+      expect(aesthetics).toBeDisabled();
       fireEvent.click(topLevel);
       expect(moveButton).toBeEnabled();
       fireEvent.click(currentParent);
       expect(moveButton).toBeDisabled();
-      fireEvent.click(aesthetics);
+      fireEvent.click(philosophy);
       expect(moveButton).toBeEnabled();
-      expect(aesthetics).toBeChecked();
+      expect(philosophy).toBeChecked();
 
       const backdrop = dialog.parentElement as HTMLElement;
       fireEvent.click(moveButton);
       await vi.waitFor(() => {
-        expect(moveSpy).toHaveBeenCalledWith("col-ceramics", { parentId: "col-inner" });
+        expect(moveSpy).toHaveBeenCalledWith("col-ceramics", { parentId: "col-target" });
       });
       const busyButton = within(dialog).getByRole("button", { name: "Moving…" });
       expect(busyButton).toBeDisabled();
       expect(within(dialog).getByRole("button", { name: /^Cancel$/ })).toBeDisabled();
-      expect(within(dialog).getByRole("radio", { name: "Aesthetics" })).toBeDisabled();
+      expect(within(dialog).getByRole("radio", { name: "Philosophy" })).toBeDisabled();
       fireEvent.keyDown(document, { key: "Escape" });
       fireEvent.mouseDown(backdrop);
       fireEvent.click(backdrop);
@@ -473,11 +476,12 @@ describe("AppShell", () => {
       const glazeButton = within(nav).getByRole("button", { name: /^Glaze$/ });
       expect(ceramicsButton).toHaveAttribute("aria-current", "page");
       expect(ceramicsButton.closest("ul")).toHaveClass("pl-gutter-md");
-      expect(aestheticsButton.closest("li")).toContainElement(ceramicsButton.closest("li"));
+      expect(expandedPhilosophyRow.closest("li")).toContainElement(aestheticsButton.closest("li"));
+      expect(expandedPhilosophyRow.closest("li")).toContainElement(ceramicsButton.closest("li"));
       expect(ceramicsButton.closest("li")).toContainElement(glazeButton.closest("li"));
       expect(
         (await repository.listCollections()).find((c) => c.id === "col-ceramics")?.parentId,
-      ).toBe("col-inner");
+      ).toBe("col-target");
       expect(await repository.listBooks({ collectionId: "col-ceramics" })).toEqual([
         expect.objectContaining({ id: "book-sample-1" }),
       ]);
@@ -585,7 +589,7 @@ describe("AppShell", () => {
     }
   });
 
-  it("caps Move Collection destination indentation at four steps without limiting hierarchy depth", async () => {
+  it("caps Move Collection destination indentation for legacy deeper Collections and disables destinations beyond three levels", async () => {
     const repository = createTestLibraryRepository({
       collections: [
         testCollection("col-move", "Field Notes", null, "2026-12-01T00:00:00.000Z"),
@@ -611,6 +615,11 @@ describe("AppShell", () => {
         const radio = within(dialog).getByRole("radio", { name: `Level ${level}` });
         const parentList = radio.closest("ul");
         expect(parentList, `Level ${level} destination list`).not.toBeNull();
+        if (level <= 2) {
+          expect(radio).toBeEnabled();
+        } else {
+          expect(radio).toBeDisabled();
+        }
         if (level <= 5) {
           expect(parentList).toHaveClass("pl-gutter-md");
         } else {
@@ -626,7 +635,7 @@ describe("AppShell", () => {
     }
   });
 
-  it("caps sidebar Collection indentation at four steps without limiting hierarchy depth", async () => {
+  it("renders legacy Collections beyond three levels readable with capped indentation", async () => {
     const repository = createTestLibraryRepository({
       collections: [
         testCollection("col-level-1", "Level 1", null, "2026-12-01T00:00:01.000Z"),
@@ -882,6 +891,84 @@ describe("AppShell", () => {
         ceramicsButton.compareDocumentPosition(stonewareButton) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("hides child Collection creation at level 3 and disables Move destinations that exceed depth 3", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        testCollection("col-parent", "Parent", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-child", "Child", "col-parent", "2026-11-16T10:00:00.000Z"),
+        testCollection("col-grandchild", "Grandchild", "col-child", "2026-11-17T10:00:00.000Z"),
+        testCollection("col-other", "Other", null, "2026-11-18T10:00:00.000Z"),
+        testCollection("col-other-child", "Other Child", "col-other", "2026-11-19T10:00:00.000Z"),
+        testCollection(
+          "col-other-grandchild",
+          "Other Grandchild",
+          "col-other-child",
+          "2026-11-20T10:00:00.000Z",
+        ),
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+
+      const grandchildRow = await within(nav).findByRole("group", {
+        name: "Collection Grandchild",
+      });
+      expect(
+        within(grandchildRow).queryByRole("button", { name: "New Collection Inside Grandchild" }),
+      ).not.toBeInTheDocument();
+      const { menu: grandchildMenu } = await openCollectionOptions(grandchildRow, "Grandchild");
+      expect(
+        within(grandchildMenu).queryByRole("button", {
+          name: "New Collection Inside Grandchild",
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(grandchildMenu).getByRole("button", { name: "Rename Collection Grandchild" }),
+      ).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      const childRow = within(nav).getByRole("group", { name: "Collection Child" });
+      expect(
+        within(childRow).getByRole("button", { name: "New Collection Inside Child" }),
+      ).toBeInTheDocument();
+      const { menu: childMenu } = await openCollectionOptions(childRow, "Child");
+      fireEvent.click(within(childMenu).getByRole("button", { name: "Move Collection Child" }));
+      const childDialog = await screen.findByRole("dialog", { name: /Move Collection Child/ });
+      expect(within(childDialog).getByRole("radio", { name: "Top level" })).toBeEnabled();
+      expect(within(childDialog).getByRole("radio", { name: "Parent" })).toBeEnabled();
+      expect(within(childDialog).getByRole("radio", { name: "Other" })).toBeEnabled();
+      expect(within(childDialog).getByRole("radio", { name: "Other Child" })).toBeDisabled();
+      expect(within(childDialog).getByRole("radio", { name: "Other Grandchild" })).toBeDisabled();
+      expect(within(childDialog).queryByRole("radio", { name: "Child" })).not.toBeInTheDocument();
+      expect(
+        within(childDialog).queryByRole("radio", { name: "Grandchild" }),
+      ).not.toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "Escape" });
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: /Move Collection Child/ }),
+        ).not.toBeInTheDocument();
+      });
+
+      const { menu: grandchildMoveMenu } = await openCollectionOptions(grandchildRow, "Grandchild");
+      fireEvent.click(
+        within(grandchildMoveMenu).getByRole("button", { name: "Move Collection Grandchild" }),
+      );
+      const grandchildDialog = await screen.findByRole("dialog", {
+        name: /Move Collection Grandchild/,
+      });
+      expect(within(grandchildDialog).getByRole("radio", { name: "Other Child" })).toBeEnabled();
+      expect(
+        within(grandchildDialog).getByRole("radio", { name: "Other Grandchild" }),
+      ).toBeDisabled();
     } finally {
       restore();
     }

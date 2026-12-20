@@ -398,6 +398,42 @@ describe("NarrationPopover", () => {
     expect(within(dialog).getByLabelText("Voice")).toHaveValue("inherit");
   });
 
+  it("uses Settings-style full-width dropdown fields without clipping long inherited labels", () => {
+    const customVoiceProvider = makeProvider(
+      "qwen3-tts-base",
+      "Qwen3-TTS Custom Voice",
+      "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+      "Qwen3-TTS 1.7B Base (8-bit)",
+      [{ id: "clara", name: "Clara" }],
+      true,
+    );
+    render(
+      <NarrationHarness
+        providers={[customVoiceProvider]}
+        globalTts={{
+          ...BASE_GLOBAL,
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+          voiceId: "clara",
+        }}
+      />,
+    );
+    const { dialog } = openDialog();
+    const engineSelect = within(dialog).getByLabelText("Speech Engine");
+    const voiceSelect = within(dialog).getByLabelText("Voice");
+    const inheritedLabel = "Inherit global (Custom Voices (1.7B))";
+
+    expect(within(engineSelect).getByRole("option", { name: inheritedLabel })).toHaveTextContent(
+      inheritedLabel,
+    );
+    for (const select of [engineSelect, voiceSelect]) {
+      expect(select).toHaveClass("w-full", "py-1.5");
+      expect(select).not.toHaveClass("max-w-[180px]");
+      expect(select.parentElement).toHaveClass("flex", "flex-col");
+    }
+    expect(engineSelect.className).toBe(voiceSelect.className);
+  });
+
   it("lists Custom Voices when present and keeps unavailable stored engine/voice choices visible", () => {
     const providerWithCustom = makeProvider(
       "mock-tts",
@@ -499,7 +535,7 @@ describe("NarrationPopover", () => {
       modelId: "kokoro-model",
       voiceId: "af_heart",
     };
-    render(
+    const unsupportedGlobalRender = render(
       <NarrationHarness
         globalTts={kokoroGlobal}
         initialOverrides={{
@@ -518,6 +554,112 @@ describe("NarrationPopover", () => {
     expect(
       within(dialog).queryByText("Expressiveness isn’t supported by this Speech Engine."),
     ).toBeNull();
+    unsupportedGlobalRender.unmount();
+
+    // Global engine lacks expressiveness but the book stores an override: note is relevant and reset works.
+    render(
+      <NarrationHarness
+        globalTts={kokoroGlobal}
+        initialOverrides={{
+          id: "book-1",
+          bookId: "book-1",
+          providerId: null,
+          modelId: null,
+          voiceId: null,
+          speed: null,
+          expressiveness: 0.5,
+        }}
+      />,
+    );
+    ({ dialog } = openDialog());
+    expect(within(dialog).queryByRole("slider", { name: "Narration expressiveness" })).toBeNull();
+    expect(
+      within(dialog).getByText("Expressiveness isn’t supported by this Speech Engine."),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeEnabled();
+  });
+
+  it("updates capability-gated controls and voice options when switching engines while preserving unsupported stored overrides", () => {
+    const onUpdate = vi.fn();
+    render(<NarrationHarness onUpdate={onUpdate} />);
+    const { dialog } = openDialog();
+    const engineSelect = within(dialog).getByLabelText("Speech Engine");
+    const voiceSelect = within(dialog).getByLabelText("Voice");
+
+    fireEvent.change(within(dialog).getByRole("slider", { name: "Narration expressiveness" }), {
+      target: { value: "80" },
+    });
+    expect(onUpdate).toHaveBeenLastCalledWith({ expressiveness: 0.8 });
+
+    fireEvent.change(engineSelect, { target: { value: "kokoro-tts::kokoro-model" } });
+    expect(within(dialog).queryByRole("slider", { name: "Narration expressiveness" })).toBeNull();
+    expect(
+      within(dialog).getByText("Expressiveness isn’t supported by this Speech Engine."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("option", { name: "Alba (English)" })).toBeNull();
+    expect(within(dialog).getByRole("option", { name: "Heart (US English)" })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Style Instruction|Pitch|Volume|Sentence Pause/)).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeEnabled();
+
+    fireEvent.change(engineSelect, { target: { value: "inherit" } });
+    const restoredSlider = within(dialog).getByRole("slider", {
+      name: "Narration expressiveness",
+    });
+    expect(restoredSlider).toHaveValue("80");
+    expect(
+      within(dialog).queryByText("Expressiveness isn’t supported by this Speech Engine."),
+    ).toBeNull();
+    expect(within(voiceSelect).getByRole("option", { name: "Alba (English)" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeEnabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset to global" }));
+    expect(within(dialog).getByRole("slider", { name: "Narration expressiveness" })).toHaveValue(
+      "35",
+    );
+    expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeDisabled();
+  });
+
+  it("never renders per-book attributes outside the Narration Settings contract when a model advertises them", () => {
+    const expressiveProvider = makeProvider(
+      "expressive-tts",
+      "Expressive TTS",
+      "expressive-model",
+      "Expressive Model",
+      [{ id: "voice-1", name: "Voice One" }],
+      true,
+    );
+    expressiveProvider.capabilities.native_pitch = true;
+    expressiveProvider.settings_schema.properties = {
+      expressiveness: {
+        type: "number",
+        title: "Expressiveness",
+        default: 0.35,
+        minimum: 0,
+        maximum: 1,
+        step: 0.05,
+      },
+      instruct: { type: "string", title: "Style Instruction", default: "" },
+      volume: { type: "number", title: "Volume", default: 1, minimum: 0, maximum: 1.5 },
+    };
+    render(
+      <NarrationHarness
+        providers={[expressiveProvider]}
+        globalTts={{
+          ...BASE_GLOBAL,
+          providerId: "expressive-tts",
+          modelId: "expressive-model",
+          voiceId: "voice-1",
+        }}
+      />,
+    );
+    const { dialog } = openDialog();
+    expect(
+      within(dialog).getByRole("slider", { name: "Narration expressiveness" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Style Instruction|Pitch|Volume|Sentence Pause/)).toBeNull();
+    expect(
+      within(dialog).queryByRole("slider", { name: /Pitch|Volume|Sentence Pause/i }),
+    ).toBeNull();
   });
 
   it("shows Expressiveness slider with Use global/Using global semantics when supported", () => {
@@ -526,6 +668,7 @@ describe("NarrationPopover", () => {
     const { dialog } = openDialog();
     const slider = within(dialog).getByRole("slider", { name: "Narration expressiveness" });
     const card = slider.closest(".tq-nested-card") as HTMLElement;
+    expect(card).toHaveClass("flex", "flex-col", "gap-2.5");
     expect(slider).toHaveValue("35");
     expect(within(card).getByText("35%")).toBeInTheDocument();
     expect(within(card).getByText("Using global")).toBeInTheDocument();

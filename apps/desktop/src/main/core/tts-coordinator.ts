@@ -18,6 +18,7 @@ import {
   type TTSSpeakResponse,
   type TTSStreamEvent,
   compilePronunciationLexicon,
+  narrationEngineSupportsExpressiveness,
   normalizePronunciationKey,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
@@ -738,7 +739,10 @@ export class TTSQueueCoordinator {
   ): EffectiveSpeechSettings {
     const providers = this.deps.getTtsProviders?.() ?? [];
     const provider = providers.find((candidate) => candidate.id === settings.tts.providerId);
-    const supportsExpressiveness = provider ? Boolean(provider.capabilities.expressiveness) : true;
+    const model = provider?.models.find((candidate) => candidate.id === settings.tts.modelId);
+    const supportsExpressiveness = provider
+      ? narrationEngineSupportsExpressiveness(provider, model)
+      : true;
     return {
       providerId: settings.tts.providerId,
       modelId: settings.tts.modelId,

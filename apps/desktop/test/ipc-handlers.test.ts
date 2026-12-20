@@ -658,6 +658,27 @@ describe("registerIpcHandlers", () => {
       kind: "palette",
     });
 
+    const depthRoot = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Depth Root" },
+    })) as { id: string };
+    const depthChild = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Depth Child", parentId: depthRoot.id },
+    })) as { id: string };
+    const depthGrandchild = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Depth Grandchild", parentId: depthChild.id },
+    })) as { id: string };
+    const depthOtherRoot = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Depth Other Root" },
+    })) as { id: string };
+    const depthOtherChild = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Depth Other Child", parentId: depthOtherRoot.id },
+    })) as { id: string };
+
     // Failed mutations do not broadcast LIBRARY_CHANGED
     aliveWin.webContents.send.mockClear();
     await expect(
@@ -674,6 +695,19 @@ describe("registerIpcHandlers", () => {
         input: { parentId: null },
       }),
     ).rejects.toThrow();
+    await expect(
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "createCollection",
+        input: { name: "Depth Too Deep", parentId: depthGrandchild.id },
+      }),
+    ).rejects.toThrow(/3 levels/i);
+    await expect(
+      invoke(IPC_CHANNELS.LIBRARY_CALL, {
+        method: "moveCollection",
+        collectionId: depthChild.id,
+        input: { parentId: depthOtherChild.id },
+      }),
+    ).rejects.toThrow(/3 levels/i);
     expect(aliveWin.webContents.send).not.toHaveBeenCalled();
   });
 

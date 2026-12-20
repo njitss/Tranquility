@@ -1,4 +1,5 @@
 import {
+  type ImportEpubBatchResult,
   type LibraryChangeEvent,
   type LibraryRepository,
   type LibraryRpcRequest,
@@ -166,6 +167,19 @@ const DISPATCH_TABLE: { [M in LibraryRpcRequest["method"]]: DispatchEntry<M> } =
       const res = result as { status?: string; book?: { id: string } };
       if ((res.status === "imported" || res.status === "restored") && res.book) {
         return { kind: "library", bookId: res.book.id };
+      }
+      return null;
+    },
+  },
+  importEpubs: {
+    execute: (repo, req) => repo.importEpubs(req.filePaths),
+    changeEvent: (_req, result) => {
+      const res = result as ImportEpubBatchResult;
+      if (
+        res.status === "completed" &&
+        res.results.some((item) => item.status === "imported" || item.status === "restored")
+      ) {
+        return { kind: "library" };
       }
       return null;
     },

@@ -385,4 +385,57 @@ describe("Narration Settings resolution", () => {
       voiceSource: "global",
     });
   });
+
+  it("supports expressiveness when the effective provider or model settings_schema defines it", () => {
+    const expressivenessProperty = {
+      type: "number" as const,
+      title: "Expressiveness",
+      default: 0.35,
+      minimum: 0,
+      maximum: 1,
+      step: 0.05,
+    };
+    const modelSchemaProvider = makeProvider({
+      capabilities: { ...providerA.capabilities, expressiveness: false },
+      models: [
+        {
+          ...baseModel,
+          settings_schema: {
+            type: "object",
+            properties: { expressiveness: expressivenessProperty },
+            required: [],
+            additionalProperties: false,
+          },
+        },
+      ],
+    });
+    const providerSchema = makeProvider({
+      capabilities: { ...providerA.capabilities, expressiveness: false },
+      settings_schema: {
+        type: "object",
+        properties: { expressiveness: expressivenessProperty },
+        required: [],
+        additionalProperties: false,
+      },
+    });
+
+    for (const provider of [modelSchemaProvider, providerSchema]) {
+      expect(
+        resolveEffectiveNarrationSettings({
+          override: null,
+          global: {
+            providerId: "provider-a",
+            modelId: "model-a",
+            voiceId: "voice-a",
+            speed: 1,
+            expressiveness: 0.4,
+          },
+          providers: [provider],
+        }),
+      ).toMatchObject({
+        supportsExpressiveness: true,
+        expressiveness: 0.4,
+      });
+    }
+  });
 });

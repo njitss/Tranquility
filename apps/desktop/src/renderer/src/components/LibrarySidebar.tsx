@@ -41,8 +41,11 @@ import {
 } from "react";
 import {
   type CollectionTreeNode,
+  MAX_COLLECTION_DEPTH,
   MAX_COLLECTION_INDENT_STEPS,
   buildCollectionTree,
+  canCreateCollectionInside,
+  canMoveCollectionToParent,
 } from "../lib/collection-tree.js";
 
 const THEME_LABELS: Record<AppTheme, string> = {
@@ -95,6 +98,7 @@ export interface LibrarySidebarProps {
 
 interface CollectionOptionsMenuProps {
   collection: Collection;
+  canCreateInside: boolean;
   onRename: (collection: Collection) => void;
   onCreateInside: (collection: Collection) => void;
   onMove: (collection: Collection) => void;
@@ -104,6 +108,7 @@ interface CollectionOptionsMenuProps {
 
 function CollectionOptionsMenu({
   collection,
+  canCreateInside,
   onRename,
   onCreateInside,
   onMove,
@@ -151,18 +156,20 @@ function CollectionOptionsMenu({
           <Icon icon={PenLine} size="xs" />
           <span>Rename Collection</span>
         </button>
-        <button
-          type="button"
-          aria-label={`New Collection Inside ${collection.name}`}
-          onClick={() => {
-            setOpen(false);
-            onCreateInside(collection);
-          }}
-          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <Icon icon={Plus} size="xs" />
-          <span>New Collection Inside</span>
-        </button>
+        {canCreateInside ? (
+          <button
+            type="button"
+            aria-label={`New Collection Inside ${collection.name}`}
+            onClick={() => {
+              setOpen(false);
+              onCreateInside(collection);
+            }}
+            className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Icon icon={Plus} size="xs" />
+            <span>New Collection Inside</span>
+          </button>
+        ) : null}
         <button
           type="button"
           aria-label={`Move Collection ${collection.name}`}
@@ -326,6 +333,9 @@ export function LibrarySidebar({
   };
 
   const openCreationForm = (parentId: string | null = null) => {
+    if (parentId !== null && !canCreateCollectionInside(collections, parentId)) {
+      return;
+    }
     setRenamingCollectionId(null);
     setRenameName("");
     setCollectionName("");
@@ -426,6 +436,9 @@ export function LibrarySidebar({
     if (destination === (movingCollection.parentId ?? null)) {
       return;
     }
+    if (!canMoveCollectionToParent(collections, movingCollection.id, destination)) {
+      return;
+    }
     const movedCollectionId = movingCollection.id;
     setMoving(true);
     setMoveError(false);
@@ -451,15 +464,26 @@ export function LibrarySidebar({
         return null;
       }
       const selected = moveDestination === collection.id;
+      const isCurrentParent = movingCollection?.parentId === collection.id;
+      const destinationAllowed = movingCollection
+        ? isCurrentParent ||
+          canMoveCollectionToParent(collections, movingCollection.id, collection.id)
+        : true;
+      const destinationDisabled = moving || !destinationAllowed;
       return (
         <li key={collection.id} className="min-w-0">
           <label
+            title={
+              destinationAllowed
+                ? undefined
+                : `Collections can be nested up to ${MAX_COLLECTION_DEPTH} levels.`
+            }
             className={cn(
-              "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left cursor-pointer transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
-              selected
-                ? "bg-primary/10 text-on-surface"
-                : "text-on-surface-variant hover:bg-surface-container",
-              moving && "opacity-60 cursor-not-allowed",
+              "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
+              selected ? "bg-primary/10 text-on-surface" : "text-on-surface-variant",
+              destinationDisabled
+                ? "opacity-60 cursor-not-allowed"
+                : "hover:bg-surface-container cursor-pointer",
             )}
           >
             <input
@@ -467,8 +491,12 @@ export function LibrarySidebar({
               name={moveDestinationGroupName}
               value={collection.id}
               checked={selected}
-              onChange={() => setMoveDestination(collection.id)}
-              disabled={moving}
+              onChange={() => {
+                if (destinationAllowed) {
+                  setMoveDestination(collection.id);
+                }
+              }}
+              disabled={destinationDisabled}
               className="sr-only"
             />
             <span className="flex items-center gap-gutter-sm min-w-0">
@@ -510,6 +538,7 @@ export function LibrarySidebar({
       const isActive = activeRoute === "library" && activeCollectionId === collection.id;
       const isRenaming = renamingCollectionId === collection.id;
       const isCreatingInside = creatingCollection && creatingParentId === collection.id;
+      const canCreateInside = depth < MAX_COLLECTION_DEPTH - 1;
       const hasChildren = children.length > 0;
       const expanded = !collapsedCollectionIds.has(collection.id);
       return (
@@ -589,21 +618,24 @@ export function LibrarySidebar({
                 </button>
                 <CollectionOptionsMenu
                   collection={collection}
+                  canCreateInside={canCreateInside}
                   onRename={openRenameForm}
                   onCreateInside={(target) => openCreationForm(target.id)}
                   onMove={openMoveModal}
                   onDelete={setDeletingCollection}
                   registerTrigger={registerCollectionTrigger}
                 />
-                <button
-                  type="button"
-                  aria-label={`New Collection Inside ${collection.name}`}
-                  title="New Collection Inside"
-                  onClick={() => openCreationForm(collection.id)}
-                  className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <Icon icon={Plus} size="xs" />
-                </button>
+                {canCreateInside ? (
+                  <button
+                    type="button"
+                    aria-label={`New Collection Inside ${collection.name}`}
+                    title="New Collection Inside"
+                    onClick={() => openCreationForm(collection.id)}
+                    className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon icon={Plus} size="xs" />
+                  </button>
+                ) : null}
               </div>
             )}
           </fieldset>
@@ -617,7 +649,7 @@ export function LibrarySidebar({
               {renderCollectionNodes(children, depth + 1)}
             </ul>
           ) : null}
-          {isCreatingInside ? (
+          {isCreatingInside && canCreateInside ? (
             <form
               onSubmit={(event) => void handleSubmit(event)}
               className={cn(
@@ -663,6 +695,17 @@ export function LibrarySidebar({
         </li>
       );
     });
+
+  const currentMoveParentId = movingCollection?.parentId ?? null;
+  const canMoveToTopLevel =
+    !movingCollection ||
+    currentMoveParentId === null ||
+    canMoveCollectionToParent(collections, movingCollection.id, null);
+  const selectedMoveDestinationAllowed =
+    !movingCollection ||
+    moveDestination === currentMoveParentId ||
+    canMoveCollectionToParent(collections, movingCollection.id, moveDestination);
+  const topLevelMoveDisabled = moving || !canMoveToTopLevel;
 
   return (
     <aside
@@ -970,12 +1013,19 @@ export function LibrarySidebar({
             className="tq-nested-card p-2 bg-surface-container-lowest/80 dark:bg-surface-container-low/80 flex flex-col gap-0.5"
           >
             <label
+              title={
+                canMoveToTopLevel
+                  ? undefined
+                  : `Collections can be nested up to ${MAX_COLLECTION_DEPTH} levels.`
+              }
               className={cn(
-                "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left cursor-pointer transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
+                "w-full px-2.5 py-1.5 rounded-sm flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change focus-within:outline-2 focus-within:outline-primary",
                 moveDestination === null
                   ? "bg-primary/10 text-on-surface"
-                  : "text-on-surface-variant hover:bg-surface-container",
-                moving && "opacity-60 cursor-not-allowed",
+                  : "text-on-surface-variant",
+                topLevelMoveDisabled
+                  ? "opacity-60 cursor-not-allowed"
+                  : "hover:bg-surface-container cursor-pointer",
               )}
             >
               <input
@@ -983,8 +1033,12 @@ export function LibrarySidebar({
                 name={moveDestinationGroupName}
                 value=""
                 checked={moveDestination === null}
-                onChange={() => setMoveDestination(null)}
-                disabled={moving}
+                onChange={() => {
+                  if (canMoveToTopLevel) {
+                    setMoveDestination(null);
+                  }
+                }}
+                disabled={topLevelMoveDisabled}
                 className="sr-only"
               />
               <span className="flex items-center gap-gutter-sm min-w-0">
@@ -1020,7 +1074,9 @@ export function LibrarySidebar({
             </Button>
             <Button
               variant="primary"
-              disabled={moving || moveDestination === (movingCollection.parentId ?? null)}
+              disabled={
+                moving || moveDestination === currentMoveParentId || !selectedMoveDestinationAllowed
+              }
               onClick={() => void handleConfirmMove()}
             >
               {moving ? "Moving…" : "Move"}

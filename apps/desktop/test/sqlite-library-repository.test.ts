@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Book } from "@tranquility/shared";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
 import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
@@ -890,6 +890,63 @@ describe("SqliteLibraryRepository", () => {
     expect(createdOrder).toEqual([parent.id, otherRoot.id, child.id, grandchild.id]);
   });
 
+  it("limits Collection nesting to three levels while keeping existing deeper rows readable", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const parent = await repo.createCollection({ name: "Parent" });
+    const child = await repo.createCollection({ name: "Child", parentId: parent.id });
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+    await expect(
+      repo.createCollection({ name: "Too Deep", parentId: grandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+
+    const otherParent = await repo.createCollection({ name: "Other Parent" });
+    const otherChild = await repo.createCollection({
+      name: "Other Child",
+      parentId: otherParent.id,
+    });
+    const otherGrandchild = await repo.createCollection({
+      name: "Other Grandchild",
+      parentId: otherChild.id,
+    });
+    await expect(repo.moveCollection(child.id, { parentId: otherChild.id })).rejects.toThrow(
+      /3 levels/i,
+    );
+    const moved = await repo.moveCollection(child.id, { parentId: otherParent.id });
+    expect(moved.parentId).toBe(otherParent.id);
+
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      const now = "2026-01-01T00:00:00.000Z";
+      const insert = rawDb.prepare(`
+        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, NULL, ?)
+      `);
+      insert.run("col-legacy-4", "Legacy 4", grandchild.id, now, now, repo.deviceId);
+      insert.run("col-legacy-5", "Legacy 5", "col-legacy-4", now, now, repo.deviceId);
+    } finally {
+      rawDb.close();
+    }
+
+    const legacyCollections = await repo.listCollections();
+    expect(legacyCollections.find((c) => c.id === "col-legacy-5")?.parentId).toBe("col-legacy-4");
+    await expect(
+      repo.createCollection({ name: "Legacy Child", parentId: "col-legacy-4" }),
+    ).rejects.toThrow(/3 levels/i);
+    await expect(
+      repo.moveCollection("col-legacy-4", { parentId: otherGrandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+    const flattened = await repo.moveCollection("col-legacy-4", { parentId: null });
+    expect(flattened.parentId).toBeNull();
+  });
+
   it("promotes direct children on delete with fresh metadata and scoped tombstones", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
@@ -1169,11 +1226,11 @@ describe("SqliteLibraryRepository", () => {
   it("imports valid EPUBs, deduplicates active imports, restores soft-deleted ones, and rejects invalid files atomically", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    let pickedPath: string | null = null;
+    let pickedPaths: string[] | null = null;
     const repo = await SqliteLibraryRepository.open({
       userDataDir,
       blobStore,
-      pickEpubFile: async () => pickedPath,
+      pickEpubFiles: async () => pickedPaths,
     });
     openRepos.push(repo);
 
@@ -1191,7 +1248,7 @@ describe("SqliteLibraryRepository", () => {
     // 3. Valid EPUB import via picker
     const validPath = join(userDataDir, "stoic.epub");
     writeFileSync(validPath, createMinimalEpubBuffer("Discourses", "Epictetus", "Philosophy"));
-    pickedPath = validPath;
+    pickedPaths = [validPath];
     const imported = await repo.importEpub();
     expect(imported.status).toBe("imported");
     if (imported.status !== "imported") {
@@ -1223,6 +1280,101 @@ describe("SqliteLibraryRepository", () => {
     }
     expect(restored.book.id).toBe(imported.book.id);
     expect(await repo.getBook(imported.book.id)).not.toBeNull();
+  });
+
+  it("imports multiple selected EPUBs in order with per-file restore, duplicate, and error outcomes without aborting", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    let pickedPaths: string[] | null = null;
+    const pickEpubFiles = vi.fn(async () => pickedPaths);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      pickEpubFiles,
+    });
+    openRepos.push(repo);
+
+    const restorePath = join(userDataDir, "revive.epub");
+    const activePath = join(userDataDir, "active.epub");
+    const newPath = join(userDataDir, "new.epub");
+    const badPath = join(userDataDir, "bad.epub");
+    writeFileSync(restorePath, createMinimalEpubBuffer("Revive", "Author A", "Fiction"));
+    writeFileSync(activePath, createMinimalEpubBuffer("Active Dup", "Author B", "History"));
+    writeFileSync(newPath, createMinimalEpubBuffer("Batch New", "Author C", "Science"));
+    writeFileSync(badPath, "not-an-epub");
+
+    const restoreSeed = await repo.importEpub(restorePath);
+    const activeSeed = await repo.importEpub(activePath);
+    if (restoreSeed.status !== "imported" || activeSeed.status !== "imported") {
+      throw new Error("Expected seeded imports to succeed");
+    }
+    await repo.removeBook(restoreSeed.book.id);
+    const countBeforeBatch = (await repo.listBooks()).length;
+
+    pickedPaths = [restorePath, badPath, activePath, newPath];
+    const batch = await repo.importEpubs();
+
+    expect(pickEpubFiles).toHaveBeenCalledTimes(1);
+    expect(batch.status).toBe("completed");
+    if (batch.status !== "completed") {
+      throw new Error("Expected completed batch");
+    }
+    expect(batch.results.map((result) => result.status)).toEqual([
+      "restored",
+      "error",
+      "duplicate",
+      "imported",
+    ]);
+    expect(batch.results.map((result) => result.filePath)).toEqual([
+      restorePath,
+      badPath,
+      activePath,
+      newPath,
+    ]);
+    expect(batch.results[0]).toMatchObject({
+      status: "restored",
+      book: { id: restoreSeed.book.id, title: "Revive" },
+    });
+    expect(batch.results[1]).toMatchObject({
+      status: "error",
+      filePath: badPath,
+      message: expect.stringContaining("Invalid EPUB archive"),
+    });
+    expect(batch.results[2]).toMatchObject({
+      status: "duplicate",
+      book: { id: activeSeed.book.id, title: "Active Dup" },
+    });
+    const imported = batch.results[3];
+    if (!imported || imported.status !== "imported") {
+      throw new Error("Expected imported result");
+    }
+    expect(imported.book.title).toBe("Batch New");
+    if (!imported.book.epubSha256) {
+      throw new Error("Expected epubSha256");
+    }
+    expect(blobStore.hasEpub(imported.book.epubSha256)).toBe(true);
+
+    const booksAfterBatch = await repo.listBooks();
+    expect(booksAfterBatch.length).toBe(countBeforeBatch + 2);
+    expect(booksAfterBatch.map((book) => book.title)).toEqual(
+      expect.arrayContaining(["Active Dup", "Batch New", "Revive"]),
+    );
+    expect(await repo.getBook(restoreSeed.book.id)).not.toBeNull();
+
+    // Explicit paths do not reopen the picker and an empty/array cancel no-ops.
+    pickEpubFiles.mockClear();
+    const explicit = await repo.importEpubs([badPath]);
+    expect(pickEpubFiles).not.toHaveBeenCalled();
+    expect(explicit).toMatchObject({
+      status: "completed",
+      results: [{ status: "error", filePath: badPath }],
+    });
+
+    pickedPaths = null;
+    await expect(repo.importEpubs()).resolves.toMatchObject({ status: "cancelled" });
+    pickedPaths = [];
+    await expect(repo.importEpubs()).resolves.toMatchObject({ status: "cancelled" });
+    await expect(repo.importEpubs([])).resolves.toMatchObject({ status: "cancelled" });
   });
 
   it("updates Book metadata and cover blobs, cleaning up unreferenced old covers", async () => {

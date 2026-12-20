@@ -15,6 +15,7 @@ import {
   EpubCfiSchema,
   HighlightColorSchema,
   HighlightSchema,
+  ImportEpubBatchResultSchema,
   ImportEpubResultSchema,
   InMemoryLibraryRepository,
   LibraryChangeEventSchema,
@@ -392,6 +393,15 @@ describe("Library domain schemas", () => {
         input: { parentId: "" },
       }),
     ).toThrow();
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "importEpubs",
+        filePaths: ["/tmp/a.epub", "/tmp/b.epub"],
+      }),
+    ).toEqual({
+      method: "importEpubs",
+      filePaths: ["/tmp/a.epub", "/tmp/b.epub"],
+    });
   });
 
   it("supports nested Collections, cycle-free moves, promotion on delete, and membership independence in memory", async () => {
@@ -481,6 +491,93 @@ describe("Library domain schemas", () => {
     expect(afterMiddleDelete.some((c) => c.id === middle.id)).toBe(false);
     expect(afterMiddleDelete.find((c) => c.id === leaf.id)?.parentId).toBe(parent.id);
     expect(afterMiddleDelete.find((c) => c.id === parent.id)?.parentId).toBeNull();
+  });
+
+  it("limits Collection nesting to three levels while keeping existing deeper data readable in memory", async () => {
+    const repo: LibraryRepository = new InMemoryLibraryRepository({
+      ...TEST_LIBRARY_SEED,
+      collections: [],
+    });
+
+    const parent = await repo.createCollection({ name: "Parent" });
+    const child = await repo.createCollection({ name: "Child", parentId: parent.id });
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+
+    await expect(
+      repo.createCollection({ name: "Too Deep", parentId: grandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+
+    const otherParent = await repo.createCollection({ name: "Other Parent" });
+    const otherChild = await repo.createCollection({
+      name: "Other Child",
+      parentId: otherParent.id,
+    });
+    const otherGrandchild = await repo.createCollection({
+      name: "Other Grandchild",
+      parentId: otherChild.id,
+    });
+    await expect(repo.moveCollection(child.id, { parentId: otherChild.id })).rejects.toThrow(
+      /3 levels/i,
+    );
+    await expect(
+      repo.moveCollection(grandchild.id, { parentId: otherGrandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+    const movedSubtree = await repo.moveCollection(child.id, { parentId: otherParent.id });
+    expect(movedSubtree.parentId).toBe(otherParent.id);
+    expect((await repo.listCollections()).find((c) => c.id === grandchild.id)?.parentId).toBe(
+      child.id,
+    );
+
+    const legacy = new InMemoryLibraryRepository({
+      ...TEST_LIBRARY_SEED,
+      collections: [
+        {
+          id: "col-level-1",
+          name: "Level 1",
+          parentId: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          id: "col-level-2",
+          name: "Level 2",
+          parentId: "col-level-1",
+          createdAt: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          id: "col-level-3",
+          name: "Level 3",
+          parentId: "col-level-2",
+          createdAt: "2026-01-03T00:00:00.000Z",
+        },
+        {
+          id: "col-level-4",
+          name: "Level 4",
+          parentId: "col-level-3",
+          createdAt: "2026-01-04T00:00:00.000Z",
+        },
+        {
+          id: "col-level-5",
+          name: "Level 5",
+          parentId: "col-level-4",
+          createdAt: "2026-01-05T00:00:00.000Z",
+        },
+      ],
+    });
+    expect((await legacy.listCollections()).find((c) => c.id === "col-level-5")?.parentId).toBe(
+      "col-level-4",
+    );
+    await expect(
+      legacy.createCollection({ name: "Level 4 Child", parentId: "col-level-3" }),
+    ).rejects.toThrow(/3 levels/i);
+    expect(await legacy.moveCollection("col-level-4", { parentId: "col-level-3" })).toMatchObject({
+      id: "col-level-4",
+      parentId: "col-level-3",
+    });
+    await expect(legacy.moveCollection("col-level-4", { parentId: "col-level-2" })).rejects.toThrow(
+      /3 levels/i,
+    );
+    const flattened = await legacy.moveCollection("col-level-4", { parentId: null });
+    expect(flattened.parentId).toBeNull();
   });
 
   it("projects orphaned and cyclic stored Collections to deterministic effective parents in memory", async () => {
@@ -790,6 +887,26 @@ describe("Library domain schemas", () => {
     );
     expect(importWithPath.status).toBe("stub");
     expect(importWithPath.filePath).toBe("/Users/stijn/Books/sample.epub");
+
+    const cancelledBatch = ImportEpubBatchResultSchema.parse(await repo.importEpubs([]));
+    expect(cancelledBatch.status).toBe("cancelled");
+    const batchWithoutPaths = ImportEpubBatchResultSchema.parse(await repo.importEpubs());
+    expect(batchWithoutPaths.status).toBe("completed");
+    if (batchWithoutPaths.status === "completed") {
+      expect(batchWithoutPaths.results).toHaveLength(1);
+      expect(batchWithoutPaths.results[0]?.status).toBe("stub");
+    }
+    const batchWithPaths = ImportEpubBatchResultSchema.parse(
+      await repo.importEpubs(["/Users/stijn/Books/a.epub", "/Users/stijn/Books/b.epub"]),
+    );
+    expect(batchWithPaths.status).toBe("completed");
+    if (batchWithPaths.status === "completed") {
+      expect(batchWithPaths.results.map((result) => result.status)).toEqual(["stub", "stub"]);
+      expect(batchWithPaths.results.map((result) => result.filePath)).toEqual([
+        "/Users/stijn/Books/a.epub",
+        "/Users/stijn/Books/b.epub",
+      ]);
+    }
 
     const lookup = DefinitionLookupResultSchema.parse(
       await repo.lookupDefinition("  Immobility,  "),
@@ -1130,6 +1247,35 @@ describe("Library domain schemas", () => {
       filePath: "/tmp/corrupt.epub",
       message: "Invalid EPUB archive.",
     });
+
+    const cancelledBatch = ImportEpubBatchResultSchema.parse({
+      status: "cancelled",
+      message: "EPUB import cancelled.",
+    });
+    expect(cancelledBatch.status).toBe("cancelled");
+
+    const importedResult = ImportEpubResultSchema.parse({
+      status: "imported",
+      book: sampleBook,
+      filePath: "/tmp/book.epub",
+      message: "Imported Book",
+    });
+    const completedBatch = ImportEpubBatchResultSchema.parse({
+      status: "completed",
+      results: [importedResult, { status: "error", filePath: "/tmp/bad.epub", message: "Bad" }],
+      message: "Imported 1 book.",
+    });
+    expect(completedBatch.status).toBe("completed");
+    if (completedBatch.status === "completed") {
+      expect(completedBatch.results.map((result) => result.status)).toEqual(["imported", "error"]);
+    }
+    expect(() =>
+      ImportEpubBatchResultSchema.parse({
+        status: "completed",
+        results: [],
+        message: "",
+      }),
+    ).toThrow();
   });
 
   it("supports optional constructor seed overrides without mutating inputs or colliding IDs", async () => {

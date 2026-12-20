@@ -70,6 +70,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
   );
   const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
+  const importEpubs = vi.fn((filePaths?: string[]) => inner.importEpubs(filePaths));
 
   const repository: LibraryRepository = {
     listBooks,
@@ -101,6 +102,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
     clearNarrationSetting: (bookId, field) => inner.clearNarrationSetting(bookId, field),
     resetNarrationSettings: (bookId) => inner.resetNarrationSettings(bookId),
     importEpub,
+    importEpubs,
     lookupDefinition: (term) => inner.lookupDefinition(term),
   };
 
@@ -117,6 +119,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
       updateBook,
       removeBook,
       importEpub,
+      importEpubs,
     },
   };
 }
@@ -460,7 +463,7 @@ describe("LibraryView", () => {
     expect(importBtn).toHaveClass("bg-transparent", "border-0", "rounded-full");
     fireEvent.click(importBtn);
 
-    expect(spies.importEpub).toHaveBeenCalledTimes(1);
+    expect(spies.importEpubs).toHaveBeenCalledTimes(1);
 
     const statusBanner = await screen.findByRole("status");
     expect(statusBanner).toHaveTextContent(/Sprint 2/i);
@@ -558,20 +561,32 @@ describe("LibraryView", () => {
     expect(heroImg).toHaveAttribute("src", `tranquility-blob://covers/${"a".repeat(64)}.png`);
 
     // Error -> alert banner
-    spies.importEpub.mockResolvedValueOnce({
-      status: "error",
-      filePath: "/tmp/corrupt.epub",
-      message: "Corrupt EPUB archive",
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "error",
+          filePath: "/tmp/corrupt.epub",
+          message: "Corrupt EPUB archive",
+        },
+      ],
+      message: "Processed 1 file.",
     });
     fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Corrupt EPUB archive");
 
     // Duplicate -> opens existing book
-    spies.importEpub.mockResolvedValueOnce({
-      status: "duplicate",
-      book: withCover,
-      message: `"${withCover.title}" is already in your Library.`,
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "duplicate",
+          book: withCover,
+          message: `"${withCover.title}" is already in your Library.`,
+        },
+      ],
+      message: "Processed 1 file.",
     });
     fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
     await vi.waitFor(() => {
@@ -579,15 +594,233 @@ describe("LibraryView", () => {
     });
 
     // Cancelled -> no alert/status banner
-    spies.importEpub.mockResolvedValueOnce({
+    spies.importEpubs.mockResolvedValueOnce({
       status: "cancelled",
       message: "EPUB import cancelled.",
     });
     fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
     await vi.waitFor(() => {
-      expect(spies.importEpub).toHaveBeenCalledTimes(3);
+      expect(spies.importEpubs).toHaveBeenCalledTimes(3);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows an aggregate non-blocking notice, refreshes once, and keeps the Library usable for a mixed batch import", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    const duplicateBook = baseBooks[1];
+    if (!first || !duplicateBook) {
+      throw new Error("Expected at least two seeded books");
+    }
+    const importedOne = { ...first, id: "book-batch-imported-1", title: "Batch Imported One" };
+    const importedTwo = { ...first, id: "book-batch-imported-2", title: "Batch Imported Two" };
+    const restoredBook = { ...first, id: "book-batch-restored", title: "Batch Restored" };
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+    await screen.findByRole("article", { name: first.title });
+
+    spies.listBooks.mockClear();
+    spies.listBooks.mockResolvedValueOnce([...baseBooks, importedOne, importedTwo, restoredBook]);
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "imported",
+          book: importedOne,
+          filePath: "/tmp/one.epub",
+          message: 'Imported "Batch Imported One".',
+        },
+        {
+          status: "imported",
+          book: importedTwo,
+          filePath: "/tmp/two.epub",
+          message: 'Imported "Batch Imported Two".',
+        },
+        {
+          status: "restored",
+          book: restoredBook,
+          filePath: "/tmp/restored.epub",
+          message: 'Restored "Batch Restored" to your Library.',
+        },
+        {
+          status: "duplicate",
+          book: duplicateBook,
+          filePath: "/tmp/duplicate.epub",
+          message: `"${duplicateBook.title}" is already in your Library.`,
+        },
+        {
+          status: "error",
+          filePath: "/tmp/corrupt.epub",
+          message: "Corrupt EPUB archive",
+        },
+      ],
+      message: "Processed 5 files.",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Error");
+    expect(alert).toHaveTextContent(
+      "Imported 2 books, restored 1 book, 1 duplicate skipped, 1 file failed: Corrupt EPUB archive.",
+    );
+    expect(await screen.findByRole("article", { name: "Batch Imported One" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Batch Imported Two" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Batch Restored" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: first.title })).toBeInTheDocument();
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(spies.listBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a success summary for a batch without errors and refreshes once", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected a seeded book");
+    }
+    const importedBook = { ...first, id: "book-batch-only-imported", title: "Only Imported" };
+    const restoredBook = { ...first, id: "book-batch-only-restored", title: "Only Restored" };
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+    await screen.findByRole("article", { name: first.title });
+
+    spies.listBooks.mockClear();
+    spies.listBooks.mockResolvedValueOnce([...baseBooks, importedBook, restoredBook]);
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "imported",
+          book: importedBook,
+          filePath: "/tmp/imported.epub",
+          message: 'Imported "Only Imported".',
+        },
+        {
+          status: "restored",
+          book: restoredBook,
+          filePath: "/tmp/restored.epub",
+          message: 'Restored "Only Restored" to your Library.',
+        },
+      ],
+      message: "Processed 2 files.",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    const statusBanner = await screen.findByRole("status");
+    expect(statusBanner).toHaveTextContent("Imported");
+    expect(statusBanner).toHaveTextContent("Imported 1 book, restored 1 book.");
+    expect(await screen.findByRole("article", { name: "Only Imported" })).toBeInTheDocument();
+    expect(spies.listBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it("capitalizes a batch summary that starts with restored outcomes", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected a seeded book");
+    }
+    const restoredOne = { ...first, id: "book-restored-one", title: "Restored One" };
+    const restoredTwo = { ...first, id: "book-restored-two", title: "Restored Two" };
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+    await screen.findByRole("article", { name: first.title });
+
+    spies.listBooks.mockClear();
+    spies.listBooks.mockResolvedValueOnce([...baseBooks, restoredOne, restoredTwo]);
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "restored",
+          book: restoredOne,
+          filePath: "/tmp/restored-one.epub",
+          message: 'Restored "Restored One" to your Library.',
+        },
+        {
+          status: "restored",
+          book: restoredTwo,
+          filePath: "/tmp/restored-two.epub",
+          message: 'Restored "Restored Two" to your Library.',
+        },
+      ],
+      message: "Processed 2 files.",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    const statusBanner = await screen.findByRole("status");
+    expect(statusBanner).toHaveTextContent("Restored");
+    expect(statusBanner).toHaveTextContent("Restored 2 books.");
+    expect(spies.listBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves single-EPUB imported and restored feedback and refresh behavior", async () => {
+    const { repository, spies } = createFakeRepository();
+    const baseBooks = await repository.listBooks();
+    const first = baseBooks[0];
+    if (!first) {
+      throw new Error("Expected a seeded book");
+    }
+    const importedBook = { ...first, id: "book-single-imported", title: "Single Imported" };
+    const restoredBook = { ...first, id: "book-single-restored", title: "Single Restored" };
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+    await screen.findByRole("article", { name: first.title });
+    spies.listBooks.mockClear();
+
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "imported",
+          book: importedBook,
+          filePath: "/tmp/single.epub",
+          message: 'Imported "Single Imported".',
+        },
+      ],
+      message: "Processed 1 file.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    const importedBanner = await screen.findByRole("status");
+    expect(importedBanner).toHaveTextContent("Imported");
+    expect(importedBanner).toHaveTextContent('Imported "Single Imported".');
+    await vi.waitFor(() => {
+      expect(spies.listBooks).toHaveBeenCalledTimes(1);
+    });
+    expect(onOpenBook).not.toHaveBeenCalled();
+
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "restored",
+          book: restoredBook,
+          filePath: "/tmp/restored.epub",
+          message: 'Restored "Single Restored" to your Library.',
+        },
+      ],
+      message: "Processed 1 file.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+
+    await vi.waitFor(() => {
+      const restoredBanner = screen.getByRole("status");
+      expect(restoredBanner).toHaveTextContent("Restored");
+      expect(restoredBanner).toHaveTextContent('Restored "Single Restored" to your Library.');
+    });
+    expect(spies.listBooks).toHaveBeenCalledTimes(2);
+    expect(onOpenBook).not.toHaveBeenCalled();
   });
 
   it("maps cover tones and Library surfaces onto --tq-* design tokens without hardcoded hex or rgba", () => {
@@ -969,6 +1202,38 @@ describe("LibraryView", () => {
     await vi.waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
     });
+  });
+
+  it("keeps top-level Collection creation available alongside legacy Collections nested beyond three levels", async () => {
+    const { repository, spies } = createFakeRepository({
+      collections: [
+        testCollection("col-level-1", "Level 1", null, "2026-11-15T10:00:00.000Z"),
+        testCollection("col-level-2", "Level 2", "col-level-1", "2026-11-16T10:00:00.000Z"),
+        testCollection("col-level-3", "Level 3", "col-level-2", "2026-11-17T10:00:00.000Z"),
+        testCollection("col-level-4", "Level 4", "col-level-3", "2026-11-18T10:00:00.000Z"),
+      ],
+    });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    expect(
+      within(collectionMenu).getByRole("button", { name: "Add to Level 4" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    fireEvent.change(input, { target: { value: "Top Level New" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({ name: "Top Level New" });
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Top Level New",
+    );
+    expect(created?.parentId).toBeNull();
   });
 
   it("edits Book details from the book options menu, falls back to defaults for blank fields, and refreshes the Library", async () => {
@@ -1356,6 +1621,7 @@ describe("LibraryView", () => {
 
     expect(await screen.findByRole("heading", { name: "Philosophy" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Sort books/i)).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Library view mode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Import EPUB/i })).toBeInTheDocument();
@@ -1388,6 +1654,11 @@ describe("LibraryView", () => {
       phenomenologyHeading.compareDocumentPosition(criticismHeading) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    const criticismSection = screen.getByRole("region", { name: /^Criticism/ });
+    expect(
+      within(criticismSection).getByText("No books added directly to this Collection yet."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("No books added directly to this Collection yet.")).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: /^Spatiality/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Grandchild Only")).not.toBeInTheDocument();
     expect(screen.queryByText("Unrelated Poetry")).not.toBeInTheDocument();
@@ -1448,12 +1719,11 @@ describe("LibraryView", () => {
     ).toEqual(["Direct Essays", "Direct Letters"]);
   });
 
-  it("renders honest empty states for a parent Collection with no direct books and for an empty Collection", async () => {
+  it("suppresses the parent Collection empty banner when a child Collection has books and preserves child sections", async () => {
     const collections: Collection[] = [
       testCollection("col-parent", "Parent Shelf", null, "2026-11-01T10:00:00.000Z"),
       testCollection("col-filled", "Filled Child", "col-parent", "2026-11-02T10:00:00.000Z"),
       testCollection("col-child-empty", "Empty Child", "col-parent", "2026-11-03T10:00:00.000Z"),
-      testCollection("col-empty", "Empty Shelf", null, "2026-11-04T10:00:00.000Z"),
     ];
     const books: Book[] = [
       makeTestBook("book-filled", "Child Book", ["col-filled"], {
@@ -1461,18 +1731,14 @@ describe("LibraryView", () => {
       }),
     ];
     const { repository } = createFakeRepository({ collections, books });
-    const { rerender } = render(
+    render(
       <LibraryView repository={repository} activeCollectionId="col-parent" onOpenBook={vi.fn()} />,
     );
 
     expect(await screen.findByRole("heading", { name: "Parent Shelf" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
-    const directEmptyMessages = await screen.findAllByText(
-      "No books added directly to this Collection yet.",
-    );
-    expect(directEmptyMessages).toHaveLength(2);
 
-    const filledSection = screen.getByRole("region", { name: /^Filled Child/ });
+    const filledSection = await screen.findByRole("region", { name: /^Filled Child/ });
     expect(within(filledSection).getByText("Child Book")).toBeInTheDocument();
     expect(
       within(filledSection).queryByText("No books added directly to this Collection yet."),
@@ -1482,15 +1748,58 @@ describe("LibraryView", () => {
     expect(
       within(emptySection).getByText("No books added directly to this Collection yet."),
     ).toBeInTheDocument();
+    const directEmptyMessages = screen.getAllByText(
+      "No books added directly to this Collection yet.",
+    );
+    expect(directEmptyMessages).toHaveLength(1);
+    expect(directEmptyMessages[0]).toBe(
+      within(emptySection).getByText("No books added directly to this Collection yet."),
+    );
+    expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
+  });
+
+  it("shows the parent Collection empty banner when all child Collections are empty", async () => {
+    const collections: Collection[] = [
+      testCollection("col-parent", "Parent Shelf", null, "2026-11-01T10:00:00.000Z"),
+      testCollection(
+        "col-empty-child",
+        "Only Empty Child",
+        "col-parent",
+        "2026-11-02T10:00:00.000Z",
+      ),
+    ];
+    const { repository } = createFakeRepository({ collections, books: [] });
+    render(
+      <LibraryView repository={repository} activeCollectionId="col-parent" onOpenBook={vi.fn()} />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Parent Shelf" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Continue Reading" })).not.toBeInTheDocument();
+    const emptyChildSection = await screen.findByRole("region", { name: /^Only Empty Child/ });
     expect(
-      directEmptyMessages[0]?.compareDocumentPosition(filledSection) &
+      within(emptyChildSection).getByText("No books added directly to this Collection yet."),
+    ).toBeInTheDocument();
+    const directEmptyMessages = screen.getAllByText(
+      "No books added directly to this Collection yet.",
+    );
+    expect(directEmptyMessages).toHaveLength(2);
+    expect(
+      directEmptyMessages[0]?.compareDocumentPosition(emptyChildSection) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(emptyChildSection.contains(directEmptyMessages[0] ?? null)).toBe(false);
     expect(screen.queryByText("No books in this Collection yet.")).not.toBeInTheDocument();
+  });
 
-    rerender(
+  it("renders the truly empty Collection copy for a Collection with no direct books or child Collections", async () => {
+    const collections: Collection[] = [
+      testCollection("col-empty", "Empty Shelf", null, "2026-11-04T10:00:00.000Z"),
+    ];
+    const { repository } = createFakeRepository({ collections, books: [] });
+    render(
       <LibraryView repository={repository} activeCollectionId="col-empty" onOpenBook={vi.fn()} />,
     );
+
     expect(await screen.findByRole("heading", { name: "Empty Shelf" })).toBeInTheDocument();
     expect(await screen.findByText("No books in this Collection yet.")).toBeInTheDocument();
     expect(

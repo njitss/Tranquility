@@ -1,9 +1,15 @@
 import {
   ArrowRight,
+  AudioLines,
   Bookmark,
   Button,
+  Card,
+  Cpu,
+  Field,
+  FieldLabel,
   Icon,
   Info,
+  Network,
   Popover,
   Select,
   Slider,
@@ -27,6 +33,7 @@ import {
   hasNarrationOverrides,
   listNarrationEngineOptions,
   makeNarrationEngineKey,
+  narrationEngineSupportsExpressiveness,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useId, useRef } from "react";
 import {
@@ -75,10 +82,6 @@ const NARRATION_POPOVER_CLASS = cn(
   "p-4 flex flex-col gap-3.5",
 );
 
-const NARRATION_ROW_CLASS = "px-3 py-2.5 flex items-center justify-between gap-3";
-
-const NARRATION_SELECT_CLASS = "min-w-0 flex-1 max-w-[180px] py-1 pl-2 pr-6 font-ui text-[12px]";
-
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
     return 0;
@@ -87,8 +90,8 @@ function clampPercent(value: number): number {
 }
 
 /**
- * Stitch-styled "Narration — For this book" popover with per-book Speech Engine, Voice,
- * capability-gated Expressiveness, quiet fallback/readiness copy, and Settings utility.
+ * "Narration — For this book" popover with Settings-consistent controls, per-book Speech Engine,
+ * Voice, capability-gated Expressiveness, quiet fallback/readiness copy, and Settings utility.
  */
 export function NarrationPopover({
   open,
@@ -187,7 +190,10 @@ export function NarrationPopover({
   const hasExplicitOverrides = hasNarrationOverrides(overrides);
   const speedValue = effective.speed;
   const hasSpeedOverride = overrides?.speed != null;
-  const globalSupportsExpressiveness = Boolean(globalProvider?.capabilities.expressiveness);
+  const globalSupportsExpressiveness = narrationEngineSupportsExpressiveness(
+    globalProvider,
+    globalModel,
+  );
   const hasStoredExpressivenessOverride = overrides?.expressiveness != null;
   const showUnsupportedExpressivenessNote =
     !effective.supportsExpressiveness &&
@@ -320,77 +326,85 @@ export function NarrationPopover({
         </div>
       </div>
 
-      <div className="tq-nested-card bg-surface-container-lowest/90 divide-y divide-outline-variant/60 overflow-hidden">
-        <div className={NARRATION_ROW_CLASS}>
-          <label htmlFor={engineSelectId} className="font-ui text-[13px] text-on-surface shrink-0">
-            Speech Engine
-          </label>
-          <Select
-            id={engineSelectId}
-            value={engineValue}
-            onChange={(event) => handleEngineChange(event.target.value)}
-            className={NARRATION_SELECT_CLASS}
-          >
-            <option value="inherit">Inherit global ({globalEngineLabel})</option>
-            {engineSelectOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-        </div>
+      <Card as="div" variant="nested" className="min-w-0 flex flex-col gap-2.5">
+        <span className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface">
+          <Icon icon={Cpu} size="xs" className="text-on-surface-variant" />
+          <span>Speech Engine &amp; Voice</span>
+        </span>
 
-        <div className={NARRATION_ROW_CLASS}>
-          <label htmlFor={voiceSelectId} className="font-ui text-[13px] text-on-surface shrink-0">
-            Voice
-          </label>
-          <Select
-            id={voiceSelectId}
-            value={voiceValue}
-            onChange={(event) =>
-              onUpdateOverrides({
-                voiceId: event.target.value === "inherit" ? null : event.target.value,
-              })
-            }
-            className={NARRATION_SELECT_CLASS}
-          >
-            <option value="inherit">Inherit global ({globalVoiceName})</option>
-            {customVoiceOptions.length > 0 ? (
-              <>
-                {builtinVoiceOptions.length > 0 ? (
-                  <optgroup label="Built-in Voices">
-                    {builtinVoiceOptions.map((option) => (
+        <div className="grid grid-cols-1 gap-2.5">
+          <Field className="min-w-0">
+            <FieldLabel htmlFor={engineSelectId} className="inline-flex items-center gap-1">
+              <Icon icon={Network} size="xs" />
+              <span>Speech Engine</span>
+            </FieldLabel>
+            <Select
+              id={engineSelectId}
+              value={engineValue}
+              onChange={(event) => handleEngineChange(event.target.value)}
+              className="py-1.5"
+            >
+              <option value="inherit">Inherit global ({globalEngineLabel})</option>
+              {engineSelectOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          <Field className="min-w-0">
+            <FieldLabel htmlFor={voiceSelectId} className="inline-flex items-center gap-1">
+              <Icon icon={AudioLines} size="xs" />
+              <span>Voice</span>
+            </FieldLabel>
+            <Select
+              id={voiceSelectId}
+              value={voiceValue}
+              onChange={(event) =>
+                onUpdateOverrides({
+                  voiceId: event.target.value === "inherit" ? null : event.target.value,
+                })
+              }
+              className="py-1.5"
+            >
+              <option value="inherit">Inherit global ({globalVoiceName})</option>
+              {customVoiceOptions.length > 0 ? (
+                <>
+                  {builtinVoiceOptions.length > 0 ? (
+                    <optgroup label="Built-in Voices">
+                      {builtinVoiceOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  <optgroup label="Custom Voices">
+                    {customVoiceOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
                     ))}
                   </optgroup>
-                ) : null}
-                <optgroup label="Custom Voices">
-                  {customVoiceOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              </>
-            ) : (
-              voiceOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))
-            )}
-          </Select>
+                </>
+              ) : (
+                voiceOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))
+              )}
+            </Select>
+          </Field>
         </div>
-      </div>
+      </Card>
 
-      <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2.5">
+      <Card as="div" variant="nested" className="flex flex-col gap-2.5">
         <Slider
           id={speedInputId}
           label="Speed"
           aria-label="Book narration speed"
-          className="gap-2.5"
           min={0.25}
           max={4.0}
           step={0.05}
@@ -435,10 +449,10 @@ export function NarrationPopover({
             );
           })}
         </div>
-      </div>
+      </Card>
 
       {effective.supportsExpressiveness ? (
-        <div className="tq-nested-card bg-surface-container-lowest/90 p-3">
+        <Card as="div" variant="nested" className="flex flex-col gap-2.5">
           <Slider
             id={expressivenessInputId}
             label="Expressiveness"
@@ -468,7 +482,7 @@ export function NarrationPopover({
               onUpdateOverrides({ expressiveness: Number(event.target.value) / 100 })
             }
           />
-        </div>
+        </Card>
       ) : showUnsupportedExpressivenessNote ? (
         <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">
           <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
@@ -490,7 +504,7 @@ export function NarrationPopover({
         </div>
       ) : null}
 
-      <div className="tq-nested-card bg-surface-container-lowest/90 p-3 flex flex-col gap-2">
+      <Card as="div" variant="nested" className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-ui text-[13px] text-on-surface">Sleep timer</span>
           {sleepTimer.mode === "end-of-chapter" ? (
@@ -536,7 +550,7 @@ export function NarrationPopover({
             );
           })}
         </div>
-      </div>
+      </Card>
 
       {hasSpokenPlace ? (
         <p className="m-0 flex items-start gap-2 px-1 font-ui text-[12px] leading-snug text-on-surface-variant">

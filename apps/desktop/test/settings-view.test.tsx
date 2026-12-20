@@ -1068,6 +1068,31 @@ describe("SettingsView", () => {
     expect(bridge.unloadModel).toHaveBeenCalledWith({ kind: "tts" });
   });
 
+  it("shows Expressiveness when the effective Speech Engine settings_schema declares it even if the capability flag is false", async () => {
+    const providers = createTestProviders();
+    const mockProvider = providers.tts.find((provider) => provider.id === "mock-tts");
+    if (!mockProvider) {
+      throw new Error("Expected Mock TTS provider");
+    }
+    mockProvider.capabilities.expressiveness = false;
+    const { bridge } = createBridgeMock(createTestState({ providers }));
+    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    settings.tts.providerId = "mock-tts";
+    settings.tts.modelId = "mock-tts-qwen-warm";
+    settings.tts.expressiveness = 0.5;
+    const onUpdateSettings = vi.fn();
+
+    render(
+      <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
+    );
+
+    const ttsSection = await screen.findByTestId("read-aloud-section");
+    const expressiveness = within(ttsSection).getByLabelText("Expressiveness");
+    expect(expressiveness).toHaveValue("0.5");
+    fireEvent.change(expressiveness, { target: { value: "0.7" } });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ tts: { expressiveness: 0.7 } });
+  });
+
   it("sends a payload-free owner-aware Stop during pending speech preparation", async () => {
     const stopReadAloudMock = vi.fn().mockResolvedValue(undefined);
     const controlSpeechMock = vi.fn().mockResolvedValue({

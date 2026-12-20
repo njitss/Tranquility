@@ -101,6 +101,15 @@ describe("createIpcLibraryRepository", () => {
     await repo.deleteHighlight(hl.id);
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
+    const batchImport = await repo.importEpubs(["/tmp/a.epub", "/tmp/b.epub"]);
+    expect(batchImport.status).toBe("completed");
+    if (batchImport.status === "completed") {
+      expect(batchImport.results.map((result) => result.status)).toEqual(["stub", "stub"]);
+      expect(batchImport.results.map((result) => result.filePath)).toEqual([
+        "/tmp/a.epub",
+        "/tmp/b.epub",
+      ]);
+    }
     expect(await repo.lookupDefinition("  Haven, ")).toEqual({
       status: "found",
       term: "haven",
@@ -120,8 +129,51 @@ describe("createIpcLibraryRepository", () => {
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(31);
+    expect(libraryCall).toHaveBeenCalledTimes(32);
     expect(emittedEvents.length).toBe(21);
+  });
+
+  it("emits a single library change event when a batch import imports or restores books", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const [book] = await hostRepo.listBooks();
+    if (!book) {
+      throw new Error("Expected a seeded book");
+    }
+    const emittedEvents: unknown[] = [];
+    const importEpubs = vi.fn(async () => ({
+      status: "completed" as const,
+      results: [
+        {
+          status: "imported" as const,
+          book,
+          filePath: "/tmp/a.epub",
+          message: 'Imported "A".',
+        },
+        {
+          status: "restored" as const,
+          book,
+          filePath: "/tmp/b.epub",
+          message: 'Restored "B".',
+        },
+      ],
+      message: "Processed 2 files.",
+    }));
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(
+        { ...hostRepo, importEpubs } as unknown as Parameters<typeof dispatchLibraryRpc>[0],
+        request,
+        (event) => {
+          emittedEvents.push(event);
+        },
+      ),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const result = await repo.importEpubs();
+
+    expect(result.status).toBe("completed");
+    expect(importEpubs).toHaveBeenCalledTimes(1);
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
   });
 
   it("forwards Highlight palette RPC operations, emits palette events only on mutations, and hides raw sync metadata", async () => {
@@ -195,6 +247,36 @@ describe("createIpcLibraryRepository", () => {
     expect(Object.keys(repo)).not.toContain("exportSyncRecords");
     expect(Object.keys(repo)).not.toContain("writeSyncMerge");
     expect(Object.keys(repo)).not.toContain("deviceId");
+  });
+
+  it("rejects Collection depth violations over IPC without emitting Library change events", async () => {
+    const hostRepo = createTestLibraryRepository({ collections: [] });
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const root = await repo.createCollection({ name: "Root" });
+    const child = await repo.createCollection({ name: "Child", parentId: root.id });
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+    const otherRoot = await repo.createCollection({ name: "Other Root" });
+    const otherChild = await repo.createCollection({
+      name: "Other Child",
+      parentId: otherRoot.id,
+    });
+    await repo.createCollection({ name: "Other Grandchild", parentId: otherChild.id });
+    const eventCountBeforeRejections = emittedEvents.length;
+
+    await expect(
+      repo.createCollection({ name: "Too Deep", parentId: grandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+    await expect(repo.moveCollection(child.id, { parentId: otherChild.id })).rejects.toThrow(
+      /3 levels/i,
+    );
+    expect(emittedEvents).toHaveLength(eventCountBeforeRejections);
   });
 
   it("rejects cleanly when bridge.libraryCall is unavailable", async () => {

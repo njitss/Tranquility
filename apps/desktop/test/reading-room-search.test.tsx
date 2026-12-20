@@ -540,6 +540,13 @@ describe("Reading Room in-book search", () => {
     let input = within(dialog).getByRole("searchbox", { name: "Search in book" });
     await waitFor(() => expect(input).toHaveFocus());
     expect(searchButton).toHaveAttribute("aria-expanded", "true");
+    expect(within(dialog).getByTestId("reader-search-results-card")).toHaveClass(
+      "rounded-lg",
+      "border",
+      "border-outline-variant/80",
+      "bg-surface-card",
+      "shadow-card",
+    );
 
     // Opening another header popover closes Search, and opening Search closes it.
     const anchorButton = within(headerActions).getByRole("button", { name: "TOC" });
@@ -752,9 +759,17 @@ describe("Reading Room in-book search", () => {
     expect(foliateView.renderCalls).toBe(initialRenderCalls);
     expect(screen.getByTestId("reader-canvas")).toHaveClass("flex-1", "min-h-0", "overflow-hidden");
 
-    expect(within(dialog).getByText("Chapter One")).toBeInTheDocument();
-    expect(within(dialog).getByText("Chapter Two")).toBeInTheDocument();
-    expect(within(dialog).getByText("Section 3")).toBeInTheDocument();
+    const resultsCard = within(dialog).getByTestId("reader-search-results-card");
+    expect(resultsCard).toHaveClass(
+      "rounded-lg",
+      "border",
+      "border-outline-variant/80",
+      "bg-surface-card",
+      "shadow-card",
+    );
+    expect(within(resultsCard).getByText("Chapter One")).toBeInTheDocument();
+    expect(within(resultsCard).getByText("Chapter Two")).toBeInTheDocument();
+    expect(within(resultsCard).getByText("Section 3")).toBeInTheDocument();
     const rows = within(dialog).getAllByRole("button", { name: /alpha/i });
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("p. 2");

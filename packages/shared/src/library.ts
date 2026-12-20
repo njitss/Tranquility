@@ -180,6 +180,8 @@ export type PartialReaderFormatting = z.infer<typeof PartialReaderFormattingSche
 
 export const DEFAULT_READER_FORMATTING: ReaderFormatting = ReaderFormattingSchema.parse({});
 
+export const MAX_COLLECTION_DEPTH = 3;
+
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
@@ -187,6 +189,57 @@ export const CollectionSchema = z.object({
   createdAt: z.string().min(1),
 });
 export type Collection = z.infer<typeof CollectionSchema>;
+
+/**
+ * Returns a Collection's 1-based level within an effective parent map.
+ */
+export function getCollectionDepth(
+  collectionId: string,
+  effectiveParentIds: ReadonlyMap<string, string | null>,
+): number {
+  let depth = 1;
+  const visited = new Set<string>([collectionId]);
+  let parentId = effectiveParentIds.get(collectionId) ?? null;
+  while (parentId !== null && !visited.has(parentId)) {
+    depth += 1;
+    visited.add(parentId);
+    parentId = effectiveParentIds.get(parentId) ?? null;
+  }
+  return depth;
+}
+
+/**
+ * Returns the number of levels occupied by a Collection and all of its descendants.
+ */
+export function getCollectionSubtreeHeight(
+  collectionId: string,
+  effectiveParentIds: ReadonlyMap<string, string | null>,
+): number {
+  const childrenByParentId = new Map<string, string[]>();
+  for (const [id, parentId] of effectiveParentIds) {
+    if (parentId === null) {
+      continue;
+    }
+    const children = childrenByParentId.get(parentId) ?? [];
+    children.push(id);
+    childrenByParentId.set(parentId, children);
+  }
+  let height = 1;
+  const stack: Array<{ id: string; height: number }> = [{ id: collectionId, height: 1 }];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || visited.has(current.id)) {
+      continue;
+    }
+    visited.add(current.id);
+    height = Math.max(height, current.height);
+    for (const childId of childrenByParentId.get(current.id) ?? []) {
+      stack.push({ id: childId, height: current.height + 1 });
+    }
+  }
+  return height;
+}
 
 /**
  * Resolves effective active parent IDs for clean Collection reads. Missing or
@@ -528,6 +581,19 @@ export const ImportEpubResultSchema = z.discriminatedUnion("status", [
 ]);
 export type ImportEpubResult = z.infer<typeof ImportEpubResultSchema>;
 
+export const ImportEpubBatchResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("cancelled"),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("completed"),
+    results: z.array(ImportEpubResultSchema).min(1),
+    message: z.string().min(1),
+  }),
+]);
+export type ImportEpubBatchResult = z.infer<typeof ImportEpubBatchResultSchema>;
+
 export const DefinitionLookupResultSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("found"),
@@ -642,6 +708,7 @@ export interface LibraryRepository {
   ): Promise<PronunciationEntry>;
   deletePronunciationEntry(entryId: string): Promise<void>;
   importEpub(filePath?: string): Promise<ImportEpubResult>;
+  importEpubs(filePaths?: string[]): Promise<ImportEpubBatchResult>;
   lookupDefinition(term: string): Promise<DefinitionLookupResult>;
 }
 
@@ -758,6 +825,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   }),
   z.object({ method: z.literal("deletePronunciationEntry"), entryId: NonEmptyIdSchema }),
   z.object({ method: z.literal("importEpub"), filePath: z.string().optional() }),
+  z.object({ method: z.literal("importEpubs"), filePaths: z.array(z.string()).optional() }),
   z.object({ method: z.literal("lookupDefinition"), term: z.string().trim().min(1) }),
 ]);
 export type LibraryRpcRequest = z.infer<typeof LibraryRpcRequestSchema>;
@@ -954,6 +1022,10 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     const parentId = parsed.parentId ?? null;
     if (parentId !== null) {
       requireById(this.collections, parentId, "Parent Collection");
+      const parentDepth = getCollectionDepth(parentId, this.effectiveCollectionParentIds());
+      if (parentDepth >= MAX_COLLECTION_DEPTH) {
+        throw new Error(`Cannot create Collection deeper than ${MAX_COLLECTION_DEPTH} levels.`);
+      }
     }
     const collection: Collection = CollectionSchema.parse({
       id: this.createId("col", this.collections),
@@ -997,6 +1069,12 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     }
     if ((effectiveParents.get(collectionId) ?? null) === parsed.parentId) {
       return this.snapshotCollection(collection, effectiveParents);
+    }
+    const destinationDepth =
+      parsed.parentId === null ? 0 : getCollectionDepth(parsed.parentId, effectiveParents);
+    const subtreeHeight = getCollectionSubtreeHeight(collectionId, effectiveParents);
+    if (destinationDepth + subtreeHeight > MAX_COLLECTION_DEPTH) {
+      throw new Error(`Cannot move Collection deeper than ${MAX_COLLECTION_DEPTH} levels.`);
     }
     collection.parentId = parsed.parentId;
     return this.snapshotCollection(collection);
@@ -1633,6 +1711,25 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       status: "stub",
       supportedInSprint: 2,
       ...(filePath !== undefined ? { filePath } : {}),
+      message: "EPUB file import is stubbed in Sprint 1 and arrives in Sprint 2.",
+    });
+  }
+
+  async importEpubs(filePaths?: string[]): Promise<ImportEpubBatchResult> {
+    if (filePaths !== undefined && filePaths.length === 0) {
+      return ImportEpubBatchResultSchema.parse({
+        status: "cancelled",
+        message: "EPUB import cancelled.",
+      });
+    }
+    const targets = filePaths ?? [undefined];
+    const results: ImportEpubResult[] = [];
+    for (const filePath of targets) {
+      results.push(await this.importEpub(filePath));
+    }
+    return ImportEpubBatchResultSchema.parse({
+      status: "completed",
+      results,
       message: "EPUB file import is stubbed in Sprint 1 and arrives in Sprint 2.",
     });
   }
