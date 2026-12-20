@@ -14,6 +14,7 @@ import type {
   Highlight,
   HighlightPaletteDeleteResult,
   HighlightPaletteEntry,
+  ImportEpubBatchResult,
   ImportEpubResult,
   LibraryRepository,
   LibraryRpcRequest,
@@ -129,6 +130,8 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<SpokenPlace>({ method: "saveSpokenPlace", bookId, input }),
     clearSpokenPlace: (bookId: string) => call<void>({ method: "clearSpokenPlace", bookId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
+    importEpubs: (filePaths?: string[]) =>
+      call<ImportEpubBatchResult>({ method: "importEpubs", filePaths }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),
   };

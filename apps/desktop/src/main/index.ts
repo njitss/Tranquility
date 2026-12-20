@@ -30,6 +30,7 @@ import { createBookBlobPass } from "./core/book-blob-sync.js";
 import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-folder-detector.js";
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
+import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
 import { exportLibraryBackup } from "./core/library-backup-archive.js";
 import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
@@ -203,21 +204,13 @@ async function bootstrapApplication(): Promise<void> {
   const libraryRepository = await SqliteLibraryRepository.open({
     userDataDir: runtime.userDataDir,
     blobStore,
-    pickEpubFile: async () => {
-      const parent = settingsWindow?.getWindow() ?? undefined;
-      const options = {
-        title: "Import EPUB",
-        filters: [{ name: "EPUB Books", extensions: ["epub"] }],
-        properties: ["openFile" as const],
-      };
-      const result = parent
-        ? await dialog.showOpenDialog(parent, options)
-        : await dialog.showOpenDialog(options);
-      if (result.canceled || result.filePaths.length === 0) {
-        return null;
-      }
-      return result.filePaths[0] ?? null;
-    },
+    pickEpubFiles: createNativeEpubPicker(
+      (options, parent) =>
+        parent
+          ? dialog.showOpenDialog(parent as BrowserWindow, options)
+          : dialog.showOpenDialog(options),
+      () => settingsWindow?.getWindow() ?? null,
+    ),
   });
   cleanupSteps.push(() => libraryRepository.close());
 

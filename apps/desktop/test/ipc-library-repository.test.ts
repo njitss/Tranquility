@@ -101,6 +101,15 @@ describe("createIpcLibraryRepository", () => {
     await repo.deleteHighlight(hl.id);
 
     expect((await repo.importEpub("/tmp/sample.epub")).status).toBe("stub");
+    const batchImport = await repo.importEpubs(["/tmp/a.epub", "/tmp/b.epub"]);
+    expect(batchImport.status).toBe("completed");
+    if (batchImport.status === "completed") {
+      expect(batchImport.results.map((result) => result.status)).toEqual(["stub", "stub"]);
+      expect(batchImport.results.map((result) => result.filePath)).toEqual([
+        "/tmp/a.epub",
+        "/tmp/b.epub",
+      ]);
+    }
     expect(await repo.lookupDefinition("  Haven, ")).toEqual({
       status: "found",
       term: "haven",
@@ -120,8 +129,51 @@ describe("createIpcLibraryRepository", () => {
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(31);
+    expect(libraryCall).toHaveBeenCalledTimes(32);
     expect(emittedEvents.length).toBe(21);
+  });
+
+  it("emits a single library change event when a batch import imports or restores books", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const [book] = await hostRepo.listBooks();
+    if (!book) {
+      throw new Error("Expected a seeded book");
+    }
+    const emittedEvents: unknown[] = [];
+    const importEpubs = vi.fn(async () => ({
+      status: "completed" as const,
+      results: [
+        {
+          status: "imported" as const,
+          book,
+          filePath: "/tmp/a.epub",
+          message: 'Imported "A".',
+        },
+        {
+          status: "restored" as const,
+          book,
+          filePath: "/tmp/b.epub",
+          message: 'Restored "B".',
+        },
+      ],
+      message: "Processed 2 files.",
+    }));
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(
+        { ...hostRepo, importEpubs } as unknown as Parameters<typeof dispatchLibraryRpc>[0],
+        request,
+        (event) => {
+          emittedEvents.push(event);
+        },
+      ),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    const result = await repo.importEpubs();
+
+    expect(result.status).toBe("completed");
+    expect(importEpubs).toHaveBeenCalledTimes(1);
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
   });
 
   it("forwards Highlight palette RPC operations, emits palette events only on mutations, and hides raw sync metadata", async () => {

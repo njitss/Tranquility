@@ -35,6 +35,8 @@ import {
   type HighlightPaletteEntry,
   HighlightPaletteEntrySchema,
   HighlightPaletteIdSchema,
+  type ImportEpubBatchResult,
+  ImportEpubBatchResultSchema,
   type ImportEpubResult,
   ImportEpubResultSchema,
   type LibraryBackupRecords,
@@ -134,7 +136,7 @@ export interface SqliteLibraryRepositoryOptions {
   userDataDir: string;
   blobStore: BookBlobStore;
   dbFileName?: string;
-  pickEpubFile?: () => Promise<string | null>;
+  pickEpubFiles?: () => Promise<string[] | null>;
   seed?: LibrarySeedData;
   dictionary?: DefinitionDictionary;
 }
@@ -472,7 +474,7 @@ export class SqliteLibraryRepository
   private readonly db: Database.Database;
   private readonly blobStore: BookBlobStore;
   readonly deviceId: string;
-  private readonly pickEpubFile?: () => Promise<string | null>;
+  private readonly pickEpubFiles?: () => Promise<string[] | null>;
   private readonly seed?: LibrarySeedData;
   private readonly dictionary: DefinitionDictionary;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -528,7 +530,7 @@ export class SqliteLibraryRepository
 
   private constructor(options: SqliteLibraryRepositoryOptions, db: Database.Database) {
     this.blobStore = options.blobStore;
-    this.pickEpubFile = options.pickEpubFile;
+    this.pickEpubFiles = options.pickEpubFiles;
     this.seed = options.seed;
     this.dictionary = options.dictionary ?? createWordNetDictionary();
     this.db = db;
@@ -2876,14 +2878,51 @@ export class SqliteLibraryRepository
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {
-    const targetPath = filePath ?? (this.pickEpubFile ? await this.pickEpubFile() : null);
+    let targetPath = filePath;
+    if (targetPath === undefined) {
+      const picked = this.pickEpubFiles ? await this.pickEpubFiles() : null;
+      targetPath = picked?.[0];
+    }
     if (!targetPath) {
       return ImportEpubResultSchema.parse({
         status: "cancelled",
         message: "EPUB import cancelled.",
       });
     }
+    return this.importEpubFile(targetPath);
+  }
 
+  async importEpubs(filePaths?: string[]): Promise<ImportEpubBatchResult> {
+    const selected = filePaths ?? (this.pickEpubFiles ? await this.pickEpubFiles() : null);
+    if (!selected || selected.length === 0) {
+      return ImportEpubBatchResultSchema.parse({
+        status: "cancelled",
+        message: "EPUB import cancelled.",
+      });
+    }
+
+    const results: ImportEpubResult[] = [];
+    for (const filePath of selected) {
+      try {
+        results.push(await this.importEpubFile(filePath));
+      } catch (err) {
+        results.push(
+          ImportEpubResultSchema.parse({
+            status: "error",
+            filePath,
+            message: err instanceof Error ? err.message : "Unable to import EPUB file.",
+          }),
+        );
+      }
+    }
+    return ImportEpubBatchResultSchema.parse({
+      status: "completed",
+      results,
+      message: `Processed ${results.length} ${results.length === 1 ? "file" : "files"}.`,
+    });
+  }
+
+  private async importEpubFile(targetPath: string): Promise<ImportEpubResult> {
     let parsed: Awaited<ReturnType<typeof parseEpubFile>>;
     let epubSha256: string;
     try {

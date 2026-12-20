@@ -13,6 +13,7 @@ import type {
   Book,
   BookSortBy,
   Collection,
+  ImportEpubResult,
   LibraryRepository,
   UpdateBookInput,
 } from "@tranquility/shared";
@@ -263,15 +264,14 @@ export function LibraryView({
     }
   };
 
-  const handleImportEpub = async () => {
-    if (importing) {
+  const applyImportResults = (results: readonly ImportEpubResult[]) => {
+    if (results.length === 0) {
+      setFeedback(null);
       return;
     }
-    setImporting(true);
-    setFeedback(null);
-    try {
-      const result = await repository.importEpub();
-      if (result.status === "cancelled") {
+    if (results.length === 1) {
+      const result = results[0];
+      if (!result || result.status === "cancelled") {
         setFeedback(null);
       } else if (result.status === "error") {
         setFeedback({ tone: "error", badge: "Error", message: result.message });
@@ -287,6 +287,76 @@ export function LibraryView({
         loadBooks(false);
       } else {
         setFeedback({ tone: "info", badge: "Sprint 2", message: result.message });
+      }
+      return;
+    }
+
+    let imported = 0;
+    let restored = 0;
+    let duplicates = 0;
+    let failed = 0;
+    let firstError: string | null = null;
+    for (const result of results) {
+      if (result.status === "imported") {
+        imported += 1;
+      } else if (result.status === "restored") {
+        restored += 1;
+      } else if (result.status === "duplicate") {
+        duplicates += 1;
+      } else if (result.status === "error") {
+        failed += 1;
+        firstError ??= result.message;
+      }
+    }
+
+    const parts: string[] = [];
+    if (imported > 0) {
+      parts.push(`Imported ${imported} ${imported === 1 ? "book" : "books"}`);
+    }
+    if (restored > 0) {
+      parts.push(`restored ${restored} ${restored === 1 ? "book" : "books"}`);
+    }
+    if (duplicates > 0) {
+      parts.push(`${duplicates} ${duplicates === 1 ? "duplicate" : "duplicates"} skipped`);
+    }
+    if (failed > 0) {
+      parts.push(
+        `${failed} ${failed === 1 ? "file" : "files"} failed${firstError ? `: ${firstError}` : ""}`,
+      );
+    }
+    if (parts.length === 0) {
+      setFeedback({
+        tone: "info",
+        badge: "Sprint 2",
+        message: results[0]?.message ?? "EPUB file import is unavailable.",
+      });
+      return;
+    }
+
+    const badge =
+      failed > 0 ? "Error" : imported > 0 ? "Imported" : restored > 0 ? "Restored" : "Duplicate";
+    setFeedback({
+      tone: failed > 0 ? "error" : "info",
+      badge,
+      message: `${parts.join(", ")}.`,
+    });
+    if (imported > 0 || restored > 0) {
+      loadBooks(false);
+    }
+  };
+
+  const handleImportEpub = async () => {
+    if (importing) {
+      return;
+    }
+    setImporting(true);
+    setFeedback(null);
+    try {
+      const batch = await repository.importEpubs();
+      if (batch.status === "cancelled") {
+        setFeedback(null);
+      } else {
+        applyImportResults(batch.results);
       }
     } catch {
       setFeedback({

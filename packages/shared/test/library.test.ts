@@ -15,6 +15,7 @@ import {
   EpubCfiSchema,
   HighlightColorSchema,
   HighlightSchema,
+  ImportEpubBatchResultSchema,
   ImportEpubResultSchema,
   InMemoryLibraryRepository,
   LibraryChangeEventSchema,
@@ -392,6 +393,15 @@ describe("Library domain schemas", () => {
         input: { parentId: "" },
       }),
     ).toThrow();
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "importEpubs",
+        filePaths: ["/tmp/a.epub", "/tmp/b.epub"],
+      }),
+    ).toEqual({
+      method: "importEpubs",
+      filePaths: ["/tmp/a.epub", "/tmp/b.epub"],
+    });
   });
 
   it("supports nested Collections, cycle-free moves, promotion on delete, and membership independence in memory", async () => {
@@ -791,6 +801,26 @@ describe("Library domain schemas", () => {
     expect(importWithPath.status).toBe("stub");
     expect(importWithPath.filePath).toBe("/Users/stijn/Books/sample.epub");
 
+    const cancelledBatch = ImportEpubBatchResultSchema.parse(await repo.importEpubs([]));
+    expect(cancelledBatch.status).toBe("cancelled");
+    const batchWithoutPaths = ImportEpubBatchResultSchema.parse(await repo.importEpubs());
+    expect(batchWithoutPaths.status).toBe("completed");
+    if (batchWithoutPaths.status === "completed") {
+      expect(batchWithoutPaths.results).toHaveLength(1);
+      expect(batchWithoutPaths.results[0]?.status).toBe("stub");
+    }
+    const batchWithPaths = ImportEpubBatchResultSchema.parse(
+      await repo.importEpubs(["/Users/stijn/Books/a.epub", "/Users/stijn/Books/b.epub"]),
+    );
+    expect(batchWithPaths.status).toBe("completed");
+    if (batchWithPaths.status === "completed") {
+      expect(batchWithPaths.results.map((result) => result.status)).toEqual(["stub", "stub"]);
+      expect(batchWithPaths.results.map((result) => result.filePath)).toEqual([
+        "/Users/stijn/Books/a.epub",
+        "/Users/stijn/Books/b.epub",
+      ]);
+    }
+
     const lookup = DefinitionLookupResultSchema.parse(
       await repo.lookupDefinition("  Immobility,  "),
     );
@@ -1130,6 +1160,35 @@ describe("Library domain schemas", () => {
       filePath: "/tmp/corrupt.epub",
       message: "Invalid EPUB archive.",
     });
+
+    const cancelledBatch = ImportEpubBatchResultSchema.parse({
+      status: "cancelled",
+      message: "EPUB import cancelled.",
+    });
+    expect(cancelledBatch.status).toBe("cancelled");
+
+    const importedResult = ImportEpubResultSchema.parse({
+      status: "imported",
+      book: sampleBook,
+      filePath: "/tmp/book.epub",
+      message: "Imported Book",
+    });
+    const completedBatch = ImportEpubBatchResultSchema.parse({
+      status: "completed",
+      results: [importedResult, { status: "error", filePath: "/tmp/bad.epub", message: "Bad" }],
+      message: "Imported 1 book.",
+    });
+    expect(completedBatch.status).toBe("completed");
+    if (completedBatch.status === "completed") {
+      expect(completedBatch.results.map((result) => result.status)).toEqual(["imported", "error"]);
+    }
+    expect(() =>
+      ImportEpubBatchResultSchema.parse({
+        status: "completed",
+        results: [],
+        message: "",
+      }),
+    ).toThrow();
   });
 
   it("supports optional constructor seed overrides without mutating inputs or colliding IDs", async () => {
