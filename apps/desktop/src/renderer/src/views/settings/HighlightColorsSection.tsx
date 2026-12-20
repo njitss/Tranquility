@@ -189,7 +189,7 @@ export function HighlightColorsSection({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest>(null);
   const mountedRef = useRef(true);
-  const loadedRepositoryRef = useRef<HighlightColorsRepository | null>(null);
+  const loadRequestSeqRef = useRef(0);
   const lastHighlightColorRef = useRef(lastHighlightColor);
   lastHighlightColorRef.current = lastHighlightColor;
   const addNameRef = useRef<HTMLInputElement | null>(null);
@@ -260,12 +260,12 @@ export function HighlightColorsSection({
   const isExpanded = expanded || searchActive;
 
   const loadPalette = () => {
-    loadedRepositoryRef.current = repository;
+    const seq = ++loadRequestSeqRef.current;
     setLoadState("loading");
     void repository
       .listHighlightPalette()
       .then((nextEntries) => {
-        if (!mountedRef.current) {
+        if (!mountedRef.current || loadRequestSeqRef.current !== seq) {
           return;
         }
         const sorted = sortPaletteEntries(nextEntries);
@@ -274,30 +274,27 @@ export function HighlightColorsSection({
         setLoadState("ready");
       })
       .catch(() => {
-        if (mountedRef.current) {
+        if (mountedRef.current && loadRequestSeqRef.current === seq) {
           setLoadState("error");
         }
       });
   };
 
   useEffect(() => {
-    if (loadedRepositoryRef.current === repository) {
-      return;
-    }
-    loadedRepositoryRef.current = repository;
     let active = true;
+    const seq = ++loadRequestSeqRef.current;
     setEntries([]);
     setLoadState("loading");
     // Defer the fetch a microtask so sibling Settings sections can issue their initial
     // Library requests first without changing observable UI behavior.
     queueMicrotask(() => {
-      if (!active) {
+      if (!active || !mountedRef.current || loadRequestSeqRef.current !== seq) {
         return;
       }
       void repository
         .listHighlightPalette()
         .then((nextEntries) => {
-          if (!active) {
+          if (!active || !mountedRef.current || loadRequestSeqRef.current !== seq) {
             return;
           }
           const sorted = sortPaletteEntries(nextEntries);
@@ -306,7 +303,7 @@ export function HighlightColorsSection({
           setLoadState("ready");
         })
         .catch(() => {
-          if (active) {
+          if (active && mountedRef.current && loadRequestSeqRef.current === seq) {
             setLoadState("error");
           }
         });
