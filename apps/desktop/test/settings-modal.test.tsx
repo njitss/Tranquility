@@ -16,6 +16,16 @@ function renderModal(onClose = vi.fn()) {
   return { ...result, onClose };
 }
 
+function visibleFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter(
+    (el) => !el.hasAttribute("disabled") && el.closest('[hidden], [aria-hidden="true"]') === null,
+  );
+}
+
 describe("Settings modal shell", () => {
   afterEach(() => {
     cleanup();
@@ -98,23 +108,31 @@ describe("Settings modal shell", () => {
       }),
     ).toHaveAttribute("aria-expanded", "true");
 
+    fireEvent.change(search, { target: { value: "background playback" } });
+    expect(within(nav).getByRole("button", { name: "Read-Aloud (TTS)" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const readAloudSection = screen.getByTestId("read-aloud-section");
+    expect(readAloudSection).toBeVisible();
+    expect(
+      within(readAloudSection).getByRole("button", { name: "Tune your model" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(readAloudSection).getByRole("slider", { name: "Speed" })).toBeVisible();
+
     fireEvent.change(search, { target: { value: "nonexistent-setting-xyz" } });
     expect(within(nav).queryAllByRole("button")).toHaveLength(0);
     expect(screen.getByText(/No settings match/i)).toBeVisible();
 
     fireEvent.change(search, { target: { value: "" } });
     expect(within(nav).getAllByRole("button")).toHaveLength(6);
-    expect(screen.getByTestId("appearance-section")).toBeVisible();
+    expect(screen.getByTestId("read-aloud-section")).toBeVisible();
   });
 
   it("traps Tab focus inside the Settings dialog", () => {
     renderModal();
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    ).filter((el) => !el.hidden);
+    const focusable = visibleFocusableElements(dialog);
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     expect(first).toBeDefined();
@@ -128,5 +146,32 @@ describe("Settings modal shell", () => {
       fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     });
     expect(last).toHaveFocus();
+  });
+
+  it("keeps Tab focus trapped when collapsed subsections contain hidden controls", () => {
+    for (const sectionName of ["Storage", "Read-Aloud (TTS)"]) {
+      const { unmount } = renderModal();
+      const settingsDialog = screen.getByRole("dialog", { name: "Settings" });
+      fireEvent.click(within(settingsDialog).getByRole("button", { name: sectionName }));
+      const dialog = screen.getByRole("dialog", { name: "Settings" });
+      const focusable = visibleFocusableElements(dialog);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      expect(first).toBeDefined();
+      expect(last).toBeDefined();
+      expect(last?.closest("[hidden]")).toBeNull();
+      expect(first?.closest("[hidden]")).toBeNull();
+
+      last?.focus();
+      act(() => {
+        fireEvent.keyDown(document, { key: "Tab" });
+      });
+      expect(first).toHaveFocus();
+      act(() => {
+        fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+      });
+      expect(last).toHaveFocus();
+      unmount();
+    }
   });
 });

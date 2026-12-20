@@ -260,7 +260,15 @@ export function ReadAloudSection({
     sectionMatches ||
     matchesSearch(searchQuery, PROVIDER_SUBSECTION_TITLE, "Speech Engine & Voice");
   const tuneTitleMatches =
-    sectionMatches || matchesSearch(searchQuery, TUNE_SUBSECTION_TITLE, "Tune", "Prosody & Pacing");
+    sectionMatches ||
+    matchesSearch(
+      searchQuery,
+      TUNE_SUBSECTION_TITLE,
+      "Tune",
+      "Prosody & Pacing",
+      "background playback",
+      "Adjust speed, pitch, expressiveness, sentence pauses, and background playback.",
+    );
   const showProviderSubsection =
     providerTitleMatches ||
     shouldShowRow(

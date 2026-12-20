@@ -431,6 +431,37 @@ describe("Settings Pronunciation Lexicon integration", () => {
     expect(screen.getByTestId("general-section")).toBeVisible();
   });
 
+  it("cancels the inline Pronunciation Lexicon delete confirmation on Escape without closing Settings", async () => {
+    const { bridge, remove } = createBridge({
+      initialEntries: [makeEntry("Siobhan", "Shiv-awn")],
+    });
+    renderReadAloudSettings(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId("pronunciation-lexicon-card");
+    await waitFor(() => expect(within(card).getByText("Siobhan")).toBeVisible());
+    fireEvent.click(within(card).getByRole("button", { name: "Delete “Siobhan”" }));
+    const confirmation = within(card).getByRole("group", {
+      name: "Confirm removal of “Siobhan”",
+    });
+    expect(confirmation).toBeVisible();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(
+      within(card).queryByRole("group", { name: "Confirm removal of “Siobhan”" }),
+    ).not.toBeInTheDocument();
+    expect(within(card).getByText("Siobhan")).toBeVisible();
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Delete “Siobhan”" })).toHaveFocus();
+  });
+
   it("manages global entries end-to-end through libraryCall create/update/delete and refreshes the list", async () => {
     const { bridge, create, update, remove, list } = createBridge();
     renderReadAloudSettings(

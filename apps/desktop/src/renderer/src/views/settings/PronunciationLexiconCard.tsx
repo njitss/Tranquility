@@ -417,6 +417,26 @@ export function PronunciationLexiconCard({
     setFocusRequest({ type: "delete", entryId });
   };
 
+  useEffect(() => {
+    if (confirmingId === null) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      event.stopPropagation();
+      if (busy || deletingId !== null) {
+        return;
+      }
+      setConfirmingId(null);
+      onClearDeleteError?.();
+      setFocusRequest({ type: "delete", entryId: confirmingId });
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [confirmingId, busy, deletingId, onClearDeleteError]);
+
   const handleConfirmDelete = async (entryId: string) => {
     if (busy || deletingId !== null || disabled) {
       return;

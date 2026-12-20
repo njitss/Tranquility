@@ -106,6 +106,7 @@ export function McpServerSection({
     "Starting",
     "Running at",
     "Error",
+    "Retry",
   );
   const showToken = shouldShowRow(
     searchQuery,

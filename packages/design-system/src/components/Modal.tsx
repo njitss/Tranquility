@@ -4,9 +4,13 @@ import { cn } from "../utils/cn.js";
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+function isElementHidden(el: HTMLElement): boolean {
+  return el.closest('[hidden], [aria-hidden="true"]') !== null;
+}
+
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true" && !el.hidden,
+    (el) => !el.hasAttribute("disabled") && !isElementHidden(el),
   );
 }
 
@@ -67,7 +71,7 @@ export function Modal({
         preferred &&
         container.contains(preferred) &&
         !preferred.hasAttribute("disabled") &&
-        preferred.getAttribute("aria-hidden") !== "true"
+        !isElementHidden(preferred)
       ) {
         preferred.focus();
       } else {

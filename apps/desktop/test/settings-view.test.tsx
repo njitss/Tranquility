@@ -575,7 +575,15 @@ describe("SettingsView", () => {
     expect(within(card).getByText(/failed to start/i)).toBeInTheDocument();
     expect(within(card).getByText(/Retry it above/i)).toBeInTheDocument();
     expect(within(card).queryByText(/Turn on Built-in MCP server/i)).not.toBeInTheDocument();
+    const searchInput = screen.getByLabelText("Search settings");
+    fireEvent.change(searchInput, { target: { value: "Retry" } });
+    expect(screen.getByTestId("mcp-server-section")).toBeVisible();
+    expect(within(card).getByTestId("mcp-server-status")).toBeVisible();
+    expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent(
+      "Error: Port unavailable",
+    );
     const retryButton = within(card).getByRole("button", { name: /^Retry$/i });
+    expect(retryButton).toBeVisible();
     await act(async () => {
       fireEvent.click(retryButton);
     });
@@ -587,7 +595,6 @@ describe("SettingsView", () => {
     });
 
     // Search terms reveal the card from General search
-    const searchInput = screen.getByLabelText("Search settings");
     for (const term of ["MCP", "server", "Claude Code", "Cursor", "Codex", "Gemini"]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("mcp-server-card")).toBeVisible();
