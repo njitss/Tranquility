@@ -2377,7 +2377,9 @@ export function ReadingRoomView({
           </Text>
         </div>
       ) : epubPending ? (
-        <output
+        /* biome-ignore lint/a11y/useSemanticElements: Stitch pending waiting state is a status region containing a block Card */
+        <section
+          role="status"
           aria-live="polite"
           aria-busy="true"
           aria-label="Book downloading"
@@ -2411,7 +2413,7 @@ export function ReadingRoomView({
               </Button>
             </div>
           </Card>
-        </output>
+        </section>
       ) : (
         <div
           ref={setCanvasNode}
