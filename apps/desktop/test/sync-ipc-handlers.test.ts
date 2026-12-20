@@ -86,6 +86,7 @@ function createFakeSyncPort() {
     detectSyncFolders: vi.fn(async () => [{ label: "iCloud Drive", path: "/Users/tester/iCloud" }]),
     pickSyncFolder: vi.fn(async () => ({ status: "picked" as const, path: "/Users/tester/Pick" })),
     connectSyncFolder: vi.fn(async () => ({ status: "connected" as const })),
+    getGoogleDriveAvailability: vi.fn(() => true),
     connectGoogleDrive: vi.fn(async () => ({ status: "connected" as const })),
     cancelGoogleDriveConnect: vi.fn(async () => undefined),
     onGoogleDriveConnectPhaseChanged: vi.fn((listener: (phase: unknown) => void) => {
@@ -153,6 +154,8 @@ describe("sync IPC handlers", () => {
     });
     expect(port.connectSyncFolder).toHaveBeenCalledWith("/Users/tester/Drive");
 
+    expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET)).toBe(true);
+    expect(port.getGoogleDriveAvailability).toHaveBeenCalledTimes(1);
     await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT)).resolves.toEqual({
       status: "connected",
     });
@@ -186,6 +189,7 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DETECT_FOLDERS, []],
       [IPC_CHANNELS.SYNC_PICK_FOLDER, []],
       [IPC_CHANNELS.SYNC_CONNECT, ["/Users/tester/Drive"]],
+      [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT, []],
       [IPC_CHANNELS.SYNC_DISCONNECT, []],
@@ -241,6 +245,7 @@ describe("sync IPC handlers", () => {
       IPC_CHANNELS.SYNC_DETECT_FOLDERS,
       IPC_CHANNELS.SYNC_PICK_FOLDER,
       IPC_CHANNELS.SYNC_CONNECT,
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
       IPC_CHANNELS.SYNC_DISCONNECT,

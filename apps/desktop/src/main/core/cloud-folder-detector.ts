@@ -39,7 +39,7 @@ export function createNativeSyncFolderPicker(
       properties: ["openDirectory", "createDirectory"];
       defaultPath?: string;
     } = {
-      title: options.title ?? "Choose a Sync Folder",
+      title: options.title ?? "Choose a Folder",
       properties: ["openDirectory", "createDirectory"],
     };
     if (options.defaultPath) {
@@ -118,7 +118,7 @@ export class CloudFolderDetector {
     if (!this.picker) {
       throw new Error("No folder picker hook is configured.");
     }
-    const options: SyncFolderPickerOptions = { title: "Choose a Sync Folder" };
+    const options: SyncFolderPickerOptions = { title: "Choose a Folder" };
     if (defaultPath) {
       options.defaultPath = defaultPath;
     }

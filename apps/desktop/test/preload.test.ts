@@ -319,6 +319,11 @@ describe("preload bridge", () => {
       "/Users/tester/Drive",
     );
 
+    await bridge?.getGoogleDriveAvailability?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
+    );
+
     await bridge?.connectGoogleDrive?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,

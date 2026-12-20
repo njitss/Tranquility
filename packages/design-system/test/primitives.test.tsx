@@ -6,11 +6,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AppleICloudIcon,
   Badge,
   BookOpen,
   Brush,
   CollapsibleSection,
   FabPill,
+  GoogleDriveIcon,
   Icon,
   LoaderCircle,
   Modal,
@@ -36,6 +38,21 @@ describe("@tranquility/design-system primitives", () => {
   it("renders the exported Brush icon through the Icon primitive", () => {
     render(<Icon icon={Brush} aria-label="Edit App Theme" />);
     expect(screen.getByLabelText("Edit App Theme")).toBeInTheDocument();
+  });
+
+  it("exports Apple iCloud and Google Drive provider marks through the Icon primitive", () => {
+    const { container } = render(
+      <div>
+        <Icon icon={AppleICloudIcon} data-testid="icloud-mark" />
+        <Icon icon={GoogleDriveIcon} data-testid="google-drive-mark" />
+      </div>,
+    );
+    const icloud = container.querySelector('[data-testid="icloud-mark"]');
+    const googleDrive = container.querySelector('[data-testid="google-drive-mark"]');
+    expect(icloud).toHaveAttribute("width", "18");
+    expect(icloud).toHaveAttribute("aria-hidden", "true");
+    expect(googleDrive).toHaveAttribute("width", "18");
+    expect(googleDrive?.querySelectorAll("path")).toHaveLength(3);
   });
 
   it("renders Icon with consistent Tranquility defaults and accessible semantics", () => {

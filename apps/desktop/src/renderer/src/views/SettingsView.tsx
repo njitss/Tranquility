@@ -98,7 +98,6 @@ const STORAGE_SEARCH_TERMS = [
   "Pause",
   "Resume",
   "Disconnect",
-  "Connect Folder",
   "Connect Google Drive",
   "Google Drive sign-in",
   "Google Drive OAuth",
@@ -107,9 +106,13 @@ const STORAGE_SEARCH_TERMS = [
   "OAuth",
   "Connected folder",
   "Sync folder",
+  "Sync providers",
   "iCloud",
   "iCloud Drive",
+  "Connect iCloud Drive",
   "Google Drive",
+  "Choose Another Folder",
+  "Another Folder",
   "CloudStorage",
   "OneDrive",
   "Dropbox",
@@ -242,7 +245,7 @@ const SETTINGS_NAV_SECTIONS = [
     section: "storage",
     label: "Storage",
     titleTerms: ["Storage"],
-    contentTerms: [...STORAGE_SEARCH_TERMS, "Back Up Now", "Restore", "Choose Folder"],
+    contentTerms: [...STORAGE_SEARCH_TERMS, "Back Up Now", "Restore"],
     icon: CloudSync,
   },
   {
@@ -511,6 +514,7 @@ export function SettingsView({
   const titleId = useId();
   const [googleDriveConnectPhase, setGoogleDriveConnectPhase] =
     useState<GoogleDriveConnectPhase | null>(null);
+  const [googleDriveAvailable, setGoogleDriveAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -738,6 +742,35 @@ export function SettingsView({
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge) {
+      setGoogleDriveAvailable(false);
+      return;
+    }
+    let active = true;
+    if (typeof bridge.getGoogleDriveAvailability === "function") {
+      void bridge
+        .getGoogleDriveAvailability()
+        .then((available) => {
+          if (active) {
+            setGoogleDriveAvailable(Boolean(available));
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setGoogleDriveAvailable(false);
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }
+    setGoogleDriveAvailable(typeof bridge.connectGoogleDrive === "function");
     return () => {
       active = false;
     };
@@ -2033,6 +2066,7 @@ export function SettingsView({
                 onClearConnectError={() => setSyncConnectError(null)}
                 onPickFolder={handlePickSyncFolder}
                 onConnectFolder={handleConnectSyncFolder}
+                googleDriveAvailable={googleDriveAvailable ?? Boolean(bridge?.connectGoogleDrive)}
                 googleDriveConnectPhase={googleDriveConnectPhase}
                 onConnectGoogleDrive={handleConnectGoogleDrive}
                 onCancelGoogleDriveConnect={handleCancelGoogleDriveConnect}

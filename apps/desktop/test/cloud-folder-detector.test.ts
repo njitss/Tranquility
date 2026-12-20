@@ -161,7 +161,7 @@ describe("cloud folder detection", () => {
       path: "/Users/tester/Chosen Drive",
     });
     expect(pickFolder).toHaveBeenCalledWith({
-      title: "Choose a Sync Folder",
+      title: "Choose a Folder",
       defaultPath: "/Users/tester/Suggested",
     });
 
@@ -173,7 +173,7 @@ describe("cloud folder detection", () => {
     showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     await expect(nativePicker({ defaultPath: "/Users/tester/Drive" })).resolves.toBeNull();
     expect(showOpenDialog).toHaveBeenLastCalledWith({
-      title: "Choose a Sync Folder",
+      title: "Choose a Folder",
       properties: ["openDirectory", "createDirectory"],
       defaultPath: "/Users/tester/Drive",
     });

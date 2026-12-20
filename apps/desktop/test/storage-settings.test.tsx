@@ -23,11 +23,13 @@ import providersFixture from "../../../packages/shared/fixtures/providers.json" 
 };
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 import {
+  ANOTHER_FOLDER_OPTION_DESCRIPTION,
   GOOGLE_DRIVE_CONNECT_ERROR_COPY,
   GOOGLE_DRIVE_OPTION_DESCRIPTION,
+  ICLOUD_DRIVE_OPTION_DESCRIPTION,
   LIBRARY_BACKUP_DESCRIPTION,
   RESTORE_LIBRARY_BACKUP_WARNING,
-  STORAGE_PRIVACY_NOTE,
+  STORAGE_SYNC_TOOLTIP_COPY,
   StorageSection,
   type StorageSectionProps,
 } from "../src/renderer/src/views/settings/StorageSection.js";
@@ -60,6 +62,7 @@ function renderStorage(
     candidates: [],
     connecting: false,
     connectError: null,
+    googleDriveAvailable: true,
     onClearConnectError: vi.fn(),
     onPickFolder: vi.fn(async () => ({ status: "cancelled" as const })),
     onConnectFolder: vi.fn(async () => ({ status: "connected" as const })),
@@ -93,7 +96,7 @@ describe("StorageSection", () => {
     cleanup();
   });
 
-  it("renders flat Storage header with collapsed Sync & Backup and Library Backup, Not connected setup copy, Connect Folder action, and privacy note", () => {
+  it("renders flat Storage header, collapsed cards, combined Sync tooltip copy, and inline provider list without modal or old visible copy", async () => {
     renderStorage(undefined, { collapsed: true });
 
     const section = screen.getByTestId("storage-section");
@@ -107,9 +110,20 @@ describe("StorageSection", () => {
     expect(syncToggle).toHaveAttribute("aria-expanded", "false");
     expect(within(card).getByTestId("sync-backup-panel")).not.toBeVisible();
     expect(within(card).getByText("Keep your Library in a local or synced folder.")).toBeVisible();
-    expect(within(card).getByRole("button", { name: "About Sync and Backup" })).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Connect Folder…" })).toBeEnabled();
-    expect(within(card).getByText(STORAGE_PRIVACY_NOTE)).toBeVisible();
+    const tooltipButton = within(card).getByRole("button", { name: "About Sync and Backup" });
+    expect(tooltipButton).toBeVisible();
+    expect(tooltipButton).not.toHaveAccessibleDescription();
+    fireEvent.focus(tooltipButton);
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent(STORAGE_SYNC_TOOLTIP_COPY);
+    expect(tooltipButton).toHaveAccessibleDescription(STORAGE_SYNC_TOOLTIP_COPY);
+    fireEvent.blur(tooltipButton);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    expect(
+      within(card).queryByText(/Tranquility saves unencrypted Library data/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     const backupCard = within(section).getByTestId("library-backup-card");
     expect(backupCard).not.toHaveClass("tq-nested-card");
@@ -123,12 +137,33 @@ describe("StorageSection", () => {
     const expandedCard = within(section).getByTestId("sync-backup-card");
     expect(within(expandedCard).getByRole("status")).toHaveTextContent("Not connected");
     expect(
-      within(expandedCard).getByText(
-        "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you.",
+      within(expandedCard).queryByText(
+        /Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder/,
       ),
-    ).toBeVisible();
-    expect(within(expandedCard).getByRole("button", { name: "Connect Folder…" })).toBeEnabled();
-    expect(within(expandedCard).getByText(STORAGE_PRIVACY_NOTE)).toBeVisible();
+    ).not.toBeInTheDocument();
+    expect(
+      within(expandedCard).queryByText(/Tranquility saves unencrypted Library data/),
+    ).not.toBeInTheDocument();
+    expect(within(expandedCard).getByRole("list", { name: "Sync providers" })).toBeInTheDocument();
+    expect(
+      within(expandedCard).queryByRole("region", { name: "iCloud Drive sync option" }),
+    ).not.toBeInTheDocument();
+    const googleOption = within(expandedCard).getByRole("region", {
+      name: "Google Drive sync option",
+    });
+    expect(within(googleOption).getByText("Google Drive")).toBeVisible();
+    expect(within(googleOption).getByText(GOOGLE_DRIVE_OPTION_DESCRIPTION)).toBeVisible();
+    expect(
+      within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+    ).toBeEnabled();
+    const anotherOption = within(expandedCard).getByRole("region", {
+      name: "Another folder sync option",
+    });
+    expect(within(anotherOption).getByText("Another Folder")).toBeVisible();
+    expect(within(anotherOption).getByText(ANOTHER_FOLDER_OPTION_DESCRIPTION)).toBeVisible();
+    expect(
+      within(anotherOption).getByRole("button", { name: "Choose Another Folder…" }),
+    ).toBeEnabled();
     expect(within(expandedCard).queryByText(/Sync folder:/)).not.toBeInTheDocument();
     expect(
       within(expandedCard).queryByRole("button", { name: "Sync now" }),
@@ -141,6 +176,188 @@ describe("StorageSection", () => {
     fireEvent.click(syncToggle);
     expect(syncToggle).toHaveAttribute("aria-expanded", "false");
     expect(within(section).getByTestId("sync-backup-panel")).not.toBeVisible();
+  }, 15000);
+
+  it("shows iCloud Drive with its icon and provider copy only when detected", () => {
+    const { unmount } = renderStorage({ candidates: CANDIDATES });
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    expect(within(iCloudOption).getByText("iCloud Drive")).toBeVisible();
+    expect(within(iCloudOption).getByText(ICLOUD_DRIVE_OPTION_DESCRIPTION)).toBeVisible();
+    expect(
+      within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }),
+    ).toBeEnabled();
+    expect(iCloudOption.querySelectorAll("svg").length).toBeGreaterThan(0);
+    const googleOption = within(card).getByRole("region", {
+      name: "Google Drive sync option",
+    });
+    expect(googleOption.querySelectorAll("path").length).toBeGreaterThan(0);
+    unmount();
+
+    renderStorage({ candidates: [] });
+    const cardWithoutIcloud = screen.getByTestId("sync-backup-card");
+    expect(
+      within(cardWithoutIcloud).queryByRole("region", { name: "iCloud Drive sync option" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(cardWithoutIcloud).getByRole("region", { name: "Google Drive sync option" }),
+    ).toBeVisible();
+  });
+
+  it("shows honest Google Drive unavailable copy and disables connect when OAuth is not configured", () => {
+    const onConnectGoogleDrive = vi.fn(async () => ({ status: "connected" as const }));
+    renderStorage({ googleDriveAvailable: false, onConnectGoogleDrive });
+    const card = screen.getByTestId("sync-backup-card");
+    const googleOption = within(card).getByRole("region", {
+      name: "Google Drive sync option",
+    });
+    expect(
+      within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+    ).toBeDisabled();
+    expect(within(googleOption).getByRole("alert")).toHaveTextContent(
+      "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
+    );
+    expect(within(googleOption).queryByText(/Choose a sync folder/)).not.toBeInTheDocument();
+    fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
+    expect(onConnectGoogleDrive).not.toHaveBeenCalled();
+  });
+
+  it("connects iCloud Drive inline with busy states, guards concurrent actions, and shows no modal", async () => {
+    let resolveConnect!: (result: SyncConnectResult) => void;
+    const onConnectFolder = vi.fn(
+      () =>
+        new Promise<SyncConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const onPickFolder = vi.fn(async () => ({ status: "cancelled" as const }));
+    renderStorage({ candidates: CANDIDATES, onConnectFolder, onPickFolder });
+
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    const connectButton = within(iCloudOption).getByRole("button", {
+      name: "Connect iCloud Drive",
+    });
+    connectButton.focus();
+    fireEvent.click(connectButton);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onConnectFolder).toHaveBeenCalledWith(CANDIDATES[0].path);
+    const connectingButton = await within(iCloudOption).findByRole("button", {
+      name: "Connecting to iCloud Drive…",
+    });
+    expect(connectingButton).toBeDisabled();
+    expect(connectingButton).toHaveAttribute("aria-busy", "true");
+    const connectingStatus = within(card).getByRole("status");
+    expect(connectingStatus).toHaveTextContent("Connecting…");
+    expect(connectingStatus).toHaveAttribute("aria-busy", "true");
+    expect(within(card).getByRole("button", { name: "Connect Google Drive…" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Another Folder…" })).toBeDisabled();
+    fireEvent.click(within(card).getByRole("button", { name: "Choose Another Folder…" }));
+    expect(onPickFolder).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveConnect({ status: "connected" });
+    });
+    await waitFor(() => {
+      expect(
+        within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }),
+      ).toBeEnabled();
+    });
+  });
+
+  it("chooses another folder directly through the native picker, connects on selection, and cancels silently", async () => {
+    const onPickFolder = vi
+      .fn<() => Promise<SyncFolderPickResult>>()
+      .mockResolvedValueOnce({ status: "cancelled" })
+      .mockResolvedValueOnce({ status: "picked", path: "/Users/reader/Dropbox/Tranquility" });
+    const onConnectFolder = vi.fn(async () => ({ status: "connected" as const }));
+    renderStorage({ candidates: CANDIDATES, onPickFolder, onConnectFolder });
+
+    const card = screen.getByTestId("sync-backup-card");
+    const chooseButton = within(card).getByRole("button", { name: "Choose Another Folder…" });
+    fireEvent.click(chooseButton);
+    await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
+    expect(onConnectFolder).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(card).getByRole("region", { name: "Google Drive sync option" })).toBeVisible();
+
+    fireEvent.click(chooseButton);
+    await waitFor(() => {
+      expect(onConnectFolder).toHaveBeenCalledWith("/Users/reader/Dropbox/Tranquility");
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("surfaces folder connect validation errors inline with provider actions still available and clears them on retry", async () => {
+    const onClearConnectError = vi.fn();
+    const cases = [
+      ["invalid-folder", "That folder can’t be used for sync. Choose another folder."],
+      [
+        "permission-denied",
+        "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
+      ],
+      ["folder-unavailable", "Can’t use that folder right now. Choose another folder."],
+      ["provider-timeout", "Can’t use that folder right now. Choose another folder."],
+      [
+        "newer-format",
+        "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+      ],
+      ["corrupt-remote", "Can’t use that folder right now. Choose another folder."],
+      ["write-failed", "Can’t use that folder right now. Choose another folder."],
+    ] as const;
+
+    for (const [reason, copy] of cases) {
+      onClearConnectError.mockClear();
+      const onConnectFolder = vi.fn(async () => ({ status: "error" as const, reason }));
+      renderStorage({
+        candidates: CANDIDATES,
+        connectError: null,
+        onClearConnectError,
+        onConnectFolder,
+      });
+      const card = screen.getByTestId("sync-backup-card");
+      fireEvent.click(within(card).getByRole("button", { name: "Connect iCloud Drive" }));
+      await waitFor(() => {
+        expect(within(card).getByRole("alert")).toHaveTextContent(copy);
+      });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(within(card).getByRole("button", { name: "Connect iCloud Drive" })).toBeEnabled();
+      expect(onClearConnectError).toHaveBeenCalled();
+      cleanup();
+    }
+  }, 15000);
+
+  it("surfaces picker failures and bridge connect errors inline without opening a modal", async () => {
+    const onPickFolder = vi.fn(async () => {
+      throw new Error("picker failed");
+    });
+    renderStorage({ candidates: CANDIDATES, onPickFolder });
+    fireEvent.click(
+      within(screen.getByTestId("sync-backup-card")).getByRole("button", {
+        name: "Choose Another Folder…",
+      }),
+    );
+    await waitFor(() => {
+      expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
+        "Can’t use that folder right now. Choose another folder.",
+      );
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    cleanup();
+
+    renderStorage({
+      candidates: CANDIDATES,
+      connectError: "permission-denied",
+    });
+    expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
+      "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
+    );
   });
 
   it("renders Synced status with localized last-synced copy, accessible folder path, pending counts, and enabled actions", () => {
@@ -177,7 +394,16 @@ describe("StorageSection", () => {
     expect(pathEl).toHaveAttribute("aria-label", `Sync folder: ${path}`);
     expect(pathEl).toHaveClass("truncate");
 
-    expect(within(card).queryByRole("button", { name: "Connect Folder…" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("list", { name: "Sync providers" })).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Connect iCloud Drive" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Connect Google Drive…" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Choose Another Folder…" }),
+    ).not.toBeInTheDocument();
     const syncNow = within(card).getByRole("button", { name: "Sync now" });
     expect(syncNow).toBeEnabled();
     expect(syncNow).toHaveAttribute("title", "Sync now");
@@ -187,10 +413,6 @@ describe("StorageSection", () => {
     const disconnect = within(card).getByRole("button", { name: "Disconnect" });
     expect(disconnect).toBeEnabled();
     expect(disconnect).toHaveAttribute("title", "Disconnect");
-    expect(within(card).getByRole("button", { name: "Choose Folder…" })).toHaveAttribute(
-      "title",
-      "Choose Folder…",
-    );
     expect(within(card).queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
 
     fireEvent.click(syncNow);
@@ -284,7 +506,9 @@ describe("StorageSection", () => {
     expect(within(connectingCard).getByRole("button", { name: "Syncing…" })).toBeDisabled();
     expect(within(connectingCard).getByRole("button", { name: "Pause" })).toBeDisabled();
     expect(within(connectingCard).getByRole("button", { name: "Disconnect" })).toBeDisabled();
-    expect(within(connectingCard).getByRole("button", { name: "Choose Folder…" })).toBeDisabled();
+    expect(
+      within(connectingCard).queryByRole("list", { name: "Sync providers" }),
+    ).not.toBeInTheDocument();
   });
 
   it("maps every Couldn’t sync reason to calm detail with actions still enabled", () => {
@@ -335,168 +559,6 @@ describe("StorageSection", () => {
       expect(within(card).getByRole("button", { name: "Disconnect" })).toBeEnabled();
       cleanup();
     }
-  });
-
-  it("opens Choose a Sync Folder with default candidate selection, busy Connecting… state, and closes on success with focus return", async () => {
-    let resolveConnect!: (result: SyncConnectResult) => void;
-    const onConnectFolder = vi.fn(
-      () =>
-        new Promise<SyncConnectResult>((resolve) => {
-          resolveConnect = resolve;
-        }),
-    );
-    renderStorage({ candidates: CANDIDATES, onConnectFolder });
-
-    const connectTrigger = screen.getByRole("button", { name: "Connect Folder…" });
-    connectTrigger.focus();
-    fireEvent.click(connectTrigger);
-
-    const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(dialog).toHaveAttribute("aria-describedby");
-    expect(
-      within(dialog).getByText(
-        "Select a synced folder on your Mac (such as iCloud Drive or Dropbox). Tranquility stores your Library directly inside it.",
-      ),
-    ).toBeVisible();
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    const radioGroup = within(dialog).getByRole("group", { name: "Sync folder options" });
-    const radios = within(radioGroup).getAllByRole("radio");
-    expect(radios).toHaveLength(2);
-    expect(radios[0]).toBeChecked();
-    expect(within(radioGroup).getByText("iCloud Drive")).toBeVisible();
-    expect(within(radioGroup).getByText(CANDIDATES[0].path)).toBeVisible();
-    expect(within(radioGroup).getByText("Google Drive")).toBeVisible();
-
-    fireEvent.click(radios[1]);
-    expect(radios[1]).toBeChecked();
-
-    const useSelected = within(dialog).getByRole("button", { name: "Use Folder" });
-    expect(useSelected).toBeEnabled();
-    fireEvent.click(useSelected);
-
-    expect(onConnectFolder).toHaveBeenCalledWith(CANDIDATES[1].path);
-    const connectingButton = await within(dialog).findByRole("button", { name: "Connecting…" });
-    expect(connectingButton).toBeDisabled();
-    expect(connectingButton).toHaveAttribute("aria-busy", "true");
-    expect(within(dialog).getByRole("button", { name: "Choose Another Folder…" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(
-      within(dialog).getByRole("button", { name: "Close Choose a Sync Folder" }),
-    ).toBeDisabled();
-    // Escape cannot dismiss while connecting.
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByRole("dialog", { name: "Choose a Sync Folder" })).toBeInTheDocument();
-
-    await act(async () => {
-      resolveConnect({ status: "connected" });
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
-      ).not.toBeInTheDocument();
-    });
-    expect(connectTrigger).toHaveFocus();
-  });
-
-  it("shows no-candidate copy, keeps the modal open on picker cancel, and immediately connects on picker selection", async () => {
-    const onPickFolder = vi
-      .fn<() => Promise<SyncFolderPickResult>>()
-      .mockResolvedValueOnce({ status: "cancelled" })
-      .mockResolvedValueOnce({ status: "picked", path: "/Users/reader/Dropbox/Tranquility" });
-    const onConnectFolder = vi.fn(async () => ({ status: "connected" as const }));
-    renderStorage({ candidates: [], onPickFolder, onConnectFolder });
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-    const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    expect(
-      within(dialog).getByText("No suggested folders found. Choose a folder to continue."),
-    ).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeDisabled();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Choose Another Folder…" }));
-    await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
-    expect(onConnectFolder).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Choose a Sync Folder" })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Choose Another Folder…" }));
-    await waitFor(() => {
-      expect(onConnectFolder).toHaveBeenCalledWith("/Users/reader/Dropbox/Tranquility");
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  it("shows calm inline connect errors with choices still available and clears the error when selecting a candidate", () => {
-    const onClearConnectError = vi.fn();
-    const cases = [
-      ["invalid-folder", "That folder can’t be used for sync. Choose another folder."],
-      [
-        "permission-denied",
-        "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
-      ],
-      ["folder-unavailable", "Can’t use that folder right now. Choose another folder."],
-      ["provider-timeout", "Can’t use that folder right now. Choose another folder."],
-      [
-        "newer-format",
-        "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
-      ],
-      ["corrupt-remote", "Can’t use that folder right now. Choose another folder."],
-      ["write-failed", "Can’t use that folder right now. Choose another folder."],
-    ] as const;
-
-    for (const [reason, copy] of cases) {
-      onClearConnectError.mockClear();
-      renderStorage({ candidates: CANDIDATES, connectError: reason, onClearConnectError });
-      fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-      const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(copy);
-      expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
-      expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeEnabled();
-
-      const second = within(dialog).getAllByRole("radio")[1];
-      fireEvent.click(second);
-      expect(second).toBeChecked();
-      expect(onClearConnectError).toHaveBeenCalled();
-      cleanup();
-    }
-  });
-
-  it("supports Escape, backdrop, Cancel, focus trapping, and focus return for the connect modal", () => {
-    renderStorage({ candidates: CANDIDATES });
-    const trigger = screen.getByRole("button", { name: "Connect Folder…" });
-
-    fireEvent.click(trigger);
-    let dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    const closeButton = within(dialog).getByRole("button", { name: "Close Choose a Sync Folder" });
-    closeButton.focus();
-    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
-
-    fireEvent.click(trigger);
-    dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
-
-    fireEvent.click(trigger);
-    dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    const backdrop = dialog.parentElement as HTMLElement;
-    fireEvent.mouseDown(backdrop);
-    fireEvent.click(backdrop);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
   });
 
   it("renders the Library Backup card with description and compact actions in every sync state", () => {
@@ -932,38 +994,7 @@ describe("StorageSection", () => {
     ).toBeDisabled();
   });
 
-  it("surfaces connect results and picker failures as inline errors without closing the modal", async () => {
-    const onConnectFolder = vi.fn(async () => ({
-      status: "error" as const,
-      reason: "invalid-folder" as const,
-    }));
-    const onPickFolder = vi.fn(async () => {
-      throw new Error("picker failed");
-    });
-    renderStorage({ candidates: CANDIDATES, onConnectFolder, onPickFolder });
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-    let dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
-    await waitFor(() => {
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        "That folder can’t be used for sync. Choose another folder.",
-      );
-    });
-    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Choose Another Folder…" }));
-    await waitFor(() => {
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        "Can’t use that folder right now. Choose another folder.",
-      );
-    });
-    expect(onPickFolder).toHaveBeenCalledTimes(1);
-    dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    expect(dialog).toBeVisible();
-  });
-
-  it("offers Connect Google Drive… with connecting/waiting states, cancel support, and focus return on success", async () => {
+  it("offers inline Google Drive connect with connecting/waiting states, cancel support, and mutual-exclusion guards", async () => {
     let resolveConnect!: (result: GoogleDriveConnectResult) => void;
     const onConnectGoogleDrive = vi.fn(
       () =>
@@ -972,41 +1003,40 @@ describe("StorageSection", () => {
         }),
     );
     const onCancelGoogleDriveConnect = vi.fn(async () => undefined);
+    const onConnectFolder = vi.fn(async () => ({ status: "connected" as const }));
     const { rerender, props } = renderStorage({
       candidates: CANDIDATES,
       onConnectGoogleDrive,
       onCancelGoogleDriveConnect,
+      onConnectFolder,
     });
-    const trigger = screen.getByRole("button", { name: "Connect Folder…" });
-    trigger.focus();
-    fireEvent.click(trigger);
-
-    const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-    const googleOption = within(dialog).getByRole("region", { name: "Google Drive sync option" });
+    const card = screen.getByTestId("sync-backup-card");
+    const googleOption = within(card).getByRole("region", {
+      name: "Google Drive sync option",
+    });
     expect(within(googleOption).getByText("Google Drive")).toBeVisible();
     expect(within(googleOption).getByText(GOOGLE_DRIVE_OPTION_DESCRIPTION)).toBeVisible();
     const connectGoogle = within(googleOption).getByRole("button", {
       name: "Connect Google Drive…",
     });
     expect(connectGoogle).toBeEnabled();
-    expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Connect iCloud Drive" })).toBeEnabled();
 
     fireEvent.click(connectGoogle);
     expect(onConnectGoogleDrive).toHaveBeenCalledTimes(1);
     const connecting = await within(googleOption).findByRole("button", { name: "Connecting…" });
     expect(connecting).toBeDisabled();
     expect(connecting).toHaveAttribute("aria-busy", "true");
-    expect(dialog).toHaveAttribute("aria-busy", "true");
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Connecting to Google Drive…");
-    expect(within(dialog).getByRole("status")).toHaveAttribute("aria-busy", "true");
-    expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Choose Another Folder…" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeDisabled();
-    expect(
-      within(dialog).getByRole("button", { name: "Close Choose a Sync Folder" }),
-    ).toBeDisabled();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByRole("dialog", { name: "Choose a Sync Folder" })).toBeInTheDocument();
+    expect(within(googleOption).getByRole("status")).toHaveTextContent(
+      "Connecting to Google Drive…",
+    );
+    expect(within(googleOption).getByRole("status")).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const iCloudButton = within(card).getByRole("button", { name: "Connect iCloud Drive" });
+    expect(iCloudButton).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Choose Another Folder…" })).toBeDisabled();
+    fireEvent.click(iCloudButton);
+    expect(onConnectFolder).not.toHaveBeenCalled();
 
     rerender(
       <StorageSection
@@ -1020,10 +1050,10 @@ describe("StorageSection", () => {
     expect(
       within(googleOption).getByRole("button", { name: "Waiting for browser…" }),
     ).toBeDisabled();
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
+    expect(within(googleOption).getByRole("status")).toHaveTextContent(
       "Waiting for you to finish signing in with your browser…",
     );
-    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const cancel = within(googleOption).getByRole("button", { name: "Cancel" });
     expect(cancel).toBeEnabled();
     fireEvent.click(cancel);
     await waitFor(() => expect(onCancelGoogleDriveConnect).toHaveBeenCalledTimes(1));
@@ -1033,13 +1063,13 @@ describe("StorageSection", () => {
     });
     await waitFor(() => {
       expect(
-        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
-      ).not.toBeInTheDocument();
+        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+      ).toBeEnabled();
     });
-    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("shows cancelled, denied, timeout, and error Google Drive states with retry available", async () => {
+  it("shows cancelled, denied, timeout, and error Google Drive states inline with retry available", async () => {
     const cases: Array<{
       result: GoogleDriveConnectResult;
       copy: string;
@@ -1074,19 +1104,65 @@ describe("StorageSection", () => {
     for (const testCase of cases) {
       const onConnectGoogleDrive = vi.fn(async () => testCase.result);
       renderStorage({ candidates: CANDIDATES, onConnectGoogleDrive });
-      fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-      const dialog = screen.getByRole("dialog", { name: "Choose a Sync Folder" });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Connect Google Drive…" }));
-      await waitFor(() => {
-        expect(within(dialog).getByRole(testCase.role)).toHaveTextContent(testCase.copy);
+      const card = screen.getByTestId("sync-backup-card");
+      const googleOption = within(card).getByRole("region", {
+        name: "Google Drive sync option",
       });
-      expect(dialog).toBeVisible();
-      expect(within(dialog).getByRole("button", { name: "Connect Google Drive…" })).toBeEnabled();
+      fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
+      await waitFor(() => {
+        expect(within(googleOption).getByRole(testCase.role)).toHaveTextContent(testCase.copy);
+      });
       expect(
-        within(dialog).getByRole("button", { name: "Connect Google Drive…" }),
+        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+      ).toBeEnabled();
+      expect(
+        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
       ).not.toHaveAttribute("aria-busy");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       cleanup();
     }
+  });
+
+  it("hides all connect actions when a folder is connected and restores options after disconnecting", () => {
+    const connectedState: SyncStateSnapshot = {
+      phase: "synced",
+      connectedFolderPath: CANDIDATES[0].path,
+      lastSyncedAt: "2026-12-20T17:14:00.000Z",
+      pendingCount: 0,
+      errorReason: null,
+    };
+    const { rerender, props } = renderStorage({
+      candidates: CANDIDATES,
+      syncState: connectedState,
+      connectError: "permission-denied",
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    expect(within(card).getByText(`Sync folder: ${CANDIDATES[0].path}`)).toBeVisible();
+    expect(within(card).queryByRole("list", { name: "Sync providers" })).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("region", { name: "iCloud Drive sync option" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("region", { name: "Google Drive sync option" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("region", { name: "Another folder sync option" }),
+    ).not.toBeInTheDocument();
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+
+    rerender(
+      <StorageSection
+        {...props}
+        candidates={CANDIDATES}
+        connectError={null}
+        syncState={NOT_CONNECTED}
+      />,
+    );
+    expect(within(card).getByRole("list", { name: "Sync providers" })).toBeVisible();
+    expect(within(card).queryByText(/Sync folder:/)).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Connect iCloud Drive" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Connect Google Drive…" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose Another Folder…" })).toBeEnabled();
   });
 
   it("keeps the disconnect confirmation open with an inline alert when disconnect fails", async () => {
@@ -1132,7 +1208,13 @@ describe("StorageSection", () => {
     expect(provider).toHaveAttribute("aria-label", "Sync provider: Google Drive");
     expect(within(card).queryByText(/Sync folder:/)).not.toBeInTheDocument();
     expect(within(card).getByRole("status")).toHaveTextContent("Synced");
-    expect(within(card).queryByRole("button", { name: "Connect Folder…" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("list", { name: "Sync providers" })).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Connect Google Drive…" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Choose Another Folder…" }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(within(card).getByRole("button", { name: "Disconnect" }));
     expect(within(card).getByTestId("disconnect-confirm")).toHaveTextContent(
@@ -1229,6 +1311,8 @@ function createSyncBridgeMock(overrides?: Partial<TranquilityBridge>) {
     detectSyncFolders: vi.fn().mockResolvedValue(CANDIDATES),
     pickSyncFolder: vi.fn().mockResolvedValue({ status: "cancelled" as const }),
     connectSyncFolder: vi.fn().mockResolvedValue({ status: "connected" as const }),
+    getGoogleDriveAvailability: vi.fn().mockResolvedValue(true),
+    connectGoogleDrive: vi.fn().mockResolvedValue({ status: "error", reason: "not-configured" }),
     disconnectSyncFolder: vi.fn().mockResolvedValue(NOT_CONNECTED),
     setSyncPaused: vi.fn().mockResolvedValue(NOT_CONNECTED),
     syncNow: vi.fn().mockResolvedValue(NOT_CONNECTED),
@@ -1307,12 +1391,16 @@ describe("SettingsView Storage integration", () => {
       "Pause",
       "Resume",
       "Disconnect",
-      "Connect Folder",
+      "Connect Google Drive",
       "Connected folder",
       "Sync folder",
+      "Sync providers",
       "iCloud",
       "iCloud Drive",
+      "Connect iCloud Drive",
       "Google Drive",
+      "Choose Another Folder",
+      "Another Folder",
       "CloudStorage",
       "OneDrive",
       "Dropbox",
@@ -1349,7 +1437,9 @@ describe("SettingsView Storage integration", () => {
         within(screen.getByTestId("storage-section")).getByTestId("sync-backup-panel"),
       ).toBeVisible();
       expect(
-        within(screen.getByTestId("storage-section")).getByTestId("sync-privacy-note"),
+        within(screen.getByTestId("storage-section")).getByRole("button", {
+          name: "About Sync and Backup",
+        }),
       ).toBeVisible();
     }
 
@@ -1397,29 +1487,34 @@ describe("SettingsView Storage integration", () => {
       "Not connected",
     );
 
-    // Connect flow through the modal with live busy state and state subscription on success.
-    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
-    expect(within(dialog).getByRole("radio", { name: /iCloud Drive/ })).toBeChecked();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
+    // Connect flow inline with live busy state and state subscription on success.
+    await within(screen.getByTestId("sync-backup-card")).findByRole("button", {
+      name: "Connect iCloud Drive",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect iCloud Drive" }));
     expect(bridge.connectSyncFolder).toHaveBeenCalledWith(CANDIDATES[0].path);
-    expect(await screen.findByRole("button", { name: "Connecting…" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Connecting to iCloud Drive…" }),
+    ).toBeVisible();
     expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
       "Connecting…",
     );
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
 
     act(() => {
       emitSyncState(connected);
       resolveConnect({ status: "connected" });
     });
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
-      ).not.toBeInTheDocument();
-    });
-    expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-      "Synced",
+    await waitFor(() =>
+      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
+        "Synced",
+      ),
     );
+    expect(
+      within(screen.getByTestId("sync-backup-card")).queryByRole("list", {
+        name: "Sync providers",
+      }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(
       within(screen.getByTestId("sync-backup-card")).getByRole("button", { name: "Pause" }),
@@ -1465,6 +1560,11 @@ describe("SettingsView Storage integration", () => {
         "Not connected",
       ),
     );
+    expect(
+      within(screen.getByTestId("sync-backup-card")).getByRole("button", {
+        name: "Connect iCloud Drive",
+      }),
+    ).toBeEnabled();
 
     unmount();
     expect(unsubSync).toHaveBeenCalledTimes(1);
@@ -1557,7 +1657,7 @@ describe("SettingsView Storage integration", () => {
     expect(within(backupCard).queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("surfaces connect validation errors from the bridge inline in the modal and keeps choices available", async () => {
+  it("surfaces connect validation errors from the bridge inline and keeps provider options available", async () => {
     const { bridge, emitSyncState } = createSyncBridgeMock({
       connectSyncFolder: vi
         .fn()
@@ -1572,17 +1672,18 @@ describe("SettingsView Storage integration", () => {
     );
     openStorageSettings();
     await waitFor(() => expect(bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
-    await within(dialog).findByRole("radio", { name: /iCloud Drive/ });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Use Folder" }));
+    const card = screen.getByTestId("sync-backup-card");
+    await within(card).findByRole("button", { name: "Connect iCloud Drive" });
+    fireEvent.click(within(card).getByRole("button", { name: "Connect iCloud Drive" }));
     await waitFor(() => {
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      expect(within(card).getByRole("alert")).toHaveTextContent(
         "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
       );
     });
-    expect(within(dialog).getAllByRole("radio")).toHaveLength(2);
-    expect(within(dialog).getByRole("button", { name: "Use Folder" })).toBeEnabled();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(card).getByRole("button", { name: "Connect iCloud Drive" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Connect Google Drive…" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose Another Folder…" })).toBeEnabled();
 
     // Update notification from the bridge keeps the card in sync.
     act(() => {
@@ -1594,10 +1695,10 @@ describe("SettingsView Storage integration", () => {
         errorReason: "newer-format",
       });
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
+    expect(within(card).getByRole("alert")).toHaveTextContent(
       "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
     );
+    expect(within(card).queryByText(/Sync folder:/)).toBeInTheDocument();
   });
 
   it("keeps the inline disconnect confirmation busy and open until bridge disconnect resolves", async () => {
@@ -1708,9 +1809,8 @@ describe("SettingsView Storage integration", () => {
     }
     fireEvent.change(searchInput, { target: { value: "" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Folder…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose a Sync Folder" });
-    const googleOption = within(dialog).getByRole("region", { name: "Google Drive sync option" });
+    const card = screen.getByTestId("sync-backup-card");
+    const googleOption = within(card).getByRole("region", { name: "Google Drive sync option" });
     fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
     expect(connectGoogleDrive).toHaveBeenCalledTimes(1);
     await within(googleOption).findByRole("button", { name: "Connecting…" });
@@ -1721,21 +1821,50 @@ describe("SettingsView Storage integration", () => {
     expect(
       await within(googleOption).findByRole("button", { name: "Waiting for browser…" }),
     ).toBeDisabled();
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
+    expect(within(googleOption).getByRole("status")).toHaveTextContent(
       "Waiting for you to finish signing in with your browser…",
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(googleOption).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(cancelGoogleDriveConnect).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
 
     await act(async () => {
       resolveGoogleDrive({ status: "connected" });
     });
-    await waitFor(() => {
+    await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "Choose a Sync Folder" }),
-      ).not.toBeInTheDocument();
-    });
+        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+      ).toBeEnabled(),
+    );
     unmount();
     expect(unsubPhase).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Google Drive connect when the bridge reports OAuth is unavailable", async () => {
+    const { bridge } = createSyncBridgeMock({
+      getGoogleDriveAvailability: vi.fn().mockResolvedValue(false),
+      connectGoogleDrive: vi.fn(),
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    const card = screen.getByTestId("sync-backup-card");
+    const googleOption = within(card).getByRole("region", { name: "Google Drive sync option" });
+    await waitFor(() => {
+      expect(
+        within(googleOption).getByRole("button", { name: "Connect Google Drive…" }),
+      ).toBeDisabled();
+    });
+    expect(within(googleOption).getByRole("alert")).toHaveTextContent(
+      "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
+    );
+    fireEvent.click(within(googleOption).getByRole("button", { name: "Connect Google Drive…" }));
+    expect(bridge.connectGoogleDrive).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 });

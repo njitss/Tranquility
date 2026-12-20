@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AppleICloudIcon,
   Badge,
   Button,
   Card,
@@ -9,6 +10,7 @@ import {
   CloudSync,
   Download,
   FolderOpen,
+  GoogleDriveIcon,
   History,
   Icon,
   Link2Off,
@@ -17,7 +19,6 @@ import {
   Pause,
   Play,
   RefreshCw,
-  Text,
   X,
   cn,
 } from "@tranquility/design-system";
@@ -38,11 +39,8 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 
-export const STORAGE_PRIVACY_NOTE =
-  "Tranquility saves unencrypted Library data in the sync folder. Your cloud provider finishes uploading changes in the background, and anyone with access to the folder can see those files.";
-
-export const STORAGE_NOT_CONNECTED_DESCRIPTION =
-  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you.";
+export const STORAGE_SYNC_TOOLTIP_COPY =
+  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder, or connect Google Drive directly. Tranquility creates the folder for you. Tranquility saves unencrypted Library data in the sync folder. Your cloud provider finishes uploading changes in the background, and anyone with access to the folder can see those files.";
 
 export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
 
@@ -61,18 +59,18 @@ const RESTORE_NEWER_BACKUP_COPY =
 const RESTORE_FAILED_COPY = "Couldn’t restore this backup. It may be damaged or incomplete.";
 const LIBRARY_RESTORED_COPY = "Library restored.";
 
-export const CHOOSE_SYNC_FOLDER_DESCRIPTION =
-  "Select a synced folder on your Mac (such as iCloud Drive or Dropbox). Tranquility stores your Library directly inside it.";
-
-export const NO_SYNC_FOLDER_CANDIDATES_COPY =
-  "No suggested folders found. Choose a folder to continue.";
+export const ICLOUD_DRIVE_OPTION_DESCRIPTION =
+  "Sync with a folder in iCloud Drive. Tranquility creates the folder for you.";
 
 export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
   "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";
 
+export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
+  "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
+
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
   "not-configured":
-    "Google Drive sign-in isn’t available in this build. Choose a sync folder instead.",
+    "Google Drive sign-in isn’t available in this build. Choose another folder instead.",
   "browser-open-failed": "Couldn’t open your browser for Google Drive sign-in. Try again.",
   "state-mismatch": "Google Drive sign-in couldn’t be verified. Try again.",
   "authorization-failed": "Couldn’t connect to Google Drive. Try again.",
@@ -162,6 +160,7 @@ export interface StorageSectionProps {
   onClearConnectError?: () => void;
   onPickFolder: () => Promise<SyncFolderPickResult>;
   onConnectFolder: (path: string) => Promise<SyncConnectResult>;
+  googleDriveAvailable?: boolean;
   googleDriveConnectPhase?: GoogleDriveConnectPhase | null;
   onConnectGoogleDrive?: () => Promise<GoogleDriveConnectResult>;
   onCancelGoogleDriveConnect?: () => Promise<void>;
@@ -226,6 +225,7 @@ export function StorageSection({
   onClearConnectError,
   onPickFolder,
   onConnectFolder,
+  googleDriveAvailable = true,
   googleDriveConnectPhase = null,
   onConnectGoogleDrive,
   onCancelGoogleDriveConnect,
@@ -239,15 +239,13 @@ export function StorageSection({
   onCancelRestore,
   searchQuery = "",
 }: StorageSectionProps) {
-  const [connectModalOpen, setConnectModalOpen] = useState(false);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [pickerBusy, setPickerBusy] = useState(false);
+  const [connectingPath, setConnectingPath] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [localConnectError, setLocalConnectError] = useState<SyncConnectErrorReason | null>(null);
   const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false);
-  const [googleDriveOutcome, setGoogleDriveOutcome] = useState<GoogleDriveConnectResult | null>(
-    null,
-  );
+  const [googleDriveOutcomeState, setGoogleDriveOutcome] =
+    useState<GoogleDriveConnectResult | null>(null);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState(false);
@@ -264,29 +262,35 @@ export function StorageSection({
     tone: "success" | "error";
     message: string;
   } | null>(null);
-  const titleId = useId();
-  const descriptionId = useId();
   const restoreTitleId = useId();
   const restoreDescriptionId = useId();
   const disconnectConfirmId = useId();
   const syncBackupPanelId = useId();
   const libraryBackupPanelId = useId();
-  const connectTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const connectTriggerWrapRef = useRef<HTMLSpanElement | null>(null);
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const disconnectCancelWrapRef = useRef<HTMLSpanElement | null>(null);
-  const wasConnectModalOpenRef = useRef(false);
 
   const effectiveConnecting = connecting || submitting;
-  const modalBusy = effectiveConnecting || pickerBusy;
   const googleDriveBusy = googleDriveConnecting;
-  const connectFlowBusy = modalBusy || googleDriveBusy;
+  const connectFlowBusy = effectiveConnecting || pickerBusy || googleDriveBusy;
   const effectiveGoogleDrivePhase = googleDriveBusy
     ? (googleDriveConnectPhase ?? "connecting")
     : null;
   const effectiveConnectError = connectError ?? localConnectError;
   const isConnected = syncState.phase !== "not-connected";
-  const status = resolveStatus(syncState, effectiveConnecting);
+  const status = resolveStatus(syncState, effectiveConnecting || googleDriveBusy);
+  const iCloudCandidate =
+    candidates.find((candidate) => candidate.label.trim().toLowerCase() === "icloud drive") ?? null;
+  const iCloudConnecting = effectiveConnecting && connectingPath === iCloudCandidate?.path;
+  const connectedFolderUsesICloud =
+    iCloudCandidate !== null && syncState.connectedFolderPath === iCloudCandidate.path;
+  const googleDriveOutcome =
+    googleDriveConnecting || isConnected
+      ? null
+      : (googleDriveOutcomeState ??
+        (!googleDriveAvailable
+          ? ({ status: "error", reason: "not-configured" } as GoogleDriveConnectResult)
+          : null));
   const statusBadgeIcon = status.busy
     ? LoaderCircle
     : syncState.phase === "synced"
@@ -304,29 +308,11 @@ export function StorageSection({
   const showPending = isConnected && syncState.pendingCount > 0;
 
   useEffect(() => {
-    if (wasConnectModalOpenRef.current && !connectModalOpen) {
-      const trigger =
-        connectTriggerRef.current ??
-        connectTriggerWrapRef.current?.querySelector<HTMLButtonElement>("button") ??
-        null;
-      trigger?.focus();
-    }
-    wasConnectModalOpenRef.current = connectModalOpen;
-  }, [connectModalOpen]);
-
-  useEffect(() => {
-    if (!connectModalOpen) {
-      return;
-    }
-    const firstCandidate = candidates[0];
-    if (selectedPath === null && firstCandidate) {
-      setSelectedPath(firstCandidate.path);
-    }
-  }, [connectModalOpen, candidates, selectedPath]);
-
-  useEffect(() => {
     if (!isConnected) {
       setConfirmingDisconnect(false);
+    } else {
+      setLocalConnectError(null);
+      setGoogleDriveOutcome(null);
     }
   }, [isConnected]);
 
@@ -396,32 +382,16 @@ export function StorageSection({
     onClearConnectError?.();
   };
 
-  const openConnectModal = () => {
-    setSelectedPath(candidates[0]?.path ?? null);
-    clearConnectError();
-    setConnectModalOpen(true);
-  };
-
-  const closeConnectModal = () => {
-    if (connectFlowBusy) {
-      return;
-    }
-    setConnectModalOpen(false);
-    setSelectedPath(null);
-    clearConnectError();
-  };
-
   const connectPath = async (path: string) => {
-    if (submitting || connecting || googleDriveConnecting) {
+    if (submitting || connecting || googleDriveConnecting || isConnected) {
       return;
     }
     setSubmitting(true);
+    setConnectingPath(path);
     clearConnectError();
     try {
       const result = await onConnectFolder(path);
       if (result.status === "connected") {
-        setConnectModalOpen(false);
-        setSelectedPath(null);
         setLocalConnectError(null);
       } else {
         setLocalConnectError(result.reason);
@@ -430,11 +400,23 @@ export function StorageSection({
       setLocalConnectError("folder-unavailable");
     } finally {
       setSubmitting(false);
+      setConnectingPath(null);
     }
   };
 
+  const handleConnectIcloudDrive = () => {
+    if (!iCloudCandidate || connectFlowBusy || isConnected) {
+      return;
+    }
+    void connectPath(iCloudCandidate.path);
+  };
+
   const handleConnectGoogleDrive = async () => {
-    if (connectFlowBusy) {
+    if (connectFlowBusy || isConnected) {
+      return;
+    }
+    if (!googleDriveAvailable) {
+      setGoogleDriveOutcome({ status: "error", reason: "not-configured" });
       return;
     }
     setGoogleDriveConnecting(true);
@@ -445,8 +427,6 @@ export function StorageSection({
         ? await onConnectGoogleDrive()
         : { status: "error", reason: "not-configured" };
       if (result.status === "connected") {
-        setConnectModalOpen(false);
-        setSelectedPath(null);
         setLocalConnectError(null);
         setGoogleDriveOutcome(null);
       } else {
@@ -470,15 +450,8 @@ export function StorageSection({
     }
   };
 
-  const handleUseSelected = () => {
-    if (!selectedPath || connectFlowBusy) {
-      return;
-    }
-    void connectPath(selectedPath);
-  };
-
-  const handleChooseAnother = async () => {
-    if (connectFlowBusy) {
+  const handleChooseAnotherFolder = async () => {
+    if (connectFlowBusy || isConnected) {
       return;
     }
     setPickerBusy(true);
@@ -642,21 +615,9 @@ export function StorageSection({
                     />
                   </button>
                   <InfoTooltip label="About Sync and Backup">
-                    <span>{STORAGE_PRIVACY_NOTE}</span>
+                    <span>{STORAGE_SYNC_TOOLTIP_COPY}</span>
                   </InfoTooltip>
                 </div>
-                {!isConnected ? (
-                  <span ref={connectTriggerWrapRef} className="shrink-0">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={effectiveConnecting}
-                      onClick={openConnectModal}
-                    >
-                      Connect Folder…
-                    </Button>
-                  </span>
-                ) : null}
               </div>
               <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
                 {SYNC_BACKUP_SUMMARY}
@@ -670,37 +631,212 @@ export function StorageSection({
               className="flex flex-col gap-2"
             >
               {!isConnected ? (
-                <div className="flex flex-col gap-1">
-                  <output
-                    aria-live="polite"
-                    aria-busy={status.busy ? true : undefined}
-                    className="font-ui text-label-md text-on-surface"
+                <>
+                  {!googleDriveBusy ? (
+                    <output
+                      aria-live="polite"
+                      aria-busy={status.busy ? true : undefined}
+                      className="font-ui text-label-md text-on-surface"
+                    >
+                      {status.label}
+                    </output>
+                  ) : null}
+                  <ul
+                    aria-label="Sync providers"
+                    className="m-0 flex list-none flex-col gap-1.5 p-0"
                   >
-                    {status.label}
-                  </output>
-                  <Text variant="ui-md" tone="muted" className="font-ui text-[11px] leading-snug">
-                    {STORAGE_NOT_CONNECTED_DESCRIPTION}
-                  </Text>
-                </div>
+                    {iCloudCandidate ? (
+                      <li>
+                        <section
+                          aria-label="iCloud Drive sync option"
+                          className="flex flex-col gap-2 rounded-default bg-surface-container-low border border-outline-variant px-2.5 py-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-default bg-surface-container text-on-surface"
+                              >
+                                <Icon icon={AppleICloudIcon} size="md" />
+                              </span>
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <span className="font-label text-label-md font-semibold text-on-surface">
+                                  iCloud Drive
+                                </span>
+                                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                                  {ICLOUD_DRIVE_OPTION_DESCRIPTION}
+                                </span>
+                              </div>
+                            </div>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              aria-label={
+                                iCloudConnecting
+                                  ? "Connecting to iCloud Drive…"
+                                  : "Connect iCloud Drive"
+                              }
+                              disabled={connectFlowBusy}
+                              aria-busy={iCloudConnecting ? true : undefined}
+                              onClick={handleConnectIcloudDrive}
+                            >
+                              {iCloudConnecting ? "Connecting…" : "Connect"}
+                            </Button>
+                          </div>
+                        </section>
+                      </li>
+                    ) : null}
+                    <li>
+                      <section
+                        aria-label="Google Drive sync option"
+                        className="flex flex-col gap-2 rounded-default bg-surface-container-low border border-outline-variant px-2.5 py-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-default bg-surface-container text-on-surface"
+                            >
+                              <Icon icon={GoogleDriveIcon} size="md" />
+                            </span>
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <span className="font-label text-label-md font-semibold text-on-surface">
+                                Google Drive
+                              </span>
+                              <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                                {GOOGLE_DRIVE_OPTION_DESCRIPTION}
+                              </span>
+                            </div>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={connectFlowBusy || !googleDriveAvailable}
+                            aria-busy={googleDriveBusy ? true : undefined}
+                            onClick={() => void handleConnectGoogleDrive()}
+                          >
+                            {googleDriveBusy
+                              ? effectiveGoogleDrivePhase === "waiting"
+                                ? "Waiting for browser…"
+                                : "Connecting…"
+                              : "Connect Google Drive…"}
+                          </Button>
+                        </div>
+                        {googleDriveBusy ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <output
+                              aria-live="polite"
+                              aria-busy="true"
+                              className="font-ui text-label-md text-on-surface"
+                            >
+                              {effectiveGoogleDrivePhase === "waiting"
+                                ? GOOGLE_DRIVE_WAITING_COPY
+                                : GOOGLE_DRIVE_CONNECTING_COPY}
+                            </output>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => void handleCancelGoogleDriveConnect()}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : googleDriveOutcome?.status === "cancelled" ? (
+                          <output
+                            aria-live="polite"
+                            className="font-ui text-label-md text-on-surface-variant"
+                          >
+                            {GOOGLE_DRIVE_CANCELLED_COPY}
+                          </output>
+                        ) : googleDriveOutcome?.status === "denied" ? (
+                          <p role="alert" className="m-0 font-ui text-label-md text-error">
+                            {GOOGLE_DRIVE_DENIED_COPY}
+                          </p>
+                        ) : googleDriveOutcome?.status === "timeout" ? (
+                          <p role="alert" className="m-0 font-ui text-label-md text-error">
+                            {GOOGLE_DRIVE_TIMEOUT_COPY}
+                          </p>
+                        ) : googleDriveOutcome?.status === "error" ? (
+                          <p role="alert" className="m-0 font-ui text-label-md text-error">
+                            {GOOGLE_DRIVE_CONNECT_ERROR_COPY[googleDriveOutcome.reason]}
+                          </p>
+                        ) : null}
+                      </section>
+                    </li>
+                    <li>
+                      <section
+                        aria-label="Another folder sync option"
+                        className="flex flex-col gap-2 rounded-default bg-surface-container-low border border-outline-variant px-2.5 py-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-default bg-surface-container text-on-surface-variant"
+                            >
+                              <Icon icon={FolderOpen} size="md" />
+                            </span>
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <span className="font-label text-label-md font-semibold text-on-surface">
+                                Another Folder
+                              </span>
+                              <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                                {ANOTHER_FOLDER_OPTION_DESCRIPTION}
+                              </span>
+                            </div>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={connectFlowBusy}
+                            aria-busy={pickerBusy ? true : undefined}
+                            onClick={() => void handleChooseAnotherFolder()}
+                          >
+                            {pickerBusy ? "Choosing…" : "Choose Another Folder…"}
+                          </Button>
+                        </div>
+                      </section>
+                    </li>
+                  </ul>
+                  {effectiveConnectError ? (
+                    <p role="alert" className="m-0 font-ui text-label-md text-error">
+                      {SYNC_CONNECT_ERROR_COPY[effectiveConnectError]}
+                    </p>
+                  ) : null}
+                </>
               ) : (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-col gap-0.5 min-w-0 flex-1">
                       {syncState.connectedProvider === "google-drive" ? (
-                        <span
-                          title="Google Drive app data folder"
-                          aria-label="Sync provider: Google Drive"
-                          className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
-                        >
-                          Sync provider: Google Drive
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Icon
+                            icon={GoogleDriveIcon}
+                            size="xs"
+                            className="shrink-0 text-on-surface-variant"
+                          />
+                          <span
+                            title="Google Drive app data folder"
+                            aria-label="Sync provider: Google Drive"
+                            className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                          >
+                            Sync provider: Google Drive
+                          </span>
                         </span>
                       ) : syncState.connectedFolderPath ? (
-                        <span
-                          title={syncState.connectedFolderPath}
-                          aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
-                          className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
-                        >
-                          Sync folder: {syncState.connectedFolderPath}
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <Icon
+                            icon={connectedFolderUsesICloud ? AppleICloudIcon : FolderOpen}
+                            size="xs"
+                            className="shrink-0 text-on-surface-variant"
+                          />
+                          <span
+                            title={syncState.connectedFolderPath}
+                            aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
+                            className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                          >
+                            Sync folder: {syncState.connectedFolderPath}
+                          </span>
                         </span>
                       ) : null}
                       <div className="flex flex-col gap-0.5">
@@ -742,17 +878,6 @@ export function StorageSection({
                     </div>
 
                     <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        ref={connectTriggerRef}
-                        type="button"
-                        aria-label="Choose Folder…"
-                        title="Choose Folder…"
-                        disabled={controlsDisabled}
-                        onClick={openConnectModal}
-                        className={ICON_ACTION_CLASS}
-                      >
-                        <Icon icon={FolderOpen} size="sm" />
-                      </button>
                       <button
                         type="button"
                         aria-label={isSyncing ? "Syncing…" : "Sync now"}
@@ -855,14 +980,6 @@ export function StorageSection({
                 </div>
               )}
             </div>
-
-            <p
-              role="note"
-              data-testid="sync-privacy-note"
-              className="font-ui text-[11px] leading-snug text-on-surface-variant"
-            >
-              {STORAGE_PRIVACY_NOTE}
-            </p>
           </div>
 
           <div
@@ -940,190 +1057,6 @@ export function StorageSection({
             </div>
           </div>
         </div>
-
-        <Modal
-          open={connectModalOpen}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) {
-              closeConnectModal();
-            }
-          }}
-          aria-labelledby={titleId}
-          aria-describedby={descriptionId}
-          aria-busy={connectFlowBusy ? true : undefined}
-          closeOnEscape={!connectFlowBusy}
-          closeOnBackdropClick={!connectFlowBusy}
-          className="max-w-[460px]"
-        >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/60">
-            <div className="flex items-center gap-2">
-              <Icon icon={FolderOpen} size="sm" className="text-primary" />
-              <h2
-                id={titleId}
-                className="m-0 font-label text-label-md font-semibold text-on-surface"
-              >
-                Choose a Sync Folder
-              </h2>
-            </div>
-            <button
-              type="button"
-              aria-label="Close Choose a Sync Folder"
-              title="Close Choose a Sync Folder"
-              disabled={connectFlowBusy}
-              onClick={closeConnectModal}
-              className={ICON_ACTION_CLASS}
-            >
-              <Icon icon={X} size="sm" />
-            </button>
-          </div>
-
-          <p
-            id={descriptionId}
-            className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant"
-          >
-            {CHOOSE_SYNC_FOLDER_DESCRIPTION}
-          </p>
-
-          <section
-            aria-label="Google Drive sync option"
-            className="rounded-default bg-surface-container-low border border-outline-variant p-2.5 flex flex-col gap-2"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <span className="font-label text-label-md font-semibold text-on-surface">
-                  Google Drive
-                </span>
-                <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
-                  {GOOGLE_DRIVE_OPTION_DESCRIPTION}
-                </span>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={connectFlowBusy}
-                aria-busy={googleDriveBusy ? true : undefined}
-                onClick={() => void handleConnectGoogleDrive()}
-              >
-                {googleDriveBusy
-                  ? effectiveGoogleDrivePhase === "waiting"
-                    ? "Waiting for browser…"
-                    : "Connecting…"
-                  : "Connect Google Drive…"}
-              </Button>
-            </div>
-          </section>
-
-          {effectiveGoogleDrivePhase ? (
-            <output
-              aria-live="polite"
-              aria-busy="true"
-              className="font-ui text-label-md text-on-surface"
-            >
-              {effectiveGoogleDrivePhase === "waiting"
-                ? GOOGLE_DRIVE_WAITING_COPY
-                : GOOGLE_DRIVE_CONNECTING_COPY}
-            </output>
-          ) : googleDriveOutcome?.status === "cancelled" ? (
-            <output aria-live="polite" className="font-ui text-label-md text-on-surface-variant">
-              {GOOGLE_DRIVE_CANCELLED_COPY}
-            </output>
-          ) : googleDriveOutcome?.status === "denied" ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {GOOGLE_DRIVE_DENIED_COPY}
-            </p>
-          ) : googleDriveOutcome?.status === "timeout" ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {GOOGLE_DRIVE_TIMEOUT_COPY}
-            </p>
-          ) : googleDriveOutcome?.status === "error" ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {GOOGLE_DRIVE_CONNECT_ERROR_COPY[googleDriveOutcome.reason]}
-            </p>
-          ) : null}
-
-          {candidates.length > 0 ? (
-            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-              <legend className="sr-only">Sync folder options</legend>
-              {candidates.map((candidate) => {
-                const selected = selectedPath === candidate.path;
-                return (
-                  <label
-                    key={candidate.path}
-                    className={cn(
-                      "px-3 py-2.5 rounded-default bg-surface-container-low border flex items-center gap-2.5 cursor-pointer",
-                      selected ? "border-primary" : "border-outline-variant",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="sync-folder-choice"
-                      value={candidate.path}
-                      checked={selected}
-                      disabled={connectFlowBusy}
-                      onChange={() => {
-                        setSelectedPath(candidate.path);
-                        clearConnectError();
-                      }}
-                      className="accent-primary cursor-pointer"
-                    />
-                    <span className="flex flex-col min-w-0">
-                      <span className="font-label text-label-md font-semibold text-on-surface">
-                        {candidate.label}
-                      </span>
-                      <span
-                        title={candidate.path}
-                        className="font-mono text-[11px] text-on-surface-variant truncate"
-                      >
-                        {candidate.path}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
-          ) : (
-            <p className="m-0 font-ui text-label-md text-on-surface-variant">
-              {NO_SYNC_FOLDER_CANDIDATES_COPY}
-            </p>
-          )}
-
-          {effectiveConnectError ? (
-            <p role="alert" className="m-0 font-ui text-label-md text-error">
-              {SYNC_CONNECT_ERROR_COPY[effectiveConnectError]}
-            </p>
-          ) : null}
-
-          <div className="pt-2 flex items-center justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={modalBusy}
-              onClick={
-                googleDriveBusy ? () => void handleCancelGoogleDriveConnect() : closeConnectModal
-              }
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={connectFlowBusy}
-              aria-busy={pickerBusy ? true : undefined}
-              onClick={() => void handleChooseAnother()}
-            >
-              Choose Another Folder…
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!selectedPath || connectFlowBusy}
-              aria-busy={effectiveConnecting ? true : undefined}
-              onClick={handleUseSelected}
-            >
-              {effectiveConnecting ? "Connecting…" : "Use Folder"}
-            </Button>
-          </div>
-        </Modal>
 
         <Modal
           open={restoreSession !== null}

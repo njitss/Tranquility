@@ -226,6 +226,7 @@ export interface TranquilityBridge {
   detectSyncFolders?(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder?(): Promise<SyncFolderPickResult>;
   connectSyncFolder?(path: string): Promise<SyncConnectResult>;
+  getGoogleDriveAvailability?(): Promise<boolean>;
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
   onGoogleDriveConnectPhaseChanged?(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
