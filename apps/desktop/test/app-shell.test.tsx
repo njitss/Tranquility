@@ -605,6 +605,14 @@ describe("AppShell", () => {
       const emoji = emojiRow.querySelector('[data-collection-icon="emoji"]');
       expect(emoji).toHaveTextContent("📚");
       expect(emoji).not.toHaveClass("text-primary");
+      fireEvent.click(within(emojiRow).getByRole("button", { name: "Emoji" }));
+      await vi.waitFor(() => {
+        expect(within(emojiRow).getByRole("button", { name: "Emoji" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+      });
+      expect(emoji).not.toHaveClass("text-primary");
     } finally {
       restore();
     }
@@ -749,6 +757,166 @@ describe("AppShell", () => {
       });
       await vi.waitFor(() => {
         expect(rowElement.querySelector("svg.lucide-book-open")).toHaveClass("text-primary");
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("selects an emoji from the Emoji tab, preserves Lucide drafts across tabs, and drops Lucide color on Apply", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [
+        {
+          ...testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
+          icon: { kind: "lucide", name: "star", color: "#aa3344" },
+        },
+      ],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      const rowElement = row as HTMLElement;
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      expect(within(dialog).getByRole("tab", { name: "Lucide" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(within(dialog).getByRole("tab", { name: "Emoji" })).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      const preview = within(dialog).getByRole("img", { name: "Collection icon preview" });
+      await vi.waitFor(() => {
+        const icon = preview.querySelector("svg.lucide-star");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#aa3344");
+      });
+
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      expect(
+        within(dialog).queryByRole("textbox", { name: "Lucide icon hex color" }),
+      ).not.toBeInTheDocument();
+      expect(within(dialog).queryByLabelText("Lucide icon color picker")).not.toBeInTheDocument();
+      fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
+      expect(within(dialog).getByRole("textbox", { name: "Custom emoji" })).toHaveValue("📚");
+      expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Lucide" }));
+      expect(within(dialog).getByRole("textbox", { name: "Lucide icon hex color" })).toHaveValue(
+        "#AA3344",
+      );
+      await vi.waitFor(() => {
+        const icon = preview.querySelector("svg.lucide-star");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#aa3344");
+      });
+
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toEqual({
+        kind: "emoji",
+        emoji: "📚",
+      });
+      await vi.waitFor(() => {
+        const icon = rowElement.querySelector('[data-collection-icon="emoji"]');
+        expect(icon).toHaveTextContent("📚");
+        expect(icon).not.toHaveClass("text-primary");
+        expect(rowElement.querySelector("svg.lucide-star")).toBeNull();
+      });
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const reopenDialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      expect(within(reopenDialog).getByRole("tab", { name: "Emoji" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(within(reopenDialog).getByRole("textbox", { name: "Custom emoji" })).toHaveValue("📚");
+      fireEvent.click(within(reopenDialog).getByRole("tab", { name: "Lucide" }));
+      const hexInput = within(reopenDialog).getByRole("textbox", {
+        name: "Lucide icon hex color",
+      });
+      expect((hexInput as HTMLInputElement).value).toMatch(/^#[0-9A-F]{6}$/);
+      expect(hexInput).not.toHaveValue("#AA3344");
+
+      fireEvent.click(within(reopenDialog).getByRole("button", { name: "Remove icon" }));
+      expect(within(reopenDialog).getByText("Default Collection icon")).toBeInTheDocument();
+      fireEvent.click(within(reopenDialog).getByRole("button", { name: "Apply" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+      await vi.waitFor(() => {
+        expect(rowElement.querySelector('[data-collection-icon="emoji"]')).toBeNull();
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("accepts any single emoji typed in the Emoji tab and rejects invalid input without saving", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      const emojiInput = within(dialog).getByRole("textbox", { name: "Custom emoji" });
+      const preview = within(dialog).getByRole("img", { name: "Collection icon preview" });
+
+      fireEvent.change(emojiInput, { target: { value: "abc" } });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+      fireEvent.change(emojiInput, { target: { value: "📚📖" } });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+
+      fireEvent.change(emojiInput, { target: { value: "🦊" } });
+      expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+      expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("🦊");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toEqual({
+        kind: "emoji",
+        emoji: "🦊",
+      });
+      await vi.waitFor(() => {
+        expect(row.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("🦊");
       });
     } finally {
       restore();

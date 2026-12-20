@@ -4257,6 +4257,25 @@ describe("LibraryView", () => {
     rerender(
       <LibraryView
         repository={repository}
+        activeCollectionId="col-emoji"
+        collections={collections}
+        onOpenBook={vi.fn()}
+        onSelectCollection={onSelectCollection}
+      />,
+    );
+    const emojiHeading = await screen.findByRole("heading", { name: "Emoji" });
+    const headingEmoji = emojiHeading.querySelector('[data-collection-icon="emoji"]');
+    expect(headingEmoji).toHaveTextContent("📚");
+    expect(headingEmoji).not.toHaveClass("text-primary");
+    const emojiBreadcrumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    const emojiCrumb = within(emojiBreadcrumb).getByText("Emoji");
+    const crumbEmoji = emojiCrumb.querySelector('[data-collection-icon="emoji"]');
+    expect(crumbEmoji).toHaveTextContent("📚");
+    expect(crumbEmoji).not.toHaveClass("text-primary");
+
+    rerender(
+      <LibraryView
+        repository={repository}
         activeCollectionId="col-plain-parent"
         collections={collections}
         onOpenBook={vi.fn()}
