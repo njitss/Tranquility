@@ -268,6 +268,7 @@ async function bootstrapApplication(): Promise<void> {
   const onBrowserWindowFocus = (): void => {
     if (!isQuitting) {
       syncEngine.notifyAppFocused();
+      void appController.refreshPermissions().catch(() => {});
     }
   };
   app.on("browser-window-focus", onBrowserWindowFocus);

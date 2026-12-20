@@ -204,6 +204,58 @@ export function createFrozenV4LibraryDatabase(
   }
 }
 
+/**
+ * FROZEN v5 schema additions on top of v1-v4.
+ *
+ * Copied from the released narration_settings migration so v5 migration tests
+ * stay independent from production DDL. Do not derive this from production migrations.
+ */
+const FROZEN_LIBRARY_V5_NARRATION_SETTINGS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS narration_settings (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL UNIQUE,
+  provider_id TEXT,
+  model_id TEXT,
+  voice_id TEXT,
+  speed REAL,
+  expressiveness REAL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_narration_settings_book ON narration_settings(book_id, deleted_at);
+`;
+
+export interface CreateFrozenV5LibraryDatabaseOptions
+  extends CreateFrozenV4LibraryDatabaseOptions {}
+
+export function createFrozenV5LibraryDatabase(
+  options: CreateFrozenV5LibraryDatabaseOptions,
+): string {
+  mkdirSync(options.userDataDir, { recursive: true });
+  const dbPath = join(options.userDataDir, "library.db");
+  const db = new Database(dbPath);
+  try {
+    db.pragma(`journal_mode = ${options.journalMode ?? "wal"}`);
+    db.exec(LEGACY_LIBRARY_SCHEMA_V0_SQL);
+    db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+    db.exec(FROZEN_LIBRARY_V2_TO_V4_SCHEMA_SQL);
+    db.exec(FROZEN_LIBRARY_V5_NARRATION_SETTINGS_SCHEMA_SQL);
+    db.pragma("user_version = 5");
+    const insertMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
+    insertMeta.run("device_id", options.deviceId ?? "legacy-v5-device-id");
+    if (options.seeded ?? true) {
+      insertMeta.run("seeded_v1", "1");
+    }
+    options.populate?.(db);
+    return dbPath;
+  } finally {
+    db.close();
+  }
+}
+
 export function insertLegacyBook(
   db: Database.Database,
   book: { id: string; title: string; deviceId?: string },

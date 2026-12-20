@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_APP_SETTINGS,
+  type DesktopAppState,
   type DictationEngine,
   DictationEngineError,
   type DictationEngineStartRequest,
@@ -26,7 +27,7 @@ import {
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TextInjectorAdapter } from "../src/main/adapters/interfaces.js";
-import { createMockAdapters } from "../src/main/adapters/mocks.js";
+import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
@@ -36,11 +37,16 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   public speakCalls: TTSSpeakRequest[] = [];
   public controlCalls: TTSControlRequest[] = [];
   public transcribeCalls = 0;
+  public failHealth = false;
+  public failProviders = false;
   private readonly streamListeners = new Set<(event: TTSStreamEvent) => void>();
   private readonly modelEventListeners = new Set<(event: ModelEvent) => void>();
   private sessionCounter = 0;
 
   async health(): Promise<HealthResponse> {
+    if (this.failHealth) {
+      throw new Error("worker offline");
+    }
     return {
       status: "ok",
       version: "0.1.0",
@@ -63,6 +69,9 @@ class FakeWorkerClient implements InferenceWorkerClientPort {
   }
 
   async listProviders(): Promise<ProvidersResponse> {
+    if (this.failProviders) {
+      throw new Error("providers unavailable");
+    }
     return { stt: [], tts: [] };
   }
 
@@ -171,9 +180,26 @@ class FakeEngine implements DictationEngine {
   public stopResult: DictationStopResult = { text: "Dictated words" };
   public stopGate?: Promise<DictationStopResult>;
   public cancelGate?: Promise<void>;
+  public getStatusCalls = 0;
+  private readonly statusListeners = new Set<(status: DictationEngineStatus) => void>();
 
   async getStatus(): Promise<DictationEngineStatus> {
+    this.getStatusCalls += 1;
     return this.status;
+  }
+
+  subscribeToStatus(listener: (status: DictationEngineStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  emitStatus(update: Partial<DictationEngineStatus>): void {
+    this.status = { ...this.status, ...update };
+    for (const listener of this.statusListeners) {
+      listener(this.status);
+    }
   }
 
   async start(request: DictationEngineStartRequest): Promise<void> {
@@ -206,6 +232,8 @@ class FakeEngine implements DictationEngine {
 interface HarnessOptions {
   configureEngine?: (engine: FakeEngine) => void;
   configureInjector?: (injector: TextInjectorAdapter & { injectedTexts: string[] }) => void;
+  configureAdapters?: (adapters: ReturnType<typeof createMockAdapters>) => void;
+  configureWorker?: (workerClient: FakeWorkerClient) => void;
 }
 
 describe("Dictation AppController arbitration and status", () => {
@@ -220,6 +248,8 @@ describe("Dictation AppController arbitration and status", () => {
     const engine = new FakeEngine();
     options.configureEngine?.(engine);
     options.configureInjector?.(adapters.textInjector);
+    options.configureAdapters?.(adapters);
+    options.configureWorker?.(workerClient);
     const controller = new AppController({
       settingsStore,
       workerClient,
@@ -278,6 +308,164 @@ describe("Dictation AppController arbitration and status", () => {
       accelerator: "Alt+Space",
       unavailableReason: "input-monitoring",
     });
+    await controller.dispose();
+  });
+
+  it("silently checks Speech Recognition at startup and updates/broadcasts state on explicit requests", async () => {
+    const requestSpeech = vi.spyOn(
+      MockPermissionAdapter.prototype,
+      "requestSpeechRecognitionPermission",
+    );
+    try {
+      const { controller, adapters, engine } = await createHarness();
+      expect(requestSpeech).not.toHaveBeenCalled();
+      expect(controller.getState().permissions.speechRecognition).toBe("granted");
+      const initialStatusCalls = engine.getStatusCalls;
+      expect(initialStatusCalls).toBeGreaterThanOrEqual(1);
+
+      adapters.permissions.speechRecognition = "prompt";
+      adapters.permissions.nextRequestedSpeechRecognition = "denied";
+      const states: DesktopAppState[] = [];
+      const unsub = controller.onStateChanged((state) => states.push(state));
+      await expect(controller.requestSpeechRecognitionPermission()).resolves.toBe("denied");
+      expect(controller.getState().permissions.speechRecognition).toBe("denied");
+      expect(states.at(-1)?.permissions.speechRecognition).toBe("denied");
+      expect(engine.getStatusCalls).toBeGreaterThan(initialStatusCalls);
+      expect(requestSpeech).toHaveBeenCalledTimes(1);
+      unsub();
+      await controller.dispose();
+    } finally {
+      requestSpeech.mockRestore();
+    }
+  });
+
+  it("refreshes Dictation status after every permission request and when language changes", async () => {
+    const { controller, engine } = await createHarness();
+    let calls = engine.getStatusCalls;
+    await controller.requestMicrophonePermission();
+    expect(engine.getStatusCalls).toBe(calls + 1);
+    calls = engine.getStatusCalls;
+    await controller.requestAccessibilityPermission();
+    expect(engine.getStatusCalls).toBe(calls + 1);
+    calls = engine.getStatusCalls;
+    await controller.requestInputMonitoringPermission();
+    expect(engine.getStatusCalls).toBe(calls + 1);
+    calls = engine.getStatusCalls;
+    await controller.requestSpeechRecognitionPermission();
+    expect(engine.getStatusCalls).toBe(calls + 1);
+    calls = engine.getStatusCalls;
+    await controller.updateSettings({ stt: { language: "nl-NL" } });
+    expect(engine.getStatusCalls).toBe(calls + 1);
+    expect(controller.getState().dictation.requestedLanguage).toBe("nl-NL");
+    await controller.dispose();
+  });
+
+  it("re-registers dictation hotkeys on activation mode changes and keeps Toggle available without helper or Input Monitoring", async () => {
+    const { controller, adapters } = await createHarness({
+      configureAdapters: (mockAdapters) => {
+        mockAdapters.hotkeys.unavailableReasons.dictate = "input-monitoring";
+      },
+    });
+    expect(controller.getState().dictation.shortcut).toEqual({
+      status: "unavailable",
+      accelerator: "Alt+Space",
+      unavailableReason: "input-monitoring",
+    });
+    expect(
+      adapters.hotkeys.registeredBindings.find((binding) => binding.action === "dictate"),
+    ).toEqual({ id: "dictate", accelerator: "Alt+Space", action: "dictate" });
+
+    await controller.updateSettings({ stt: { activationMode: "toggle" } });
+    expect(
+      adapters.hotkeys.registeredBindings.find((binding) => binding.action === "dictate"),
+    ).toEqual({
+      id: "dictate",
+      accelerator: "Alt+Space",
+      action: "dictate",
+      requiresRelease: false,
+    });
+    expect(controller.getState().dictation.shortcut).toEqual({
+      status: "registered",
+      accelerator: "Alt+Space",
+      unavailableReason: null,
+    });
+
+    await controller.updateSettings({ stt: { activationMode: "hold" } });
+    expect(controller.getState().dictation.shortcut).toEqual({
+      status: "unavailable",
+      accelerator: "Alt+Space",
+      unavailableReason: "input-monitoring",
+    });
+    await controller.dispose();
+  });
+
+  it("updates shortcut status when hotkey registration results change after helper failure", async () => {
+    const { controller, adapters } = await createHarness();
+    expect(controller.getState().dictation.shortcut.status).toBe("registered");
+    adapters.hotkeys.setRegistrationResults([
+      {
+        id: "dictate",
+        accelerator: "Alt+Space",
+        action: "dictate",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection",
+        accelerator: "Option+Fn",
+        action: "speak_selection",
+        status: "unavailable",
+        reason: "helper-unavailable",
+      },
+      {
+        id: "speak-selection-fallback",
+        accelerator: "Alt+S",
+        action: "speak_selection",
+        status: "registered",
+      },
+    ]);
+    expect(controller.getState().dictation.shortcut).toEqual({
+      status: "unavailable",
+      accelerator: "Alt+Space",
+      unavailableReason: "helper-unavailable",
+    });
+    expect(controller.getState().readAloudShortcut).toMatchObject({
+      active: "Option+S",
+      optionFnAvailable: false,
+      fallbackAvailable: true,
+      optionFnReason: "helper-unavailable",
+    });
+    await controller.dispose();
+  });
+
+  it("keeps Dictation status independent of worker health and refreshes on helper failure and next probe without background respawn loops", async () => {
+    const { controller, engine } = await createHarness({
+      configureWorker: (workerClient) => {
+        workerClient.failHealth = true;
+        workerClient.failProviders = true;
+      },
+    });
+    expect(controller.getState().workerConnected).toBe(false);
+    expect(controller.getState().dictation).toMatchObject({
+      engine: "mock",
+      api: "mock",
+      state: "ready",
+      reason: null,
+    });
+    expect(engine.getStatusCalls).toBe(1);
+
+    engine.emitStatus({ state: "unavailable", reason: "helper-crashed", resolvedLocale: null });
+    expect(controller.getState().dictation).toMatchObject({
+      state: "unavailable",
+      reason: "helper-crashed",
+    });
+    expect(engine.getStatusCalls).toBe(1);
+
+    engine.status = { ...engine.status, state: "ready", reason: null, resolvedLocale: "en-US" };
+    const refreshed = await controller.refreshPermissions();
+    expect(refreshed.dictation).toMatchObject({ state: "ready", reason: null });
+    expect(engine.getStatusCalls).toBe(2);
+    expect(controller.getState().workerConnected).toBe(false);
     await controller.dispose();
   });
 

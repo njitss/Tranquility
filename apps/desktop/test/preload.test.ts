@@ -131,6 +131,11 @@ describe("preload bridge", () => {
       IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING,
     );
 
+    await bridge?.requestSpeechRecognitionPermission?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION,
+    );
+
     await bridge?.refreshPermissions?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.PERMISSIONS_REFRESH);
 
@@ -163,6 +168,34 @@ describe("preload bridge", () => {
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
       method: "deletePronunciationEntry",
       entryId: "pronunciation::global::siobhan",
+    });
+    await bridge?.libraryCall?.({ method: "getSpokenPlace", bookId: "book-1" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "getSpokenPlace",
+      bookId: "book-1",
+    });
+    await bridge?.libraryCall?.({
+      method: "saveSpokenPlace",
+      bookId: "book-1",
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space transcends geometrical space.",
+        sectionIndex: 2,
+      },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "saveSpokenPlace",
+      bookId: "book-1",
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space transcends geometrical space.",
+        sectionIndex: 2,
+      },
+    });
+    await bridge?.libraryCall?.({ method: "clearSpokenPlace", bookId: "book-1" });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "clearSpokenPlace",
+      bookId: "book-1",
     });
 
     await bridge?.getMcpServerStatus?.();

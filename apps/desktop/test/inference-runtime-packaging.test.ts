@@ -768,6 +768,12 @@ describe("macOS dictation helper documentation", () => {
     expect(nativeReadme).toMatch(/OPEN.*release-blocking|release-blocking.*OPEN/i);
     expect(nativeReadme).toMatch(/not yet been verified/i);
     expect(nativeReadme).toMatch(/release is blocked until/i);
+    expect(nativeReadme).toContain("#240/#241");
+    expect(nativeReadme).toMatch(/Coming soon.*placeholder|placeholder.*Coming soon/i);
+    expect(nativeReadme).not.toContain("Use the packaged ad-hoc build for TCC verification.");
+    expect(nativeReadme).toContain(
+      "Use the installed `/Applications/Tranquility.app` packaged ad-hoc build for TCC verification.",
+    );
     for (const topic of [
       /dev.*packaged TCC|TCC attribution/i,
       /re-?prompt/i,
@@ -801,6 +807,12 @@ describe("macOS dictation helper documentation", () => {
     expect(rootReadme).toContain("NSSpeechRecognitionUsageDescription");
     expect(rootReadme).toContain("com.apple.security.device.audio-input");
     expect(rootReadme).toContain("apps/desktop/native/macos/README.md");
+    expect(rootReadme).toContain("## macOS Dictation Permissions");
+    expect(rootReadme).toContain("Privacy_Microphone");
+    expect(rootReadme).toContain("Privacy_SpeechRecognition");
+    expect(rootReadme).toContain("## macOS On-Device Dictation Helper");
+    expect(rootReadme).toContain("#240/#241");
+    expect(rootReadme).toMatch(/Coming soon.*placeholder|placeholder.*Coming soon/i);
   });
 
   it("keeps canonical Dictation Engine glossary language and adds no dictation ADR", () => {

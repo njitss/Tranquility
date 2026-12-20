@@ -8,7 +8,7 @@ import {
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -178,6 +178,26 @@ CREATE TABLE IF NOT EXISTS narration_settings (
 CREATE INDEX IF NOT EXISTS idx_narration_settings_book ON narration_settings(book_id, deleted_at);
 `;
 
+/**
+ * Append-only migration 6 (v6 spoken_places).
+ * Never edit after release; append a new migration instead.
+ */
+const SPOKEN_PLACES_V6_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS spoken_places (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL UNIQUE,
+  cfi TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  section_index INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_spoken_places_book ON spoken_places(book_id, deleted_at);
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -233,6 +253,12 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
     to: 5,
     up(db: Database.Database): void {
       db.exec(NARRATION_SETTINGS_V5_SCHEMA_SQL);
+    },
+  }),
+  Object.freeze({
+    to: 6,
+    up(db: Database.Database): void {
+      db.exec(SPOKEN_PLACES_V6_SCHEMA_SQL);
     },
   }),
 ]);

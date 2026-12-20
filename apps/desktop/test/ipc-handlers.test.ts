@@ -88,6 +88,7 @@ function createFakeController() {
     requestMicrophonePermission: vi.fn(async () => "granted"),
     requestAccessibilityPermission: vi.fn(async () => "granted"),
     requestInputMonitoringPermission: vi.fn(async () => "prompt"),
+    requestSpeechRecognitionPermission: vi.fn(async () => "denied"),
     refreshPermissions: vi.fn(async () => ({ workerConnected: true, refreshed: true })),
     onSettingsChanged: vi.fn((listener: (settings: unknown) => void) => {
       settingsListeners.add(listener);
@@ -431,6 +432,48 @@ describe("registerIpcHandlers", () => {
       kind: "library",
       bookId,
     });
+
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
+    const savedSpokenPlace = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "saveSpokenPlace",
+      bookId,
+      input: {
+        cfi: "epubcfi(/6/4!/4/2/1:0)",
+        quote: "Inhabited space.",
+        sectionIndex: 1,
+      },
+    })) as Record<string, unknown>;
+    expect(savedSpokenPlace).toEqual({
+      id: bookId,
+      bookId,
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "Inhabited space.",
+      sectionIndex: 1,
+    });
+    expect(Object.keys(savedSpokenPlace).sort()).toEqual([
+      "bookId",
+      "cfi",
+      "id",
+      "quote",
+      "sectionIndex",
+    ]);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId })).toEqual(
+      savedSpokenPlace,
+    );
+    await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "clearSpokenPlace", bookId });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "spokenPlace",
+      bookId,
+    });
+    expect(
+      await invoke(IPC_CHANNELS.LIBRARY_CALL, { method: "getSpokenPlace", bookId }),
+    ).toBeNull();
 
     const createdHighlight = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "createHighlight",
@@ -957,6 +1000,11 @@ describe("registerIpcHandlers", () => {
 
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_INPUT_MONITORING)).resolves.toBe("prompt");
     expect(controller.requestInputMonitoringPermission).toHaveBeenCalledTimes(1);
+
+    await expect(invoke(IPC_CHANNELS.PERMISSIONS_REQUEST_SPEECH_RECOGNITION)).resolves.toBe(
+      "denied",
+    );
+    expect(controller.requestSpeechRecognitionPermission).toHaveBeenCalledTimes(1);
 
     await expect(invoke(IPC_CHANNELS.PERMISSIONS_REFRESH)).resolves.toEqual({
       workerConnected: true,

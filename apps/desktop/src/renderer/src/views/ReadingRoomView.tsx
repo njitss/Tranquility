@@ -557,6 +557,8 @@ export function ReadingRoomView({
     isUnsupportedLanguage: false,
     activeCfi: null,
     resumeCfi: null,
+    hasSpokenPlace: false,
+    spokenPlaceNotice: null,
   });
   const [ttsDefaults, setTtsDefaults] = useState<TTSSettings>(() =>
     structuredClone(DEFAULT_APP_SETTINGS.tts),
@@ -1052,12 +1054,20 @@ export function ReadingRoomView({
           return window.tranquility.controlSpeech(request);
         },
       },
+      spokenPlace: repository,
       onChange: (snapshot) => {
         setReadAloudState(snapshot);
       },
     });
 
     readAloudControllerRef.current = controller;
+    const flushSpokenPlace = () => {
+      if (typeof controller.flushSpokenPlace === "function") {
+        void controller.flushSpokenPlace();
+      }
+    };
+    window.addEventListener("beforeunload", flushSpokenPlace);
+    window.addEventListener("pagehide", flushSpokenPlace);
     const unsubState = window.tranquility?.onStateChanged?.((nextState) => {
       if (nextState?.overlay) {
         controller.handleOverlayState(nextState.overlay);
@@ -1073,6 +1083,8 @@ export function ReadingRoomView({
     });
 
     return () => {
+      window.removeEventListener("beforeunload", flushSpokenPlace);
+      window.removeEventListener("pagehide", flushSpokenPlace);
       unsubState?.();
       unsubCommand?.();
       controller.dispose();
@@ -2567,6 +2579,7 @@ export function ReadingRoomView({
           onReturnToAudio={() => void readAloudControllerRef.current?.returnToAudio()}
           onOpenSettings={() => void window.tranquility?.openSettings?.().catch(() => {})}
           onDismissError={() => readAloudControllerRef.current?.dismissError()}
+          hasSpokenPlace={readAloudState.hasSpokenPlace}
           narrationSettingsOpen={narrationPopoverOpen}
           onOpenNarrationSettings={() => setNarrationPopoverOpen((prev) => !prev)}
           narrationTriggerRef={narrationTriggerRef}
@@ -2581,6 +2594,8 @@ export function ReadingRoomView({
             providers={narrationProviders}
             customVoiceIds={narrationCustomVoiceIds}
             readiness={narrationReadiness}
+            hasSpokenPlace={readAloudState.hasSpokenPlace}
+            spokenPlaceNotice={readAloudState.spokenPlaceNotice}
             onUpdateOverrides={handleUpdateNarrationOverrides}
             onResetOverrides={handleResetNarrationOverrides}
             onOpenReadAloudSettings={handleOpenReadAloudSettings}
