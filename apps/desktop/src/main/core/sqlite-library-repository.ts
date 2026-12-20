@@ -47,6 +47,10 @@ import {
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   type MoveCollectionInput,
   MoveCollectionInputSchema,
+  type NarrationSettings,
+  type NarrationSettingsField,
+  NarrationSettingsFieldSchema,
+  NarrationSettingsSchema,
   type Note,
   PRONUNCIATION_ERROR_COPY,
   type PartialReaderFormatting,
@@ -72,6 +76,8 @@ import {
   UpdateHighlightInputSchema,
   type UpdateHighlightPaletteEntryInput,
   UpdateHighlightPaletteEntryInputSchema,
+  type UpdateNarrationSettingsInput,
+  UpdateNarrationSettingsInputSchema,
   type UpdateNoteInput,
   UpdateNoteInputSchema,
   type UpdatePronunciationEntryInput,
@@ -81,6 +87,7 @@ import {
   compareByRecent,
   decodeBookCoverBase64,
   duplicatePronunciationMessage,
+  hasNarrationOverrides,
   nextCoverTone,
   normalizeDefinitionTerm,
   normalizePronunciationKey,
@@ -208,6 +215,20 @@ interface BookmarkRow {
   book_id: string;
   anchor_json: string;
   label: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  device_id: string;
+}
+
+interface NarrationSettingsRow {
+  id: string;
+  book_id: string;
+  provider_id: string | null;
+  model_id: string | null;
+  voice_id: string | null;
+  speed: number | null;
+  expressiveness: number | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -475,10 +496,14 @@ export class SqliteLibraryRepository
 
   private initializeTimestampClock(): void {
     let maxMs = this.lastTimestampMs;
-    for (const registration of SYNC_ENTITY_REGISTRY) {
-      const rows = this.db
-        .prepare(`SELECT updated_at FROM ${registration.tableName}`)
-        .all() as Array<{ updated_at: string }>;
+    const tables = [
+      ...SYNC_ENTITY_REGISTRY.map((registration) => registration.tableName),
+      "narration_settings",
+    ];
+    for (const tableName of tables) {
+      const rows = this.db.prepare(`SELECT updated_at FROM ${tableName}`).all() as Array<{
+        updated_at: string;
+      }>;
       for (const row of rows) {
         const parsed = Date.parse(row.updated_at);
         if (Number.isFinite(parsed)) {
@@ -1673,6 +1698,14 @@ export class SqliteLibraryRepository
           )
           .run(now, now, this.deviceId, bookId);
       }
+      this.db
+        .prepare(`
+          UPDATE narration_settings
+          SET provider_id = NULL, model_id = NULL, voice_id = NULL, speed = NULL,
+              expressiveness = NULL, deleted_at = ?, updated_at = ?, device_id = ?
+          WHERE book_id = ? AND deleted_at IS NULL
+        `)
+        .run(now, now, this.deviceId, bookId);
     });
     tx();
 
@@ -2413,6 +2446,150 @@ export class SqliteLibraryRepository
     if (result.changes === 0) {
       throw new Error(`Pronunciation entry not found: ${entryId}`);
     }
+  }
+
+  private toNarrationSettings(row: NarrationSettingsRow): NarrationSettings {
+    return NarrationSettingsSchema.parse({
+      id: row.id,
+      bookId: row.book_id,
+      providerId: row.provider_id,
+      modelId: row.model_id,
+      voiceId: row.voice_id,
+      speed: row.speed,
+      expressiveness: row.expressiveness,
+    });
+  }
+
+  private getActiveNarrationSettingsRow(bookId: string): NarrationSettingsRow | undefined {
+    return this.db
+      .prepare(`
+        SELECT ns.* FROM narration_settings ns
+        INNER JOIN books b ON b.id = ns.book_id AND b.deleted_at IS NULL
+        WHERE ns.book_id = ? AND ns.deleted_at IS NULL
+      `)
+      .get(bookId) as NarrationSettingsRow | undefined;
+  }
+
+  async getNarrationSettings(bookId: string): Promise<NarrationSettings | null> {
+    const row = this.getActiveNarrationSettingsRow(bookId);
+    return row ? this.toNarrationSettings(row) : null;
+  }
+
+  async updateNarrationSettings(
+    bookId: string,
+    patch: UpdateNarrationSettingsInput,
+  ): Promise<NarrationSettings | null> {
+    const parsedPatch = UpdateNarrationSettingsInputSchema.parse(patch);
+    this.requireActiveBookRow(bookId);
+    const existingRow = this.db
+      .prepare("SELECT * FROM narration_settings WHERE id = ?")
+      .get(bookId) as NarrationSettingsRow | undefined;
+    const currentActive = existingRow && existingRow.deleted_at === null ? existingRow : undefined;
+
+    const next = NarrationSettingsSchema.parse({
+      id: bookId,
+      bookId,
+      providerId:
+        parsedPatch.providerId !== undefined
+          ? parsedPatch.providerId
+          : (currentActive?.provider_id ?? null),
+      modelId:
+        parsedPatch.modelId !== undefined ? parsedPatch.modelId : (currentActive?.model_id ?? null),
+      voiceId:
+        parsedPatch.voiceId !== undefined ? parsedPatch.voiceId : (currentActive?.voice_id ?? null),
+      speed: parsedPatch.speed !== undefined ? parsedPatch.speed : (currentActive?.speed ?? null),
+      expressiveness:
+        parsedPatch.expressiveness !== undefined
+          ? parsedPatch.expressiveness
+          : (currentActive?.expressiveness ?? null),
+    });
+    const now = this.nowIso();
+
+    if (!hasNarrationOverrides(next)) {
+      if (currentActive) {
+        this.db
+          .prepare(`
+            UPDATE narration_settings
+            SET provider_id = NULL, model_id = NULL, voice_id = NULL, speed = NULL,
+                expressiveness = NULL, deleted_at = ?, updated_at = ?, device_id = ?
+            WHERE id = ? AND deleted_at IS NULL
+          `)
+          .run(now, now, this.deviceId, bookId);
+      }
+      return null;
+    }
+
+    if (existingRow) {
+      this.db
+        .prepare(`
+          UPDATE narration_settings
+          SET book_id = ?, provider_id = ?, model_id = ?, voice_id = ?, speed = ?,
+              expressiveness = ?, updated_at = ?, deleted_at = NULL, device_id = ?
+          WHERE id = ?
+        `)
+        .run(
+          bookId,
+          next.providerId,
+          next.modelId,
+          next.voiceId,
+          next.speed,
+          next.expressiveness,
+          now,
+          this.deviceId,
+          bookId,
+        );
+    } else {
+      this.db
+        .prepare(`
+          INSERT INTO narration_settings (
+            id, book_id, provider_id, model_id, voice_id, speed, expressiveness,
+            created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          bookId,
+          bookId,
+          next.providerId,
+          next.modelId,
+          next.voiceId,
+          next.speed,
+          next.expressiveness,
+          now,
+          now,
+          this.deviceId,
+        );
+    }
+    return next;
+  }
+
+  async clearNarrationSetting(
+    bookId: string,
+    field: NarrationSettingsField,
+  ): Promise<NarrationSettings | null> {
+    const parsedField = NarrationSettingsFieldSchema.parse(field);
+    switch (parsedField) {
+      case "engine":
+        return this.updateNarrationSettings(bookId, { providerId: null, modelId: null });
+      case "voice":
+        return this.updateNarrationSettings(bookId, { voiceId: null });
+      case "speed":
+        return this.updateNarrationSettings(bookId, { speed: null });
+      case "expressiveness":
+        return this.updateNarrationSettings(bookId, { expressiveness: null });
+    }
+  }
+
+  async resetNarrationSettings(bookId: string): Promise<void> {
+    this.requireActiveBookRow(bookId);
+    const now = this.nowIso();
+    this.db
+      .prepare(`
+        UPDATE narration_settings
+        SET provider_id = NULL, model_id = NULL, voice_id = NULL, speed = NULL,
+            expressiveness = NULL, deleted_at = ?, updated_at = ?, device_id = ?
+        WHERE book_id = ? AND deleted_at IS NULL
+      `)
+      .run(now, now, this.deviceId, bookId);
   }
 
   async importEpub(filePath?: string): Promise<ImportEpubResult> {

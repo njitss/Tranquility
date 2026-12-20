@@ -11,6 +11,7 @@ import {
   type LibraryChangeEvent,
   type LibraryRepository,
   type LibraryRpcRequest,
+  type SettingsSection,
   type TTSAudioStreamFrame,
   type TTSStreamAck,
   type UpdateStateSnapshot,
@@ -68,6 +69,7 @@ function installBridgeMock(overrides?: {
   stopReadAloud?: (request?: unknown) => Promise<void>;
   onSettingsChanged?: (listener: (next: AppSettings) => void) => () => void;
   onNavigate?: (listener: (route: AppRoute) => void) => () => void;
+  onSettingsFocus?: (listener: (section: SettingsSection) => void) => () => void;
   openBookWindow?: (bookId: string) => Promise<void>;
   libraryCall?: (request: LibraryRpcRequest) => Promise<unknown>;
   onLibraryChanged?: (listener: (event: LibraryChangeEvent) => void) => () => void;
@@ -89,6 +91,7 @@ function installBridgeMock(overrides?: {
     ...(overrides?.stopReadAloud ? { stopReadAloud: overrides.stopReadAloud } : {}),
     onSettingsChanged: overrides?.onSettingsChanged ?? vi.fn().mockReturnValue(() => {}),
     onNavigate: overrides?.onNavigate ?? vi.fn().mockReturnValue(() => {}),
+    ...(overrides?.onSettingsFocus ? { onSettingsFocus: overrides.onSettingsFocus } : {}),
     openBookWindow: overrides?.openBookWindow ?? vi.fn().mockResolvedValue(undefined),
     ...(overrides?.libraryCall ? { libraryCall: overrides.libraryCall } : {}),
     onLibraryChanged: overrides?.onLibraryChanged ?? vi.fn().mockReturnValue(() => {}),
@@ -1060,6 +1063,34 @@ describe("AppShell", () => {
         settingsListener?.(initial);
       });
       expect(document.documentElement.dataset.theme).toBe("system");
+    } finally {
+      restore();
+    }
+  });
+
+  it("opens Settings and focuses the Read-Aloud section on bridge.onSettingsFocus", async () => {
+    const repository = createTestLibraryRepository();
+    let focusListener: ((section: SettingsSection) => void) | null = null;
+    const { restore } = installBridgeMock({
+      onSettingsFocus: vi.fn().mockImplementation((listener) => {
+        focusListener = listener;
+        return () => {};
+      }),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      expect(screen.queryByTestId("read-aloud-settings-anchor")).not.toBeInTheDocument();
+
+      act(() => {
+        focusListener?.("read-aloud");
+      });
+      const anchor = await screen.findByTestId("read-aloud-settings-anchor");
+      expect(within(anchor).getByRole("button", { name: /^Read-Aloud$/i })).toHaveFocus();
+      expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toHaveLength(1);
+      expect(screen.getByTestId("read-aloud-section")).toBeVisible();
+      expect(screen.queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
     } finally {
       restore();
     }

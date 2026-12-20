@@ -19,6 +19,8 @@ import type {
   LibraryRpcRequest,
   ListBooksQuery,
   MoveCollectionInput,
+  NarrationSettings,
+  NarrationSettingsField,
   Note,
   PartialReaderFormatting,
   PronunciationEntry,
@@ -29,6 +31,7 @@ import type {
   UpdateCollectionInput,
   UpdateHighlightInput,
   UpdateHighlightPaletteEntryInput,
+  UpdateNarrationSettingsInput,
   UpdateNoteInput,
   UpdatePronunciationEntryInput,
   UpdateReadingProgressInput,
@@ -107,6 +110,14 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
       call<PronunciationEntry>({ method: "updatePronunciationEntry", entryId, patch }),
     deletePronunciationEntry: (entryId: string) =>
       call<void>({ method: "deletePronunciationEntry", entryId }),
+    getNarrationSettings: (bookId: string) =>
+      call<NarrationSettings | null>({ method: "getNarrationSettings", bookId }),
+    updateNarrationSettings: (bookId: string, patch: UpdateNarrationSettingsInput) =>
+      call<NarrationSettings | null>({ method: "updateNarrationSettings", bookId, patch }),
+    clearNarrationSetting: (bookId: string, field: NarrationSettingsField) =>
+      call<NarrationSettings | null>({ method: "clearNarrationSetting", bookId, field }),
+    resetNarrationSettings: (bookId: string) =>
+      call<void>({ method: "resetNarrationSettings", bookId }),
     importEpub: (filePath?: string) => call<ImportEpubResult>({ method: "importEpub", filePath }),
     lookupDefinition: (term: string) =>
       call<DefinitionLookupResult>({ method: "lookupDefinition", term }),

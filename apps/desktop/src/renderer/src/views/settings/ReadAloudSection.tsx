@@ -21,16 +21,19 @@ import {
   Volume2,
   Zap,
 } from "@tranquility/design-system";
-import type {
-  ActiveSlotStatus,
-  AppSettings,
-  JsonSchemaProperty,
-  ModelDescriptor,
-  ModelDownloadProgressEvent,
-  ModelLifecycleState,
-  OverlayPhase,
-  PartialAppSettings,
-  ProviderDescriptor,
+import {
+  type ActiveSlotStatus,
+  type AppSettings,
+  type JsonSchemaProperty,
+  type ModelDescriptor,
+  type ModelDownloadProgressEvent,
+  type ModelLifecycleState,
+  NARRATION_ENGINE_LABELS,
+  type OverlayPhase,
+  type PartialAppSettings,
+  type ProviderDescriptor,
+  formatNarrationEngineLabel,
+  makeNarrationEngineKey,
 } from "@tranquility/shared";
 import { useState } from "react";
 import {
@@ -64,38 +67,7 @@ export interface ReadAloudSectionProps {
   pronunciationLexicon: PronunciationLexiconCardProps;
 }
 
-const ENGINE_KEY_SEP = "::";
 const QWEN3_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
-
-const ENGINE_LABELS: Record<string, string> = {
-  [`kokoro-tts${ENGINE_KEY_SEP}mlx-community/Kokoro-82M-bf16`]: "Kokoro 82M",
-  [`qwen3-tts${ENGINE_KEY_SEP}mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`]:
-    "Qwen3-TTS 1.7B",
-  [`qwen3-tts${ENGINE_KEY_SEP}mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit`]:
-    "Qwen3-TTS 0.6B",
-  [`qwen3-tts-base${ENGINE_KEY_SEP}mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`]:
-    "Custom Voices (1.7B)",
-  [`qwen3-tts-base${ENGINE_KEY_SEP}mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit`]:
-    "Custom Voices (0.6B)",
-  [`apple-tts${ENGINE_KEY_SEP}apple-system-voices`]: "Apple Voices",
-  [`mock-tts${ENGINE_KEY_SEP}mock-tts-qwen-warm`]: "Mock TTS (Qwen Warm)",
-  [`mock-tts${ENGINE_KEY_SEP}mock-tts-light`]: "Mock TTS (Piper Light)",
-};
-
-function makeEngineKey(providerId: string, modelId: string): string {
-  return `${providerId}${ENGINE_KEY_SEP}${modelId}`;
-}
-
-function formatEngineLabel(provider: ProviderDescriptor, model?: ModelDescriptor): string {
-  if (model) {
-    const mapped = ENGINE_LABELS[makeEngineKey(provider.id, model.id)];
-    if (mapped) {
-      return mapped;
-    }
-    return provider.models.length <= 1 ? provider.name : `${provider.name} · ${model.name}`;
-  }
-  return provider.name;
-}
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) {
@@ -142,22 +114,22 @@ export function ReadAloudSection({
     if (provider.models.length === 0) {
       return [
         {
-          key: makeEngineKey(provider.id, ""),
+          key: makeNarrationEngineKey(provider.id, ""),
           provider,
           model: undefined as ModelDescriptor | undefined,
-          label: formatEngineLabel(provider),
+          label: formatNarrationEngineLabel(provider),
         },
       ];
     }
     return provider.models.map((model) => ({
-      key: makeEngineKey(provider.id, model.id),
+      key: makeNarrationEngineKey(provider.id, model.id),
       provider,
       model: model as ModelDescriptor | undefined,
-      label: formatEngineLabel(provider, model),
+      label: formatNarrationEngineLabel(provider, model),
     }));
   });
 
-  const selectedEngineKey = makeEngineKey(settings.tts.providerId, settings.tts.modelId);
+  const selectedEngineKey = makeNarrationEngineKey(settings.tts.providerId, settings.tts.modelId);
   const selectedProvider = providers.find((p) => p.id === settings.tts.providerId);
   const selectedModel = selectedProvider?.models.find((m) => m.id === settings.tts.modelId);
   const voices = Array.from(
@@ -353,7 +325,7 @@ export function ReadAloudSection({
                     >
                       {engineOptions.some((opt) => opt.key === selectedEngineKey) ? null : (
                         <option value={selectedEngineKey}>
-                          {ENGINE_LABELS[selectedEngineKey] ??
+                          {NARRATION_ENGINE_LABELS[selectedEngineKey] ??
                             (settings.tts.modelId || settings.tts.providerId)}
                         </option>
                       )}
