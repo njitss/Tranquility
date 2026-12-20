@@ -528,7 +528,7 @@ describe("AppleDictationEngine sessions", () => {
     fallbackChild.emitStdout(
       `${JSON.stringify({ type: "final", protocolVersion: 1, sessionId: "s-fallback", text: "Fallback" })}\n`,
     );
-    await vi.advanceTimersByTimeAsync(0);
+    await expect(fallbackEngine.stop()).resolves.toEqual({ text: "Fallback" });
 
     const modernChild = new FakeChildProcess();
     const modernEngine = new AppleDictationEngine({
@@ -552,6 +552,61 @@ describe("AppleDictationEngine sessions", () => {
       { type: "start", protocolVersion: 1, sessionId: "s-modern", locale: "auto" },
     ]);
     await modernEngine.dispose();
+  });
+
+  it("retains automatic fallback stop timeout and crash failures for the next stop without unhandled rejections", async () => {
+    vi.useFakeTimers();
+    const timeoutChild = new FakeChildProcess();
+    const timeoutEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => timeoutChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const timeoutStart = timeoutEngine.start({ sessionId: "s-auto-timeout", language: "en-US" });
+    timeoutChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-auto-timeout",
+        engine: "apple-speech",
+        api: "sf-speech",
+        locale: "en-US",
+      })}\n`,
+    );
+    await timeoutStart;
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS);
+    expect(
+      timeoutChild.writtenJsonLines().filter((line) => (line as { type: string }).type === "stop"),
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FINALIZATION_TIMEOUT_MS);
+    await expect(timeoutEngine.stop()).rejects.toMatchObject({
+      name: "DictationEngineError",
+      code: "timeout",
+    });
+    expect(timeoutChild.kill).toHaveBeenCalledWith("SIGTERM");
+
+    const crashChild = new FakeChildProcess();
+    const crashEngine = new AppleDictationEngine({
+      helperPath: "/app/helper",
+      spawnFn: vi.fn(() => crashChild as unknown as ChildProcess) as unknown as typeof spawn,
+    });
+    const crashStart = crashEngine.start({ sessionId: "s-auto-crash", language: "en-US" });
+    crashChild.emitStdout(
+      `${JSON.stringify({
+        type: "ready",
+        protocolVersion: 1,
+        sessionId: "s-auto-crash",
+        engine: "apple-speech",
+        api: "sf-speech",
+        locale: "en-US",
+      })}\n`,
+    );
+    await crashStart;
+    await vi.advanceTimersByTimeAsync(APPLE_DICTATION_FALLBACK_AUTO_FINALIZE_MS);
+    crashChild.emit("exit", 1, null);
+    await expect(crashEngine.stop()).rejects.toMatchObject({
+      name: "DictationEngineError",
+      code: "helper-crash",
+    });
   });
 
   it("preserves helper crash/error failures after ready so the next stop rejects and discards transcript", async () => {

@@ -1078,6 +1078,7 @@ interface AppleDictationSession {
   readyResolve?: () => void;
   readyReject?: (error: Error) => void;
   readySettled: boolean;
+  stopCommandSent: boolean;
   stoppingPromise: Promise<DictationStopResult> | null;
   stopResolve?: (result: DictationStopResult) => void;
   stopReject?: (error: Error) => void;
@@ -1397,7 +1398,7 @@ export class AppleDictationEngine implements DictationEngine {
               !session.stoppingPromise &&
               !session.intentionalClose
             ) {
-              void this.requestStop(session);
+              this.requestAutoStop(session);
             }
           }, this.fallbackAutoFinalizeMs);
         }
@@ -1515,6 +1516,53 @@ export class AppleDictationEngine implements DictationEngine {
     });
   }
 
+  private writeStopCommand(session: AppleDictationSession): boolean {
+    if (session.stopCommandSent) {
+      return true;
+    }
+    session.stopCommandSent = true;
+    if (session.timers.autoFinalize) {
+      clearTimeout(session.timers.autoFinalize);
+      session.timers.autoFinalize = null;
+    }
+    return writeHelperJsonLine(session.child, {
+      type: "stop",
+      protocolVersion: DICTATION_PROTOCOL_VERSION,
+      sessionId: session.sessionId,
+    });
+  }
+
+  private scheduleFinalizationTimeout(session: AppleDictationSession): void {
+    if (session.timers.finalization) {
+      return;
+    }
+    session.timers.finalization = setTimeout(() => {
+      session.timers.finalization = null;
+      if (this.session !== session || session.terminal || session.intentionalClose) {
+        return;
+      }
+      this.abortSession(session, new DictationEngineError("timeout"));
+    }, this.finalizationTimeoutMs);
+  }
+
+  private requestAutoStop(session: AppleDictationSession): void {
+    if (
+      session.terminal ||
+      session.intentionalClose ||
+      session.stopCommandSent ||
+      session.stoppingPromise
+    ) {
+      return;
+    }
+    if (!this.writeStopCommand(session)) {
+      this.abortSession(session, new DictationEngineError("helper-crash"), {
+        statusReason: "helper-crashed",
+      });
+      return;
+    }
+    this.scheduleFinalizationTimeout(session);
+  }
+
   private requestStop(session: AppleDictationSession): Promise<DictationStopResult> {
     if (session.stoppingPromise) {
       return session.stoppingPromise;
@@ -1529,33 +1577,20 @@ export class AppleDictationEngine implements DictationEngine {
       this.clearSession(session);
       return Promise.resolve(result);
     }
-    if (session.timers.autoFinalize) {
-      clearTimeout(session.timers.autoFinalize);
-      session.timers.autoFinalize = null;
-    }
     const promise = new Promise<DictationStopResult>((resolve, reject) => {
       session.stopResolve = resolve;
       session.stopReject = reject;
     });
     session.stoppingPromise = promise;
-    const wrote = writeHelperJsonLine(session.child, {
-      type: "stop",
-      protocolVersion: DICTATION_PROTOCOL_VERSION,
-      sessionId: session.sessionId,
-    });
-    if (!wrote) {
-      this.abortSession(session, new DictationEngineError("helper-crash"), {
-        statusReason: "helper-crashed",
-      });
-      return promise;
-    }
-    session.timers.finalization = setTimeout(() => {
-      session.timers.finalization = null;
-      if (this.session !== session || session.terminal || session.intentionalClose) {
-        return;
+    if (!session.stopCommandSent) {
+      if (!this.writeStopCommand(session)) {
+        this.abortSession(session, new DictationEngineError("helper-crash"), {
+          statusReason: "helper-crashed",
+        });
+        return promise;
       }
-      this.abortSession(session, new DictationEngineError("timeout"));
-    }, this.finalizationTimeoutMs);
+      this.scheduleFinalizationTimeout(session);
+    }
     return promise;
   }
 
@@ -1595,6 +1630,7 @@ export class AppleDictationEngine implements DictationEngine {
       readyResolve,
       readyReject,
       readySettled: false,
+      stopCommandSent: false,
       stoppingPromise: null,
       terminal: null,
       intentionalClose: false,
