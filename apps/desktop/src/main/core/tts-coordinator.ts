@@ -148,29 +148,27 @@ export class TTSQueueCoordinator {
     return this.lastOwnerPlayback ? { ...this.lastOwnerPlayback } : null;
   }
 
-  private rememberActiveOwnerForLateStop(): void {
+  private rememberCompletedOwnerForLateStop(): void {
     if (this.activeSessionId && this.activeOwnerBookId) {
       this.lastOwnerPlayback = {
         sessionId: this.activeSessionId,
         ownerBookId: this.activeOwnerBookId,
       };
-    } else if (this.activeSessionId !== null) {
+    } else {
       this.lastOwnerPlayback = null;
     }
   }
 
   private cancelPendingSpeechPreparation(): void {
-    const hadPendingPreparation =
-      this.pendingInterruptSeq !== null ||
-      this.pendingOwnerBookId !== null ||
-      this.modelLoadOperations.size > 0;
+    const hadPendingSpeech = this.pendingInterruptSeq !== null || this.pendingOwnerBookId !== null;
+    if (!hadPendingSpeech) {
+      return;
+    }
     this.speakSeq += 1;
     this.selectionSeq += 1;
     this.pendingOwnerBookId = null;
     this.pendingInterruptSeq = null;
-    if (!hadPendingPreparation) {
-      return;
-    }
+    this.lastOwnerPlayback = null;
     this.cancelActiveModelOperations();
     this.clearSessionCache();
     this.updateOverlay(createIdleOverlay());
@@ -258,7 +256,7 @@ export class TTSQueueCoordinator {
 
   private reportError(err: unknown, sessionId: string | null = null): void {
     const message = err instanceof Error ? err.message : String(err);
-    this.rememberActiveOwnerForLateStop();
+    this.lastOwnerPlayback = null;
     this.clearSessionCache();
     this.lastErrorSessionId = sessionId;
     this.updateOverlay({
@@ -412,9 +410,23 @@ export class TTSQueueCoordinator {
         });
         break;
       case "completed":
+        this.recordSessionState(event.session_id, "terminal");
+        this.rememberCompletedOwnerForLateStop();
+        this.clearSessionCache();
+        this.updateOverlay({
+          phase: "idle",
+          subtitle: null,
+          sessionId: null,
+          ownerBookId: null,
+          sentenceIndex: null,
+          totalSentences: null,
+          activeWord: null,
+          errorMessage: null,
+        });
+        break;
       case "cancelled":
         this.recordSessionState(event.session_id, "terminal");
-        this.rememberActiveOwnerForLateStop();
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -429,7 +441,7 @@ export class TTSQueueCoordinator {
         break;
       case "error":
         this.recordSessionState(event.session_id, "terminal");
-        this.rememberActiveOwnerForLateStop();
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.lastErrorSessionId = event.session_id;
         this.updateOverlay({
@@ -1084,6 +1096,10 @@ export class TTSQueueCoordinator {
       this.pendingOwnerBookId = null;
       owned = true;
     }
+    if (this.lastOwnerPlayback?.ownerBookId === bookId) {
+      this.lastOwnerPlayback = null;
+      owned = true;
+    }
     if (this.activeOwnerBookId !== bookId) {
       return owned;
     }
@@ -1155,6 +1171,13 @@ export class TTSQueueCoordinator {
       this.selectionSeq += 1;
       this.pendingOwnerBookId = null;
       this.cancelActiveModelOperations();
+      if (
+        this.lastOwnerPlayback &&
+        (request.session_id === undefined ||
+          request.session_id === this.lastOwnerPlayback.sessionId)
+      ) {
+        this.lastOwnerPlayback = null;
+      }
     }
     const targetSessionId = request.session_id ?? this.activeSessionId ?? undefined;
     let res: TTSControlResponse;
@@ -1165,7 +1188,7 @@ export class TTSQueueCoordinator {
       });
     } catch (err) {
       if (request.action === "cancel" && this.shouldClearCancelledState(targetSessionId)) {
-        this.rememberActiveOwnerForLateStop();
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.updateOverlay({
           phase: "idle",
@@ -1223,7 +1246,7 @@ export class TTSQueueCoordinator {
         this.recordSessionState(res.session_id, "terminal");
       }
       if (this.shouldClearCancelledState(targetSessionId, res.session_id)) {
-        this.rememberActiveOwnerForLateStop();
+        this.lastOwnerPlayback = null;
         this.clearSessionCache();
         this.updateOverlay(createIdleOverlay());
       }

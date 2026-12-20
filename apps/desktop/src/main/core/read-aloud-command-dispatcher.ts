@@ -68,6 +68,7 @@ export class ReadAloudCommandDispatcher {
           delivered = false;
         }
         if (delivered) {
+          await this.ports.dispatchGeneric(command, options);
           return;
         }
       }

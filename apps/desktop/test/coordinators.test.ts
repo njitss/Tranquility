@@ -1083,6 +1083,64 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("clears last-owner routing on manual Stop, owner window close, and dispose while keeping completed-session routing", async () => {
+    const { controller, workerClient } = await createHarness();
+    workerClient.ttsState = "ready";
+
+    await controller.speak({ text: "Book A sentence 1." }, "book-a");
+    workerClient.emitStreamEvent({
+      type: "completed",
+      session_id: "sess-1",
+      total_sentences: 1,
+      timestamp_ms: 100,
+    });
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-1",
+      ownerBookId: "book-a",
+    });
+
+    // Closing an unrelated book window leaves the completed owner routing intact.
+    await controller.handleReaderWindowClosed("book-b");
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-1",
+      ownerBookId: "book-a",
+    });
+
+    // Closing the owner window clears stale late-stop routing.
+    await controller.handleReaderWindowClosed("book-a");
+    expect(controller.getLastOwnerPlayback()).toBeNull();
+
+    // Normal manual Stop clears last-owner routing once active playback cancels.
+    workerClient.speakHook = async () => ({
+      session_id: "sess-stop",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Book B sentence 1." }, "book-b");
+    await controller.controlSpeech({ action: "cancel", session_id: "sess-stop" });
+    expect(controller.getLastOwnerPlayback()).toBeNull();
+
+    // Dispose clears any remaining completed-session routing.
+    workerClient.speakHook = async () => ({
+      session_id: "sess-dispose",
+      sentence_count: 1,
+      status: "started",
+    });
+    await controller.speak({ text: "Book C sentence 1." }, "book-c");
+    workerClient.emitStreamEvent({
+      type: "completed",
+      session_id: "sess-dispose",
+      total_sentences: 1,
+      timestamp_ms: 200,
+    });
+    expect(controller.getLastOwnerPlayback()).toEqual({
+      sessionId: "sess-dispose",
+      ownerBookId: "book-c",
+    });
+    await controller.dispose();
+    expect(controller.getLastOwnerPlayback()).toBeNull();
+  });
+
   it("handles concurrent speakText calls without stale overwrite and cancels ghost audio when owning window closes mid-load", async () => {
     const { controller, workerClient } = await createHarness();
     workerClient.ttsState = "ready";

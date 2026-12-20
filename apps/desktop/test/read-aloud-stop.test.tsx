@@ -407,6 +407,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         sessionId: null,
         ownerBookId: null,
       });
+      expect(harness.coordinator.getLastOwnerPlayback()).toBeNull();
       expect(harness.overlays.at(-1)).toMatchObject({
         phase: "idle",
         sessionId: null,
@@ -603,6 +604,47 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("dismisses an owned terminal error through Overlay Pill Stop and resets the owning Reading Room error", async () => {
+    const harness = await createStopHarness();
+    try {
+      await harness.controller.play();
+      await flushPromises();
+      harness.workerClient.emitStreamEvent({
+        type: "error",
+        session_id: "sess-1",
+        message: "Owned Read-Aloud failed",
+        recoverable: false,
+        timestamp_ms: 70,
+      });
+      expect(harness.coordinator.getActivePlayback()).toEqual({
+        sessionId: null,
+        ownerBookId: null,
+      });
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "error",
+        sessionId: "sess-1",
+      });
+      expect(harness.controller.getSnapshot()).toMatchObject({
+        status: "error",
+        errorMessage: "Owned Read-Aloud failed",
+      });
+
+      await harness.invokeStop({ expectedSessionId: "sess-1" });
+      expect(harness.overlays.at(-1)).toMatchObject({
+        phase: "idle",
+        sessionId: null,
+        errorMessage: null,
+      });
+      expect(harness.controller.getSnapshot()).toMatchObject({
+        status: "idle",
+        errorMessage: null,
+      });
+      expect(harness.coordinator.getLastOwnerPlayback()).toBeNull();
     } finally {
       await harness.cleanup();
     }
