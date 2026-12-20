@@ -1,18 +1,24 @@
 import {
   type AppSettings,
-  type AppTheme,
   type CancelModelDownloadRequest,
   type CancelModelDownloadResponse,
   type CreateCustomVoiceRequest,
   type CustomVoice,
+  DEFAULT_DICTATION_ENGINE_STATUS,
+  DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   type DeleteModelCacheRequest,
   type DeleteModelCacheResponse,
   type DesktopAppState,
+  type DictationEngine,
+  type DictationEngineStatus,
+  type DictationShortcutState,
+  DictationStatusSchema,
   type DockMode,
   type LoadModelRequest,
   type ModelEvent,
   type ModelStateResponse,
+  type NativeThemeSource,
   type OverlayViewState,
   type PartialAppSettings,
   type PermissionStatus,
@@ -31,10 +37,16 @@ import {
   type UpdateCustomVoiceRequest,
   type VoiceDesignPreviewRequest,
   type VoiceDesignPreviewResponse,
+  resolveNativeThemeSource,
 } from "@tranquility/shared";
 import type { HotkeyRegistrationResult, PlatformAdapterSet } from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
-import { DictationCoordinator } from "./dictation-coordinator.js";
+import {
+  type DictationClock,
+  DictationCoordinator,
+  type DictationTimers,
+} from "./dictation-coordinator.js";
+import { MockDictationEngine } from "./dictation-engine.js";
 import type { SettingsStore } from "./settings-store.js";
 import { TTSQueueCoordinator } from "./tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
@@ -56,13 +68,34 @@ export interface AppControllerDeps {
   customVoiceStore?: CustomVoiceStore;
   workerClient: InferenceWorkerClientPort;
   adapters: PlatformAdapterSet;
+  dictationEngine?: DictationEngine;
+  dictationTimers?: DictationTimers;
+  dictationClock?: DictationClock;
   onOverlayVisibilityChange?: (visible: boolean) => void;
   onDockModeChange?: (mode: DockMode) => void;
-  onThemeChange?: (theme: AppTheme) => void;
+  onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   getPronunciationEntries?: () =>
     | Promise<readonly PronunciationEntry[]>
     | readonly PronunciationEntry[];
+}
+
+function deriveDictationShortcutState(
+  results: readonly HotkeyRegistrationResult[],
+): DictationShortcutState {
+  const dictate = results.find((result) => result.id === "dictate" || result.action === "dictate");
+  if (dictate?.status === "registered") {
+    return {
+      status: "registered",
+      accelerator: "Alt+Space",
+      unavailableReason: null,
+    };
+  }
+  return {
+    status: "unavailable",
+    accelerator: "Alt+Space",
+    unavailableReason: dictate?.reason ?? null,
+  };
 }
 
 function deriveReadAloudShortcutState(
@@ -100,9 +133,10 @@ export class AppController {
   private readonly customVoiceStore?: CustomVoiceStore;
   private readonly workerClient: InferenceWorkerClientPort;
   private readonly adapters: PlatformAdapterSet;
+  private readonly dictationEngine: DictationEngine;
   private readonly onOverlayVisibilityChange?: (visible: boolean) => void;
   private readonly onDockModeChange?: (mode: DockMode) => void;
-  private readonly onThemeChange?: (theme: AppTheme) => void;
+  private readonly onThemeChange?: (theme: NativeThemeSource) => void;
   private readonly onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
@@ -115,10 +149,12 @@ export class AppController {
     permissions: {
       microphone: "prompt",
       accessibility: "prompt",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "prompt",
     },
     readAloudShortcut: { ...DEFAULT_READ_ALOUD_SHORTCUT_STATE },
+    dictation: { ...DEFAULT_DICTATION_STATUS },
     modelDownloads: {},
   };
 
@@ -126,6 +162,7 @@ export class AppController {
   private readonly settingsListeners = new Set<(settings: AppSettings) => void>();
   private unsubSettingsStore: (() => void) | null = null;
   private unsubModelEvents: (() => void) | null = null;
+  private unsubDictationStatus: (() => void) | null = null;
   private hotkeyResults: HotkeyRegistrationResult[] = [];
   private providersSeq = 0;
 
@@ -134,24 +171,39 @@ export class AppController {
     this.customVoiceStore = deps.customVoiceStore;
     this.workerClient = deps.workerClient;
     this.adapters = deps.adapters;
+    this.dictationEngine =
+      deps.dictationEngine ??
+      new MockDictationEngine({
+        getLanguage: () => this.settingsStore.get().stt.language,
+      });
     this.onOverlayVisibilityChange = deps.onOverlayVisibilityChange;
     this.onDockModeChange = deps.onDockModeChange;
     this.onThemeChange = deps.onThemeChange;
     this.onMcpServerEnabledChange = deps.onMcpServerEnabledChange;
 
     let ttsCoordinator: TTSQueueCoordinator | null = null;
-    const updateOverlay = (overlay: OverlayViewState): void => {
+    const updateDictationOverlay = (overlay: OverlayViewState): void => {
+      ttsCoordinator?.cancelTransientOverlayError();
+      this.setState({ overlay });
+    };
+    const updateTtsOverlay = (overlay: OverlayViewState): void => {
+      if (this.dictation.isOverlayActive()) {
+        return;
+      }
+      this.dictation.cancelTransientOverlayError();
       ttsCoordinator?.cancelTransientOverlayError();
       this.setState({ overlay });
     };
 
     this.dictation = new DictationCoordinator({
       settingsStore: this.settingsStore,
-      workerClient: this.workerClient,
       hotkeys: this.adapters.hotkeys,
-      audioCapture: this.adapters.audioCapture,
+      engine: this.dictationEngine,
       textInjector: this.adapters.textInjector,
-      onOverlayUpdate: updateOverlay,
+      onOverlayUpdate: updateDictationOverlay,
+      timers: deps.dictationTimers,
+      clock: deps.dictationClock,
+      isReadAloudActive: () => this.tts?.isActivelySpeakingOrPaused() ?? false,
     });
 
     this.tts = new TTSQueueCoordinator({
@@ -159,10 +211,42 @@ export class AppController {
       workerClient: this.workerClient,
       hotkeys: this.adapters.hotkeys,
       selectionCapture: this.adapters.selectionCapture,
-      onOverlayUpdate: updateOverlay,
+      onOverlayUpdate: updateTtsOverlay,
+      cancelDictation: () =>
+        this.dictation.isActive() ? this.dictation.cancelActive() : undefined,
       getPronunciationEntries: deps.getPronunciationEntries,
     });
     ttsCoordinator = this.tts;
+  }
+
+  private getDictationShortcutState(): DictationShortcutState {
+    return deriveDictationShortcutState(this.hotkeyResults);
+  }
+
+  private applyEngineDictationStatus(status: DictationEngineStatus): void {
+    this.setState({
+      dictation: DictationStatusSchema.parse({
+        ...DEFAULT_DICTATION_ENGINE_STATUS,
+        ...status,
+        requestedLanguage: this.settingsStore.get().stt.language,
+        shortcut: this.getDictationShortcutState(),
+      }),
+    });
+  }
+
+  private async refreshDictationStatus(): Promise<void> {
+    try {
+      const status = await this.dictationEngine.getStatus();
+      this.applyEngineDictationStatus(status);
+    } catch {
+      this.applyEngineDictationStatus({
+        ...DEFAULT_DICTATION_ENGINE_STATUS,
+        engine: "mock",
+        api: "mock",
+        state: "unavailable",
+        reason: "helper-unavailable",
+      });
+    }
   }
 
   private setState(partial: Partial<DesktopAppState>): void {
@@ -191,6 +275,13 @@ export class AppController {
     this.setState({
       readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
     });
+    if (typeof this.dictationEngine.subscribeToStatus === "function") {
+      this.unsubDictationStatus =
+        this.dictationEngine.subscribeToStatus((status) => {
+          this.applyEngineDictationStatus(status);
+        }) ?? null;
+    }
+    await this.refreshDictationStatus();
 
     this.dictation.start();
     this.tts.start();
@@ -268,14 +359,22 @@ export class AppController {
     if (previous.general.dockMode !== updated.general.dockMode) {
       this.onDockModeChange?.(updated.general.dockMode);
     }
-    if (previous.general.theme !== updated.general.theme) {
-      this.onThemeChange?.(updated.general.theme);
+    const previousThemeSource = resolveNativeThemeSource(previous);
+    const updatedThemeSource = resolveNativeThemeSource(updated);
+    if (previousThemeSource !== updatedThemeSource) {
+      this.onThemeChange?.(updatedThemeSource);
     }
     if (!previous.general.preloadReadAloudModel && updated.general.preloadReadAloudModel) {
       void this.tts.preloadSelectedModel();
     }
     if (previous.general.mcpServerEnabled !== updated.general.mcpServerEnabled) {
       await this.onMcpServerEnabledChange?.(updated.general.mcpServerEnabled);
+    }
+    if (
+      previous.stt.language !== updated.stt.language ||
+      previous.stt.activationMode !== updated.stt.activationMode
+    ) {
+      await this.refreshDictationStatus();
     }
     return updated;
   }
@@ -294,6 +393,7 @@ export class AppController {
       permissions,
       readAloudShortcut: deriveReadAloudShortcutState(this.hotkeyResults),
     });
+    await this.refreshDictationStatus();
     return this.getState();
   }
 
@@ -536,6 +636,8 @@ export class AppController {
     this.unsubSettingsStore = null;
     this.unsubModelEvents?.();
     this.unsubModelEvents = null;
+    this.unsubDictationStatus?.();
+    this.unsubDictationStatus = null;
     await this.adapters.hotkeys.dispose();
     this.workerClient.close();
     this.stateListeners.clear();

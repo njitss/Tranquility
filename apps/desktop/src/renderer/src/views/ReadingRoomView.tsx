@@ -10,12 +10,15 @@ import {
   Search as SearchIcon,
   Text,
   type ThemePreference,
-  applyDocumentTheme,
   cn,
+  resolveAppTheme,
+  resolveReaderTheme,
   tokens,
+  useThemeOverrides,
 } from "@tranquility/design-system";
 import {
   type Annotation,
+  type AppearanceSettings,
   type Book,
   type Bookmark,
   type Chapter,
@@ -31,7 +34,6 @@ import {
   type PartialReaderFormatting,
   type ReaderFormatting,
   type ReaderMargins,
-  type ReaderSurfaceTheme,
 } from "@tranquility/shared";
 import {
   type CSSProperties,
@@ -98,12 +100,6 @@ function pxToRel(px: number, unit: "rem" | "em"): string {
   return `${Number((px / 16).toFixed(3))}${unit}`;
 }
 
-const SURFACE_THEME_MAP: Record<ReaderSurfaceTheme, "light" | "dark" | undefined> = {
-  paper: "light",
-  warm: undefined,
-  obsidian: "dark",
-};
-
 const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
 
 function promoteHighlightColor(
@@ -160,6 +156,7 @@ export interface ReadingRoomViewProps {
   repository: LibraryRepository;
   bookId: string;
   themePreference?: ThemePreference;
+  appearance?: AppearanceSettings;
   pageMeasurer?: FoliatePageMeasurer;
 }
 
@@ -417,6 +414,7 @@ export function ReadingRoomView({
   repository,
   bookId,
   themePreference,
+  appearance,
   pageMeasurer,
 }: ReadingRoomViewProps) {
   const [book, setBook] = useState<Book | null>(null);
@@ -434,6 +432,7 @@ export function ReadingRoomView({
   const [focusedEdge, setFocusedEdge] = useState<"prev" | "next" | null>(null);
   const [canvasSize, setCanvasSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [canvasNode, setCanvasNode] = useState<HTMLDivElement | null>(null);
+  const [sectionNode, setSectionNode] = useState<HTMLElement | null>(null);
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
   const [pendingAnnotationPageNumbers, setPendingAnnotationPageNumbers] = useState<
     Readonly<Record<string, number>>
@@ -1366,39 +1365,32 @@ export function ReadingRoomView({
   );
 
   const systemPrefersDark = useSystemPrefersDark();
-  const resolvedFoliateTheme: "light" | "dark" = formatting.matchSystemTheme
-    ? systemPrefersDark
-      ? "dark"
-      : "light"
-    : formatting.surfaceTheme === "obsidian"
-      ? "dark"
-      : "light";
-
-  const readerSurface = formatting.matchSystemTheme ? "system" : formatting.surfaceTheme;
-  const readerThemeOverride = formatting.matchSystemTheme
-    ? resolvedFoliateTheme
-    : SURFACE_THEME_MAP[formatting.surfaceTheme];
-
-  // Keep the window document root (and anything outside the Reading Room section) in sync with
-  // the resolved OS theme when Match macOS is active, and with the app preference otherwise.
-  const shouldSyncDocumentTheme = Boolean(themePreference) || formatting.matchSystemTheme;
-  useEffect(() => {
-    if (!shouldSyncDocumentTheme) {
-      return;
-    }
-    const root = document.documentElement;
-    const previousTheme = root.dataset.theme;
-    applyDocumentTheme(
-      formatting.matchSystemTheme ? resolvedFoliateTheme : (themePreference ?? "system"),
-    );
-    return () => {
-      if (previousTheme === undefined) {
-        delete root.dataset.theme;
-      } else {
-        root.dataset.theme = previousTheme;
-      }
-    };
-  }, [shouldSyncDocumentTheme, themePreference, formatting.matchSystemTheme, resolvedFoliateTheme]);
+  const resolvedAppTheme = useMemo(
+    () =>
+      resolveAppTheme({
+        preset: themePreference ?? "system",
+        appearance,
+        systemPrefersDark,
+      }),
+    [themePreference, appearance, systemPrefersDark],
+  );
+  const resolvedReaderTheme = useMemo(
+    () =>
+      resolveReaderTheme({
+        appearance,
+        formatting,
+        systemPrefersDark,
+      }),
+    [appearance, formatting, systemPrefersDark],
+  );
+  const resolvedFoliateTheme = resolvedReaderTheme.scheme;
+  const readerSurface = resolvedReaderTheme.surface;
+  const readerThemeOverride = resolvedReaderTheme.dataTheme;
+  const sectionOverrides = useMemo(
+    () => ({ ...resolvedAppTheme.overrides, ...resolvedReaderTheme.overrides }),
+    [resolvedAppTheme.overrides, resolvedReaderTheme.overrides],
+  );
+  useThemeOverrides(sectionOverrides, { target: sectionNode });
 
   const proseStyle: CSSProperties = {
     fontFamily: formatting.publisherFont
@@ -1755,6 +1747,7 @@ export function ReadingRoomView({
 
   return (
     <section
+      ref={setSectionNode}
       aria-label="Reading Room"
       data-reader-surface={readerSurface}
       data-theme={readerThemeOverride}
@@ -1982,6 +1975,7 @@ export function ReadingRoomView({
               initialCfi={initialFoliateCfi}
               formatting={formatting}
               resolvedTheme={resolvedFoliateTheme}
+              readerColors={resolvedReaderTheme.colors}
               viewportWidth={canvasSize.width}
               highlights={highlights}
               bookmarks={bookmarks}

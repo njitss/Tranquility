@@ -43,7 +43,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
     }
   });
 
-  it("migrates a v1 Library to v2 with a verified pre-migration backup and pronunciation table/indexes", async () => {
+  it("migrates a v1 Library to the current schema with a verified pre-migration backup and pronunciation table/indexes", async () => {
     const userDataDir = createTempDir();
     createLegacyLibraryDatabase({
       userDataDir,
@@ -60,7 +60,7 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
     const backups = readdirSync(join(userDataDir, "backups"));
     expect(backups).toHaveLength(1);
     const backupName = backups[0] ?? "";
-    expect(backupName).toMatch(/^library-pre-v1-to-v2-\d{8}T\d{9}Z(?:-[0-9a-f]+)?\.db$/);
+    expect(backupName).toMatch(/^library-pre-v1-to-v3-\d{8}T\d{9}Z(?:-[0-9a-f]+)?\.db$/);
     const backupDb = new Database(join(userDataDir, "backups", backupName), { readonly: true });
     try {
       expect(backupDb.pragma("user_version", { simple: true })).toBe(1);
@@ -76,7 +76,11 @@ describe("Pronunciation Lexicon SQLite migration, repository, and sync seams", (
 
     const liveDb = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
-      expect(liveDb.pragma("user_version", { simple: true })).toBe(2);
+      expect(liveDb.pragma("user_version", { simple: true })).toBe(3);
+      const collectionColumns = liveDb.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      expect(collectionColumns.map((column) => column.name)).toContain("parent_id");
       const columns = liveDb.prepare("PRAGMA table_info(pronunciation_entries)").all() as Array<{
         name: string;
       }>;

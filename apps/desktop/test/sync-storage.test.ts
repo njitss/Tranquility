@@ -67,6 +67,7 @@ const SYNC_FIXTURE_SEED: LibrarySeedData = {
     {
       id: "col-real",
       name: "Field Notes",
+      parentId: null,
       createdAt: "2026-11-15T10:00:00.000Z",
     },
   ],
@@ -300,6 +301,7 @@ describe("SQLite sync storage port", () => {
         {
           id: "col-real",
           name: "Remote Collection Name",
+          parentId: null,
           createdAt: "2026-11-15T10:00:00.000Z",
           updatedAt: "2099-01-10T00:00:00.000Z",
           deletedAt: null,
@@ -308,6 +310,7 @@ describe("SQLite sync storage port", () => {
         {
           id: "col-remote-tombstone",
           name: "Deleted Remote Collection",
+          parentId: null,
           createdAt: "2099-01-01T00:00:00.000Z",
           updatedAt: remoteMaxUpdatedAt,
           deletedAt: remoteMaxUpdatedAt,
@@ -554,6 +557,7 @@ describe("SQLite sync storage port", () => {
         {
           id: "col-should-rollback",
           name: "Rollback Collection",
+          parentId: null,
           createdAt: "2099-03-01T00:00:00.000Z",
           updatedAt: "2099-03-01T00:00:00.000Z",
           deletedAt: null,
@@ -1011,6 +1015,7 @@ describe("SQLite sync storage port", () => {
           {
             id: "col-written",
             name: "Written Collection",
+            parentId: null,
             createdAt: "2099-08-01T00:00:00.000Z",
             updatedAt: "2099-08-01T00:00:00.000Z",
             deletedAt: null,

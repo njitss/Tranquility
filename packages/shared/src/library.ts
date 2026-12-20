@@ -48,13 +48,15 @@ export const EpubCfiSchema = z
   .regex(/^epubcfi\(.+\)$/, "Must be a valid epubcfi(...) expression");
 export type EpubCfi = z.infer<typeof EpubCfiSchema>;
 
-export const AnnotationAnchorSchema = z.object({
-  cfi: EpubCfiSchema,
-  chapterId: z.string().min(1),
-  pageNumber: z.number().int().positive(),
-  textOffset: z.number().int().nonnegative().optional(),
-  quote: z.string().min(1).optional(),
-});
+export const AnnotationAnchorSchema = z
+  .object({
+    cfi: EpubCfiSchema,
+    chapterId: z.string().min(1),
+    pageNumber: z.number().int().positive(),
+    textOffset: z.number().int().nonnegative().optional(),
+    quote: z.string().min(1).optional(),
+  })
+  .strict();
 export type AnnotationAnchor = z.infer<typeof AnnotationAnchorSchema>;
 
 export const HighlightColorSchema = z.enum([
@@ -159,26 +161,74 @@ export const DEFAULT_READER_FORMATTING: ReaderFormatting = ReaderFormattingSchem
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
+  parentId: z.string().min(1).nullable(),
   createdAt: z.string().min(1),
 });
 export type Collection = z.infer<typeof CollectionSchema>;
 
-export const ChapterPageSchema = z.object({
-  pageNumber: z.number().int().positive(),
-  cfi: EpubCfiSchema,
-  paragraphs: z.array(z.string().min(1)).min(1),
-});
+/**
+ * Resolves effective active parent IDs for clean Collection reads. Missing or
+ * tombstoned stored parents resolve to null, and each stored-parent cycle is
+ * broken deterministically at its lexicographically smallest Collection ID.
+ */
+export function resolveEffectiveCollectionParentIds(
+  collections: readonly Pick<Collection, "id" | "parentId">[],
+): Map<string, string | null> {
+  const activeIds = new Set(collections.map((collection) => collection.id));
+  const effective = new Map<string, string | null>();
+  for (const collection of collections) {
+    const storedParentId = collection.parentId;
+    effective.set(
+      collection.id,
+      storedParentId !== null && activeIds.has(storedParentId) ? storedParentId : null,
+    );
+  }
+
+  const resolved = new Set<string>();
+  for (const collection of collections) {
+    if (resolved.has(collection.id)) {
+      continue;
+    }
+    const path: string[] = [];
+    let current: string | null = collection.id;
+    while (current !== null && !resolved.has(current)) {
+      const cycleStart = path.indexOf(current);
+      if (cycleStart !== -1) {
+        const cycle = path.slice(cycleStart);
+        const rootId = cycle.reduce((smallest, id) => (id < smallest ? id : smallest));
+        effective.set(rootId, null);
+        break;
+      }
+      path.push(current);
+      current = effective.get(current) ?? null;
+    }
+    for (const id of path) {
+      resolved.add(id);
+    }
+  }
+  return effective;
+}
+
+export const ChapterPageSchema = z
+  .object({
+    pageNumber: z.number().int().positive(),
+    cfi: EpubCfiSchema,
+    paragraphs: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
 export type ChapterPage = z.infer<typeof ChapterPageSchema>;
 
-export const ChapterSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  order: z.number().int().nonnegative(),
-  startPage: z.number().int().positive(),
-  endPage: z.number().int().positive(),
-  parentChapterId: z.string().min(1).nullable().default(null),
-  pages: z.array(ChapterPageSchema).min(1),
-});
+export const ChapterSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    order: z.number().int().nonnegative(),
+    startPage: z.number().int().positive(),
+    endPage: z.number().int().positive(),
+    parentChapterId: z.string().min(1).nullable().default(null),
+    pages: z.array(ChapterPageSchema).min(1),
+  })
+  .strict();
 export type Chapter = z.infer<typeof ChapterSchema>;
 
 export const BookCoverToneSchema = z.enum(["sage", "slate", "terracotta", "plum", "ochre", "pine"]);
@@ -228,6 +278,7 @@ export type ListBooksQuery = z.infer<typeof ListBooksQuerySchema>;
 
 export const CreateCollectionInputSchema = z.object({
   name: z.string().trim().min(1),
+  parentId: z.string().min(1).nullable().optional(),
 });
 export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
@@ -235,6 +286,11 @@ export const UpdateCollectionInputSchema = z.object({
   name: z.string().trim().min(1),
 });
 export type UpdateCollectionInput = z.infer<typeof UpdateCollectionInputSchema>;
+
+export const MoveCollectionInputSchema = z.object({
+  parentId: z.string().min(1).nullable(),
+});
+export type MoveCollectionInput = z.infer<typeof MoveCollectionInputSchema>;
 
 const SHA256_K = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -502,6 +558,7 @@ export interface LibraryRepository {
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
   renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
+  moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection>;
   deleteCollection(collectionId: string): Promise<void>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
   unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book>;
@@ -543,6 +600,11 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     method: z.literal("renameCollection"),
     collectionId: NonEmptyIdSchema,
     input: UpdateCollectionInputSchema,
+  }),
+  z.object({
+    method: z.literal("moveCollection"),
+    collectionId: NonEmptyIdSchema,
+    input: MoveCollectionInputSchema,
   }),
   z.object({ method: z.literal("deleteCollection"), collectionId: NonEmptyIdSchema }),
   z.object({
@@ -732,30 +794,99 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     return book ? this.toBookSnapshot(book) : null;
   }
 
+  private effectiveCollectionParentIds(): Map<string, string | null> {
+    return resolveEffectiveCollectionParentIds(this.collections);
+  }
+
+  private snapshotCollection(
+    collection: Collection,
+    effectiveParents: Map<string, string | null> = this.effectiveCollectionParentIds(),
+  ): Collection {
+    return {
+      id: collection.id,
+      name: collection.name,
+      parentId: effectiveParents.get(collection.id) ?? null,
+      createdAt: collection.createdAt,
+    };
+  }
+
   async listCollections(): Promise<Collection[]> {
-    return this.collections.map((collection) => structuredClone(collection));
+    const effectiveParents = this.effectiveCollectionParentIds();
+    return [...this.collections]
+      .sort(
+        (a, b) =>
+          a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )
+      .map((collection) => this.snapshotCollection(collection, effectiveParents));
   }
 
   async createCollection(input: CreateCollectionInput): Promise<Collection> {
     const parsed = CreateCollectionInputSchema.parse(input);
+    const parentId = parsed.parentId ?? null;
+    if (parentId !== null) {
+      requireById(this.collections, parentId, "Parent Collection");
+    }
     const collection: Collection = CollectionSchema.parse({
       id: this.createId("col", this.collections),
       name: parsed.name,
+      parentId,
       createdAt: this.nowIso(),
     });
     this.collections.push(collection);
-    return structuredClone(collection);
+    return this.snapshotCollection(collection);
   }
 
   async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
     const parsed = UpdateCollectionInputSchema.parse(input);
     const collection = requireById(this.collections, collectionId, "Collection");
     collection.name = parsed.name;
-    return structuredClone(collection);
+    return this.snapshotCollection(collection);
+  }
+
+  async moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection> {
+    const parsed = MoveCollectionInputSchema.parse(input);
+    const collection = requireById(this.collections, collectionId, "Collection");
+    if (parsed.parentId !== null) {
+      requireById(this.collections, parsed.parentId, "Parent Collection");
+    }
+    if (parsed.parentId === collectionId) {
+      throw new Error(`Cannot move Collection ${collectionId} under itself.`);
+    }
+    const effectiveParents = this.effectiveCollectionParentIds();
+    if (parsed.parentId !== null) {
+      let ancestorId: string | null = parsed.parentId;
+      const visited = new Set<string>();
+      while (ancestorId !== null && !visited.has(ancestorId)) {
+        if (ancestorId === collectionId) {
+          throw new Error(
+            `Cannot move Collection ${collectionId} under its descendant ${parsed.parentId}.`,
+          );
+        }
+        visited.add(ancestorId);
+        ancestorId = effectiveParents.get(ancestorId) ?? null;
+      }
+    }
+    if ((effectiveParents.get(collectionId) ?? null) === parsed.parentId) {
+      return this.snapshotCollection(collection, effectiveParents);
+    }
+    collection.parentId = parsed.parentId;
+    return this.snapshotCollection(collection);
   }
 
   async deleteCollection(collectionId: string): Promise<void> {
-    deleteById(this.collections, collectionId, "Collection");
+    requireById(this.collections, collectionId, "Collection");
+    const effectiveParents = this.effectiveCollectionParentIds();
+    const promotedParentId = effectiveParents.get(collectionId) ?? null;
+    for (const collection of this.collections) {
+      if (
+        collection.id !== collectionId &&
+        (effectiveParents.get(collection.id) ?? null) === collectionId &&
+        collection.parentId !== promotedParentId
+      ) {
+        collection.parentId = promotedParentId;
+      }
+    }
+    this.collections = this.collections.filter((collection) => collection.id !== collectionId);
     for (const book of this.books) {
       book.collectionIds = book.collectionIds.filter((id) => id !== collectionId);
     }

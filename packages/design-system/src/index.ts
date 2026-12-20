@@ -160,5 +160,28 @@ export {
   type VoiceOrbResolution,
 } from "./components/VoiceOrb.js";
 export { tokens, type TranquilityTokens } from "./generated/tokens.js";
-export { applyDocumentTheme, type ThemePreference, useSyncTheme } from "./theme/apply-theme.js";
+export {
+  applyDocumentTheme,
+  applyThemeOverrides,
+  clearThemeOverrides,
+  type ThemePreference,
+  type UseThemeOverridesOptions,
+  useSyncTheme,
+  useThemeOverrides,
+} from "./theme/apply-theme.js";
+export {
+  resolveAppTheme,
+  resolveReaderTheme,
+  type ResolvedAppRoleColors,
+  type ResolvedAppTheme,
+  type ResolvedColorScheme,
+  type ResolvedReaderRoleColors,
+  type ResolvedReaderSurface,
+  type ResolvedReaderTheme,
+  type ResolveAppThemeInput,
+  type ResolveReaderThemeInput,
+  THEME_OVERRIDE_PROPERTY_ALLOWLIST,
+  type ThemeOverrideMap,
+  type ThemeOverrideProperty,
+} from "./theme/resolve-theme.js";
 export { cn } from "./utils/cn.js";

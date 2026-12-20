@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -112,12 +112,12 @@ CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id, deleted_at);
 `;
 
 /**
- * FROZEN migration 2 (v2): Pronunciation Lexicon entries for Read-Aloud.
+ * FROZEN migration 3 (v3): Pronunciation Lexicon entries for Read-Aloud.
  *
  * Append-only; never edit once released. Entries carry standard sync columns and
  * a nullable book_id reserved for per-book overrides in a later app version.
  */
-const V2_PRONUNCIATION_ENTRIES_SCHEMA_SQL = `
+const V3_PRONUNCIATION_ENTRIES_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS pronunciation_entries (
   id TEXT PRIMARY KEY,
   book_id TEXT,
@@ -150,7 +150,18 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
   Object.freeze({
     to: 2,
     up(db: Database.Database): void {
-      db.exec(V2_PRONUNCIATION_ENTRIES_SCHEMA_SQL);
+      const columns = db.prepare("PRAGMA table_info(collections)").all() as Array<{
+        name: string;
+      }>;
+      if (!columns.some((column) => column.name === "parent_id")) {
+        db.exec("ALTER TABLE collections ADD COLUMN parent_id TEXT");
+      }
+    },
+  }),
+  Object.freeze({
+    to: 3,
+    up(db: Database.Database): void {
+      db.exec(V3_PRONUNCIATION_ENTRIES_SCHEMA_SQL);
     },
   }),
 ]);

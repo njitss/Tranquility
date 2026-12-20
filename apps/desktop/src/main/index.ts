@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { ReadAloudCommand } from "@tranquility/shared";
+import { type ReadAloudCommand, resolveNativeThemeSource } from "@tranquility/shared";
 import { net, app, dialog, nativeTheme, protocol, shell } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
@@ -77,7 +77,7 @@ async function bootstrapApplication(): Promise<void> {
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
-  nativeTheme.themeSource = initialSettings.general.theme;
+  nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
     helperPath: resolveMacHelperPath({
@@ -253,10 +253,31 @@ async function bootstrapApplication(): Promise<void> {
     const e2eGlobal = globalThis as typeof globalThis & {
       __tranquilityE2e?: {
         dispatchReadAloudCommand(command: ReadAloudCommand): Promise<void>;
+        triggerDictationHotkey(event: "down" | "up"): void;
+        readDictationInjectedTexts(): string[];
       };
     };
+    const e2eHotkeys = adapters.hotkeys as typeof adapters.hotkeys & {
+      triggerDown?: (action: "dictate") => void;
+      triggerUp?: (action: "dictate") => void;
+    };
+    const e2eInjector = adapters.textInjector as { injectedTexts?: string[] };
     e2eGlobal.__tranquilityE2e = {
       dispatchReadAloudCommand: (command) => readAloudCommandDispatcher.dispatch(command),
+      triggerDictationHotkey: (event) => {
+        if (event === "down") {
+          if (!e2eHotkeys.triggerDown) {
+            throw new Error("Headless E2E Dictation hotkey trigger is unavailable.");
+          }
+          e2eHotkeys.triggerDown("dictate");
+          return;
+        }
+        if (!e2eHotkeys.triggerUp) {
+          throw new Error("Headless E2E Dictation hotkey trigger is unavailable.");
+        }
+        e2eHotkeys.triggerUp("dictate");
+      },
+      readDictationInjectedTexts: () => [...(e2eInjector.injectedTexts ?? [])],
     };
     cleanupSteps.push(() => {
       e2eGlobal.__tranquilityE2e = undefined;

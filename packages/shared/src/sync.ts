@@ -41,7 +41,12 @@ export const SyncTimestampSchema = z.string().datetime({ offset: true });
 export const SyncSha256Schema = z
   .string()
   .regex(/^[a-f0-9]{64}$/, "Must be a lowercase 64-character SHA-256 digest");
-export const SyncDeviceIdSchema = z.string().min(1);
+export const SyncDeviceIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/,
+    "Must be a safe device ID using letters, digits, '-' or '_' and matching snapshot filename grammar",
+  );
 export const SyncCoverExtensionSchema = z.enum(BOOK_COVER_EXTENSIONS);
 
 export const SyncRecordMetadataSchema = z
@@ -90,6 +95,7 @@ export const SyncCollectionRecordSchema = z
   .object({
     id: z.string().min(1),
     name: z.string().min(1),
+    parentId: z.string().min(1).nullable(),
     createdAt: SyncTimestampSchema,
     ...SyncRecordMetadataSchema.shape,
   })
@@ -175,3 +181,32 @@ export const SyncRecordsSchema = z
   })
   .strict();
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
+
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 1;
+
+/**
+ * Snapshot format v1 stays on the original six Library entities; Read-Aloud
+ * Maturity entities join in a later formatVersion 2 snapshot/backup revision.
+ */
+export const SyncSnapshotRecordsSchema = z
+  .object({
+    books: z.array(SyncBookRecordSchema),
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: z.array(SyncBookCollectionRecordSchema),
+    highlights: z.array(SyncHighlightRecordSchema),
+    notes: z.array(SyncNoteRecordSchema),
+    bookmarks: z.array(SyncBookmarkRecordSchema),
+  })
+  .strict();
+export type SyncSnapshotRecords = z.infer<typeof SyncSnapshotRecordsSchema>;
+
+export const SyncSnapshotSchema = z
+  .object({
+    formatVersion: z.literal(SYNC_SNAPSHOT_FORMAT_VERSION),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsSchema,
+  })
+  .strict();
+export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;

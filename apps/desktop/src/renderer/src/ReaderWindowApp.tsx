@@ -1,3 +1,4 @@
+import { resolveAppTheme, useSyncTheme, useThemeOverrides } from "@tranquility/design-system";
 import {
   type AppSettings,
   InMemoryLibraryRepository,
@@ -26,6 +27,13 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
   const activeRepository = repository ?? defaultRepository;
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const currentTheme = settings?.general.theme ?? "system";
+  const resolvedAppTheme = useMemo(
+    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
+    [currentTheme, settings?.appearance],
+  );
+  useSyncTheme(resolvedAppTheme.dataTheme);
+  useThemeOverrides(resolvedAppTheme.overrides);
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -58,7 +66,8 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
       <ReadingRoomView
         repository={activeRepository}
         bookId={bookId}
-        themePreference={settings?.general.theme ?? "system"}
+        themePreference={currentTheme}
+        appearance={settings?.appearance}
       />
     </main>
   );

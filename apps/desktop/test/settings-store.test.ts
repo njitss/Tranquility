@@ -150,4 +150,216 @@ describe("SettingsStore", () => {
     });
     expect(readdirSync(dir)).toEqual(["settings.json"]);
   });
+
+  it("defaults appearance libraries and shallow-merges complete appearance updates with broadcast", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().appearance).toEqual({
+      appTheme: { activeCustomThemeId: null, customThemes: [] },
+      readerTheme: { activeCustomThemeId: null, customThemes: [] },
+    });
+
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const appTheme = {
+      activeCustomThemeId: "theme-app-1",
+      customThemes: [
+        {
+          id: "theme-app-1",
+          name: "Cozy Evening",
+          baseMode: "standard" as const,
+          colors: { accent: "#3a7d44", cardSurface: "#fafafa" },
+        },
+      ],
+    };
+    const readerTheme = {
+      activeCustomThemeId: null,
+      customThemes: [
+        {
+          id: "theme-reader-1",
+          name: "Fog",
+          baseMode: "dark" as const,
+          colors: { pageBackground: "#101112", pageText: "#eeeeee" },
+        },
+      ],
+    };
+
+    const updated = store.update({ appearance: { appTheme } });
+    expect(updated.appearance.appTheme).toEqual(appTheme);
+    expect(updated.appearance.readerTheme).toEqual({
+      activeCustomThemeId: null,
+      customThemes: [],
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const updatedReader = store.update({ appearance: { readerTheme } });
+    expect(updatedReader.appearance.appTheme).toEqual(appTheme);
+    expect(updatedReader.appearance.readerTheme).toEqual(readerTheme);
+
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().appearance).toEqual({ appTheme, readerTheme });
+  });
+
+  it("rejects invalid appearance updates without changing stored settings", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    for (const patch of [
+      {
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            customThemes: [{ id: "t1", name: "Bad", colors: { accent: "#ABCDEF" } }],
+          },
+        },
+      },
+      {
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: null,
+            customThemes: [
+              { id: "t1", name: "Duplicate", colors: {} },
+              { id: "t2", name: " duplicate ", colors: {} },
+            ],
+          },
+        },
+      },
+      {
+        appearance: {
+          readerTheme: {
+            activeCustomThemeId: null,
+            customThemes: [{ id: "r1", name: "Bad Role", colors: { accent: "#000000" } }],
+          },
+        },
+      },
+    ]) {
+      expect(() => store.update(patch)).toThrow();
+    }
+    expect(store.get().appearance).toEqual(DEFAULT_APP_SETTINGS.appearance);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("rejects incomplete appearance library updates and preserves saved themes", () => {
+    const dir = makeTempDir();
+    const store = new SettingsStore({ storageDir: dir });
+    const appTheme = {
+      activeCustomThemeId: "theme-app-1",
+      customThemes: [
+        {
+          id: "theme-app-1",
+          name: "Cozy Evening",
+          baseMode: "standard" as const,
+          colors: { accent: "#3a7d44" },
+        },
+      ],
+    };
+    const readerTheme = {
+      activeCustomThemeId: "theme-reader-1",
+      customThemes: [
+        {
+          id: "theme-reader-1",
+          name: "Fog",
+          baseMode: "dark" as const,
+          colors: { pageBackground: "#101112" },
+        },
+      ],
+    };
+    store.update({ appearance: { appTheme, readerTheme } });
+
+    expect(() =>
+      store.update({ appearance: { appTheme: { activeCustomThemeId: "theme-app-1" } } }),
+    ).toThrow();
+    expect(() => store.update({ appearance: { appTheme: { customThemes: [] } } })).toThrow();
+    expect(() =>
+      store.update({ appearance: { readerTheme: { activeCustomThemeId: null } } }),
+    ).toThrow();
+    expect(() => store.update({ appearance: { readerTheme: { customThemes: [] } } })).toThrow();
+    expect(store.get().appearance).toEqual({ appTheme, readerTheme });
+  });
+
+  it("repairs invalid persisted appearance without quarantining unrelated settings", () => {
+    const dir = makeTempDir();
+    const validTts = { ...DEFAULT_APP_SETTINGS.tts, speed: 1.4 };
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: { theme: "dark", launchAtLogin: true },
+        tts: validTts,
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: "bad",
+            customThemes: [{ id: "bad", name: " ", colors: { accent: "#FFFFFF" } }],
+          },
+          readerTheme: {
+            activeCustomThemeId: "reader-1",
+            customThemes: [
+              {
+                id: "reader-1",
+                name: "Fog",
+                baseMode: "dark",
+                colors: { pageText: "#eeeeee" },
+              },
+            ],
+          },
+        },
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().general.theme).toBe("dark");
+    expect(store.get().general.launchAtLogin).toBe(true);
+    expect(store.get().tts.speed).toBe(1.4);
+    expect(store.get().appearance.appTheme).toEqual({
+      activeCustomThemeId: null,
+      customThemes: [],
+    });
+    expect(store.get().appearance.readerTheme.customThemes).toHaveLength(1);
+    expect(store.get().appearance.readerTheme.activeCustomThemeId).toBe("reader-1");
+    expect(readdirSync(dir)).toEqual(["settings.json"]);
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
+  });
+
+  it("repairs dangling activeCustomThemeId to the preset while preserving saved themes", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        general: { theme: "light" },
+        appearance: {
+          appTheme: {
+            activeCustomThemeId: "missing",
+            customThemes: [
+              {
+                id: "theme-1",
+                name: "Kept",
+                baseMode: "light",
+                colors: { accent: "#123456" },
+              },
+            ],
+          },
+          readerTheme: {
+            activeCustomThemeId: "missing-reader",
+            customThemes: [
+              {
+                id: "reader-1",
+                name: "Kept Reader",
+                baseMode: "standard",
+                colors: {},
+              },
+            ],
+          },
+        },
+      }),
+      "utf-8",
+    );
+
+    const store = new SettingsStore({ storageDir: dir });
+    expect(store.get().appearance.appTheme.activeCustomThemeId).toBeNull();
+    expect(store.get().appearance.appTheme.customThemes).toHaveLength(1);
+    expect(store.get().appearance.readerTheme.activeCustomThemeId).toBeNull();
+    expect(store.get().appearance.readerTheme.customThemes).toHaveLength(1);
+  });
 });

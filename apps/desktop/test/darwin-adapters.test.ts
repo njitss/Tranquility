@@ -824,6 +824,7 @@ describe("DarwinPermissionAdapter", () => {
     await expect(pending).resolves.toEqual({
       microphone: "granted",
       accessibility: "granted",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "granted",
     });
@@ -895,6 +896,7 @@ describe("DarwinPermissionAdapter", () => {
     await expect(adapter.checkPermissions()).resolves.toEqual({
       microphone: "prompt",
       accessibility: "prompt",
+      speechRecognition: "prompt",
       inputMonitoring: "prompt",
       postEvent: "prompt",
     });
