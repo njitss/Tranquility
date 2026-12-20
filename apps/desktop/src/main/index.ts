@@ -6,7 +6,16 @@ import {
   type ReadAloudCommand,
   resolveNativeThemeSource,
 } from "@tranquility/shared";
-import { net, BrowserWindow, app, dialog, nativeTheme, protocol, shell } from "electron";
+import {
+  net,
+  BrowserWindow,
+  app,
+  dialog,
+  nativeTheme,
+  powerMonitor,
+  protocol,
+  shell,
+} from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
@@ -237,6 +246,16 @@ async function bootstrapApplication(): Promise<void> {
   });
   cleanupSteps.push(() => appController.dispose());
 
+  const onPowerResume = (): void => {
+    appController.handleSystemWake();
+  };
+  if (typeof powerMonitor?.on === "function") {
+    powerMonitor.on("resume", onPowerResume);
+    cleanupSteps.push(() => {
+      powerMonitor.removeListener("resume", onPowerResume);
+    });
+  }
+
   const mcpSpeechAdapter = new AppControllerSpeechAdapter(appController);
   const mcpServerController = new McpHttpServerController({
     userDataDir: runtime.userDataDir,
@@ -325,6 +344,12 @@ async function bootstrapApplication(): Promise<void> {
         options?.requesterBookId,
       ),
   });
+  appController.setReadAloudSleepTimerStopHandler((request) =>
+    readAloudCommandDispatcher.dispatch("stop", {
+      expectedSessionId: request.expectedSessionId,
+      requesterBookId: request.requesterBookId,
+    }),
+  );
 
   if (runtime.headlessE2e) {
     const e2eGlobal = globalThis as typeof globalThis & {
@@ -376,9 +401,16 @@ async function bootstrapApplication(): Promise<void> {
         app.quit();
       },
       onReadAloudCommand: (command: ReadAloudCommand) => {
-        void readAloudCommandDispatcher.dispatch(command).catch((err) => {
-          process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
-        });
+        void readAloudCommandDispatcher
+          .dispatch(command)
+          .catch((err) => {
+            process.stderr.write(`Tranquility tray Read-Aloud command failed: ${String(err)}\n`);
+          })
+          .finally(() => {
+            if (command === "stop") {
+              appController.clearReadAloudSleepTimer();
+            }
+          });
       },
     },
     {
@@ -387,6 +419,9 @@ async function bootstrapApplication(): Promise<void> {
       stateStream: {
         getOverlay: () => appController.getState().overlay,
         subscribe: (listener) => appController.onStateChanged((state) => listener(state.overlay)),
+        getReadAloudTimer: () => appController.getReadAloudSleepTimer(),
+        subscribeReadAloudTimer: (listener) =>
+          appController.onStateChanged((state) => listener(state.readAloudTimer)),
       },
     },
   );
@@ -483,10 +518,14 @@ async function bootstrapApplication(): Promise<void> {
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
       stopReadAloud: (request, requesterBookId) =>
-        readAloudCommandDispatcher.dispatch("stop", {
-          expectedSessionId: request.expectedSessionId,
-          requesterBookId,
-        }),
+        readAloudCommandDispatcher
+          .dispatch("stop", {
+            expectedSessionId: request.expectedSessionId,
+            requesterBookId,
+          })
+          .finally(() => {
+            appController.clearReadAloudSleepTimer();
+          }),
       updateService,
       sync: storageSyncPort,
       libraryBackup: libraryBackupPort,

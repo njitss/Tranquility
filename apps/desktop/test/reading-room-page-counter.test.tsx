@@ -252,7 +252,8 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
       return el as FakeFoliateView;
     });
     const counter = await screen.findByTestId("reader-page-counter");
-    expect(screen.getByRole("status")).toBe(counter);
+    expect(screen.getAllByRole("status")).toContain(counter);
+    expect(counter).toHaveAttribute("aria-live", "polite");
     expect(counter).toHaveTextContent("… of …");
     expect(counter).toHaveAttribute("aria-busy", "true");
     expect(counter).toHaveClass("opacity-60");

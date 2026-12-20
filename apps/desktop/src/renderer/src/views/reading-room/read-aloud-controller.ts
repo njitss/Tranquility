@@ -1,6 +1,9 @@
 import {
   type EpubCfi,
   type OverlayViewState,
+  type ReadAloudActiveChapterRequest,
+  type ReadAloudChapterBoundaryRequest,
+  type ReadAloudChapterBoundaryResult,
   type ReadAloudCommandMessage,
   SPOKEN_PLACE_UNRESOLVED_NOTICE,
   type SaveSpokenPlaceInput,
@@ -10,6 +13,7 @@ import {
   type TTSSpeakRequest,
   type TTSSpeakResponse,
 } from "@tranquility/shared";
+import type { ReadAloudChapterInfo } from "./read-aloud-chapters.js";
 import {
   type ReadAloudSentence,
   extractSectionSentences,
@@ -80,6 +84,11 @@ export interface ReadingRoomReadAloudControllerOptions {
   spokenPlace?: ReadAloudSpokenPlacePort;
   chapterPauseMs?: number;
   onChange: (snapshot: ReadAloudSnapshot) => void;
+  resolveChapterForSection?: (sectionIndex: number) => ReadAloudChapterInfo | null;
+  onActiveChapter?: (signal: ReadAloudActiveChapterRequest) => void;
+  onChapterBoundary?: (
+    signal: ReadAloudChapterBoundaryRequest,
+  ) => Promise<ReadAloudChapterBoundaryResult> | ReadAloudChapterBoundaryResult;
 }
 
 const LOOKAHEAD_WINDOW = 4;
@@ -148,6 +157,12 @@ export class ReadingRoomReadAloudController {
   private readonly spokenPlacePort?: ReadAloudSpokenPlacePort;
   private readonly chapterPauseMs: number;
   private readonly onChange: (snapshot: ReadAloudSnapshot) => void;
+  private readonly resolveChapterForSection?: (sectionIndex: number) => ReadAloudChapterInfo | null;
+  private readonly onActiveChapter?: (signal: ReadAloudActiveChapterRequest) => void;
+  private readonly onChapterBoundary?: (
+    signal: ReadAloudChapterBoundaryRequest,
+  ) => Promise<ReadAloudChapterBoundaryResult> | ReadAloudChapterBoundaryResult;
+  private lastReportedChapterKey: string | null = null;
 
   private status: ReadAloudStatus = "idle";
   private autoFollow = true;
@@ -199,7 +214,51 @@ export class ReadingRoomReadAloudController {
     this.spokenPlacePort = options.spokenPlace;
     this.chapterPauseMs = options.chapterPauseMs ?? 800;
     this.onChange = options.onChange;
+    this.resolveChapterForSection = options.resolveChapterForSection;
+    this.onActiveChapter = options.onActiveChapter;
+    this.onChapterBoundary = options.onChapterBoundary;
     this.hydrationPromise = this.loadPersistedSpokenPlace();
+  }
+
+  private getChapterForSection(sectionIndex: number): ReadAloudChapterInfo {
+    const resolved = this.resolveChapterForSection?.(sectionIndex);
+    if (resolved) {
+      return resolved;
+    }
+    const sectionCount = Math.max(1, this.reader.getSectionCount());
+    return {
+      chapterKey: `spine:${sectionIndex}`,
+      isFinalChapter: sectionIndex >= sectionCount - 1,
+    };
+  }
+
+  private reportActiveChapterForSection(sectionIndex: number): void {
+    const chapter = this.getChapterForSection(sectionIndex);
+    if (this.lastReportedChapterKey === chapter.chapterKey) {
+      return;
+    }
+    this.lastReportedChapterKey = chapter.chapterKey;
+    this.onActiveChapter?.({
+      chapterKey: chapter.chapterKey,
+      sectionIndex,
+      isFinalChapter: chapter.isFinalChapter,
+    });
+  }
+
+  private async reportChapterBoundary(
+    signal: ReadAloudChapterBoundaryRequest,
+  ): Promise<ReadAloudChapterBoundaryResult> {
+    if (!this.onChapterBoundary) {
+      return { stopRequested: false };
+    }
+    try {
+      const result = await this.onChapterBoundary(signal);
+      return result && typeof result.stopRequested === "boolean"
+        ? result
+        : { stopRequested: false };
+    } catch {
+      return { stopRequested: false };
+    }
   }
 
   hydrate(): Promise<void> {
@@ -817,6 +876,7 @@ export class ReadingRoomReadAloudController {
       previous.text !== sentence.text;
     this.activeWorkerSentenceIdx = workerIndex;
     this.activeSentence = sentence;
+    this.reportActiveChapterForSection(sentence.sectionIndex);
     this.resumePosition = {
       sectionIndex: sentence.sectionIndex,
       indexInSection: sentence.indexInSection,
@@ -1231,6 +1291,7 @@ export class ReadingRoomReadAloudController {
     this.activeWorkerSentenceIdx = 0;
     this.latestWorkerSentenceIdx = 0;
     this.activeSentence = target;
+    this.reportActiveChapterForSection(target.sectionIndex);
     this.resumePosition = {
       sectionIndex: target.sectionIndex,
       indexInSection: target.indexInSection,
@@ -1501,13 +1562,37 @@ export class ReadingRoomReadAloudController {
     }
   }
 
+  private finishAtBookEnd(token: number): void {
+    if (this.disposed || this.runToken !== token) {
+      return;
+    }
+    if (!this.onChapterBoundary) {
+      this.resetToIdle(false, true);
+      return;
+    }
+    void this.reportChapterBoundary({
+      chapterKey: this.getChapterForSection(this.currentSectionIndex).chapterKey,
+      sectionIndex: this.currentSectionIndex,
+      isBookEnd: true,
+    }).then(async (outcome) => {
+      if (this.disposed || this.runToken !== token) {
+        return;
+      }
+      if (outcome.stopRequested) {
+        await this.stop();
+        return;
+      }
+      this.resetToIdle(false, true);
+    });
+  }
+
   private advanceToNextSection(token: number): void {
     if (this.disposed || this.runToken !== token) {
       return;
     }
     const nextStartSection = this.currentSectionIndex + 1;
     if (nextStartSection >= this.reader.getSectionCount()) {
-      this.resetToIdle(false, true);
+      this.finishAtBookEnd(token);
       return;
     }
 
@@ -1517,20 +1602,49 @@ export class ReadingRoomReadAloudController {
       if (this.disposed || this.runToken !== token) {
         return;
       }
-      void this.loadNextNonEmptySection(nextStartSection, true)
-        .then((next) => {
+      const probeWithoutNavigating = Boolean(this.onChapterBoundary);
+      void this.loadNextNonEmptySection(nextStartSection, !probeWithoutNavigating)
+        .then(async (next) => {
           if (this.disposed || this.runToken !== token) {
             return;
           }
           if (!next) {
-            this.resetToIdle(false, true);
+            this.finishAtBookEnd(token);
             return;
           }
-          void this.startFromSentenceList(next.sectionIndex, next.sentences, 0, next.language);
+          if (this.onChapterBoundary) {
+            const currentChapter = this.getChapterForSection(this.currentSectionIndex);
+            const nextChapter = this.getChapterForSection(next.sectionIndex);
+            if (nextChapter.chapterKey !== currentChapter.chapterKey) {
+              const outcome = await this.reportChapterBoundary({
+                chapterKey: currentChapter.chapterKey,
+                sectionIndex: this.currentSectionIndex,
+                isBookEnd: false,
+              });
+              if (this.disposed || this.runToken !== token) {
+                return;
+              }
+              if (outcome.stopRequested) {
+                await this.stop();
+                return;
+              }
+            }
+            if (this.autoFollow) {
+              try {
+                await this.reader.goToSection(next.sectionIndex);
+              } catch {
+                // Best-effort auto-follow navigation; speech can continue from loaded sentences.
+              }
+              if (this.disposed || this.runToken !== token) {
+                return;
+              }
+            }
+          }
+          await this.startFromSentenceList(next.sectionIndex, next.sentences, 0, next.language);
         })
         .catch(() => {
           if (!this.disposed && this.runToken === token) {
-            this.resetToIdle(false, true);
+            this.finishAtBookEnd(token);
           }
         });
     }, this.chapterPauseMs);

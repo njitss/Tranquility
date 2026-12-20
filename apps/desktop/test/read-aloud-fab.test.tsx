@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  type ReadAloudSleepTimerSnapshot,
+} from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 import {
@@ -70,6 +74,7 @@ describe("ReadAloudFab", () => {
       "Next paragraph",
       "Stop Read-Aloud",
       "Read-Aloud playback speed",
+      "Sleep timer off",
       "Narration settings",
     ]);
     expect(screen.getByRole("button", { name: "Previous paragraph" })).toHaveAttribute(
@@ -414,6 +419,85 @@ describe("ReadAloudFab", () => {
       "data-expanded",
       "true",
     );
+  });
+
+  it("shows a compact armed sleep timer indicator in the expanded FAB and hides it when Off", () => {
+    const onOpenNarrationSettings = vi.fn();
+    const baseProps = {
+      status: "playing" as const,
+      autoFollow: true,
+      speed: 1.25,
+      errorMessage: null,
+      isUnsupportedLanguage: false,
+      onPlay: vi.fn(),
+      onPause: vi.fn(),
+      onStop: vi.fn(),
+      onPrev: vi.fn(),
+      onNext: vi.fn(),
+      onPrevParagraph: vi.fn(),
+      onNextParagraph: vi.fn(),
+      onSpeedChange: vi.fn(),
+      onReturnToAudio: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onDismissError: vi.fn(),
+      narrationSettingsOpen: false,
+      onOpenNarrationSettings,
+    };
+    const armedMinute: ReadAloudSleepTimerSnapshot = {
+      ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+      mode: "15m",
+      remainingMs: 14 * 60 * 1000 + 52 * 1000,
+      ownerBookId: "book-1",
+      ownerSessionId: "sess-1",
+      playback: "speaking",
+      available: true,
+      lastChange: "armed",
+    };
+    const { rerender } = render(
+      <ReadAloudFab {...baseProps} sleepTimer={DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT} />,
+    );
+    const offTimer = screen.getByRole("button", { name: "Sleep timer off" });
+    expect(offTimer).toHaveAttribute("title", "Sleep timer off");
+    expect(offTimer).toHaveTextContent("");
+    expect(offTimer.querySelector("svg")).toBeInTheDocument();
+    fireEvent.click(offTimer);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(1);
+
+    rerender(<ReadAloudFab {...baseProps} sleepTimer={armedMinute} />);
+    const timerButton = screen.getByRole("button", {
+      name: "Sleep timer: 14:52 remaining",
+    });
+    expect(timerButton).toHaveAttribute("title", "Sleep timer: 14:52 remaining");
+    expect(timerButton).toHaveTextContent("14:52");
+    expect(timerButton.querySelector("svg")).toBeInTheDocument();
+    const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
+    const narrationButton = screen.getByRole("button", { name: "Narration settings" });
+    expect(
+      speedButton.compareDocumentPosition(timerButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      timerButton.compareDocumentPosition(narrationButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(timerButton);
+    expect(onOpenNarrationSettings).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ReadAloudFab
+        {...baseProps}
+        sleepTimer={{
+          ...armedMinute,
+          mode: "end-of-chapter",
+          remainingMs: null,
+          endOfChapter: { chapterKey: "ch-2", isFinalChapter: false },
+        }}
+      />,
+    );
+    const chapterTimer = screen.getByRole("button", {
+      name: "Sleep timer: stops at the end of this chapter",
+    });
+    expect(chapterTimer).toHaveAttribute("title", "Sleep timer: stops at the end of this chapter");
+    expect(chapterTimer).toHaveTextContent("");
+    expect(chapterTimer.querySelector("svg")).toBeInTheDocument();
   });
 
   it("changes Play to Resume Read-Aloud with resume tooltip when a saved spoken place exists and reverts when cleared", () => {
