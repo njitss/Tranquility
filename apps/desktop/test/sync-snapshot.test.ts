@@ -3,6 +3,7 @@ import type {
   SyncCollectionRecord,
   SyncRecords,
   SyncSnapshot,
+  SyncSnapshotRecords,
 } from "@tranquility/shared";
 import { SyncSnapshotSchema } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
@@ -21,13 +22,18 @@ const REAL_SHA = "a".repeat(64);
 const DEVICE_A = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
 const DEVICE_B = "device-b";
 
-const emptyRecords = (): SyncRecords => ({
+const emptySnapshotRecords = (): SyncSnapshotRecords => ({
   books: [],
   collections: [],
   bookCollections: [],
   highlights: [],
   notes: [],
   bookmarks: [],
+});
+
+const emptyRecords = (): SyncRecords => ({
+  ...emptySnapshotRecords(),
+  highlightPalette: [],
 });
 
 const makeBook = (
@@ -84,14 +90,14 @@ const makeCollection = (
 
 const makeSnapshot = (
   overrides: Partial<SyncSnapshot> = {},
-  records: Partial<SyncRecords> = {},
+  records: Partial<SyncSnapshotRecords> = {},
 ): SyncSnapshot => ({
   formatVersion: 1,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",
   records: {
-    ...emptyRecords(),
+    ...emptySnapshotRecords(),
     books: [makeBook({ id: "book-1" })],
     collections: [makeCollection({ id: "col-1" })],
     ...records,
