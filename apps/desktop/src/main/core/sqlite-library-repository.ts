@@ -1751,38 +1751,67 @@ export class SqliteLibraryRepository
   }
 
   async assignBookToCollection(bookId: string, collectionId: string): Promise<Book> {
-    const bookRow = this.requireActiveBookRow(bookId);
-    this.requireActiveCollectionRow(collectionId);
-    const now = this.nowIso();
+    const [updated] = await this.assignBooksToCollection([bookId], collectionId);
+    if (!updated) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+    return updated;
+  }
 
-    this.db
-      .prepare(`
+  async assignBooksToCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    const tx = this.db.transaction(() => {
+      for (const bookId of uniqueBookIds) {
+        this.requireActiveBookRow(bookId);
+      }
+      this.requireActiveCollectionRow(collectionId);
+      const statement = this.db.prepare(`
         INSERT INTO book_collections (id, book_id, collection_id, created_at, updated_at, deleted_at, device_id)
         VALUES (?, ?, ?, ?, ?, NULL, ?)
         ON CONFLICT(book_id, collection_id) DO UPDATE SET
           deleted_at = NULL,
           updated_at = excluded.updated_at,
           device_id = excluded.device_id
-      `)
-      .run(`${bookId}::${collectionId}`, bookId, collectionId, now, now, this.deviceId);
-
-    return this.toBook(bookRow);
+      `);
+      for (const bookId of uniqueBookIds) {
+        const now = this.nowIso();
+        statement.run(`${bookId}::${collectionId}`, bookId, collectionId, now, now, this.deviceId);
+      }
+    });
+    tx();
+    return uniqueBookIds.map((bookId) => this.toBook(this.requireActiveBookRow(bookId)));
   }
 
   async unassignBookFromCollection(bookId: string, collectionId: string): Promise<Book> {
-    const bookRow = this.requireActiveBookRow(bookId);
-    this.requireActiveCollectionRow(collectionId);
-    const now = this.nowIso();
+    const [updated] = await this.unassignBooksFromCollection([bookId], collectionId);
+    if (!updated) {
+      throw new Error(`Book not found: ${bookId}`);
+    }
+    return updated;
+  }
 
-    this.db
-      .prepare(`
+  async unassignBooksFromCollection(
+    bookIds: readonly string[],
+    collectionId: string,
+  ): Promise<Book[]> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    const tx = this.db.transaction(() => {
+      for (const bookId of uniqueBookIds) {
+        this.requireActiveBookRow(bookId);
+      }
+      this.requireActiveCollectionRow(collectionId);
+      const statement = this.db.prepare(`
         UPDATE book_collections
         SET deleted_at = ?, updated_at = ?, device_id = ?
         WHERE book_id = ? AND collection_id = ? AND deleted_at IS NULL
-      `)
-      .run(now, now, this.deviceId, bookId, collectionId);
-
-    return this.toBook(bookRow);
+      `);
+      for (const bookId of uniqueBookIds) {
+        const now = this.nowIso();
+        statement.run(now, now, this.deviceId, bookId, collectionId);
+      }
+    });
+    tx();
+    return uniqueBookIds.map((bookId) => this.toBook(this.requireActiveBookRow(bookId)));
   }
 
   async updateBook(bookId: string, patch: UpdateBookInput): Promise<Book> {

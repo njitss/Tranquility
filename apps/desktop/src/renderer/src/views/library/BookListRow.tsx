@@ -50,7 +50,6 @@ export function BookListRow({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
-      data-selected={selected ? "true" : undefined}
       className={cn(
         "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
         pending && "bg-surface-container-low/40 dark:bg-surface-container/40",

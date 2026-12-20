@@ -93,6 +93,7 @@ export function LibraryView({
   const [feedback, setFeedback] = useState<LibraryNotice | null>(null);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
+  const librarySectionRef = useRef<HTMLElement | null>(null);
   const activeCollectionIdRef = useRef(activeCollectionId);
   activeCollectionIdRef.current = activeCollectionId;
   const previousActiveCollectionIdRef = useRef(activeCollectionId);
@@ -154,23 +155,9 @@ export function LibraryView({
       void Promise.all([directBooksPromise, allBooksPromise])
         .then(([nextBooks, nextAllBooks]) => {
           if (booksSeqRef.current === seq) {
-            const nextAll = nextAllBooks ?? nextBooks;
             setBooks(nextBooks);
-            setAllBooks(nextAll);
+            setAllBooks(nextAllBooks ?? nextBooks);
             setLoading(false);
-            const availableBookIds = new Set(nextAll.map((book) => book.id));
-            setSelectedBookIds((previous) => {
-              if (previous.size === 0) {
-                return previous;
-              }
-              const next = new Set<string>();
-              for (const bookId of previous) {
-                if (availableBookIds.has(bookId)) {
-                  next.add(bookId);
-                }
-              }
-              return next.size === previous.size ? previous : next;
-            });
           }
         })
         .catch(() => {
@@ -211,8 +198,16 @@ export function LibraryView({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        clearBookSelection();
+      if (event.key !== "Escape") {
+        return;
+      }
+      const activeElement = document.activeElement;
+      const focusWasInSelectionBar =
+        activeElement instanceof Element &&
+        activeElement.closest("[data-book-selection-bar='true']") !== null;
+      clearBookSelection();
+      if (focusWasInSelectionBar) {
+        librarySectionRef.current?.focus();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -317,26 +312,13 @@ export function LibraryView({
       return;
     }
     setFeedback(null);
-    const updatedBooks: Book[] = [];
-    let failed = false;
-    for (const bookId of bookIds) {
-      try {
-        updatedBooks.push(await repository.assignBookToCollection(bookId, collectionId));
-      } catch {
-        failed = true;
-      }
-    }
-    if (updatedBooks.length > 0) {
+    try {
+      const updatedBooks = await repository.assignBooksToCollection(bookIds, collectionId);
       const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
       setBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
       setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
-      try {
-        await onLibraryMutated?.();
-      } catch {
-        failed = true;
-      }
-    }
-    if (failed) {
+      await onLibraryMutated?.();
+    } catch {
       setFeedback({
         tone: "error",
         badge: "Error",
@@ -350,16 +332,8 @@ export function LibraryView({
       return;
     }
     setFeedback(null);
-    const updatedBooks: Book[] = [];
-    let failed = false;
-    for (const bookId of bookIds) {
-      try {
-        updatedBooks.push(await repository.unassignBookFromCollection(bookId, collectionId));
-      } catch {
-        failed = true;
-      }
-    }
-    if (updatedBooks.length > 0) {
+    try {
+      const updatedBooks = await repository.unassignBooksFromCollection(bookIds, collectionId);
       const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
       const updatedIds = new Set(updatedBooks.map((book) => book.id));
       setBooks((prev) =>
@@ -368,13 +342,8 @@ export function LibraryView({
           : prev.map((book) => updatedById.get(book.id) ?? book),
       );
       setAllBooks((prev) => prev.map((book) => updatedById.get(book.id) ?? book));
-      try {
-        await onLibraryMutated?.();
-      } catch {
-        failed = true;
-      }
-    }
-    if (failed) {
+      await onLibraryMutated?.();
+    } catch {
       setFeedback({
         tone: "error",
         badge: "Error",
@@ -439,7 +408,7 @@ export function LibraryView({
         setFeedback({ tone: "error", badge: "Error", message: result.message });
       } else if (result.status === "duplicate") {
         setFeedback(null);
-        onOpenBook(result.book.id);
+        handleOpenBook(result.book.id);
       } else if (result.status === "imported" || result.status === "restored") {
         setFeedback({
           tone: "info",
@@ -596,6 +565,34 @@ export function LibraryView({
     return previews;
   }, [allBooks, childCollections]);
 
+  const visibleBookIds = useMemo(() => {
+    const ids = new Set(books.map((book) => book.id));
+    for (const previewBooks of previewBooksByChildId.values()) {
+      for (const book of previewBooks) {
+        ids.add(book.id);
+      }
+    }
+    return ids;
+  }, [books, previewBooksByChildId]);
+
+  useEffect(() => {
+    setSelectedBookIds((previous) => {
+      if (previous.size === 0) {
+        return previous;
+      }
+      let changed = false;
+      const next = new Set<string>();
+      for (const bookId of previous) {
+        if (visibleBookIds.has(bookId)) {
+          next.add(bookId);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [visibleBookIds]);
+
   const hasPopulatedChildCollection = childCollections.some(
     (child) => (previewBooksByChildId.get(child.id)?.length ?? 0) > 0,
   );
@@ -663,8 +660,10 @@ export function LibraryView({
 
   return (
     <section
+      ref={librarySectionRef}
       aria-label="Library"
-      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg"
+      tabIndex={-1}
+      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
     >
       <header className="flex flex-col gap-2">
         {breadcrumb.length > 1 ? (

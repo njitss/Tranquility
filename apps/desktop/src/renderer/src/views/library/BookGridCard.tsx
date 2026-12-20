@@ -48,7 +48,6 @@ export function BookGridCard({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
-      data-selected={selected ? "true" : undefined}
       className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
     >
       <button
