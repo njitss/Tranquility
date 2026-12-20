@@ -112,6 +112,59 @@ describe("OverlayPill & OverlayApp", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("renders Stitch Dictation overlay states as quiet single-line status pills without controls or partial preview", () => {
+    const { rerender } = render(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "recording",
+          subtitle: "Partial transcript must not show",
+        })}
+      />,
+    );
+    const recordingPill = screen.getByTestId("overlay-pill");
+    expect(recordingPill).toHaveAttribute("role", "status");
+    expect(recordingPill).toHaveAttribute("aria-live", "polite");
+    expect(recordingPill).toHaveClass("pointer-events-none", "select-none", "tq-glass");
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(/^Listening\.\.\.$/);
+    expect(screen.queryByText(/Partial transcript/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "transcribing",
+          subtitle: "partial transcribing text",
+        })}
+      />,
+    );
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(/^Transcribing\.\.\.$/);
+    expect(screen.queryByText(/partial transcribing/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("overlay-pill").querySelector("svg.animate-spin"),
+    ).toBeInTheDocument();
+
+    const copy = "Microphone access is off. Check Dictation permissions.";
+    rerender(
+      <OverlayPill
+        overlay={makeOverlay({
+          phase: "error",
+          sessionId: null,
+          subtitle: "stale subtitle",
+          errorMessage: copy,
+        })}
+      />,
+    );
+    expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent(copy);
+    expect(screen.getByTestId("overlay-subtitle")).not.toHaveTextContent(/stale subtitle/i);
+    expect(screen.getByTestId("overlay-pill")).toHaveAttribute("role", "status");
+    expect(screen.getByTestId("overlay-pill")).toHaveClass("border-error/35");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overlay-phase")).not.toBeInTheDocument();
+  });
+
   it("renders truncated sentence preview and clickable Pause/Play/Stop controls for active Read-Aloud states", () => {
     const onPause = vi.fn();
     const onResume = vi.fn();

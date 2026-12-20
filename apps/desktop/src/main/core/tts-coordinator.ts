@@ -92,6 +92,7 @@ export interface TTSQueueCoordinatorDeps {
   hotkeys: HotkeyAdapter;
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  cancelDictation?: () => Promise<void> | void;
 }
 
 export class TTSQueueCoordinator {
@@ -140,6 +141,23 @@ export class TTSQueueCoordinator {
 
   getActiveSessionId(): string | null {
     return this.activeSessionId;
+  }
+
+  isActivelySpeakingOrPaused(): boolean {
+    return this.activeSessionId !== null;
+  }
+
+  private cancelDictationBeforeReadAloud(): Promise<void> | null {
+    let pending: Promise<void> | void;
+    try {
+      pending = this.deps.cancelDictation?.();
+    } catch {
+      return null;
+    }
+    if (!pending) {
+      return null;
+    }
+    return Promise.resolve(pending).catch(() => {});
   }
 
   private clearSessionCache(): void {
@@ -759,6 +777,13 @@ export class TTSQueueCoordinator {
     if (this.disposed) {
       return createCancelledSpeakResponse();
     }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
+    if (this.disposed) {
+      return createCancelledSpeakResponse();
+    }
     this.start();
     const isAppend = request.policy === "append";
     const seq = isAppend ? this.speakSeq : ++this.speakSeq;
@@ -1045,6 +1070,13 @@ export class TTSQueueCoordinator {
   }
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
+    if (this.disposed) {
+      return null;
+    }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
     if (this.disposed) {
       return null;
     }

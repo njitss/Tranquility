@@ -1,4 +1,8 @@
-import type { PermissionStatus } from "@tranquility/shared";
+import type {
+  PermissionStatus,
+  TextInjectionFailureReason,
+  TextInjectionResult,
+} from "@tranquility/shared";
 import type {
   AudioCaptureAdapter,
   AudioCaptureResult,
@@ -91,9 +95,15 @@ export class FakeHotkeyAdapter implements HotkeyAdapter {
 
 export class RecordingTextInjectorAdapter implements TextInjectorAdapter {
   public readonly injectedTexts: string[] = [];
+  public nextResult: TextInjectionResult = { status: "injected" };
+  public failureReason: TextInjectionFailureReason | null = null;
 
-  async injectText(text: string): Promise<void> {
+  async injectText(text: string): Promise<TextInjectionResult> {
     this.injectedTexts.push(text);
+    if (this.failureReason) {
+      return { status: "failed", reason: this.failureReason };
+    }
+    return this.nextResult;
   }
 }
 
@@ -134,6 +144,7 @@ export class SyntheticAudioCaptureAdapter implements AudioCaptureAdapter {
 export class MockPermissionAdapter implements PermissionAdapter {
   public microphone: PermissionStatus = "granted";
   public accessibility: PermissionStatus = "granted";
+  public speechRecognition: PermissionStatus = "granted";
   public inputMonitoring: PermissionStatus = "granted";
   public postEvent: PermissionStatus = "granted";
   public nextRequestedMicrophone?: PermissionStatus;
@@ -144,6 +155,7 @@ export class MockPermissionAdapter implements PermissionAdapter {
     return {
       microphone: this.microphone,
       accessibility: this.accessibility,
+      speechRecognition: this.speechRecognition,
       inputMonitoring: this.inputMonitoring,
       postEvent: this.postEvent,
     };

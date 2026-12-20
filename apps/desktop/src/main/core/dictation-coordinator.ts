@@ -1,180 +1,365 @@
-import type { OverlayViewState } from "@tranquility/shared";
-import type {
-  AudioCaptureAdapter,
-  HotkeyAdapter,
-  TextInjectorAdapter,
-} from "../adapters/interfaces.js";
+import {
+  DICTATION_ERROR_CLEAR_MS,
+  DICTATION_RECORDING_SUBTITLE,
+  DICTATION_TRANSCRIBING_SUBTITLE,
+  type DictationEngine,
+  DictationEngineError,
+  type DictationEngineStartRequest,
+  type OverlayViewState,
+  type TextInjectionResult,
+  dictationErrorCodeFrom,
+  dictationErrorCopy,
+  textInjectionFailureCopy,
+} from "@tranquility/shared";
+import type { HotkeyAdapter, TextInjectorAdapter } from "../adapters/interfaces.js";
 import type { SettingsStore } from "./settings-store.js";
-import type { InferenceWorkerClientPort } from "./worker-client.js";
+
+export type { DictationEngine } from "@tranquility/shared";
+
+export interface DictationTimers {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface DictationClock {
+  now(): number;
+}
 
 export interface DictationCoordinatorDeps {
-  settingsStore: SettingsStore;
-  workerClient: InferenceWorkerClientPort;
+  settingsStore: Pick<SettingsStore, "get">;
   hotkeys: HotkeyAdapter;
-  audioCapture: AudioCaptureAdapter;
+  engine: DictationEngine;
   textInjector: TextInjectorAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  timers?: DictationTimers;
+  clock?: DictationClock;
+  isReadAloudActive?: () => boolean;
+}
+
+type DictationPhase = "idle" | "starting" | "recording" | "transcribing";
+
+const DEFAULT_TIMERS: DictationTimers = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+const DEFAULT_CLOCK: DictationClock = {
+  now: () => Date.now(),
+};
+
+function overlayState(
+  phase: OverlayViewState["phase"],
+  subtitle: string | null,
+  errorMessage: string | null = null,
+): OverlayViewState {
+  return {
+    phase,
+    subtitle,
+    sessionId: null,
+    ownerBookId: null,
+    sentenceIndex: null,
+    totalSentences: null,
+    activeWord: null,
+    errorMessage,
+  };
+}
+
+function injectionFailureReasonFrom(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") {
+      return code;
+    }
+  }
+  return "unknown";
 }
 
 export class DictationCoordinator {
   private readonly deps: DictationCoordinatorDeps;
+  private readonly timers: DictationTimers;
+  private readonly clock: DictationClock;
   private readonly unsubscribers: Array<() => void> = [];
-  private busy = false;
-  private starting = false;
+  private phase: DictationPhase = "idle";
   private pendingStop = false;
+  private generation = 0;
+  private sessionCounter = 0;
+  private disposed = false;
+  private overlayOwned = false;
+  private errorTimer: unknown = null;
 
   constructor(deps: DictationCoordinatorDeps) {
     this.deps = deps;
+    this.timers = deps.timers ?? DEFAULT_TIMERS;
+    this.clock = deps.clock ?? DEFAULT_CLOCK;
   }
 
-  private reportError(err: unknown): void {
-    const message = err instanceof Error ? err.message : String(err);
-    this.deps.onOverlayUpdate({
-      phase: "error",
-      subtitle: null,
-      sessionId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: message,
-    });
+  private emitOverlay(overlay: OverlayViewState): void {
+    if (this.disposed) {
+      return;
+    }
+    this.deps.onOverlayUpdate(overlay);
+  }
+
+  private emitIdleOverlay(): void {
+    this.phase = "idle";
+    this.pendingStop = false;
+    this.overlayOwned = false;
+    this.emitOverlay(overlayState("idle", null));
+  }
+
+  private clearErrorTimer(): void {
+    if (this.errorTimer !== null) {
+      this.timers.clearTimeout(this.errorTimer);
+      this.errorTimer = null;
+    }
+  }
+
+  cancelTransientOverlayError(): void {
+    this.clearErrorTimer();
+  }
+
+  private showErrorCopy(message: string): void {
+    this.phase = "idle";
+    this.pendingStop = false;
+    this.clearErrorTimer();
+    this.overlayOwned = true;
+    this.emitOverlay(overlayState("error", null, message));
+    this.errorTimer = this.timers.setTimeout(() => {
+      this.errorTimer = null;
+      if (this.disposed || !this.overlayOwned) {
+        return;
+      }
+      this.emitIdleOverlay();
+    }, DICTATION_ERROR_CLEAR_MS);
+  }
+
+  private showEngineError(error: unknown): void {
+    this.showErrorCopy(dictationErrorCopy(dictationErrorCodeFrom(error)));
+  }
+
+  private isQuietStopError(error: unknown): boolean {
+    if (error instanceof DictationEngineError) {
+      return error.code === "canceled" || error.code === "no-speech";
+    }
+    if (typeof error === "object" && error !== null && "code" in error) {
+      const code = (error as { code?: unknown }).code;
+      return code === "canceled" || code === "cancelled" || code === "no-speech";
+    }
+    return false;
+  }
+
+  private isQuietStartError(error: unknown): boolean {
+    if (error instanceof DictationEngineError) {
+      return error.code === "canceled";
+    }
+    if (typeof error === "object" && error !== null && "code" in error) {
+      const code = (error as { code?: unknown }).code;
+      return code === "canceled" || code === "cancelled";
+    }
+    return false;
+  }
+
+  isOverlayActive(): boolean {
+    return this.overlayOwned;
+  }
+
+  isActive(): boolean {
+    return this.phase !== "idle" || this.overlayOwned;
   }
 
   start(): void {
-    if (this.unsubscribers.length > 0) {
+    if (this.disposed || this.unsubscribers.length > 0) {
       return;
     }
 
     this.unsubscribers.push(
       this.deps.hotkeys.onHotkeyDown((action) => {
-        if (action !== "dictate") {
+        if (action !== "dictate" || this.disposed) {
+          return;
+        }
+        if (this.deps.isReadAloudActive?.()) {
           return;
         }
         const mode = this.deps.settingsStore.get().stt.activationMode;
         if (mode === "hold") {
-          void this.beginRecording().catch((err) => this.reportError(err));
-        } else if (this.deps.audioCapture.isCapturing()) {
-          void this.finishRecordingAndTranscribe().catch(() => {
-            // Error overlay state is already updated inside finishRecordingAndTranscribe.
-          });
-        } else {
-          void this.beginRecording().catch((err) => this.reportError(err));
+          if (this.phase === "idle") {
+            void this.beginRecording();
+          }
+          return;
+        }
+        if (this.phase === "idle") {
+          void this.beginRecording();
+        } else if (this.phase === "recording") {
+          void this.finishRecordingAndTranscribe();
         }
       }),
     );
 
     this.unsubscribers.push(
       this.deps.hotkeys.onHotkeyUp((action) => {
-        if (action !== "dictate") {
+        if (action !== "dictate" || this.disposed) {
           return;
         }
         const mode = this.deps.settingsStore.get().stt.activationMode;
         if (mode !== "hold") {
           return;
         }
-        if (this.starting) {
+        if (this.phase === "starting") {
           this.pendingStop = true;
-        } else if (this.deps.audioCapture.isCapturing()) {
-          void this.finishRecordingAndTranscribe().catch(() => {
-            // Error overlay state is already updated inside finishRecordingAndTranscribe.
-          });
+        } else if (this.phase === "recording") {
+          void this.finishRecordingAndTranscribe();
         }
       }),
     );
   }
 
   async beginRecording(): Promise<void> {
-    if (this.busy || this.starting || this.deps.audioCapture.isCapturing()) {
+    if (this.disposed || this.phase !== "idle" || this.deps.isReadAloudActive?.()) {
       return;
     }
-    this.starting = true;
+    const generation = ++this.generation;
     this.pendingStop = false;
+    this.clearErrorTimer();
+    if (this.overlayOwned) {
+      this.emitIdleOverlay();
+    }
+    this.overlayOwned = true;
+    this.phase = "starting";
+
+    const sessionId = `dictation-${this.clock.now()}-${++this.sessionCounter}`;
+    const language = this.deps.settingsStore.get().stt.language;
+    const request: DictationEngineStartRequest = { sessionId, language };
     try {
-      await this.deps.audioCapture.startCapture();
-    } finally {
-      this.starting = false;
+      await this.deps.engine.start(request);
+    } catch (error) {
+      if (this.disposed || generation !== this.generation) {
+        return;
+      }
+      if (this.isQuietStartError(error)) {
+        this.emitIdleOverlay();
+        return;
+      }
+      this.showEngineError(error);
+      return;
     }
 
+    if (this.disposed || generation !== this.generation) {
+      return;
+    }
+
+    this.phase = "recording";
     if (this.pendingStop) {
       this.pendingStop = false;
       await this.finishRecordingAndTranscribe();
       return;
     }
-
-    this.deps.onOverlayUpdate({
-      phase: "recording",
-      subtitle: "Listening...",
-      sessionId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: null,
-    });
+    this.emitOverlay(overlayState("recording", DICTATION_RECORDING_SUBTITLE));
   }
 
   async finishRecordingAndTranscribe(): Promise<string | null> {
-    if (this.busy || !this.deps.audioCapture.isCapturing()) {
+    if (this.disposed || this.phase !== "recording") {
       return null;
     }
-    this.busy = true;
+    const generation = this.generation;
+    this.phase = "transcribing";
+    this.clearErrorTimer();
+    this.overlayOwned = true;
+    this.emitOverlay(overlayState("transcribing", DICTATION_TRANSCRIBING_SUBTITLE));
+
+    let result: { text: string; emptyReason?: string };
     try {
-      const captured = await this.deps.audioCapture.stopCapture();
-      this.deps.onOverlayUpdate({
-        phase: "transcribing",
-        subtitle: "Transcribing...",
-        sessionId: null,
-        sentenceIndex: null,
-        totalSentences: null,
-        activeWord: null,
-        errorMessage: null,
-      });
-
-      const settings = this.deps.settingsStore.get();
-      const health = await this.deps.workerClient.health();
-      if (
-        health.active_stt.state !== "ready" ||
-        health.active_stt.provider_id !== settings.stt.providerId ||
-        health.active_stt.model_id !== settings.stt.modelId
-      ) {
-        await this.deps.workerClient.loadModel({
-          kind: "stt",
-          provider_id: settings.stt.providerId,
-          model_id: settings.stt.modelId,
-          config: settings.stt.providerConfig[settings.stt.providerId] ?? {},
-        });
+      result = await this.deps.engine.stop();
+    } catch (error) {
+      if (this.disposed || generation !== this.generation) {
+        return null;
       }
+      if (this.isQuietStopError(error)) {
+        this.emitIdleOverlay();
+        return null;
+      }
+      this.showEngineError(error);
+      return null;
+    }
 
-      const audioBase64 = Buffer.from(captured.pcmBytes).toString("base64");
-      const result = await this.deps.workerClient.transcribe({
-        audio_base64: audioBase64,
-        sample_rate: captured.sampleRate,
-        language: settings.stt.language,
-        options: settings.stt.providerConfig[settings.stt.providerId] ?? {},
-      });
+    if (this.disposed || generation !== this.generation) {
+      return null;
+    }
 
-      await this.deps.textInjector.injectText(result.text);
-      this.deps.onOverlayUpdate({
-        phase: "idle",
-        subtitle: null,
-        sessionId: null,
-        sentenceIndex: null,
-        totalSentences: null,
-        activeWord: null,
-        errorMessage: null,
-      });
-      return result.text;
-    } catch (err) {
-      this.reportError(err);
-      throw err;
-    } finally {
-      this.busy = false;
+    const trimmed = (result.text ?? "").trim();
+    if (result.emptyReason || trimmed.length === 0) {
+      this.emitIdleOverlay();
+      return null;
+    }
+
+    let injection: TextInjectionResult;
+    try {
+      injection = await this.deps.textInjector.injectText(trimmed);
+    } catch (error) {
+      if (this.disposed || generation !== this.generation) {
+        return null;
+      }
+      this.showErrorCopy(textInjectionFailureCopy(injectionFailureReasonFrom(error)));
+      return null;
+    }
+
+    if (this.disposed || generation !== this.generation) {
+      return null;
+    }
+
+    if (injection && injection.status === "failed") {
+      this.showErrorCopy(textInjectionFailureCopy(injection.reason));
+      return null;
+    }
+
+    this.emitIdleOverlay();
+    return trimmed;
+  }
+
+  cancelActive(): Promise<void> | void {
+    this.clearErrorTimer();
+    if (!this.disposed) {
+      this.generation += 1;
+    }
+    const wasActive =
+      this.phase === "starting" || this.phase === "recording" || this.phase === "transcribing";
+    const hadOverlay = this.overlayOwned;
+    this.phase = "idle";
+    this.pendingStop = false;
+    this.overlayOwned = false;
+    if (hadOverlay) {
+      this.emitOverlay(overlayState("idle", null));
+    }
+    if (wasActive) {
+      try {
+        const result = this.deps.engine.cancel();
+        if (result && typeof (result as PromiseLike<void>).then === "function") {
+          return Promise.resolve(result).catch(() => {});
+        }
+      } catch {
+        // Cancellation discards any engine failure.
+      }
     }
   }
 
   dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    const wasActive =
+      this.phase === "starting" || this.phase === "recording" || this.phase === "transcribing";
+    this.disposed = true;
+    this.generation += 1;
+    this.phase = "idle";
+    this.pendingStop = false;
+    this.overlayOwned = false;
+    this.clearErrorTimer();
     for (const unsub of this.unsubscribers) {
       unsub();
     }
     this.unsubscribers.length = 0;
+    if (wasActive) {
+      void Promise.resolve(this.deps.engine.cancel()).catch(() => {});
+    }
+    void Promise.resolve(this.deps.engine.dispose()).catch(() => {});
   }
 }
