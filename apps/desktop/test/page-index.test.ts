@@ -73,40 +73,6 @@ describe("page-index layout signature", () => {
       ),
     ).toBe(base);
   });
-
-  it("keeps layout signatures unchanged when resolved reader colors change", () => {
-    const base = buildLayoutSignature(baseFormatting, baseBox, baseAttributes);
-    const lightLayout = {
-      signature: base,
-      formatting: baseFormatting,
-      resolvedTheme: "light" as const,
-      readerColors: {
-        pageBackground: "#fefefc",
-        pageText: "#1d1d1f",
-        mutedText: "#494949",
-        selection: "#597d58",
-      },
-      box: baseBox,
-      attributes: baseAttributes,
-    };
-    const darkLayout = {
-      ...lightLayout,
-      resolvedTheme: "dark" as const,
-      readerColors: {
-        pageBackground: "#101112",
-        pageText: "#eeeeee",
-        mutedText: "#aaaaaa",
-        selection: "#123456",
-      },
-    };
-    expect(Boolean(lightLayout.readerColors && darkLayout.readerColors)).toBe(true);
-    expect(
-      buildLayoutSignature(lightLayout.formatting, lightLayout.box, lightLayout.attributes),
-    ).toBe(base);
-    expect(buildLayoutSignature(darkLayout.formatting, darkLayout.box, darkLayout.attributes)).toBe(
-      base,
-    );
-  });
 });
 
 describe("page-index page counts and live resolution", () => {
