@@ -863,6 +863,97 @@ describe("Reading Room Narration settings", () => {
     }
   });
 
+  it("hides unsupported attributes for the effective persisted engine and restores stored overrides on engine switch", async () => {
+    const { repository, epubBook } = await makeEpubRepository();
+    await repository.updateNarrationSettings(epubBook.id, {
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+      expressiveness: 0.8,
+    });
+    const { bridge, desktopState } = createBridgeMock();
+    const mockProvider = desktopState.providers.tts[0];
+    const mockModel = mockProvider?.models[0];
+    if (!mockProvider || !mockModel) {
+      throw new Error("Expected Mock TTS provider");
+    }
+    const kokoroVoices = [
+      { id: "af_heart", name: "Heart (US English)", language: "en", gender: "female" as const },
+    ];
+    const kokoroProvider = {
+      ...structuredClone(mockProvider),
+      id: "kokoro-tts",
+      name: "Kokoro-82M",
+      voices: kokoroVoices,
+      capabilities: {
+        ...mockProvider.capabilities,
+        native_pitch: false,
+        expressiveness: false,
+      },
+      settings_schema: {
+        type: "object" as const,
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      models: [
+        {
+          ...structuredClone(mockModel),
+          id: "mlx-community/Kokoro-82M-bf16",
+          name: "Kokoro-82M (BF16)",
+          provider_id: "kokoro-tts",
+          voices: kokoroVoices,
+          settings_schema: {
+            type: "object" as const,
+            properties: {},
+            required: [],
+            additionalProperties: false,
+          },
+        },
+      ],
+    };
+    desktopState.providers.tts = [...desktopState.providers.tts, kokoroProvider];
+    const originalBridge = window.tranquility;
+    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+
+    try {
+      render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
+      await screen.findByTestId("mock-foliate-reader");
+      const fab = await screen.findByTestId("read-aloud-fab");
+      fireEvent.click(within(fab).getByRole("button", { name: "Narration settings" }));
+      const dialog = await screen.findByRole("dialog", { name: "Narration" });
+      await waitFor(() =>
+        expect(within(dialog).getByLabelText("Speech Engine")).toHaveValue(
+          "kokoro-tts::mlx-community/Kokoro-82M-bf16",
+        ),
+      );
+      expect(within(dialog).queryByRole("slider", { name: "Narration expressiveness" })).toBeNull();
+      expect(
+        within(dialog).getByText("Expressiveness isn’t supported by this Speech Engine."),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Reset to global" })).toBeEnabled();
+
+      fireEvent.change(within(dialog).getByLabelText("Speech Engine"), {
+        target: { value: "inherit" },
+      });
+      const restored = await within(dialog).findByRole("slider", {
+        name: "Narration expressiveness",
+      });
+      await waitFor(() => expect(restored).toHaveValue("80"));
+      expect(
+        within(dialog).queryByText("Expressiveness isn’t supported by this Speech Engine."),
+      ).toBeNull();
+      expect(await repository.getNarrationSettings(epubBook.id)).toMatchObject({
+        providerId: null,
+        modelId: null,
+        voiceId: null,
+        expressiveness: 0.8,
+      });
+    } finally {
+      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+    }
+  });
+
   it("hydrates persisted overrides and refreshes on narration library change broadcasts", async () => {
     const { repository, epubBook } = await makeEpubRepository();
     await repository.updateNarrationSettings(epubBook.id, {
