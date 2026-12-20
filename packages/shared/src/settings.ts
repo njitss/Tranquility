@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  AppearanceSettingsSchema,
+  type PartialAppearanceSettings,
+  PartialAppearanceSettingsSchema,
+  resolveActiveCustomTheme,
+} from "./appearance.js";
 import { DEFAULT_HIGHLIGHT_COLOR, HighlightColorSchema } from "./library.js";
 import { SyncTimestampSchema } from "./sync.js";
 
@@ -70,6 +76,7 @@ export const AppSettingsSchema = z
     stt: STTSettingsSchema.default({}),
     tts: TTSSettingsSchema.default({}),
     storage: StorageSettingsSchema.default({}),
+    appearance: AppearanceSettingsSchema.default({}),
   })
   .default({});
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
@@ -80,8 +87,27 @@ export const PartialAppSettingsSchema = z
     stt: partialSection(STTSettingsSchema),
     tts: partialSection(TTSSettingsSchema),
     storage: partialSection(StorageSettingsSchema),
+    appearance: PartialAppearanceSettingsSchema.optional(),
   })
   .transform(stripUndefined);
 export type PartialAppSettings = z.infer<typeof PartialAppSettingsSchema>;
 
 export const DEFAULT_APP_SETTINGS: AppSettings = AppSettingsSchema.parse({});
+
+export type NativeThemeSource = "system" | "light" | "dark";
+
+/**
+ * Derives Electron nativeTheme.themeSource from the resolved App Theme base. Custom themes map
+ * Standard/Light to light and Dark to dark; raw custom/standard values never reach Electron.
+ */
+export function resolveNativeThemeSource(
+  settings: Pick<AppSettings, "general" | "appearance">,
+): NativeThemeSource {
+  const activeCustomTheme = resolveActiveCustomTheme(settings.appearance.appTheme);
+  if (activeCustomTheme) {
+    return activeCustomTheme.baseMode === "dark" ? "dark" : "light";
+  }
+  return settings.general.theme;
+}
+
+export type { PartialAppearanceSettings };

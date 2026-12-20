@@ -282,6 +282,8 @@ Pre line two.</pre>
 
     expect(getTransientReadAloudColor("light")).toBe("#597D58");
     expect(getTransientReadAloudColor("dark")).toBe("#A9D1A6");
+    expect(getTransientReadAloudColor("light", "#123456")).toBe("#123456");
+    expect(getTransientReadAloudColor("dark", "#abcdef")).toBe("#abcdef");
     expect(getTransientReadAloudOpacity("light")).toBe("0.32");
     expect(getTransientReadAloudOpacity("dark")).toBe("0.3");
     expect(overlayer.element.children).toHaveLength(2);

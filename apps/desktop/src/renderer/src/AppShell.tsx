@@ -1,4 +1,10 @@
-import { Card, Text, useSyncTheme } from "@tranquility/design-system";
+import {
+  Card,
+  Text,
+  resolveAppTheme,
+  useSyncTheme,
+  useThemeOverrides,
+} from "@tranquility/design-system";
 import {
   type AppRoute,
   type AppSettings,
@@ -56,7 +62,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
   const currentTheme = settings?.general.theme ?? "system";
-  useSyncTheme(currentTheme);
+  const resolvedAppTheme = useMemo(
+    () => resolveAppTheme({ preset: currentTheme, appearance: settings?.appearance }),
+    [currentTheme, settings?.appearance],
+  );
+  useSyncTheme(resolvedAppTheme.dataTheme);
+  useThemeOverrides(resolvedAppTheme.overrides);
 
   useEffect(() => {
     const bridge = window.tranquility;
@@ -137,6 +148,11 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       },
       onControl: (req) => {
         void bridge.controlSpeech?.(req)?.catch(() => {});
+      },
+      onStop: (expectedSessionId) => {
+        void bridge
+          .stopReadAloud?.(expectedSessionId ? { expectedSessionId } : {})
+          ?.catch(() => {});
       },
       onSentenceStart: (progress) => {
         void bridge.reportTtsPlaybackProgress?.(progress)?.catch(() => {});
@@ -298,10 +314,13 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   }, []);
 
-  const handleCreateCollection = async (name: string) => {
+  const handleCreateCollection = async (name: string, parentId?: string | null) => {
     setLibraryFeedback(null);
     try {
-      const created = await activeRepository.createCollection({ name });
+      const created = await activeRepository.createCollection({
+        name,
+        ...(parentId ? { parentId } : {}),
+      });
       setCollections((prev) => [...prev, created]);
     } catch (error) {
       setLibraryFeedback({

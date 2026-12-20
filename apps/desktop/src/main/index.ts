@@ -1,6 +1,11 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { IPC_CHANNELS, type LibraryChangeEvent, type ReadAloudCommand } from "@tranquility/shared";
+import {
+  IPC_CHANNELS,
+  type LibraryChangeEvent,
+  type ReadAloudCommand,
+  resolveNativeThemeSource,
+} from "@tranquility/shared";
 import { net, BrowserWindow, app, dialog, nativeTheme, protocol, shell } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
@@ -81,7 +86,7 @@ async function bootstrapApplication(): Promise<void> {
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
-  nativeTheme.themeSource = initialSettings.general.theme;
+  nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
   const adapters = createAdaptersForRuntime(runtime.mockMode, process.platform, {
     headlessE2e: runtime.headlessE2e,
     helperPath: resolveMacHelperPath({
@@ -319,9 +324,16 @@ async function bootstrapApplication(): Promise<void> {
 
   const readAloudCommandDispatcher = new ReadAloudCommandDispatcher({
     getActivePlayback: () => appController.getActivePlayback(),
+    getLastOwnerPlayback: () => appController.getLastOwnerPlayback(),
+    getTerminalErrorPlayback: () => appController.getTerminalErrorPlayback(),
     sendToReadingRoomWindow: (bookId, message) =>
       readerWindowManager.sendReadAloudCommand(bookId, message),
-    dispatchGeneric: (command) => appController.dispatchGenericReadAloudCommand(command),
+    dispatchGeneric: (command, options) =>
+      appController.dispatchGenericReadAloudCommand(
+        command,
+        options?.expectedSessionId,
+        options?.requesterBookId,
+      ),
   });
 
   if (runtime.headlessE2e) {
@@ -419,6 +431,11 @@ async function bootstrapApplication(): Promise<void> {
       resolveOwnerBookId: (webContentsId) =>
         readerWindowManager.getBookIdForWebContents(webContentsId),
       mcpServer: mcpServerController,
+      stopReadAloud: (request, requesterBookId) =>
+        readAloudCommandDispatcher.dispatch("stop", {
+          expectedSessionId: request.expectedSessionId,
+          requesterBookId,
+        }),
       updateService,
       sync: storageSyncPort,
       onLibraryMutated: () => {
