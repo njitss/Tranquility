@@ -449,6 +449,7 @@ describe("AppShell", () => {
       expect(
         within(dialog).getByRole("heading", { name: "Change Collection Icon" }),
       ).toBeInTheDocument();
+      expect(within(dialog).getByRole("tab", { name: "Lucide" })).toBeInTheDocument();
       expect(within(dialog).getByText("Default Collection icon")).toBeInTheDocument();
       const search = within(dialog).getByRole("textbox", { name: "Search Lucide icons" });
       await vi.waitFor(() => {

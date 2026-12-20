@@ -135,8 +135,9 @@ export const SyncCollectionRecordV1Schema = z
   .transform((record): SyncCollectionRecord => ({ ...record, icon: null }));
 
 /**
- * Legacy v3/v4 Collection record projection: those formats predate Collection
- * icons, so stored records reject icon fields and read with an unset icon.
+ * Legacy v3/v4 Collection record projection (also used by v3 snapshots):
+ * those formats predate Collection icons, so stored records reject non-null
+ * icons and read with an unset icon.
  */
 export const SyncCollectionRecordV4Schema = z
   .object({
