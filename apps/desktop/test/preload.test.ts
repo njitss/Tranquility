@@ -58,6 +58,26 @@ describe("preload bridge", () => {
     expect(name).toBe("tranquility");
     expect(bridge).not.toBeNull();
 
+    await bridge?.libraryCall?.({
+      method: "moveCollection",
+      collectionId: "col-1",
+      input: { parentId: "col-2" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "moveCollection",
+      collectionId: "col-1",
+      input: { parentId: "col-2" },
+    });
+
+    await bridge?.libraryCall?.({
+      method: "createCollection",
+      input: { name: "Nested", parentId: "col-1" },
+    });
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CALL, {
+      method: "createCollection",
+      input: { name: "Nested", parentId: "col-1" },
+    });
+
     await bridge?.listCustomVoices?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.VOICES_LIST);
 

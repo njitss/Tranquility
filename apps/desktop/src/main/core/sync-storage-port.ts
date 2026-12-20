@@ -1,7 +1,7 @@
 import type { SyncRecords } from "@tranquility/shared";
 
 export interface SyncMergeWriteOptions {
-  /** Invoked once after the merge transaction commits, e.g. to broadcast LIBRARY_CHANGED. */
+  /** Invoked once after changes commit in the merge transaction, e.g. to broadcast LIBRARY_CHANGED. */
   readonly onCommitted?: () => void;
 }
 
@@ -12,5 +12,6 @@ export interface SyncMergeWriteOptions {
 export interface SyncStoragePort {
   readonly deviceId: string;
   exportSyncRecords(): SyncRecords;
-  writeSyncMerge(records: SyncRecords, options?: SyncMergeWriteOptions): void;
+  /** Returns true when at least one winning record was committed. */
+  writeSyncMerge(records: SyncRecords, options?: SyncMergeWriteOptions): boolean;
 }

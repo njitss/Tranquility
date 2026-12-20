@@ -7,6 +7,10 @@ import {
   DEFAULT_APP_SETTINGS,
   type DeleteModelCacheRequest,
   type DeleteModelCacheResponse,
+  type DictationEngine,
+  type DictationEngineStartRequest,
+  type DictationEngineStatus,
+  type DictationStopResult,
   type HealthResponse,
   type LoadModelRequest,
   type ModelEvent,
@@ -27,6 +31,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/mocks.js";
 import { AppController } from "../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
+import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import {
   TRANSIENT_OVERLAY_ERROR_MS,
@@ -219,10 +224,12 @@ describe("AppController & Coordinators", () => {
           onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
           preloadReadAloudModel?: boolean;
           configureWorker?: (workerClient: FakeWorkerClient) => void;
+          dictationEngine?: DictationEngine;
         },
     options?: {
       preloadReadAloudModel?: boolean;
       configureWorker?: (workerClient: FakeWorkerClient) => void;
+      dictationEngine?: DictationEngine;
     },
   ) => {
     const configureAdapters =
@@ -250,6 +257,7 @@ describe("AppController & Coordinators", () => {
       customVoiceStore,
       workerClient,
       adapters,
+      dictationEngine: resolvedOptions.dictationEngine,
       onOverlayVisibilityChange: overlayVisibilitySpy,
       onThemeChange: themeChangeSpy,
       onMcpServerEnabledChange: resolvedOptions.onMcpServerEnabledChange,
@@ -336,6 +344,7 @@ describe("AppController & Coordinators", () => {
       expect(controller.getState().permissions).toEqual({
         microphone: "granted",
         accessibility: "granted",
+        speechRecognition: "granted",
         inputMonitoring: "prompt",
         postEvent: "prompt",
       });
@@ -420,7 +429,7 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
-  it("handles hold-to-talk and toggle dictation with lazy STT loading", async () => {
+  it("handles hold-to-talk and toggle dictation through the mock engine without worker STT", async () => {
     const { controller, adapters, workerClient } = await createHarness();
     const phases: string[] = [];
     controller.onStateChanged((st) => phases.push(st.overlay.phase));
@@ -431,7 +440,7 @@ describe("AppController & Coordinators", () => {
     const transcript = await controller.dictation.finishRecordingAndTranscribe();
     expect(transcript).toBe("Injected dictation transcript");
     expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
-    expect(workerClient.loadCalls.some((c) => c.kind === "stt")).toBe(true);
+    expect(workerClient.loadCalls.some((c) => c.kind === "stt")).toBe(false);
     expect(phases).toContain("transcribing");
     expect(controller.getState().overlay.phase).toBe("idle");
 
@@ -445,14 +454,7 @@ describe("AppController & Coordinators", () => {
     await vi.waitFor(() => {
       expect(adapters.textInjector.injectedTexts).toHaveLength(2);
     });
-
-    // Error transition
-    workerClient.failTranscribe = true;
-    await controller.dictation.beginRecording();
-    await expect(controller.dictation.finishRecordingAndTranscribe()).rejects.toThrow(
-      "Simulated STT error",
-    );
-    expect(controller.getState().overlay.phase).toBe("error");
+    expect(controller.getState().overlay.phase).toBe("idle");
 
     await controller.dispose();
   });
@@ -608,29 +610,36 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
-  it("completes hold-to-talk dictation cleanly when key-up fires while startCapture is pending", async () => {
-    const { controller, adapters } = await createHarness();
-
+  it("completes hold-to-talk dictation cleanly when key-up fires while engine start is pending", async () => {
     let resolveStart!: () => void;
-    const origStart = adapters.audioCapture.startCapture.bind(adapters.audioCapture);
-    vi.spyOn(adapters.audioCapture, "startCapture").mockImplementation(
-      () =>
+    const engine: DictationEngine = {
+      getStatus: async (): Promise<DictationEngineStatus> => ({
+        engine: "mock",
+        api: "mock",
+        state: "ready",
+        reason: null,
+        requestedLanguage: "auto",
+        resolvedLocale: "en-US",
+        supportedLanguages: [],
+      }),
+      start: (_request: DictationEngineStartRequest) =>
         new Promise<void>((resolve) => {
-          resolveStart = () => {
-            void origStart().then(resolve);
-          };
+          resolveStart = resolve;
         }),
-    );
+      stop: async (): Promise<DictationStopResult> => ({ text: "Injected dictation transcript" }),
+      cancel: () => {},
+      dispose: () => {},
+    };
+    const { controller, adapters } = await createHarness({ dictationEngine: engine });
 
     adapters.hotkeys.triggerDown("dictate");
-    // Release before startCapture resolves
+    // Release before engine start resolves
     adapters.hotkeys.triggerUp("dictate");
     resolveStart();
 
     await vi.waitFor(() => {
       expect(adapters.textInjector.injectedTexts).toEqual(["Injected dictation transcript"]);
     });
-    expect(adapters.audioCapture.isCapturing()).toBe(false);
     expect(controller.getState().overlay.phase).toBe("idle");
 
     await controller.dispose();
@@ -710,7 +719,11 @@ describe("AppController & Coordinators", () => {
 
     adapters.hotkeys.triggerDown("dictate");
     await vi.waitFor(() => expect(controller.getState().overlay.phase).toBe("recording"));
-    expect(adapters.audioCapture.isCapturing()).toBe(true);
+    expect(controller.getState().overlay).toMatchObject({
+      phase: "recording",
+      subtitle: "Listening...",
+      sessionId: null,
+    });
 
     adapters.hotkeys.triggerUp("dictate");
     await vi.waitFor(() => {
@@ -722,13 +735,14 @@ describe("AppController & Coordinators", () => {
   });
 
   it("catches hotkey errors in Dictation and TTS without unhandled rejections", async () => {
-    const { controller, adapters, workerClient } = await createHarness();
+    const { controller, adapters, workerClient } = await createHarness({
+      dictationEngine: new MockDictationEngine({ stopError: "recognition-failed" }),
+    });
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
 
     try {
-      workerClient.failTranscribe = true;
       adapters.hotkeys.triggerDown("dictate");
       await vi.waitFor(() => {
         expect(controller.getState().overlay.phase).toBe("recording");
@@ -737,7 +751,9 @@ describe("AppController & Coordinators", () => {
       await vi.waitFor(() => {
         expect(controller.getState().overlay.phase).toBe("error");
       });
-      expect(controller.getState().overlay.errorMessage).toContain("Simulated STT error");
+      expect(controller.getState().overlay.errorMessage).toBe(
+        "Couldn’t transcribe that dictation. Try again.",
+      );
 
       const capture = vi.spyOn(adapters.selectionCapture, "captureSelectedText");
       capture.mockRejectedValueOnce(new Error("Selection capture denied"));

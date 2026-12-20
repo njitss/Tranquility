@@ -92,6 +92,7 @@ export interface TTSQueueCoordinatorDeps {
   hotkeys: HotkeyAdapter;
   selectionCapture: SelectionCaptureAdapter;
   onOverlayUpdate: (overlay: OverlayViewState) => void;
+  cancelDictation?: () => Promise<void> | void;
 }
 
 export class TTSQueueCoordinator {
@@ -113,6 +114,7 @@ export class TTSQueueCoordinator {
   private audioHostConnected = false;
   private isPaused = false;
   private disposed = false;
+  private pendingReadAloudStarts = 0;
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly modelLoadOperations = new Map<string, ModelLoadOperation>();
   private commandChain: Promise<void> = Promise.resolve();
@@ -176,6 +178,32 @@ export class TTSQueueCoordinator {
     this.cancelActiveModelOperations();
     this.clearSessionCache();
     this.updateOverlay(createIdleOverlay());
+  }
+
+  isActivelySpeakingOrPaused(): boolean {
+    return this.activeSessionId !== null || this.pendingReadAloudStarts > 0;
+  }
+
+  private async trackReadAloudStart<T>(operation: () => Promise<T>): Promise<T> {
+    this.pendingReadAloudStarts += 1;
+    try {
+      return await operation();
+    } finally {
+      this.pendingReadAloudStarts -= 1;
+    }
+  }
+
+  private cancelDictationBeforeReadAloud(): Promise<void> | null {
+    let pending: Promise<void> | void;
+    try {
+      pending = this.deps.cancelDictation?.();
+    } catch {
+      return null;
+    }
+    if (!pending) {
+      return null;
+    }
+    return Promise.resolve(pending).catch(() => {});
   }
 
   private clearSessionCache(): void {
@@ -810,11 +838,28 @@ export class TTSQueueCoordinator {
     return this.speakTextRequest(request, ownerBookId ?? null, selectionToken ?? null);
   }
 
-  private async speakTextRequest(
+  private speakTextRequest(
     request: TTSSpeakRequest,
     ownerBookId: string | null,
     selectionToken: number | null,
   ): Promise<TTSSpeakResponse> {
+    return this.trackReadAloudStart(() =>
+      this.speakTextRequestInner(request, ownerBookId, selectionToken),
+    );
+  }
+
+  private async speakTextRequestInner(
+    request: TTSSpeakRequest,
+    ownerBookId: string | null,
+    selectionToken: number | null,
+  ): Promise<TTSSpeakResponse> {
+    if (this.disposed) {
+      return createCancelledSpeakResponse();
+    }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
     if (this.disposed) {
       return createCancelledSpeakResponse();
     }
@@ -1122,6 +1167,20 @@ export class TTSQueueCoordinator {
   }
 
   async speakSelection(): Promise<TTSSpeakResponse | null> {
+    if (this.disposed) {
+      return null;
+    }
+    return this.trackReadAloudStart(() => this.speakSelectionInner());
+  }
+
+  private async speakSelectionInner(): Promise<TTSSpeakResponse | null> {
+    if (this.disposed) {
+      return null;
+    }
+    const pendingDictationCancel = this.cancelDictationBeforeReadAloud();
+    if (pendingDictationCancel) {
+      await pendingDictationCancel;
+    }
     if (this.disposed) {
       return null;
     }

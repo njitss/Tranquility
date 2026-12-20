@@ -45,6 +45,7 @@ export interface LibrarySidebarProps {
   activeCollectionId: string | null;
   theme: AppTheme;
   collapsed: boolean;
+  hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (name: string) => Promise<void> | void;
@@ -128,6 +129,7 @@ export function LibrarySidebar({
   activeCollectionId,
   theme,
   collapsed,
+  hasUpdateAvailable = false,
   onToggleCollapsed,
   onSelectCollection,
   onCreateCollection,
@@ -533,7 +535,8 @@ export function LibrarySidebar({
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label={collapsed ? "Settings" : undefined}
+          aria-label={hasUpdateAvailable ? "Settings — update available" : "Settings"}
+          title={hasUpdateAvailable ? "Settings — update available" : undefined}
           aria-current={activeRoute === "settings" ? "page" : undefined}
           className={cn(
             "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
@@ -543,7 +546,16 @@ export function LibrarySidebar({
               : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
           )}
         >
-          <Icon icon={Settings} size="md" />
+          <span className="relative inline-flex items-center justify-center shrink-0">
+            <Icon icon={Settings} size="md" />
+            {hasUpdateAvailable ? (
+              <span
+                aria-hidden="true"
+                data-testid="settings-update-dot"
+                className="pointer-events-none absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary ring-2 ring-surface-low"
+              />
+            ) : null}
+          </span>
           {!collapsed && <span className="truncate">Settings</span>}
         </button>
       </div>

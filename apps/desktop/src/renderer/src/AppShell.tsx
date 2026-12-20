@@ -8,6 +8,7 @@ import {
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
+  type UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type LibraryNotice, LibraryNoticeBanner } from "./components/LibraryNoticeBanner.js";
@@ -50,6 +51,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     activeProviderId: string | null;
     providers: Array<{ id: string; capabilities: { native_speed: boolean } }>;
   }>({ activeProviderId: null, providers: [] });
+  const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const updateSeqRef = useRef(0);
   const audioHostRef = useRef<WebAudioPlaybackHost | null>(null);
 
@@ -85,6 +87,41 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
       active = false;
       unsubSettings();
       unsubNavigate?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const bridge = window.tranquility;
+    if (!bridge) {
+      return;
+    }
+
+    let active = true;
+    let receivedUpdate = false;
+    if (typeof bridge.getUpdateState === "function") {
+      void bridge
+        .getUpdateState()
+        .then((next) => {
+          if (active && !receivedUpdate && next) {
+            setUpdateState(next);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsubscribe =
+      typeof bridge.onUpdateStateChanged === "function"
+        ? bridge.onUpdateStateChanged((next) => {
+            if (active && next) {
+              receivedUpdate = true;
+              setUpdateState(next);
+            }
+          })
+        : undefined;
+
+    return () => {
+      active = false;
+      unsubscribe?.();
     };
   }, []);
 
@@ -239,6 +276,33 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     void handleUpdateSettings({ general: { theme: nextTheme } });
   };
 
+  const handleCheckForUpdates = useCallback(async () => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.checkForUpdates !== "function") {
+      return;
+    }
+    try {
+      const next = await bridge.checkForUpdates();
+      if (next) {
+        setUpdateState(next);
+      }
+    } catch {
+      // Main process remains authoritative via onUpdateStateChanged.
+    }
+  }, []);
+
+  const handleOpenUpdateRelease = useCallback(async () => {
+    const bridge = window.tranquility;
+    if (typeof bridge?.openUpdateRelease !== "function") {
+      return;
+    }
+    try {
+      await bridge.openUpdateRelease();
+    } catch {
+      // External-link failures are swallowed silently.
+    }
+  }, []);
+
   const handleCreateCollection = async (name: string) => {
     setLibraryFeedback(null);
     try {
@@ -316,6 +380,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
         collapsed={sidebarCollapsed}
+        hasUpdateAvailable={updateState?.phase === "update-available"}
         onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
         onSelectCollection={(collectionId) => {
           setActiveCollectionId(collectionId);
@@ -352,6 +417,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
               bridge={window.tranquility}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
+              updateState={updateState ?? undefined}
+              onCheckForUpdates={handleCheckForUpdates}
+              onOpenUpdateRelease={handleOpenUpdateRelease}
             />
           ) : (
             <Card>

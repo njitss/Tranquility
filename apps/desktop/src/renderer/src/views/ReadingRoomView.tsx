@@ -7,6 +7,7 @@ import {
   Highlighter,
   Icon,
   List,
+  Search as SearchIcon,
   Text,
   type ThemePreference,
   applyDocumentTheme,
@@ -44,6 +45,7 @@ import {
 } from "react";
 import { AnnotationOverviewPopover } from "../components/AnnotationOverviewPopover.js";
 import { ReaderFormattingPopover } from "../components/ReaderFormattingPopover.js";
+import { ReaderSearchPopover } from "../components/ReaderSearchPopover.js";
 import { HIGHLIGHT_COLOR_META, TextSelectionPopover } from "../components/TextSelectionPopover.js";
 import { WindowTitlebar } from "../components/WindowTitlebar.js";
 import {
@@ -55,6 +57,12 @@ import {
 } from "./reading-room/FoliateReaderCanvas.js";
 import { ReadAloudFab } from "./reading-room/ReadAloudFab.js";
 import { TocPopover } from "./reading-room/TocPopover.js";
+import {
+  type BookSearchMatch,
+  type BookSearchReaderPort,
+  type BookSearchState,
+  runBookSearch,
+} from "./reading-room/book-search.js";
 import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
 import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
 import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
@@ -63,7 +71,22 @@ import {
   ReadingRoomReadAloudController,
 } from "./reading-room/read-aloud-controller.js";
 
-export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | null;
+export type ReadingRoomPopover = "toc" | "formatting" | "annotations" | "search" | null;
+
+const SEARCH_DEBOUNCE_MS = 200;
+const SEARCH_JUMP_ERROR_MESSAGE = "Couldn’t jump to this match.";
+
+function createIdleBookSearchState(query = ""): BookSearchState {
+  return {
+    query,
+    status: "idle",
+    matches: [],
+    totalSections: 0,
+    searchedSections: 0,
+    failedSections: [],
+    truncated: false,
+  };
+}
 
 const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
   tight: "max(2.5rem, 4vw)",
@@ -434,6 +457,14 @@ export function ReadingRoomView({
     activeCfi: null,
     resumeCfi: null,
   });
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchState, setSearchState] = useState<BookSearchState>(() =>
+    createIdleBookSearchState(),
+  );
+  const [searchComposing, setSearchComposing] = useState(false);
+  const [searchActiveMatchId, setSearchActiveMatchId] = useState<string | null>(null);
+  const [searchJumpError, setSearchJumpError] = useState<string | null>(null);
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
   const foliateRef = useRef<FoliateReaderHandle | null>(null);
   const foliateLocationRef = useRef<FoliateLocationUpdate | null>(null);
   foliateLocationRef.current = foliateLocation;
@@ -444,11 +475,26 @@ export function ReadingRoomView({
   const formattingSeqRef = useRef(0);
   const tocAnchorRef = useRef<HTMLSpanElement | null>(null);
   const formattingAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const searchAnchorRef = useRef<HTMLSpanElement | null>(null);
   const annotationsAnchorRef = useRef<HTMLSpanElement | null>(null);
   const ignoreTrailingClickRef = useRef(false);
   const hasMeasuredCanvasRef = useRef(false);
   const highlightColorMutationSeqRef = useRef(0);
   const settingsEventReceivedRef = useRef(false);
+  const foliateChaptersRef = useRef<Chapter[] | null>(null);
+  foliateChaptersRef.current = foliateChapters;
+  const foliateHrefMapRef = useRef<ReadonlyMap<string, string>>(new Map());
+  foliateHrefMapRef.current = foliateHrefMap;
+  const searchStateRef = useRef<BookSearchState>(searchState);
+  searchStateRef.current = searchState;
+  const searchActiveMatchIdRef = useRef<string | null>(searchActiveMatchId);
+  searchActiveMatchIdRef.current = searchActiveMatchId;
+  const searchComposingRef = useRef(false);
+  const searchGenerationRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchNavSeqRef = useRef(0);
+  const wasSearchOpenRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -579,6 +625,8 @@ export function ReadingRoomView({
   const rightPage = currentSpread?.pages[1] ?? null;
 
   const isFoliateBook = Boolean(book?.epubSha256);
+  // Live CFI page targets already measured for annotations/TOC; search matches reuse this map and
+  // omit badges when unresolved rather than reading stored page snapshots or measuring more.
   const liveAnnotationPageNumbers = useMemo<Readonly<Record<string, number>> | undefined>(() => {
     if (!isFoliateBook) {
       return undefined;
@@ -735,6 +783,239 @@ export function ReadingRoomView({
       }
     };
   }, [isFoliateBook, bookId, repository]);
+
+  const searchOpen = activePopover === "search" && !formatting.zenMode && isFoliateBook;
+
+  const cancelSearchRun = useCallback(() => {
+    searchGenerationRef.current += 1;
+    if (searchDebounceRef.current !== null) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+  }, []);
+
+  const resetSearchState = useCallback(() => {
+    cancelSearchRun();
+    searchNavSeqRef.current += 1;
+    setSearchQuery("");
+    setSearchState(createIdleBookSearchState());
+    setSearchActiveMatchId(null);
+    setSearchJumpError(null);
+    setSearchComposing(false);
+    searchComposingRef.current = false;
+    foliateRef.current?.clearSearchHighlight?.();
+  }, [cancelSearchRun]);
+
+  const handleSearchComposingChange = useCallback((composing: boolean) => {
+    searchComposingRef.current = composing;
+    setSearchComposing(composing);
+  }, []);
+
+  const createSearchReaderPort = useCallback((): BookSearchReaderPort => {
+    const handle = foliateRef.current;
+    return {
+      getSectionCount: () => handle?.getSectionCount?.() ?? 0,
+      getSectionInfo: (sectionIndex) => {
+        const href = handle?.getSectionHref?.(sectionIndex) ?? null;
+        if (!href) {
+          return { href: null, chapterId: null, chapterTitle: null };
+        }
+        const chapters = foliateChaptersRef.current ?? bookRef.current?.chapters ?? [];
+        const hrefMap = foliateHrefMapRef.current;
+        const hrefWithoutFragment = href.split("#")[0] ?? href;
+        for (const chapter of chapters) {
+          const chapterHref = hrefMap.get(chapter.id);
+          if (!chapterHref) {
+            continue;
+          }
+          const chapterHrefWithoutFragment = chapterHref.split("#")[0] ?? chapterHref;
+          if (
+            chapterHref === href ||
+            chapterHrefWithoutFragment === href ||
+            chapterHrefWithoutFragment === hrefWithoutFragment
+          ) {
+            return {
+              href,
+              chapterId: chapter.id,
+              chapterTitle: chapter.title,
+            };
+          }
+        }
+        return { href, chapterId: null, chapterTitle: null };
+      },
+      loadSectionDocument: async (sectionIndex) =>
+        (await handle?.loadSectionDocument?.(sectionIndex)) ?? null,
+      getCfiForRange: (sectionIndex, range) =>
+        handle?.getCfiForRange?.(sectionIndex, range) ?? null,
+    };
+  }, []);
+
+  useEffect(() => {
+    if (searchOpen) {
+      wasSearchOpenRef.current = true;
+      return;
+    }
+    if (wasSearchOpenRef.current) {
+      wasSearchOpenRef.current = false;
+      resetSearchState();
+    }
+  }, [searchOpen, resetSearchState]);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current !== null) {
+        clearTimeout(searchDebounceRef.current);
+        searchDebounceRef.current = null;
+      }
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) {
+      return;
+    }
+    cancelSearchRun();
+    searchNavSeqRef.current += 1;
+    setSearchActiveMatchId(null);
+    setSearchJumpError(null);
+    foliateRef.current?.clearSearchHighlight?.();
+    const trimmedQuery = searchQuery.trim();
+    if (searchComposing || trimmedQuery.length === 0) {
+      setSearchState(createIdleBookSearchState(trimmedQuery));
+      return;
+    }
+    setSearchState(createIdleBookSearchState(trimmedQuery));
+    const generation = searchGenerationRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    searchDebounceRef.current = setTimeout(() => {
+      searchDebounceRef.current = null;
+      if (searchGenerationRef.current !== generation || controller.signal.aborted) {
+        return;
+      }
+      const readerPort = createSearchReaderPort();
+      void runBookSearch(readerPort, searchQuery, {
+        signal: controller.signal,
+        onUpdate: (next) => {
+          if (searchGenerationRef.current !== generation || controller.signal.aborted) {
+            return;
+          }
+          setSearchState(next);
+        },
+      })
+        .then((final) => {
+          if (final && searchGenerationRef.current === generation && !controller.signal.aborted) {
+            setSearchState(final);
+          }
+        })
+        .catch(() => {
+          if (searchGenerationRef.current !== generation || controller.signal.aborted) {
+            return;
+          }
+          setSearchState({
+            query: trimmedQuery,
+            status: "complete",
+            matches: [],
+            totalSections: 1,
+            searchedSections: 1,
+            failedSections: [{ sectionIndex: 0, reason: "Unable to search book." }],
+            truncated: false,
+          });
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      if (searchDebounceRef.current !== null) {
+        clearTimeout(searchDebounceRef.current);
+        searchDebounceRef.current = null;
+      }
+    };
+  }, [searchOpen, searchQuery, searchComposing, cancelSearchRun, createSearchReaderPort]);
+
+  const handleSelectSearchMatch = useCallback((match: BookSearchMatch) => {
+    setSearchActiveMatchId(match.id);
+    setSearchJumpError(null);
+    const token = ++searchNavSeqRef.current;
+    readAloudControllerRef.current?.notifyManualNavigation();
+    const handle = foliateRef.current;
+    if (!handle?.revealSearchMatch) {
+      setSearchJumpError(SEARCH_JUMP_ERROR_MESSAGE);
+      return;
+    }
+    void (async () => {
+      let jumped = false;
+      try {
+        jumped = await handle.revealSearchMatch(match.cfi);
+      } catch {
+        jumped = false;
+      }
+      if (searchNavSeqRef.current !== token) {
+        return;
+      }
+      setSearchJumpError(jumped ? null : SEARCH_JUMP_ERROR_MESSAGE);
+    })();
+  }, []);
+
+  const handleStepSearchMatch = useCallback(
+    (delta: -1 | 1) => {
+      const matches = searchStateRef.current.matches;
+      if (matches.length === 0) {
+        return;
+      }
+      const activeId = searchActiveMatchIdRef.current;
+      const currentIndex = activeId ? matches.findIndex((match) => match.id === activeId) : -1;
+      const nextIndex =
+        currentIndex === -1
+          ? delta > 0
+            ? 0
+            : matches.length - 1
+          : (currentIndex + delta + matches.length) % matches.length;
+      const nextMatch = matches[nextIndex];
+      if (nextMatch) {
+        handleSelectSearchMatch(nextMatch);
+      }
+    },
+    [handleSelectSearchMatch],
+  );
+
+  const handleClearSearch = useCallback(() => {
+    cancelSearchRun();
+    searchNavSeqRef.current += 1;
+    setSearchQuery("");
+    setSearchState(createIdleBookSearchState());
+    setSearchActiveMatchId(null);
+    setSearchJumpError(null);
+    setSearchComposing(false);
+    searchComposingRef.current = false;
+    foliateRef.current?.clearSearchHighlight?.();
+  }, [cancelSearchRun]);
+
+  useEffect(() => {
+    const handleFindShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey) {
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "f") {
+        return;
+      }
+      if (event.isComposing || event.keyCode === 229 || searchComposingRef.current) {
+        return;
+      }
+      if (!isFoliateBook || formatting.zenMode) {
+        return;
+      }
+      event.preventDefault();
+      setSelectionState(null);
+      setActivePopover((prev) => (prev === "search" ? prev : "search"));
+      setSearchFocusRequest((count) => count + 1);
+    };
+    window.addEventListener("keydown", handleFindShortcut);
+    return () => {
+      window.removeEventListener("keydown", handleFindShortcut);
+    };
+  }, [formatting.zenMode, isFoliateBook]);
 
   const canGoPrev = isFoliateBook ? (foliateLocation?.canGoPrev ?? true) : spreadIndex > 0;
   const canGoNext = isFoliateBook
@@ -1602,6 +1883,30 @@ export function ReadingRoomView({
                   onResetFormatting={handleResetFormatting}
                 />
               </div>
+              {isFoliateBook ? (
+                <div className="relative">
+                  <span ref={searchAnchorRef} className="inline-flex">
+                    <Button
+                      id="search-toggle-btn"
+                      variant="icon"
+                      size="icon"
+                      aria-label="Search in book"
+                      title="Search in book (⌘F)"
+                      aria-haspopup="dialog"
+                      aria-expanded={activePopover === "search"}
+                      aria-controls="search-popover"
+                      aria-keyshortcuts="Meta+F"
+                      onClick={() => togglePopover("search")}
+                      className={cn(
+                        "hover:bg-surface-container-low",
+                        activePopover === "search" && "bg-surface-container text-on-surface",
+                      )}
+                    >
+                      <Icon icon={SearchIcon} size="sm" />
+                    </Button>
+                  </span>
+                </div>
+              ) : null}
               <div className="relative">
                 <span ref={annotationsAnchorRef} className="inline-flex">
                   <Button
@@ -1660,6 +1965,25 @@ export function ReadingRoomView({
         </button>
       )}
 
+      <ReaderSearchPopover
+        open={searchOpen}
+        onOpenChange={(open) =>
+          setActivePopover((prev) => (open ? "search" : prev === "search" ? null : prev))
+        }
+        anchorRef={searchAnchorRef}
+        query={searchQuery}
+        onQueryChange={setSearchQuery}
+        onComposingChange={handleSearchComposingChange}
+        focusRequest={searchFocusRequest}
+        searchState={searchState}
+        activeMatchId={searchActiveMatchId}
+        pageNumbersByCfi={isFoliateBook ? liveAnnotationPageNumbers : undefined}
+        jumpErrorMessage={searchJumpError}
+        onSelectMatch={handleSelectSearchMatch}
+        onStepMatch={handleStepSearchMatch}
+        onClearSearch={handleClearSearch}
+      />
+
       {loading ? (
         <div className="flex-1 flex items-center justify-center">
           <Text variant="ui-md" tone="muted">
@@ -1701,7 +2025,10 @@ export function ReadingRoomView({
               onRelocate={handleFoliateRelocate}
               onTextSelected={handleFoliateTextSelected}
               onSelectHighlight={handleFoliateSelectHighlight}
-              onOutsideInteraction={() => setSelectionState(null)}
+              onOutsideInteraction={() => {
+                setSelectionState(null);
+                setActivePopover((prev) => (prev === "search" ? null : prev));
+              }}
               onManualNavigation={() => {
                 readAloudControllerRef.current?.notifyManualNavigation();
               }}
