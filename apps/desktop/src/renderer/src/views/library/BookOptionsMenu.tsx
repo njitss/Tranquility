@@ -62,7 +62,9 @@ export function BookOptionsMenu({
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const collectionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
   const newCollectionButtonRef = useRef<HTMLButtonElement | null>(null);
+  const newCollectionInputRef = useRef<HTMLInputElement | null>(null);
   const restoreNewCollectionFocusRef = useRef(false);
+  const restoreNewCollectionInputFocusRef = useRef(false);
   const submenuCloseTimerRef = useRef<number | null>(null);
 
   const cancelSubmenuClose = () => {
@@ -104,21 +106,32 @@ export function BookOptionsMenu({
     setNewCollectionName("");
   };
 
-  const cancelCollectionCreation = () => {
-    if (submittingCollection) {
-      return;
-    }
+  const closeCollectionCreation = () => {
     restoreNewCollectionFocusRef.current = true;
     setCreatingCollection(false);
     setNewCollectionName("");
   };
 
+  const cancelCollectionCreation = () => {
+    if (submittingCollection) {
+      return;
+    }
+    closeCollectionCreation();
+  };
+
   useEffect(() => {
-    if (!creatingCollection && restoreNewCollectionFocusRef.current) {
+    if (!creatingCollection && !submittingCollection && restoreNewCollectionFocusRef.current) {
       restoreNewCollectionFocusRef.current = false;
       newCollectionButtonRef.current?.focus();
     }
-  }, [creatingCollection]);
+  }, [creatingCollection, submittingCollection]);
+
+  useEffect(() => {
+    if (!submittingCollection && creatingCollection && restoreNewCollectionInputFocusRef.current) {
+      restoreNewCollectionInputFocusRef.current = false;
+      newCollectionInputRef.current?.focus();
+    }
+  }, [submittingCollection, creatingCollection]);
 
   const handleMainOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -128,7 +141,7 @@ export function BookOptionsMenu({
   };
 
   const handleToggleCollection = async (collection: Collection) => {
-    if (pendingCollectionId) {
+    if (pendingCollectionId || submittingCollection) {
       return;
     }
     const assigned = book.collectionIds.includes(collection.id);
@@ -146,8 +159,6 @@ export function BookOptionsMenu({
       // Caller surfaces non-blocking error feedback.
     } finally {
       setPendingCollectionId(null);
-      resetSubmenu();
-      setOpen(false);
     }
   };
 
@@ -158,12 +169,16 @@ export function BookOptionsMenu({
       return;
     }
     setSubmittingCollection(true);
+    let collectionCreated = false;
     try {
       const created = await onCreateCollection(trimmed);
+      collectionCreated = true;
+      closeCollectionCreation();
       await onAssignCollection(book.id, created.id);
-      resetSubmenu();
-      setOpen(false);
     } catch {
+      if (!collectionCreated) {
+        restoreNewCollectionInputFocusRef.current = true;
+      }
       // Caller surfaces non-blocking error feedback.
     } finally {
       setSubmittingCollection(false);
@@ -204,10 +219,10 @@ export function BookOptionsMenu({
           <li key={collection.id} className="min-w-0">
             <button
               type="button"
-              disabled={pendingCollectionId !== null || submittingCollection}
+              aria-disabled={pendingCollectionId !== null || submittingCollection}
               aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
               onClick={() => void handleToggleCollection(collection)}
-              className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-primary"
+              className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
             >
               <span className="inline-flex items-center gap-gutter-sm min-w-0">
                 <Icon
@@ -372,6 +387,7 @@ export function BookOptionsMenu({
                   className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
                 >
                   <Input
+                    ref={newCollectionInputRef}
                     aria-label="New Collection name"
                     placeholder="Collection name"
                     value={newCollectionName}
@@ -404,8 +420,14 @@ export function BookOptionsMenu({
                   ref={newCollectionButtonRef}
                   type="button"
                   aria-label="New Collection"
-                  onClick={() => setCreatingCollection(true)}
-                  className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  aria-disabled={submittingCollection}
+                  onClick={() => {
+                    if (submittingCollection) {
+                      return;
+                    }
+                    setCreatingCollection(true);
+                  }}
+                  className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <Icon icon={Plus} size="xs" />
                   <span>New Collection</span>
