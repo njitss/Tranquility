@@ -890,6 +890,63 @@ describe("SqliteLibraryRepository", () => {
     expect(createdOrder).toEqual([parent.id, otherRoot.id, child.id, grandchild.id]);
   });
 
+  it("limits Collection nesting to three levels while keeping existing deeper rows readable", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: TEST_LIBRARY_SEED,
+    });
+    openRepos.push(repo);
+
+    const parent = await repo.createCollection({ name: "Parent" });
+    const child = await repo.createCollection({ name: "Child", parentId: parent.id });
+    const grandchild = await repo.createCollection({ name: "Grandchild", parentId: child.id });
+    await expect(
+      repo.createCollection({ name: "Too Deep", parentId: grandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+
+    const otherParent = await repo.createCollection({ name: "Other Parent" });
+    const otherChild = await repo.createCollection({
+      name: "Other Child",
+      parentId: otherParent.id,
+    });
+    const otherGrandchild = await repo.createCollection({
+      name: "Other Grandchild",
+      parentId: otherChild.id,
+    });
+    await expect(repo.moveCollection(child.id, { parentId: otherChild.id })).rejects.toThrow(
+      /3 levels/i,
+    );
+    const moved = await repo.moveCollection(child.id, { parentId: otherParent.id });
+    expect(moved.parentId).toBe(otherParent.id);
+
+    const rawDb = new Database(join(userDataDir, "library.db"));
+    try {
+      const now = "2026-01-01T00:00:00.000Z";
+      const insert = rawDb.prepare(`
+        INSERT INTO collections (id, name, parent_id, created_at, updated_at, deleted_at, device_id)
+        VALUES (?, ?, ?, ?, ?, NULL, ?)
+      `);
+      insert.run("col-legacy-4", "Legacy 4", grandchild.id, now, now, repo.deviceId);
+      insert.run("col-legacy-5", "Legacy 5", "col-legacy-4", now, now, repo.deviceId);
+    } finally {
+      rawDb.close();
+    }
+
+    const legacyCollections = await repo.listCollections();
+    expect(legacyCollections.find((c) => c.id === "col-legacy-5")?.parentId).toBe("col-legacy-4");
+    await expect(
+      repo.createCollection({ name: "Legacy Child", parentId: "col-legacy-4" }),
+    ).rejects.toThrow(/3 levels/i);
+    await expect(
+      repo.moveCollection("col-legacy-4", { parentId: otherGrandchild.id }),
+    ).rejects.toThrow(/3 levels/i);
+    const flattened = await repo.moveCollection("col-legacy-4", { parentId: null });
+    expect(flattened.parentId).toBeNull();
+  });
+
   it("promotes direct children on delete with fresh metadata and scoped tombstones", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
