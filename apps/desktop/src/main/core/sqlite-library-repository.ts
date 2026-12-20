@@ -285,10 +285,14 @@ export class SqliteLibraryRepository implements LibraryRepository, SyncStoragePo
 
   private initializeTimestampClock(): void {
     let maxMs = this.lastTimestampMs;
-    for (const registration of SYNC_ENTITY_REGISTRY) {
-      const rows = this.db
-        .prepare(`SELECT updated_at FROM ${registration.tableName}`)
-        .all() as Array<{ updated_at: string }>;
+    const tables = [
+      ...SYNC_ENTITY_REGISTRY.map((registration) => registration.tableName),
+      "narration_settings",
+    ];
+    for (const tableName of tables) {
+      const rows = this.db.prepare(`SELECT updated_at FROM ${tableName}`).all() as Array<{
+        updated_at: string;
+      }>;
       for (const row of rows) {
         const parsed = Date.parse(row.updated_at);
         if (Number.isFinite(parsed)) {

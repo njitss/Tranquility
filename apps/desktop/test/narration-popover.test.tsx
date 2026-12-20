@@ -389,6 +389,29 @@ describe("NarrationPopover", () => {
     ).toBeInTheDocument();
   });
 
+  it("omits providers without models from Narration engine options", () => {
+    const noModelsProvider = makeProvider(
+      "no-models-tts",
+      "No Models TTS",
+      "",
+      "",
+      [{ id: "unused-voice", name: "Unused Voice" }],
+      true,
+    );
+    noModelsProvider.models = [];
+    render(<NarrationHarness providers={[MOCK_PROVIDER, noModelsProvider]} />);
+    const { dialog } = openDialog();
+    const engineSelect = within(dialog).getByLabelText("Speech Engine");
+    expect(
+      within(engineSelect).queryByRole("option", { name: "No Models TTS" }),
+    ).not.toBeInTheDocument();
+    const values = Array.from(engineSelect.querySelectorAll("option")).map(
+      (option) => (option as HTMLOptionElement).value,
+    );
+    expect(values).not.toContain("no-models-tts::");
+    expect(values.every((value) => value === "inherit" || !value.endsWith("::"))).toBe(true);
+  });
+
   it("hides unsupported expressiveness with a quiet relevance note only when global supports it or the book stores an override", () => {
     const { unmount } = render(
       <NarrationHarness

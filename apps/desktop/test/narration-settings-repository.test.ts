@@ -245,6 +245,37 @@ describe("Narration Settings SQLite migration, repository, and IPC seams", () =>
     });
   });
 
+  it("initializes the monotonic clock from narration_settings timestamps on reopen", async () => {
+    const userDataDir = createTempDir();
+    const first = await openRepo(userDataDir);
+    const bookId = "book-sample-1";
+    await first.repo.updateNarrationSettings(bookId, { speed: 1.25 });
+    const futureUpdatedAt = "2099-07-01T00:00:00.000Z";
+    const raw = new Database(join(userDataDir, "library.db"));
+    try {
+      raw
+        .prepare("UPDATE narration_settings SET created_at = ?, updated_at = ? WHERE id = ?")
+        .run(futureUpdatedAt, futureUpdatedAt, bookId);
+    } finally {
+      raw.close();
+    }
+    first.repo.close();
+    openRepos.splice(openRepos.indexOf(first.repo), 1);
+
+    const second = await openRepo(userDataDir);
+    await second.repo.updateNarrationSettings(bookId, { voiceId: "alba-en" });
+    const inspect = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const row = inspect
+        .prepare("SELECT updated_at, device_id FROM narration_settings WHERE id = ?")
+        .get(bookId) as { updated_at: string; device_id: string };
+      expect(Date.parse(row.updated_at)).toBeGreaterThan(Date.parse(futureUpdatedAt));
+      expect(row.device_id).toBe(second.repo.deviceId);
+    } finally {
+      inspect.close();
+    }
+  });
+
   it("cascades local tombstones on book deletion and hides missing/deleted-book orphans until the parent is active", async () => {
     const { repo, userDataDir } = await openRepo();
     const bookId = "book-sample-1";

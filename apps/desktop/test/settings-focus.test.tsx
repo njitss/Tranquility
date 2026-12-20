@@ -49,4 +49,31 @@ describe("SettingsView Read-Aloud focus request", () => {
     expect(searchInput).toHaveValue("");
     expect(anchor).toHaveFocus();
   });
+
+  it("focuses Read-Aloud after clearing a search that currently hides the section", () => {
+    const { rerender } = render(
+      <SettingsView
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+        focusRequest={null}
+      />,
+    );
+
+    const searchInput = screen.getByPlaceholderText("Search settings…");
+    fireEvent.change(searchInput, { target: { value: "General" } });
+    expect(screen.queryByTestId("read-aloud-settings-anchor")).not.toBeInTheDocument();
+
+    rerender(
+      <SettingsView
+        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        onUpdateSettings={vi.fn()}
+        focusRequest={{ section: "read-aloud", token: 1 }}
+      />,
+    );
+
+    expect(searchInput).toHaveValue("");
+    const anchor = screen.getByTestId("read-aloud-settings-anchor");
+    expect(anchor).toHaveFocus();
+    expect(within(anchor).getByTestId("read-aloud-section")).toBeVisible();
+  });
 });

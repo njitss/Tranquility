@@ -90,6 +90,7 @@ export function SettingsView({
     sessionId: string | null;
   } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [pendingReadAloudFocusToken, setPendingReadAloudFocusToken] = useState<number | null>(null);
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     general: true,
     tts: true,
@@ -103,9 +104,7 @@ export function SettingsView({
     }
     setSearchQuery("");
     setOpenSections((prev) => (prev.tts ? prev : { ...prev, tts: true }));
-    const node = readAloudSectionRef.current;
-    node?.focus?.();
-    node?.scrollIntoView?.({ block: "nearest" });
+    setPendingReadAloudFocusToken(focusRequest.token);
   }, [focusRequest]);
 
   useEffect(() => {
@@ -286,6 +285,19 @@ export function SettingsView({
     matchesSearch(searchQuery, "Coming soon", "On-device Dictation in development.");
 
   const anySectionVisible = generalMatches || ttsMatches || sttMatches;
+
+  useEffect(() => {
+    if (pendingReadAloudFocusToken === null || searchQuery.trim() !== "" || !ttsMatches) {
+      return;
+    }
+    const node = readAloudSectionRef.current;
+    if (!node) {
+      return;
+    }
+    node.focus?.();
+    node.scrollIntoView?.({ block: "nearest" });
+    setPendingReadAloudFocusToken(null);
+  }, [pendingReadAloudFocusToken, searchQuery, ttsMatches]);
 
   const setSectionOpen = (section: SettingsSectionKey, open: boolean) => {
     setOpenSections((prev) => ({ ...prev, [section]: open }));

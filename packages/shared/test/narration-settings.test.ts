@@ -165,6 +165,9 @@ describe("Narration Settings contracts", () => {
     ).toThrow();
     expect(() => UpdateNarrationSettingsInputSchema.parse({ speed: 5 })).toThrow();
     expect(() => UpdateNarrationSettingsInputSchema.parse({ pitch: 1 })).toThrow();
+    expect(() =>
+      UpdateNarrationSettingsInputSchema.parse({ providerId: "provider-a", modelId: "" }),
+    ).toThrow();
 
     expect(
       LibraryRpcRequestSchema.parse({
@@ -241,12 +244,18 @@ describe("Narration Settings resolution", () => {
   };
 
   it("lists engine options with labels and voices for the effective engine", () => {
-    const options = listNarrationEngineOptions([providerA, providerB]);
+    const noModelsProvider = makeProvider({
+      id: "provider-empty",
+      name: "Provider Empty",
+      models: [],
+    });
+    const options = listNarrationEngineOptions([providerA, noModelsProvider, providerB]);
     expect(options.map((option) => [option.providerId, option.modelId, option.label])).toEqual([
       ["provider-a", "model-a", "Provider A"],
       ["provider-b", "model-b", "Provider B"],
     ]);
     expect(options[0]?.voices.map((voice) => voice.id)).toEqual(["voice-a", "voice-b"]);
+    expect(options.some((option) => option.modelId === "")).toBe(false);
   });
 
   it("inherits global values when there is no override", () => {

@@ -145,17 +145,7 @@ export function listNarrationEngineOptions(
 ): NarrationEngineOption[] {
   return providers.flatMap((provider): NarrationEngineOption[] => {
     if (provider.models.length === 0) {
-      return [
-        {
-          key: makeNarrationEngineKey(provider.id, ""),
-          providerId: provider.id,
-          modelId: "",
-          label: formatNarrationEngineLabel(provider),
-          provider,
-          model: undefined,
-          voices: provider.voices,
-        },
-      ];
+      return [];
     }
     return provider.models.map((model) => ({
       key: makeNarrationEngineKey(provider.id, model.id),
