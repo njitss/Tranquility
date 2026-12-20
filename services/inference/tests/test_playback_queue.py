@@ -1322,6 +1322,118 @@ async def test_skip_next_from_drain_loop_advances_to_final_sentence_and_complete
 
 
 @pytest.mark.asyncio
+async def test_append_during_active_sentence_still_applies_sentence_pause() -> None:
+    class BlockingProvider(MockTTSProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.release_final_chunk = asyncio.Event()
+
+        async def synthesize_stream(
+            self,
+            text: str,
+            voice_id: str | None = None,
+            params: dict[str, object] | None = None,
+        ):
+            yield AudioChunk(
+                pcm_bytes=struct.pack("<f", 0.25),
+                sample_rate=24000,
+                is_final_chunk=False,
+            )
+            await self.release_final_chunk.wait()
+            yield AudioChunk(
+                pcm_bytes=struct.pack("<f", 0.5),
+                sample_rate=24000,
+                is_final_chunk=True,
+            )
+
+    tts = BlockingProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe(include_audio=True)
+    events: list[TTSStreamEvent] = []
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(text="Alpha.", sentence_pause_ms=120),
+            tts,
+        )
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 0 and e.chunk_index == 0,
+            events,
+        )
+        await playback.enqueue(
+            TTSSpeakRequest(text="Beta.", policy="append", session_id=speak.session_id),
+            tts,
+        )
+        tts.release_final_chunk.set()
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 0 and e.chunk_index == 1,
+            events,
+        )
+
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.05)
+
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 1,
+            events,
+        )
+        beta = next(e for e in events if e.type == "sentence" and e.sentence_index == 1)
+        assert beta.type == "sentence"
+        assert beta.total_sentences == 2
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_mock_hold_sentences_waits_for_explicit_navigation() -> None:
+    tts = MockTTSProvider()
+    await tts.load_model("mock-tts-qwen-warm")
+    playback = StreamingPlaybackQueue()
+    sub = playback.subscribe(include_audio=True)
+    events: list[TTSStreamEvent] = []
+
+    try:
+        speak = await playback.enqueue(
+            TTSSpeakRequest(
+                text="Alpha. Beta. Gamma.",
+                sentence_pause_ms=0,
+                options={"hold_sentences": True},
+            ),
+            tts,
+        )
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 0,
+            events,
+        )
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.1)
+
+        await playback.enqueue(
+            TTSSpeakRequest(text="Delta.", policy="append", session_id=speak.session_id),
+            tts,
+        )
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.1)
+
+        seek = await playback.seek_sentence(1, session_id=speak.session_id)
+        assert seek.sentence_index == 1
+        await _collect_until(
+            sub.queue,
+            lambda e: e.type == "sentence" and e.sentence_index == 1,
+            events,
+        )
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(sub.queue.get(), timeout=0.1)
+    finally:
+        await playback.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_append_does_not_cut_short_active_sentence_pause() -> None:
     tts = MockTTSProvider()
     await tts.load_model("mock-tts-qwen-warm")
