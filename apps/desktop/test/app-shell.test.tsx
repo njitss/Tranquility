@@ -743,7 +743,8 @@ describe("AppShell", () => {
         focusListener?.("read-aloud");
       });
       const anchor = await screen.findByTestId("read-aloud-settings-anchor");
-      expect(anchor).toHaveFocus();
+      expect(within(anchor).getByRole("button", { name: /^Read-Aloud$/i })).toHaveFocus();
+      expect(screen.getAllByRole("region", { name: "Read-Aloud" })).toHaveLength(1);
       expect(screen.getByTestId("read-aloud-section")).toBeVisible();
       expect(screen.queryByText("Lanterns at Dusk")).not.toBeInTheDocument();
     } finally {

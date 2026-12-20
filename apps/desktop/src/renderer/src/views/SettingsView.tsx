@@ -87,7 +87,7 @@ export function SettingsView({
     tts: true,
     stt: true,
   });
-  const readAloudSectionRef = useRef<HTMLElement | null>(null);
+  const readAloudSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (focusRequest?.section !== "read-aloud") {
@@ -282,10 +282,11 @@ export function SettingsView({
       return;
     }
     const node = readAloudSectionRef.current;
-    if (!node) {
+    const trigger = node?.querySelector<HTMLElement>("button[aria-controls]");
+    if (!node || !trigger) {
       return;
     }
-    node.focus?.();
+    trigger.focus();
     node.scrollIntoView?.({ block: "nearest" });
     setPendingReadAloudFocusToken(null);
   }, [pendingReadAloudFocusToken, searchQuery, ttsMatches]);
@@ -615,11 +616,9 @@ export function SettingsView({
       ) : null}
 
       {ttsMatches ? (
-        <section
+        <div
           ref={readAloudSectionRef}
-          aria-label="Read-Aloud"
-          tabIndex={-1}
-          className="rounded-shell focus:outline-2 focus:outline-offset-2 focus:outline-primary"
+          className="rounded-shell"
           data-testid="read-aloud-settings-anchor"
         >
           <ReadAloudSection
@@ -644,7 +643,7 @@ export function SettingsView({
             onSpeak={(text) => void handleSpeak(text)}
             onStop={() => void handleStopSpeech()}
           />
-        </section>
+        </div>
       ) : null}
 
       {sttMatches ? (
