@@ -275,6 +275,143 @@ describe("LibraryView", () => {
     expect(onOpenBook).toHaveBeenCalledWith("book-sample-2");
   });
 
+  it("renders a neutral pending placeholder cover with decorative spinner and Downloading… in grid cards", async () => {
+    const pendingBook = makeTestBook("book-pending", "The Rings of Saturn", [], {
+      author: "W. G. Sebald",
+      category: "Travel",
+      coverTone: "plum",
+      coverSha256: "a".repeat(64),
+      coverExt: "png",
+      pendingBlobs: ["epub", "cover"],
+    });
+    const { repository } = createFakeRepository({ books: [pendingBook] });
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const card = await screen.findByRole("article", { name: "The Rings of Saturn" });
+    expect(card).toHaveAttribute("aria-busy", "true");
+    expect(within(card).getByText("Travel")).toBeInTheDocument();
+    expect(within(card).getByText("W. G. Sebald")).toBeInTheDocument();
+    expect(within(card).getByText("Downloading…")).toBeInTheDocument();
+
+    const button = within(card).getByRole("button", {
+      name: /The Rings of Saturn by W\. G\. Sebald, Downloading…/,
+    });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveClass("bg-surface-container-low/75", "border-dashed");
+    expect(button.style.backgroundColor).toBe("");
+    expect(within(button).queryByRole("img")).not.toBeInTheDocument();
+
+    const spinner = button.querySelector("svg.animate-spin");
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveAttribute("aria-hidden", "true");
+
+    fireEvent.click(button);
+    expect(onOpenBook).toHaveBeenCalledWith("book-pending");
+  });
+
+  it("renders a neutral bordered spinner thumbnail and Downloading… in pending list rows", async () => {
+    const pendingBook = makeTestBook("book-pending-list", "The Rings of Saturn", [], {
+      author: "W. G. Sebald",
+      category: "Travel",
+      coverTone: "sage",
+      coverSha256: "a".repeat(64),
+      coverExt: "png",
+      pendingBlobs: ["epub"],
+    });
+    const { repository } = createFakeRepository({ books: [pendingBook] });
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    await screen.findByRole("article", { name: "The Rings of Saturn" });
+    fireEvent.click(screen.getByRole("radio", { name: "Editorial list view" }));
+
+    const list = screen.getByRole("list", { name: /Editorial list/i });
+    const row = within(list).getByRole("listitem", { name: "The Rings of Saturn" });
+    expect(row).toHaveAttribute("aria-busy", "true");
+    expect(within(row).getByText("The Rings of Saturn")).toBeInTheDocument();
+    expect(within(row).getByText("W. G. Sebald · Travel")).toBeInTheDocument();
+    expect(within(row).getByText("Downloading…")).toBeInTheDocument();
+
+    const button = within(row).getByRole("button", {
+      name: /The Rings of Saturn.*Downloading…/,
+    });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(within(button).queryByRole("img")).not.toBeInTheDocument();
+
+    const spinner = button.querySelector("svg.animate-spin");
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveAttribute("aria-hidden", "true");
+    const thumbnail = spinner?.closest("div");
+    expect(thumbnail).toHaveClass("h-10", "w-8", "border", "bg-surface-container-low/75");
+    expect(thumbnail?.style.backgroundColor).toBe("");
+
+    fireEvent.click(button);
+    expect(onOpenBook).toHaveBeenCalledWith("book-pending-list");
+  });
+
+  it("clears Library pending presentation automatically when LIBRARY_CHANGED refreshes the book", async () => {
+    const pendingBook = makeTestBook("book-pending-refresh", "The Rings of Saturn", [], {
+      author: "W. G. Sebald",
+      category: "Travel",
+      epubSha256: "a".repeat(64),
+      pendingBlobs: ["epub", "cover"],
+    });
+    const { repository, spies } = createFakeRepository({ books: [pendingBook] });
+    const original = window.tranquility;
+    let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
+    const unsubscribe = vi.fn();
+
+    Object.defineProperty(window, "tranquility", {
+      configurable: true,
+      value: {
+        onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
+          libraryListener = listener;
+          return unsubscribe;
+        }),
+      },
+    });
+
+    try {
+      const { unmount } = render(
+        <LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />,
+      );
+
+      const card = await screen.findByRole("article", { name: "The Rings of Saturn" });
+      expect(card).toHaveAttribute("aria-busy", "true");
+      expect(within(card).getByText("Downloading…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Try Again/i })).not.toBeInTheDocument();
+
+      spies.listBooks.mockImplementation(async () => [{ ...pendingBook, pendingBlobs: [] }]);
+      await act(async () => {
+        libraryListener?.({ kind: "library" });
+      });
+
+      await vi.waitFor(() => {
+        const refreshed = screen.getByRole("article", { name: "The Rings of Saturn" });
+        expect(refreshed).not.toHaveAttribute("aria-busy");
+        expect(within(refreshed).queryByText("Downloading…")).not.toBeInTheDocument();
+      });
+      expect(
+        screen.getByRole("button", { name: "The Rings of Saturn by W. G. Sebald" }),
+      ).toBeInTheDocument();
+
+      unmount();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "tranquility", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
   it("toggles between Cover Grid and Editorial List view and opens a book on row click", async () => {
     const { repository } = createFakeRepository();
     const onOpenBook = vi.fn();
