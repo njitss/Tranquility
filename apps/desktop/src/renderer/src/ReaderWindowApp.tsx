@@ -68,6 +68,13 @@ export function ReaderWindowApp({ bookId, repository }: ReaderWindowAppProps) {
         bookId={bookId}
         themePreference={currentTheme}
         appearance={settings?.appearance}
+        onRetryPendingBook={() => {
+          const syncNow = window.tranquility?.syncNow;
+          if (!syncNow) {
+            return;
+          }
+          return syncNow().then(() => undefined);
+        }}
       />
     </main>
   );

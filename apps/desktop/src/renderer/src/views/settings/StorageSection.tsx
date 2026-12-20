@@ -1,0 +1,719 @@
+import {
+  AlertCircle,
+  Badge,
+  Button,
+  Card,
+  ChevronDown,
+  ChevronRight,
+  CloudCheck,
+  CloudSync,
+  CollapsibleSection,
+  FolderOpen,
+  Icon,
+  Link2Off,
+  LoaderCircle,
+  Modal,
+  Pause,
+  Play,
+  RefreshCw,
+  Text,
+  X,
+  cn,
+} from "@tranquility/design-system";
+import type {
+  SyncConnectErrorReason,
+  SyncConnectResult,
+  SyncFolderCandidate,
+  SyncFolderPickResult,
+  SyncStateSnapshot,
+} from "@tranquility/shared";
+import { useEffect, useId, useRef, useState } from "react";
+import { InfoTooltip } from "../../components/InfoTooltip.js";
+
+export const STORAGE_PRIVACY_NOTE =
+  "Tranquility saves unencrypted Library data in the sync folder. Your cloud provider finishes uploading changes in the background, and anyone with access to the folder can see those files.";
+
+export const STORAGE_NOT_CONNECTED_DESCRIPTION =
+  "Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder. Tranquility creates the folder for you.";
+
+export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
+
+export const CHOOSE_SYNC_FOLDER_DESCRIPTION =
+  "Select a synced folder on your Mac (such as iCloud Drive or Dropbox). Tranquility stores your Library directly inside it.";
+
+export const NO_SYNC_FOLDER_CANDIDATES_COPY =
+  "No suggested folders found. Choose a folder to continue.";
+
+const SYNC_CONNECT_ERROR_COPY: Record<SyncConnectErrorReason, string> = {
+  "invalid-folder": "That folder can’t be used for sync. Choose another folder.",
+  "permission-denied":
+    "Tranquility can’t access that folder. Check Files and Folders permission in System Settings or choose another folder.",
+  "folder-unavailable": "Can’t use that folder right now. Choose another folder.",
+  "provider-timeout": "Can’t use that folder right now. Choose another folder.",
+  "newer-format":
+    "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote": "Can’t use that folder right now. Choose another folder.",
+  "write-failed": "Can’t use that folder right now. Choose another folder.",
+};
+
+const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"]>, string> = {
+  "folder-unavailable": "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+  "provider-timeout": "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+  "permission-denied":
+    "Tranquility can’t access the sync folder. Check Files and Folders permission in System Settings or choose another folder.",
+  "newer-format":
+    "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in the sync folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
+};
+
+const ICON_ACTION_CLASS =
+  "w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary";
+
+function formatLastSynced(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+export interface StorageSectionProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  syncState: SyncStateSnapshot;
+  candidates: readonly SyncFolderCandidate[];
+  connecting?: boolean;
+  connectError?: SyncConnectErrorReason | null;
+  onClearConnectError?: () => void;
+  onPickFolder: () => Promise<SyncFolderPickResult>;
+  onConnectFolder: (path: string) => Promise<SyncConnectResult>;
+  onSyncNow: () => unknown;
+  onPause: () => unknown;
+  onResume: () => unknown;
+  onDisconnect: () => unknown;
+}
+
+interface StatusPresentation {
+  label: string;
+  detail: string | null;
+  busy: boolean;
+}
+
+function resolveStatus(syncState: SyncStateSnapshot, connecting: boolean): StatusPresentation {
+  if (connecting) {
+    return { label: "Connecting…", detail: null, busy: true };
+  }
+  switch (syncState.phase) {
+    case "not-connected":
+      return { label: "Not connected", detail: null, busy: false };
+    case "syncing":
+      return { label: "Syncing…", detail: null, busy: true };
+    case "paused":
+      return { label: "Paused", detail: "Sync is paused on this Mac.", busy: false };
+    case "error":
+      return {
+        label: "Couldn’t sync",
+        detail:
+          syncState.errorReason !== null
+            ? SYNC_ERROR_COPY[syncState.errorReason]
+            : SYNC_ERROR_COPY["write-failed"],
+        busy: false,
+      };
+    case "synced":
+      return {
+        label: "Synced",
+        detail: syncState.lastSyncedAt
+          ? `Last synced at ${formatLastSynced(syncState.lastSyncedAt)}`
+          : null,
+        busy: false,
+      };
+  }
+}
+
+/**
+ * Presentational Storage Settings section with the compact Sync & Backup card.
+ */
+export function StorageSection({
+  open,
+  onOpenChange,
+  syncState,
+  candidates,
+  connecting = false,
+  connectError = null,
+  onClearConnectError,
+  onPickFolder,
+  onConnectFolder,
+  onSyncNow,
+  onPause,
+  onResume,
+  onDisconnect,
+}: StorageSectionProps) {
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [localConnectError, setLocalConnectError] = useState<SyncConnectErrorReason | null>(null);
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [syncBackupOpen, setSyncBackupOpen] = useState(true);
+  const titleId = useId();
+  const descriptionId = useId();
+  const disconnectConfirmId = useId();
+  const syncBackupPanelId = useId();
+  const connectTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const connectTriggerWrapRef = useRef<HTMLSpanElement | null>(null);
+  const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const disconnectCancelWrapRef = useRef<HTMLSpanElement | null>(null);
+  const wasConnectModalOpenRef = useRef(false);
+
+  const effectiveConnecting = connecting || submitting;
+  const modalBusy = effectiveConnecting || pickerBusy;
+  const effectiveConnectError = connectError ?? localConnectError;
+  const isConnected = syncState.phase !== "not-connected";
+  const status = resolveStatus(syncState, effectiveConnecting);
+  const statusBadgeIcon = status.busy
+    ? LoaderCircle
+    : syncState.phase === "synced"
+      ? CloudCheck
+      : syncState.phase === "paused"
+        ? Pause
+        : syncState.phase === "error"
+          ? AlertCircle
+          : CloudSync;
+  const controlsDisabled = effectiveConnecting;
+  const isPaused = syncState.phase === "paused";
+  const isSyncing = syncState.phase === "syncing" || effectiveConnecting;
+  const syncNowEnabled =
+    !effectiveConnecting && (syncState.phase === "synced" || syncState.phase === "error");
+  const showPending = isConnected && syncState.pendingCount > 0;
+
+  useEffect(() => {
+    if (wasConnectModalOpenRef.current && !connectModalOpen) {
+      const trigger =
+        connectTriggerRef.current ??
+        connectTriggerWrapRef.current?.querySelector<HTMLButtonElement>("button") ??
+        null;
+      trigger?.focus();
+    }
+    wasConnectModalOpenRef.current = connectModalOpen;
+  }, [connectModalOpen]);
+
+  useEffect(() => {
+    if (!connectModalOpen) {
+      return;
+    }
+    const firstCandidate = candidates[0];
+    if (selectedPath === null && firstCandidate) {
+      setSelectedPath(firstCandidate.path);
+    }
+  }, [connectModalOpen, candidates, selectedPath]);
+
+  useEffect(() => {
+    if (!isConnected) {
+      setConfirmingDisconnect(false);
+    }
+  }, [isConnected]);
+
+  useEffect(() => {
+    if (!confirmingDisconnect) {
+      return;
+    }
+    const cancelButton =
+      disconnectCancelWrapRef.current?.querySelector<HTMLButtonElement>("button") ?? null;
+    cancelButton?.focus();
+  }, [confirmingDisconnect]);
+
+  useEffect(() => {
+    if (!confirmingDisconnect || disconnecting) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.stopPropagation();
+      setConfirmingDisconnect(false);
+      disconnectTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [confirmingDisconnect, disconnecting]);
+
+  const openDisconnectConfirm = () => {
+    if (controlsDisabled) {
+      return;
+    }
+    setConfirmingDisconnect(true);
+  };
+
+  const cancelDisconnectConfirm = () => {
+    if (disconnecting) {
+      return;
+    }
+    setConfirmingDisconnect(false);
+    disconnectTriggerRef.current?.focus();
+  };
+
+  const handleConfirmDisconnect = async () => {
+    if (disconnecting) {
+      return;
+    }
+    setDisconnecting(true);
+    try {
+      await onDisconnect();
+      setConfirmingDisconnect(false);
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  const clearConnectError = () => {
+    setLocalConnectError(null);
+    onClearConnectError?.();
+  };
+
+  const openConnectModal = () => {
+    setSelectedPath(candidates[0]?.path ?? null);
+    clearConnectError();
+    setConnectModalOpen(true);
+  };
+
+  const closeConnectModal = () => {
+    if (modalBusy) {
+      return;
+    }
+    setConnectModalOpen(false);
+    setSelectedPath(null);
+    clearConnectError();
+  };
+
+  const connectPath = async (path: string) => {
+    if (submitting || connecting) {
+      return;
+    }
+    setSubmitting(true);
+    clearConnectError();
+    try {
+      const result = await onConnectFolder(path);
+      if (result.status === "connected") {
+        setConnectModalOpen(false);
+        setSelectedPath(null);
+        setLocalConnectError(null);
+      } else {
+        setLocalConnectError(result.reason);
+      }
+    } catch {
+      setLocalConnectError("folder-unavailable");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUseSelected = () => {
+    if (!selectedPath || modalBusy) {
+      return;
+    }
+    void connectPath(selectedPath);
+  };
+
+  const handleChooseAnother = async () => {
+    if (modalBusy) {
+      return;
+    }
+    setPickerBusy(true);
+    clearConnectError();
+    try {
+      const result = await onPickFolder();
+      if (result.status === "picked") {
+        await connectPath(result.path);
+      }
+    } catch {
+      setLocalConnectError("folder-unavailable");
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+
+  return (
+    <Card variant="shell" data-testid="storage-section">
+      <CollapsibleSection
+        title="Storage"
+        icon={CloudSync}
+        open={open}
+        onOpenChange={onOpenChange}
+        trailing={
+          <Badge
+            data-testid="storage-status-badge"
+            aria-hidden="true"
+            variant="status"
+            tone="neutral"
+            className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
+          >
+            <Icon
+              icon={statusBadgeIcon}
+              size={12}
+              className={cn("text-primary", status.busy && "animate-spin")}
+            />
+            <span>{status.label}</span>
+          </Badge>
+        }
+      >
+        <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
+          <Card
+            as="div"
+            variant="nested"
+            data-testid="sync-backup-card"
+            className="flex flex-col gap-2.5"
+          >
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={syncBackupOpen}
+                    aria-controls={syncBackupPanelId}
+                    onClick={() => setSyncBackupOpen((current) => !current)}
+                    className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Icon icon={RefreshCw} size="xs" className="text-on-surface-variant" />
+                    <h3 className="truncate font-label text-label-md text-on-surface">
+                      Sync &amp; Backup
+                    </h3>
+                    <Icon
+                      icon={syncBackupOpen ? ChevronDown : ChevronRight}
+                      size="xs"
+                      className="text-on-surface-variant"
+                    />
+                  </button>
+                  <InfoTooltip label="About Sync and Backup">
+                    <span>{STORAGE_PRIVACY_NOTE}</span>
+                  </InfoTooltip>
+                </div>
+                {!isConnected ? (
+                  <span ref={connectTriggerWrapRef} className="shrink-0">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={effectiveConnecting}
+                      onClick={openConnectModal}
+                    >
+                      Connect Folder…
+                    </Button>
+                  </span>
+                ) : null}
+              </div>
+              <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+                {SYNC_BACKUP_SUMMARY}
+              </p>
+            </div>
+
+            <div
+              id={syncBackupPanelId}
+              data-testid="sync-backup-panel"
+              hidden={!syncBackupOpen}
+              className="flex flex-col gap-2"
+            >
+              {!isConnected ? (
+                <div className="flex flex-col gap-1">
+                  <output
+                    aria-live="polite"
+                    aria-busy={status.busy ? true : undefined}
+                    className="font-ui text-label-md text-on-surface"
+                  >
+                    {status.label}
+                  </output>
+                  <Text variant="ui-md" tone="muted" className="font-ui text-[11px] leading-snug">
+                    {STORAGE_NOT_CONNECTED_DESCRIPTION}
+                  </Text>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                      {syncState.connectedFolderPath ? (
+                        <span
+                          title={syncState.connectedFolderPath}
+                          aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
+                          className="font-mono text-[11px] leading-snug text-on-surface-variant truncate"
+                        >
+                          Sync folder: {syncState.connectedFolderPath}
+                        </span>
+                      ) : null}
+                      <div className="flex flex-col gap-0.5">
+                        <output
+                          aria-live="polite"
+                          aria-busy={status.busy ? true : undefined}
+                          className="flex flex-col gap-0.5"
+                        >
+                          <span
+                            className={cn(
+                              "font-ui text-label-md",
+                              syncState.phase === "error" ? "text-status-err" : "text-on-surface",
+                            )}
+                          >
+                            {status.label}
+                          </span>
+                          {status.detail && syncState.phase !== "error" ? (
+                            <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                              {status.detail}
+                            </span>
+                          ) : null}
+                          {showPending ? (
+                            <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+                              {syncState.pendingCount === 1
+                                ? "1 item still downloading"
+                                : `${syncState.pendingCount} items still downloading`}
+                            </span>
+                          ) : null}
+                        </output>
+                        {status.detail && syncState.phase === "error" ? (
+                          <p
+                            role="alert"
+                            className="m-0 font-ui text-[11px] leading-snug text-status-err"
+                          >
+                            {status.detail}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        ref={connectTriggerRef}
+                        type="button"
+                        aria-label="Choose Folder…"
+                        title="Choose Folder…"
+                        disabled={controlsDisabled}
+                        onClick={openConnectModal}
+                        className={ICON_ACTION_CLASS}
+                      >
+                        <Icon icon={FolderOpen} size="sm" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={isSyncing ? "Syncing…" : "Sync now"}
+                        title={isSyncing ? "Syncing…" : "Sync now"}
+                        aria-busy={isSyncing ? true : undefined}
+                        disabled={!syncNowEnabled}
+                        onClick={() => void onSyncNow()}
+                        className={ICON_ACTION_CLASS}
+                      >
+                        <Icon
+                          icon={isSyncing ? LoaderCircle : RefreshCw}
+                          size="sm"
+                          className={isSyncing ? "animate-spin" : undefined}
+                        />
+                      </button>
+                      {isPaused ? (
+                        <button
+                          type="button"
+                          aria-label="Resume"
+                          title="Resume"
+                          disabled={controlsDisabled}
+                          onClick={() => void onResume()}
+                          className={ICON_ACTION_CLASS}
+                        >
+                          <Icon icon={Play} size="sm" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Pause"
+                          title="Pause"
+                          disabled={controlsDisabled}
+                          onClick={() => void onPause()}
+                          className={ICON_ACTION_CLASS}
+                        >
+                          <Icon icon={Pause} size="sm" />
+                        </button>
+                      )}
+                      <button
+                        ref={disconnectTriggerRef}
+                        type="button"
+                        aria-label="Disconnect"
+                        title="Disconnect"
+                        aria-expanded={confirmingDisconnect}
+                        aria-controls={disconnectConfirmId}
+                        disabled={controlsDisabled}
+                        onClick={openDisconnectConfirm}
+                        className={cn(
+                          ICON_ACTION_CLASS,
+                          "hover:bg-error-container/40 hover:text-error",
+                        )}
+                      >
+                        <Icon icon={Link2Off} size="sm" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {confirmingDisconnect ? (
+                    <fieldset
+                      id={disconnectConfirmId}
+                      aria-label="Disconnect confirmation"
+                      data-testid="disconnect-confirm"
+                      className="m-0 min-w-0 rounded-default p-2.5 bg-error-container/40 border border-error/30 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span className="font-ui text-label-md text-on-surface">
+                        Stop syncing with this folder? Local books stay on this Mac.
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span ref={disconnectCancelWrapRef}>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={disconnecting}
+                            onClick={cancelDisconnectConfirm}
+                          >
+                            Cancel
+                          </Button>
+                        </span>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={disconnecting}
+                          aria-busy={disconnecting ? true : undefined}
+                          onClick={() => void handleConfirmDisconnect()}
+                        >
+                          Disconnect
+                        </Button>
+                      </div>
+                    </fieldset>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <p
+              role="note"
+              data-testid="sync-privacy-note"
+              className="font-ui text-[11px] leading-snug text-on-surface-variant"
+            >
+              {STORAGE_PRIVACY_NOTE}
+            </p>
+          </Card>
+        </div>
+
+        <Modal
+          open={connectModalOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              closeConnectModal();
+            }
+          }}
+          aria-labelledby={titleId}
+          aria-describedby={descriptionId}
+          aria-busy={modalBusy ? true : undefined}
+          closeOnEscape={!modalBusy}
+          closeOnBackdropClick={!modalBusy}
+          className="max-w-[460px]"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/60">
+            <div className="flex items-center gap-2">
+              <Icon icon={FolderOpen} size="sm" className="text-primary" />
+              <h2
+                id={titleId}
+                className="m-0 font-label text-label-md font-semibold text-on-surface"
+              >
+                Choose a Sync Folder
+              </h2>
+            </div>
+            <button
+              type="button"
+              aria-label="Close Choose a Sync Folder"
+              title="Close Choose a Sync Folder"
+              disabled={modalBusy}
+              onClick={closeConnectModal}
+              className={ICON_ACTION_CLASS}
+            >
+              <Icon icon={X} size="sm" />
+            </button>
+          </div>
+
+          <p
+            id={descriptionId}
+            className="m-0 font-ui text-ui-md leading-relaxed text-on-surface-variant"
+          >
+            {CHOOSE_SYNC_FOLDER_DESCRIPTION}
+          </p>
+
+          {candidates.length > 0 ? (
+            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+              <legend className="sr-only">Sync folder options</legend>
+              {candidates.map((candidate) => {
+                const selected = selectedPath === candidate.path;
+                return (
+                  <label
+                    key={candidate.path}
+                    className={cn(
+                      "px-3 py-2.5 rounded-default bg-surface-container-low border flex items-center gap-2.5 cursor-pointer",
+                      selected ? "border-primary" : "border-outline-variant",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="sync-folder-choice"
+                      value={candidate.path}
+                      checked={selected}
+                      disabled={modalBusy}
+                      onChange={() => {
+                        setSelectedPath(candidate.path);
+                        clearConnectError();
+                      }}
+                      className="accent-primary cursor-pointer"
+                    />
+                    <span className="flex flex-col min-w-0">
+                      <span className="font-label text-label-md font-semibold text-on-surface">
+                        {candidate.label}
+                      </span>
+                      <span
+                        title={candidate.path}
+                        className="font-mono text-[11px] text-on-surface-variant truncate"
+                      >
+                        {candidate.path}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          ) : (
+            <p className="m-0 font-ui text-label-md text-on-surface-variant">
+              {NO_SYNC_FOLDER_CANDIDATES_COPY}
+            </p>
+          )}
+
+          {effectiveConnectError ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {SYNC_CONNECT_ERROR_COPY[effectiveConnectError]}
+            </p>
+          ) : null}
+
+          <div className="pt-2 flex items-center justify-end gap-2">
+            <Button variant="secondary" size="sm" disabled={modalBusy} onClick={closeConnectModal}>
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={modalBusy}
+              aria-busy={pickerBusy ? true : undefined}
+              onClick={() => void handleChooseAnother()}
+            >
+              Choose Another Folder…
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!selectedPath || modalBusy}
+              aria-busy={effectiveConnecting ? true : undefined}
+              onClick={handleUseSelected}
+            >
+              {effectiveConnecting ? "Connecting…" : "Use Folder"}
+            </Button>
+          </div>
+        </Modal>
+      </CollapsibleSection>
+    </Card>
+  );
+}
