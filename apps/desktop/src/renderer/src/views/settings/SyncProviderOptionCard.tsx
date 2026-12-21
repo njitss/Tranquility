@@ -38,7 +38,7 @@ export function SyncProviderOptionCard({
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-label text-label-md font-semibold text-on-surface">{title}</span>
-            <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+            <span className="font-ui text-ui-sm leading-snug text-on-surface-variant">
               {description}
             </span>
           </div>

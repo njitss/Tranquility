@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import type {
-  AppSettings,
-  DesktopAppState,
-  OverlayViewState,
-  TranquilityBridge,
-} from "@tranquility/shared";
+import type { AppSettings, DesktopAppState, OverlayViewState } from "@tranquility/shared";
 import {
   DEFAULT_APP_SETTINGS,
   DICTATION_ERROR_CODES,
@@ -209,7 +204,6 @@ describe("OverlayPill & OverlayApp", () => {
       />,
     );
 
-    const pill = screen.getByTestId("overlay-pill");
     expect(screen.getByTestId("overlay-phase")).toHaveTextContent("error");
     expect(screen.getByTestId("overlay-subtitle")).toHaveTextContent("No text selected.");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();

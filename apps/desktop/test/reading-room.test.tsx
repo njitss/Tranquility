@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
 import { DEFAULT_READER_FORMATTING, type LibraryChangeEvent } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -355,7 +355,7 @@ describe("ReadingRoomView", () => {
     const canvas = screen.getByTestId("reader-canvas");
     expect(canvas).toHaveAttribute("data-reader-margins", "wide");
     expect(canvas.style.filter).toBe("brightness(0.8)");
-    expect(canvas.style.paddingInline).toBe("max(3.5rem, 16vw)");
+    expect(canvas.style.paddingInline).toBe("var(--tq-layout-reader-margin-wide)");
 
     const spreadGrid = screen.getByTestId("reader-spread-grid");
     expect(spreadGrid.style.columnGap).toBe("4.5em");
@@ -564,7 +564,7 @@ describe("ReadingRoomView", () => {
     }
   });
 
-  it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
+  it("tracks live OS color-scheme changes when System is enabled and applies explicit resolved theme to the Reading Room section", async () => {
     const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({ matchSystemTheme: true });
     document.documentElement.dataset.theme = "light";
@@ -783,7 +783,6 @@ describe("ReadingRoomView", () => {
     expect(foliateHost).toBeInTheDocument();
     expect(screen.queryByTestId("reader-spread-grid")).not.toBeInTheDocument();
 
-    const canvas = screen.getByTestId("reader-canvas");
     expect(screen.getByTestId("reader-prev-zone")).toBeInTheDocument();
     expect(screen.getByTestId("reader-next-zone")).toBeInTheDocument();
     expect(screen.getByTestId("read-aloud-fab")).toBeInTheDocument();

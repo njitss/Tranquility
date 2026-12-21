@@ -38,8 +38,9 @@ describe("ReadingRoom Highlight palette recolor refresh", () => {
     const defaults = createDefaultHighlightPaletteEntries();
     expect(mark).toHaveStyle({
       backgroundColor: resolveHighlightPaletteEntry(defaults, "cerulean").highlightBg,
-      borderBottom: `2px solid ${resolveHighlightPaletteEntry(defaults, "cerulean").highlightBorder}`,
+      borderColor: resolveHighlightPaletteEntry(defaults, "cerulean").highlightBorder,
     });
+    expect(mark).toHaveClass("border-b-2", "border-solid");
 
     await repository.updateHighlightPaletteEntry("cerulean", { color: "#3a7d44" });
     await act(async () => {
@@ -49,7 +50,7 @@ describe("ReadingRoom Highlight palette recolor refresh", () => {
     await waitFor(() => {
       expect(mark).toHaveStyle({
         backgroundColor: "rgba(58, 125, 68, 0.25)",
-        borderBottom: "2px solid rgba(58, 125, 68, 0.65)",
+        borderColor: "rgba(58, 125, 68, 0.65)",
       });
     });
 

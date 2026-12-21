@@ -9,7 +9,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { type Readable, Transform, Writable } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   BOOK_COVER_EXTENSIONS,
@@ -54,6 +54,13 @@ export const DEFAULT_LIBRARY_BACKUP_ARCHIVE_LIMITS: LibraryBackupArchiveLimits =
   maxTotalBytes: 8 * 1024 * 1024 * 1024,
   maxCompressionRatio: 100,
 });
+
+function requireReadableZipStream(stream: NodeJS.ReadableStream): Readable {
+  if (!(stream instanceof Readable)) {
+    throw new Error("Zip output stream is not a readable stream.");
+  }
+  return stream;
+}
 
 export type LibraryBackupInvalidReason =
   | "corrupt-archive"
@@ -405,13 +412,14 @@ async function writeLibraryBackupArchiveFile(options: {
     throw new Error("Invalid backup creation time.");
   }
 
-  const zip = new YazlZipFile();
+  const zip = Object.assign(new YazlZipFile(), { errored: false });
+  const zipOutputStream = requireReadableZipStream(zip.outputStream);
   const output = createWriteStream(options.targetPath, { flags: "wx", mode: 0o600 });
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     const fail = (error: unknown): void => {
-      (zip as unknown as { errored: boolean }).errored = true;
-      (zip.outputStream as unknown as Readable).destroy();
+      zip.errored = true;
+      zipOutputStream.destroy();
       output.destroy();
       if (settled) {
         return;
@@ -420,7 +428,7 @@ async function writeLibraryBackupArchiveFile(options: {
       reject(error);
     };
     zip.on("error", fail);
-    const pipePromise = pipeline(zip.outputStream as unknown as Readable, output);
+    const pipePromise = pipeline(zipOutputStream, output);
     pipePromise.then(
       () => {
         if (settled) {

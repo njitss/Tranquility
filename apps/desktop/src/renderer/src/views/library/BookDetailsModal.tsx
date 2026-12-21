@@ -9,6 +9,7 @@ import {
   Text,
   Trash2,
   Upload,
+  cn,
 } from "@tranquility/design-system";
 import {
   BOOK_COVER_EXTENSIONS,
@@ -255,7 +256,10 @@ function BookDetailsModalDialog({ book, onOpenChange, onSave }: BookDetailsModal
         <div className="flex items-start gap-gutter-md">
           <div
             aria-hidden="true"
-            className={`w-24 aspect-[2/3] rounded-sm overflow-hidden shrink-0 border border-outline-variant/60 flex items-center justify-center ${BOOK_SPINE_SHADOW_CLASS}`}
+            className={cn(
+              "w-24 aspect-[2/3] rounded-sm overflow-hidden shrink-0 border border-outline-variant/60 flex items-center justify-center",
+              BOOK_SPINE_SHADOW_CLASS,
+            )}
             style={{ backgroundColor: tone.background, color: tone.foreground }}
           >
             {previewUrl ? (
@@ -291,7 +295,7 @@ function BookDetailsModalDialog({ book, onOpenChange, onSave }: BookDetailsModal
                 </Button>
               ) : null}
             </div>
-            <input
+            <Input
               ref={fileInputRef}
               type="file"
               accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.avif,image/jpeg,image/png,image/webp,image/gif,image/svg+xml,image/avif"

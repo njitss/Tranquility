@@ -3,7 +3,6 @@ import type {
   SyncBookRecord,
   SyncCollectionRecord,
   SyncRecords,
-  SyncSnapshot,
   SyncSnapshotRecords,
 } from "@tranquility/shared";
 import { SyncSnapshotSchema } from "@tranquility/shared";

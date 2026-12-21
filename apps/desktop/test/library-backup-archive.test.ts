@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Book, LibrarySeedData } from "@tranquility/shared";
 import {
   LibraryBackupManifestSchema,
