@@ -139,6 +139,8 @@ Releases are published by the tag-only `.github/workflows/release.yml` workflow 
 
 The `apps/desktop/package.json` version is the canonical app version and must match the `vX.Y.Z` tag. The workflow rejects tags that are not stable `vX.Y.Z`, that point to a commit not contained in `origin/main`, or that disagree with the desktop package version.
 
+Before a general-user release, confirm the Google OAuth consent screen is published to **In production** with **basic/brand verification** completed when required. **Testing** publishing status only allows allowlisted test users (maximum 100) and expires refresh tokens after 7 days, so use it only for staged manual verification. See [docs/cloud-sync-google-drive.md](docs/cloud-sync-google-drive.md) and the shared live manual verification gate for Google Drive and iCloud Drive in [docs/cloud-sync.md](docs/cloud-sync.md); never add or commit OAuth secrets as part of publishing.
+
 1. Confirm the version bump is merged to `main`.
 2. From an up-to-date `main`, create an annotated tag and push only the tag:
 

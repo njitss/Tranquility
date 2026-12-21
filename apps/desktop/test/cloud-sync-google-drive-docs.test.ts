@@ -11,9 +11,11 @@ const repoRoot = join(__dirname, "../../..");
 const doc = readFileSync(join(repoRoot, "docs/cloud-sync-google-drive.md"), "utf-8");
 const sharedDoc = readFileSync(join(repoRoot, "docs/cloud-sync.md"), "utf-8");
 const readme = readFileSync(join(repoRoot, "README.md"), "utf-8");
+const pipelineDoc = readFileSync(join(repoRoot, "docs/agents/pipeline.md"), "utf-8");
 const viteConfig = readFileSync(join(__dirname, "../electron.vite.config.ts"), "utf-8");
 const vitestConfig = readFileSync(join(__dirname, "../vitest.config.ts"), "utf-8");
 const envExample = readFileSync(join(repoRoot, "apps/desktop/.env.example"), "utf-8");
+const ciWorkflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf-8");
 const releaseWorkflow = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf-8");
 
 describe("Google Drive cloud sync documentation", () => {
@@ -244,5 +246,43 @@ describe("Google Drive cloud sync documentation", () => {
     expect(sharedDoc).toMatch(/placeholder|File Provider/i);
     expect(sharedDoc).toMatch(/Tranquility\/devices/);
     expect(sharedDoc).toMatch(/Tranquility\/blobs/);
+  });
+
+  it("covers guided iCloud connect, Remote Books for every Sync Provider, release-checklist cross-links, and no-live-credential guarantees", () => {
+    expect(sharedDoc).toMatch(/Open iCloud Settings/);
+    expect(sharedDoc).toMatch(/Check again/);
+    expect(sharedDoc).toMatch(/iCloud Drive isn’t available on this Mac/i);
+    expect(sharedDoc).toMatch(/File Provider/);
+    expect(sharedDoc).toMatch(/dataless/i);
+
+    const remoteBooksRow =
+      sharedDoc.split("\n").find((line) => line.includes("**Remote Books:**")) ?? "";
+    expect(remoteBooksRow).toMatch(/Google Drive/);
+    expect(remoteBooksRow).toMatch(/iCloud Drive/);
+    expect(remoteBooksRow).toMatch(/Another Folder/);
+    expect(remoteBooksRow).toMatch(/Title — Author/);
+    expect(remoteBooksRow).toMatch(/read-only/i);
+
+    const releaseSection = readme.slice(
+      readme.indexOf("## Cutting a release"),
+      readme.indexOf("## First `v0.1.0` release smoke checklist"),
+    );
+    expect(releaseSection).toMatch(/In production/);
+    expect(releaseSection).toMatch(/basic\/brand verification/);
+    expect(releaseSection).toMatch(/Testing/);
+    expect(releaseSection).toMatch(/allowlisted test users/i);
+    expect(releaseSection).toMatch(/7 days/i);
+    expect(releaseSection).toMatch(/docs\/cloud-sync-google-drive\.md/);
+    expect(releaseSection).toMatch(/docs\/cloud-sync\.md/);
+
+    expect(pipelineDoc).toMatch(/In production/);
+    expect(pipelineDoc).toMatch(/basic\/brand verification/);
+    expect(pipelineDoc).toMatch(/docs\/cloud-sync\.md/);
+
+    expect(ciWorkflow).not.toMatch(/TRANQUILITY_REAL_PROVIDER_CHECK/);
+    expect(releaseWorkflow).not.toMatch(/TRANQUILITY_REAL_PROVIDER_CHECK/);
+    expect(sharedDoc).not.toMatch(/GOCSPX|ya29\./);
+    expect(readme).not.toMatch(/GOCSPX|ya29\./);
+    expect(pipelineDoc).not.toMatch(/GOCSPX|ya29\./);
   });
 });
