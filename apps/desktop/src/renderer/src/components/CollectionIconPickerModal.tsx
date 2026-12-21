@@ -26,9 +26,10 @@ import {
   useRef,
   useState,
 } from "react";
+import unicodeEmojiData from "unicode-emoji-json/data-by-emoji.json";
 import { CollectionIcon as CollectionIconRenderer } from "./CollectionIcon.js";
 
-const LUCIDE_OVERSCAN_ROWS = 2;
+const VIRTUAL_GRID_OVERSCAN_ROWS = 2;
 const ICON_PICKER_LAYOUT = tokens.layout["icon-picker"];
 const LUCIDE_COLUMNS = ICON_PICKER_LAYOUT["grid-columns"];
 const EMOJI_COLUMNS = ICON_PICKER_LAYOUT["emoji-columns"];
@@ -36,72 +37,149 @@ const PICKER_GRID_GAP_PX = resolveTokenLength(ICON_PICKER_LAYOUT["grid-gap"]);
 const LUCIDE_ROW_HEIGHT_PX = resolveTokenLength(ICON_PICKER_LAYOUT["lucide-row-height"]);
 const LUCIDE_ROW_STRIDE_PX = LUCIDE_ROW_HEIGHT_PX + PICKER_GRID_GAP_PX;
 const LUCIDE_VIEWPORT_HEIGHT_PX = resolveTokenLength(ICON_PICKER_LAYOUT["lucide-viewport-height"]);
+const EMOJI_ROW_HEIGHT_PX = resolveTokenLength(ICON_PICKER_LAYOUT["emoji-row-height"]);
+const EMOJI_ROW_STRIDE_PX = EMOJI_ROW_HEIGHT_PX + PICKER_GRID_GAP_PX;
+const EMOJI_VIEWPORT_HEIGHT_PX = resolveTokenLength(ICON_PICKER_LAYOUT["emoji-viewport-height"]);
 type PickerTab = "lucide" | "emoji";
 
 export const COLLECTION_ICON_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44.";
 export const COLLECTION_ICON_EMOJI_ERROR = "Enter a single emoji.";
 export const EMOJI_CATEGORIES = [
-  { id: "all", label: "All" },
-  { id: "books", label: "Books" },
-  { id: "ideas", label: "Ideas" },
-  { id: "nature", label: "Nature" },
-  { id: "travel", label: "Travel" },
-  { id: "play", label: "Play" },
-  { id: "food", label: "Food" },
-  { id: "home", label: "Home" },
-  { id: "symbols", label: "Symbols" },
+  { id: "all", label: "All", group: null },
+  { id: "smileys", label: "Smileys", group: "Smileys & Emotion" },
+  { id: "people", label: "People", group: "People & Body" },
+  { id: "nature", label: "Nature", group: "Animals & Nature" },
+  { id: "food", label: "Food", group: "Food & Drink" },
+  { id: "travel", label: "Travel", group: "Travel & Places" },
+  { id: "activities", label: "Activities", group: "Activities" },
+  { id: "objects", label: "Objects", group: "Objects" },
+  { id: "symbols", label: "Symbols", group: "Symbols" },
+  { id: "flags", label: "Flags", group: "Flags" },
 ] as const;
 export type EmojiCategoryId = (typeof EMOJI_CATEGORIES)[number]["id"];
-export const COMMON_COLLECTION_EMOJIS = [
-  { emoji: "📚", category: "books", label: "Books", keywords: "library reading study" },
-  { emoji: "📖", category: "books", label: "Open book", keywords: "reading pages" },
-  { emoji: "📝", category: "books", label: "Note", keywords: "writing pencil memo" },
-  { emoji: "🔖", category: "books", label: "Bookmark", keywords: "save tag reading" },
-  { emoji: "📰", category: "books", label: "Newspaper", keywords: "news article journal" },
-  { emoji: "📓", category: "books", label: "Notebook", keywords: "journal diary writing" },
-  { emoji: "💡", category: "ideas", label: "Idea", keywords: "light bulb" },
-  { emoji: "🧠", category: "ideas", label: "Brain", keywords: "mind thinking" },
-  { emoji: "✨", category: "ideas", label: "Sparkles", keywords: "magic shine" },
-  { emoji: "🔬", category: "ideas", label: "Microscope", keywords: "science research" },
-  { emoji: "🧩", category: "ideas", label: "Puzzle", keywords: "problem solve piece" },
-  { emoji: "🗝️", category: "ideas", label: "Old key", keywords: "secret clue" },
-  { emoji: "🌿", category: "nature", label: "Herb", keywords: "plant leaf nature" },
-  { emoji: "🌙", category: "nature", label: "Moon", keywords: "night" },
-  { emoji: "☀️", category: "nature", label: "Sun", keywords: "day light" },
-  { emoji: "🌊", category: "nature", label: "Wave", keywords: "ocean water sea" },
-  { emoji: "🔥", category: "nature", label: "Fire", keywords: "flame hot" },
-  { emoji: "🌱", category: "nature", label: "Seedling", keywords: "grow plant" },
-  { emoji: "✈️", category: "travel", label: "Airplane", keywords: "travel flight plane" },
-  { emoji: "🧭", category: "travel", label: "Compass", keywords: "navigation direction" },
-  { emoji: "🗺️", category: "travel", label: "World map", keywords: "travel atlas" },
-  { emoji: "🏔️", category: "travel", label: "Mountain", keywords: "travel hike" },
-  { emoji: "🚲", category: "travel", label: "Bicycle", keywords: "bike ride" },
-  { emoji: "🏝️", category: "travel", label: "Desert island", keywords: "beach vacation" },
-  { emoji: "🎨", category: "play", label: "Art", keywords: "palette paint design" },
-  { emoji: "🎵", category: "play", label: "Music", keywords: "note song audio" },
-  { emoji: "📷", category: "play", label: "Camera", keywords: "photo picture" },
-  { emoji: "🎮", category: "play", label: "Game", keywords: "controller play" },
-  { emoji: "🎬", category: "play", label: "Clapperboard", keywords: "movie film" },
-  { emoji: "🎭", category: "play", label: "Performing arts", keywords: "theatre drama masks" },
-  { emoji: "🍎", category: "food", label: "Apple", keywords: "fruit food" },
-  { emoji: "☕", category: "food", label: "Coffee", keywords: "drink cafe" },
-  { emoji: "🍳", category: "food", label: "Cooking", keywords: "egg breakfast food" },
-  { emoji: "🍵", category: "food", label: "Tea", keywords: "drink cup" },
-  { emoji: "🍰", category: "food", label: "Cake", keywords: "dessert sweet" },
-  { emoji: "🍜", category: "food", label: "Steaming bowl", keywords: "noodles soup food" },
-  { emoji: "🏠", category: "home", label: "Home", keywords: "house" },
-  { emoji: "🪴", category: "home", label: "Potted plant", keywords: "plant decor" },
-  { emoji: "🛏️", category: "home", label: "Bed", keywords: "sleep rest" },
-  { emoji: "🧹", category: "home", label: "Broom", keywords: "clean chores" },
-  { emoji: "🔑", category: "home", label: "Key", keywords: "lock home" },
-  { emoji: "🕯️", category: "home", label: "Candle", keywords: "light cozy" },
-  { emoji: "⭐", category: "symbols", label: "Star", keywords: "favorite rating" },
-  { emoji: "🌟", category: "symbols", label: "Glowing star", keywords: "sparkle favorite" },
-  { emoji: "❤️", category: "symbols", label: "Heart", keywords: "love favorite" },
-  { emoji: "🎯", category: "symbols", label: "Target", keywords: "goal dart" },
-  { emoji: "🛠️", category: "symbols", label: "Tools", keywords: "build repair hammer wrench" },
-  { emoji: "🏆", category: "symbols", label: "Trophy", keywords: "win award" },
-] as const;
+const COLLECTION_EMOJI_KEYWORDS: Readonly<Record<string, string>> = {
+  "📚": "library reading study",
+  "📖": "reading pages",
+  "📝": "writing pencil memo",
+  "🔖": "save tag reading",
+  "📰": "news article journal",
+  "📓": "journal diary writing",
+  "💡": "light bulb",
+  "🧠": "mind thinking",
+  "✨": "magic shine",
+  "🔬": "science research",
+  "🧩": "problem solve piece",
+  "🗝️": "secret clue",
+  "🌿": "plant leaf nature",
+  "🌙": "night",
+  "☀️": "day light",
+  "🌊": "ocean water sea",
+  "🔥": "flame hot",
+  "🌱": "grow plant",
+  "✈️": "travel flight plane",
+  "🧭": "navigation direction",
+  "🗺️": "travel atlas",
+  "🏔️": "travel hike",
+  "🚲": "bike ride",
+  "🏝️": "beach vacation",
+  "🎨": "palette paint design",
+  "🎵": "note song audio",
+  "📷": "photo picture",
+  "🎮": "controller play",
+  "🎬": "movie film",
+  "🎭": "theatre drama masks",
+  "🍎": "fruit food",
+  "☕": "coffee drink cafe",
+  "🍳": "egg breakfast food",
+  "🍵": "drink cup",
+  "🍰": "dessert sweet",
+  "🍜": "noodles soup food",
+  "🏠": "house",
+  "🪴": "plant decor",
+  "🛏️": "sleep rest",
+  "🧹": "clean chores",
+  "🔑": "lock home",
+  "🕯️": "light cozy",
+  "⭐": "favorite rating",
+  "🌟": "sparkle favorite",
+  "❤️": "love favorite",
+  "🎯": "goal dart",
+  "🛠️": "build repair hammer wrench",
+  "🏆": "win award",
+};
+
+const FEATURED_COLLECTION_EMOJIS = Object.keys(COLLECTION_EMOJI_KEYWORDS);
+
+interface EmojiCatalogEntry {
+  emoji: string;
+  name: string;
+  slug: string;
+  group: string;
+  keywords: string;
+}
+
+const EMOJI_CATALOG: readonly EmojiCatalogEntry[] = (() => {
+  const remaining = new Map(
+    Object.entries(unicodeEmojiData).map(([emoji, entry]) => [
+      emoji,
+      {
+        emoji,
+        name: entry.name,
+        slug: entry.slug,
+        group: entry.group,
+        keywords: COLLECTION_EMOJI_KEYWORDS[emoji] ?? "",
+      },
+    ]),
+  );
+  const ordered: EmojiCatalogEntry[] = [];
+  for (const emoji of FEATURED_COLLECTION_EMOJIS) {
+    const entry = remaining.get(emoji);
+    if (entry) {
+      ordered.push(entry);
+      remaining.delete(emoji);
+    }
+  }
+  ordered.push(...remaining.values());
+  return ordered;
+})();
+
+function clampGridScrollTop(value: number, maxScrollTop: number): number {
+  return Math.max(0, Math.min(value, maxScrollTop));
+}
+
+function readGridScrollTopForKey(
+  key: string,
+  currentScrollTop: number,
+  maxScrollTop: number,
+  rowStridePx: number,
+  viewportHeightPx: number,
+): number | null {
+  const pageStep = viewportHeightPx - rowStridePx;
+  let nextScrollTop: number;
+  switch (key) {
+    case "ArrowDown":
+      nextScrollTop = currentScrollTop + rowStridePx;
+      break;
+    case "ArrowUp":
+      nextScrollTop = currentScrollTop - rowStridePx;
+      break;
+    case "PageDown":
+      nextScrollTop = currentScrollTop + pageStep;
+      break;
+    case "PageUp":
+      nextScrollTop = currentScrollTop - pageStep;
+      break;
+    case "Home":
+      nextScrollTop = 0;
+      break;
+    case "End":
+      nextScrollTop = maxScrollTop;
+      break;
+    default:
+      return null;
+  }
+  return clampGridScrollTop(nextScrollTop, maxScrollTop);
+}
 
 function initialHexDraft(icon: CollectionIcon | null, primaryColor: string): string {
   const color = icon?.kind === "lucide" ? icon.color : null;
@@ -147,9 +225,11 @@ export function CollectionIconPickerModal({
   const [lucideScrollTop, setLucideScrollTop] = useState(0);
   const [emojiSearchQuery, setEmojiSearchQuery] = useState("");
   const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId>("all");
+  const [emojiScrollTop, setEmojiScrollTop] = useState(0);
   const [applying, setApplying] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lucideGridRef = useRef<HTMLFieldSetElement | null>(null);
+  const emojiGridRef = useRef<HTMLFieldSetElement | null>(null);
 
   const matchingNames = useMemo(() => searchLucideCatalogIconNames(searchQuery), [searchQuery]);
   const totalLucideRows = Math.ceil(matchingNames.length / LUCIDE_COLUMNS);
@@ -159,25 +239,42 @@ export function CollectionIconPickerModal({
   );
   const maxLucideScrollTop = Math.max(0, totalLucideHeight - LUCIDE_VIEWPORT_HEIGHT_PX);
   const firstVisibleRow = Math.floor(lucideScrollTop / LUCIDE_ROW_STRIDE_PX);
-  const startRow = Math.max(0, firstVisibleRow - LUCIDE_OVERSCAN_ROWS);
+  const startRow = Math.max(0, firstVisibleRow - VIRTUAL_GRID_OVERSCAN_ROWS);
   const visibleRowCount = Math.ceil(LUCIDE_VIEWPORT_HEIGHT_PX / LUCIDE_ROW_STRIDE_PX);
   const endRow = Math.min(
     totalLucideRows,
-    firstVisibleRow + visibleRowCount + LUCIDE_OVERSCAN_ROWS,
+    firstVisibleRow + visibleRowCount + VIRTUAL_GRID_OVERSCAN_ROWS,
   );
   const visibleNames = matchingNames.slice(startRow * LUCIDE_COLUMNS, endRow * LUCIDE_COLUMNS);
   const matchingEmojis = useMemo(() => {
     const normalizedQuery = emojiSearchQuery.trim().toLowerCase();
-    return COMMON_COLLECTION_EMOJIS.filter((option) => {
-      if (emojiCategory !== "all" && option.category !== emojiCategory) {
+    const selectedCategory = EMOJI_CATEGORIES.find((category) => category.id === emojiCategory);
+    return EMOJI_CATALOG.filter((option) => {
+      if (selectedCategory?.group && option.group !== selectedCategory.group) {
         return false;
       }
       if (normalizedQuery.length === 0) {
         return true;
       }
-      return `${option.label} ${option.keywords}`.toLowerCase().includes(normalizedQuery);
+      return `${option.emoji} ${option.name} ${option.slug} ${option.group} ${option.keywords}`
+        .toLowerCase()
+        .includes(normalizedQuery);
     });
   }, [emojiCategory, emojiSearchQuery]);
+  const totalEmojiRows = Math.ceil(matchingEmojis.length / EMOJI_COLUMNS);
+  const totalEmojiHeight = Math.max(0, totalEmojiRows * EMOJI_ROW_STRIDE_PX - PICKER_GRID_GAP_PX);
+  const maxEmojiScrollTop = Math.max(0, totalEmojiHeight - EMOJI_VIEWPORT_HEIGHT_PX);
+  const firstVisibleEmojiRow = Math.floor(emojiScrollTop / EMOJI_ROW_STRIDE_PX);
+  const emojiStartRow = Math.max(0, firstVisibleEmojiRow - VIRTUAL_GRID_OVERSCAN_ROWS);
+  const visibleEmojiRowCount = Math.ceil(EMOJI_VIEWPORT_HEIGHT_PX / EMOJI_ROW_STRIDE_PX);
+  const emojiEndRow = Math.min(
+    totalEmojiRows,
+    firstVisibleEmojiRow + visibleEmojiRowCount + VIRTUAL_GRID_OVERSCAN_ROWS,
+  );
+  const visibleEmojis = matchingEmojis.slice(
+    emojiStartRow * EMOJI_COLUMNS,
+    emojiEndRow * EMOJI_COLUMNS,
+  );
   const resolvedSwatchColor = (lucideColor ?? primaryColor).toLowerCase();
   const applyDisabled =
     applying ||
@@ -200,8 +297,11 @@ export function CollectionIconPickerModal({
       if (lucideName !== null) {
         setDraft({ kind: "lucide", name: lucideName, color: lucideColor });
       }
-    } else if (emojiDraft !== null) {
-      setDraft({ kind: "emoji", emoji: emojiDraft });
+    } else {
+      setEmojiScrollTop(0);
+      if (emojiDraft !== null) {
+        setDraft({ kind: "emoji", emoji: emojiDraft });
+      }
     }
   };
 
@@ -272,42 +372,56 @@ export function CollectionIconPickerModal({
   };
 
   const handleLucideScroll = (event: UIEvent<HTMLFieldSetElement>) => {
-    const nextScrollTop = Math.max(0, Math.min(event.currentTarget.scrollTop, maxLucideScrollTop));
-    setLucideScrollTop(nextScrollTop);
+    setLucideScrollTop(clampGridScrollTop(event.currentTarget.scrollTop, maxLucideScrollTop));
   };
 
   const handleLucideGridKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
     if (event.target !== event.currentTarget) {
       return;
     }
-    const pageStep = LUCIDE_VIEWPORT_HEIGHT_PX - LUCIDE_ROW_STRIDE_PX;
-    let nextScrollTop: number;
-    switch (event.key) {
-      case "ArrowDown":
-        nextScrollTop = lucideScrollTop + LUCIDE_ROW_STRIDE_PX;
-        break;
-      case "ArrowUp":
-        nextScrollTop = lucideScrollTop - LUCIDE_ROW_STRIDE_PX;
-        break;
-      case "PageDown":
-        nextScrollTop = lucideScrollTop + pageStep;
-        break;
-      case "PageUp":
-        nextScrollTop = lucideScrollTop - pageStep;
-        break;
-      case "Home":
-        nextScrollTop = 0;
-        break;
-      case "End":
-        nextScrollTop = maxLucideScrollTop;
-        break;
-      default:
-        return;
+    const nextScrollTop = readGridScrollTopForKey(
+      event.key,
+      lucideScrollTop,
+      maxLucideScrollTop,
+      LUCIDE_ROW_STRIDE_PX,
+      LUCIDE_VIEWPORT_HEIGHT_PX,
+    );
+    if (nextScrollTop === null) {
+      return;
     }
     event.preventDefault();
-    const clampedScrollTop = Math.max(0, Math.min(nextScrollTop, maxLucideScrollTop));
-    event.currentTarget.scrollTop = clampedScrollTop;
-    setLucideScrollTop(clampedScrollTop);
+    event.currentTarget.scrollTop = nextScrollTop;
+    setLucideScrollTop(nextScrollTop);
+  };
+
+  const resetEmojiScroll = () => {
+    setEmojiScrollTop(0);
+    if (emojiGridRef.current) {
+      emojiGridRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleEmojiScroll = (event: UIEvent<HTMLFieldSetElement>) => {
+    setEmojiScrollTop(clampGridScrollTop(event.currentTarget.scrollTop, maxEmojiScrollTop));
+  };
+
+  const handleEmojiGridKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    const nextScrollTop = readGridScrollTopForKey(
+      event.key,
+      emojiScrollTop,
+      maxEmojiScrollTop,
+      EMOJI_ROW_STRIDE_PX,
+      EMOJI_VIEWPORT_HEIGHT_PX,
+    );
+    if (nextScrollTop === null) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.scrollTop = nextScrollTop;
+    setEmojiScrollTop(nextScrollTop);
   };
 
   const handleRemoveIcon = () => {
@@ -521,7 +635,10 @@ export function CollectionIconPickerModal({
             aria-label="Search emoji"
             placeholder="Search emoji…"
             value={emojiSearchQuery}
-            onChange={(event) => setEmojiSearchQuery(event.target.value)}
+            onChange={(event) => {
+              setEmojiSearchQuery(event.target.value);
+              resetEmojiScroll();
+            }}
             disabled={applying}
           />
           <fieldset
@@ -535,7 +652,10 @@ export function CollectionIconPickerModal({
                 variant={emojiCategory === category.id ? "primary" : "tertiary"}
                 size="sm"
                 aria-pressed={emojiCategory === category.id}
-                onClick={() => setEmojiCategory(category.id)}
+                onClick={() => {
+                  setEmojiCategory(category.id);
+                  resetEmojiScroll();
+                }}
                 disabled={applying}
               >
                 {category.label}
@@ -543,44 +663,69 @@ export function CollectionIconPickerModal({
             ))}
           </fieldset>
           <fieldset
+            ref={emojiGridRef}
             aria-label="Emoji icons"
-            style={{
-              display: "grid",
-              gridTemplateColumns: `repeat(${EMOJI_COLUMNS}, minmax(0, 1fr))`,
-              gap: "var(--tq-layout-icon-picker-grid-gap)",
-              alignContent: "start",
-            }}
-            className="m-0 h-(--tq-layout-icon-picker-emoji-viewport-height) min-w-0 overflow-y-auto border-0 p-1"
+            tabIndex={applying ? undefined : 0}
+            onScroll={handleEmojiScroll}
+            onKeyDown={handleEmojiGridKeyDown}
+            className="m-0 h-(--tq-layout-icon-picker-emoji-viewport-height) min-w-0 overflow-y-auto border-0 p-0 pr-gutter-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            {matchingEmojis.map((option) => {
-              const emoji = option.emoji;
-              const selected = draft?.kind === "emoji" && draft.emoji === emoji;
-              return (
-                <Button
-                  size="unstyled"
-                  variant="utility"
-                  key={emoji}
-                  type="button"
-                  aria-label={`Select emoji ${emoji}`}
-                  aria-pressed={selected}
-                  title={option.label}
-                  onClick={() => handleEmojiSelect(emoji)}
-                  disabled={applying}
-                  className={cn(
-                    "h-(--tq-layout-icon-picker-emoji-row-height) w-full rounded-default inline-flex items-center justify-center text-title-lg leading-none text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
-                    selected && "bg-primary/10 ring-1 ring-primary/40",
-                  )}
-                >
-                  {emoji}
-                </Button>
-              );
-            })}
+            <div
+              style={{
+                height:
+                  totalEmojiRows === 0
+                    ? 0
+                    : `calc((var(--tq-layout-icon-picker-emoji-row-height) + var(--tq-layout-icon-picker-grid-gap)) * ${totalEmojiRows} - var(--tq-layout-icon-picker-grid-gap))`,
+                position: "relative",
+              }}
+            >
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: `repeat(${EMOJI_COLUMNS}, minmax(0, 1fr))`,
+                  gap: "var(--tq-layout-icon-picker-grid-gap)",
+                  position: "absolute",
+                  top: `calc((var(--tq-layout-icon-picker-emoji-row-height) + var(--tq-layout-icon-picker-grid-gap)) * ${emojiStartRow})`,
+                  left: 0,
+                  right: 0,
+                }}
+              >
+                {visibleEmojis.map((option) => {
+                  const emoji = option.emoji;
+                  const selected = draft?.kind === "emoji" && draft.emoji === emoji;
+                  return (
+                    <Button
+                      size="unstyled"
+                      variant="utility"
+                      key={emoji}
+                      type="button"
+                      aria-label={`Select emoji ${emoji}`}
+                      aria-pressed={selected}
+                      title={option.name}
+                      onClick={() => handleEmojiSelect(emoji)}
+                      disabled={applying}
+                      className={cn(
+                        "h-(--tq-layout-icon-picker-emoji-row-height) w-full rounded-default inline-flex items-center justify-center text-title-lg leading-none text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
+                        selected && "bg-primary/10 ring-1 ring-primary/40",
+                      )}
+                    >
+                      {emoji}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
           </fieldset>
           {matchingEmojis.length === 0 ? (
             <Text variant="ui-md" tone="muted">
               No emoji match “{emojiSearchQuery.trim()}”.
             </Text>
-          ) : null}
+          ) : (
+            <Text variant="label-md" tone="muted">
+              {matchingEmojis.length} {matchingEmojis.length === 1 ? "emoji" : "emojis"} · Scroll to
+              browse
+            </Text>
+          )}
           <Input
             aria-label="Custom emoji"
             placeholder="Type or paste an emoji"
