@@ -93,9 +93,9 @@ export function ReaderHighlightMark({
       }}
       style={{
         backgroundColor: meta.highlightBg,
-        borderBottom: `2px solid ${meta.highlightBorder}`,
+        borderColor: meta.highlightBorder,
       }}
-      className="rounded-sm px-0.5 text-inherit cursor-pointer transition-colors duration-state-change"
+      className="rounded-sm border-b-2 border-solid px-0.5 text-inherit cursor-pointer transition-colors duration-state-change"
     >
       {paragraph.slice(match.start, match.end)}
     </mark>
@@ -155,9 +155,9 @@ export function ReaderParagraph({
         }}
         style={{
           backgroundColor: meta.highlightBg,
-          borderBottom: `2px solid ${meta.highlightBorder}`,
+          borderColor: meta.highlightBorder,
         }}
-        className="m-0 rounded-sm px-1 -mx-1 cursor-pointer transition-colors duration-state-change"
+        className="m-0 rounded-sm border-b-2 border-solid px-1 -mx-1 cursor-pointer transition-colors duration-state-change"
       >
         {paragraph}
       </p>
@@ -228,7 +228,7 @@ export function ReaderSpreadPage({
   return (
     <article
       data-page-number={page.pageNumber}
-      className="flex flex-col justify-between gap-gutter-lg w-full max-w-[66ch] mx-auto"
+      className="flex flex-col justify-between gap-gutter-lg w-full max-w-(--tq-layout-reader-measure) mx-auto"
     >
       <div lang="en" style={proseStyle} className="flex flex-col">
         {page.paragraphs.map((paragraph, pIndex) => {

@@ -1,5 +1,5 @@
 import { type VariantProps, cva } from "class-variance-authority";
-import type { ButtonHTMLAttributes } from "react";
+import { type ButtonHTMLAttributes, forwardRef } from "react";
 import { cn } from "../utils/cn.js";
 
 export const buttonVariants = cva(
@@ -22,10 +22,11 @@ export const buttonVariants = cva(
         danger: "bg-error text-on-error hover:opacity-90",
       },
       size: {
+        unstyled: "",
         sm: "px-3 py-1.5 text-label-md",
         md: "px-gutter-md py-gutter-sm text-label-lg",
         lg: "px-gutter-lg py-2.5 text-label-lg",
-        icon: "h-9 w-9 p-0 text-label-lg",
+        icon: "h-(--tq-layout-control-icon-xl) w-(--tq-layout-control-icon-xl) p-0 text-label-lg",
       },
     },
     defaultVariants: {
@@ -42,19 +43,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, Bu
 /**
  * Tranquility stadium-pill push button matching Stitch primary, secondary, tertiary, and icon variants.
  */
-export function Button({
-  className,
-  variant = "secondary",
-  size,
-  type = "button",
-  ...props
-}: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { className, variant = "secondary", size, type = "button", ...props },
+  ref,
+) {
   const resolvedSize = size ?? (variant === "icon" ? "icon" : "md");
   return (
     <button
+      ref={ref}
       type={type}
       className={cn(buttonVariants({ variant, size: resolvedSize }), className)}
       {...props}
     />
   );
-}
+});

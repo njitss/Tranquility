@@ -1,4 +1,4 @@
-import { Icon, Info, cn } from "@tranquility/design-system";
+import { Icon, IconButton, Info, cn } from "@tranquility/design-system";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 export interface InfoTooltipProps {
@@ -56,12 +56,14 @@ export function InfoTooltip({ label, children, className }: InfoTooltipProps) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <button
+      <IconButton
+        variant="ghost"
+        size="xs"
         type="button"
         aria-label={label}
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
-        className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-pill border-0 bg-transparent p-0 text-on-surface-variant transition-colors duration-state-change ease-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-on-surface-variant transition-colors duration-state-change ease-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onClick={() => {
@@ -75,12 +77,12 @@ export function InfoTooltip({ label, children, className }: InfoTooltipProps) {
         }}
       >
         <Icon icon={Info} size="xs" />
-      </button>
+      </IconButton>
       {open ? (
         <span
           id={tooltipId}
           role="tooltip"
-          className="absolute left-0 top-full z-30 mt-1.5 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-1.5 rounded-control border border-outline-variant bg-surface-container-high p-2.5 text-left font-ui text-label-md text-on-surface-variant shadow-card"
+          className="absolute left-0 top-full z-30 mt-1.5 flex w-72 max-w-(--tq-layout-popover-max-width-viewport) flex-col gap-1.5 rounded-control border border-outline-variant bg-surface-container-high p-2.5 text-left font-ui text-label-md text-on-surface-variant shadow-card"
         >
           {children}
         </span>

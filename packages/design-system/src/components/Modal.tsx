@@ -141,7 +141,7 @@ export function Modal({
     // biome-ignore lint/a11y/useKeyWithClickEvents: pointer backdrop dismissal; keyboard Escape is handled on document
     <div
       className={cn(
-        "fixed inset-0 z-50 flex items-center justify-center bg-scrim/20 dark:bg-scrim/45 p-gutter-md",
+        "fixed inset-0 z-50 flex items-center justify-center bg-scrim-overlay p-gutter-md",
         backdropClassName,
       )}
       onMouseDown={(event) => {

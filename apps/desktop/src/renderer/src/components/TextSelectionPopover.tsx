@@ -499,7 +499,8 @@ export function TextSelectionPopover({
       }
       className={cn(
         "fixed z-40",
-        !popoverPosition && "left-1/2 top-24 -translate-x-1/2 w-[16rem] max-w-[calc(100vw-2rem)]",
+        !popoverPosition &&
+          "left-1/2 top-24 -translate-x-1/2 w-(--tq-layout-popover-selection-width) max-w-(--tq-layout-popover-max-width-viewport)",
       )}
     >
       <Popover
@@ -622,7 +623,7 @@ export function TextSelectionPopover({
       {open && hoverTooltip ? (
         <div
           role="tooltip"
-          className="pointer-events-none fixed z-50 max-w-[12rem] whitespace-nowrap rounded-control bg-on-surface px-2 py-1 font-ui text-label-md text-background shadow-card"
+          className="pointer-events-none fixed z-50 max-w-(--tq-layout-popover-selection-tooltip-max-width) whitespace-nowrap rounded-control bg-on-surface px-2 py-1 font-ui text-label-md text-background shadow-card"
           style={{
             left: hoverTooltip.left,
             top: hoverTooltip.top,

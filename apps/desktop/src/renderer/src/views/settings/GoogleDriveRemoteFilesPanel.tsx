@@ -95,13 +95,15 @@ export function GoogleDriveRemoteFilesPanel({
       className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2"
     >
       <div className="flex flex-col gap-0.5">
-        <button
+        <Button
+          size="unstyled"
+          variant="utility"
           type="button"
           aria-expanded={remoteFilesOpen}
           aria-controls={panelId}
           aria-label={remoteFilesOpen ? "Hide remote files" : "View remote files"}
           onClick={onToggle}
-          className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+          className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon icon={Eye} size="xs" className="text-on-surface-variant" />
           <span className="font-label text-label-md text-on-surface">Remote files</span>
@@ -110,8 +112,8 @@ export function GoogleDriveRemoteFilesPanel({
             size="xs"
             className="text-on-surface-variant"
           />
-        </button>
-        <p className="m-0 pl-4 font-ui text-[11px] leading-snug text-on-surface-variant">
+        </Button>
+        <p className="m-0 pl-4 font-ui text-ui-sm leading-snug text-on-surface-variant">
           {GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION}
         </p>
       </div>
@@ -126,7 +128,7 @@ export function GoogleDriveRemoteFilesPanel({
           <output
             aria-live="polite"
             aria-busy="true"
-            className="flex items-center gap-1.5 font-ui text-[11px] leading-snug text-on-surface-variant"
+            className="flex items-center gap-1.5 font-ui text-ui-sm leading-snug text-on-surface-variant"
           >
             <Icon icon={LoaderCircle} size="sm" className="animate-spin" />
             <span>{GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY}</span>
@@ -134,12 +136,12 @@ export function GoogleDriveRemoteFilesPanel({
         ) : remoteFilesOpen &&
           remoteFilesState.status === "listed" &&
           remoteFilesState.files.length === 0 ? (
-          <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+          <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
             {GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY}
           </p>
         ) : remoteFilesOpen && remoteFilesState.status === "listed" ? (
           <div className="flex flex-col gap-1.5">
-            <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+            <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
               {`${formatRemoteFileCount(remoteFilesState.files.length)} in Google Drive’s hidden app data folder.`}
             </p>
             {groupRemoteFiles(remoteFilesState.files).map((group) => (
@@ -153,12 +155,12 @@ export function GoogleDriveRemoteFilesPanel({
                   <h4 className="m-0 font-label text-label-md font-semibold text-on-surface">
                     {group.label}
                   </h4>
-                  <span className="font-mono text-[11px] leading-snug text-on-surface-variant">
+                  <span className="font-mono text-mono-sm leading-snug text-on-surface-variant">
                     {formatRemoteFileCount(group.count)}
                   </span>
                 </div>
                 {group.folder ? (
-                  <span className="font-mono text-[11px] leading-snug text-on-surface-variant">
+                  <span className="font-mono text-mono-sm leading-snug text-on-surface-variant">
                     {group.folder}
                   </span>
                 ) : null}
@@ -166,7 +168,7 @@ export function GoogleDriveRemoteFilesPanel({
                   {group.files.map((name) => (
                     <li
                       key={name}
-                      className="break-all font-mono text-[11px] leading-snug text-on-surface"
+                      className="break-all font-mono text-mono-sm leading-snug text-on-surface"
                     >
                       {name}
                     </li>
@@ -185,7 +187,7 @@ export function GoogleDriveRemoteFilesPanel({
                   : "alert"
               }
               className={cn(
-                "m-0 font-ui text-[11px] leading-snug",
+                "m-0 font-ui text-ui-sm leading-snug",
                 remoteFilesState.reason === "cancelled" ||
                   remoteFilesState.reason === "disconnected"
                   ? "text-on-surface-variant"

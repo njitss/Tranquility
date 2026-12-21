@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Icon,
+  IconButton,
   Input,
   Plus,
   cn,
@@ -214,15 +215,17 @@ export function CollectionTree({
                   )}
                 >
                   {hasChildren ? (
-                    <button
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
                       type="button"
                       aria-label={`${expanded ? "Collapse" : "Expand"} ${collection.name}`}
                       aria-expanded={expanded}
                       onClick={() => onToggleCollectionExpanded(collection.id)}
-                      className="w-5 h-6 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <Icon icon={expanded ? ChevronDown : ChevronRight} size="xs" />
-                    </button>
+                    </IconButton>
                   ) : (
                     <span aria-hidden="true" className="w-5 h-6 shrink-0" />
                   )}
@@ -234,7 +237,9 @@ export function CollectionTree({
                         : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
                     )}
                   >
-                    <button
+                    <Button
+                      size="unstyled"
+                      variant="utility"
                       type="button"
                       aria-label={`Change icon for Collection ${collection.name}`}
                       aria-haspopup="dialog"
@@ -249,15 +254,17 @@ export function CollectionTree({
                           isActive && collection.icon === null ? "text-primary" : undefined
                         }
                       />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      size="unstyled"
+                      variant="utility"
                       type="button"
                       onClick={() => onSelectCollection(collection.id)}
                       aria-current={isActive ? "page" : undefined}
                       className="flex-1 min-w-0 pl-1 pr-gutter-sm py-1.5 rounded-r-sm inline-flex items-center text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                     >
                       <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                    </button>
+                    </Button>
                   </div>
                   <CollectionOptionsMenu
                     collection={collection}
@@ -270,15 +277,17 @@ export function CollectionTree({
                     registerTrigger={registerCollectionTrigger}
                   />
                   {canCreateInside ? (
-                    <button
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
                       type="button"
                       aria-label={`New Collection Inside ${collection.name}`}
                       title="New Collection Inside"
                       onClick={() => onOpenCreationForm(collection.id)}
-                      className="w-5 h-5 rounded-sm inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-primary shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <Icon icon={Plus} size="xs" />
-                    </button>
+                    </IconButton>
                   ) : null}
                 </div>
               )}

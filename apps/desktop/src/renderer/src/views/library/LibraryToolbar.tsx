@@ -1,4 +1,4 @@
-import { Button, Icon, Library, List, Plus, cn } from "@tranquility/design-system";
+import { Button, Icon, Input, Library, List, Plus, Select, cn } from "@tranquility/design-system";
 import type { BookSortBy } from "@tranquility/shared";
 
 export type LibraryViewMode = "grid" | "list";
@@ -31,7 +31,7 @@ export function LibraryToolbar({
 }: LibraryToolbarProps) {
   return (
     <div className="flex items-center justify-end gap-gutter-sm">
-      <select
+      <Select
         aria-label="Sort books"
         value={sortBy}
         onChange={(event) => onSortChange(event.target.value as BookSortBy)}
@@ -42,7 +42,7 @@ export function LibraryToolbar({
             {option.label}
           </option>
         ))}
-      </select>
+      </Select>
 
       <div
         role="radiogroup"
@@ -59,14 +59,16 @@ export function LibraryToolbar({
           return (
             <label
               key={option.value}
+              htmlFor={`library-view-mode-${option.value}`}
               className={cn(
                 "inline-flex items-center justify-center w-7 h-6 rounded-sm transition-colors duration-state-change cursor-pointer focus-within:outline-2 focus-within:outline-primary",
                 selected
-                  ? "bg-surface-container-lowest dark:bg-surface-container-high text-on-surface shadow-sm"
+                  ? "bg-surface-bright text-on-surface shadow-control"
                   : "text-on-surface-variant hover:text-on-surface",
               )}
             >
-              <input
+              <Input
+                id={`library-view-mode-${option.value}`}
                 type="radio"
                 name={viewModeGroupName}
                 value={option.value}

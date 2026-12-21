@@ -34,9 +34,7 @@ export function ContinueReadingCard({ book, onResume }: ContinueReadingCardProps
           className={cn(
             "w-11 h-16 rounded-sm overflow-hidden shrink-0 border flex flex-col justify-between",
             coverUrl ? "p-0" : "p-gutter-xs",
-            tone.isLight
-              ? "border-outline-variant/60 dark:border-outline-variant/40"
-              : "border-outline-variant/40",
+            tone.isLight ? "border-outline-variant/60" : "border-outline-variant/40",
             BOOK_SPINE_SHADOW_CLASS,
           )}
           style={{ backgroundColor: tone.background, color: tone.foreground }}

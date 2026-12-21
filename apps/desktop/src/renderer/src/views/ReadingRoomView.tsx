@@ -4,6 +4,7 @@ import {
   cn,
   resolveAppTheme,
   resolveReaderTheme,
+  resolveTokenLength,
   tokens,
   useSystemPrefersDark,
   useThemeOverrides,
@@ -77,7 +78,11 @@ import {
   type BookSearchState,
   runBookSearch,
 } from "./reading-room/book-search.js";
-import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
+import {
+  FONT_FAMILY_MAP,
+  readDocumentRootFontSizePx,
+  resolveReaderTextAlign,
+} from "./reading-room/foliate-helpers.js";
 import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
 import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
 import { resolveReadAloudChapterForSection } from "./reading-room/read-aloud-chapters.js";
@@ -105,13 +110,21 @@ function createIdleBookSearchState(query = ""): BookSearchState {
 }
 
 const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
-  tight: "max(2.5rem, 4vw)",
-  standard: "max(3rem, 9vw)",
-  wide: "max(3.5rem, 16vw)",
+  tight: "var(--tq-layout-reader-margin-tight)",
+  standard: "var(--tq-layout-reader-margin-standard)",
+  wide: "var(--tq-layout-reader-margin-wide)",
 };
 
+function resolveLayoutPx(token: string, viewport?: ViewportSize): number {
+  return resolveTokenLength(token, {
+    rootFontSize: readDocumentRootFontSizePx(),
+    viewportWidth: viewport?.width ?? (typeof window !== "undefined" ? window.innerWidth : 0),
+    viewportHeight: viewport?.height ?? (typeof window !== "undefined" ? window.innerHeight : 0),
+  });
+}
+
 function pxToRel(px: number, unit: "rem" | "em"): string {
-  return `${Number((px / 16).toFixed(3))}${unit}`;
+  return `${Number((px / readDocumentRootFontSizePx()).toFixed(3))}${unit}`;
 }
 
 const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});
@@ -363,8 +376,16 @@ export function buildSpreads(
 ): ReaderSpread[] {
   const ordered = [...chapters].sort((a, b) => a.order - b.order);
   const activeViewport = viewport && viewport.width > 0 && viewport.height > 0 ? viewport : null;
+  const singleColumnBreakpoint = resolveTokenLength(
+    tokens.layout.reader["breakpoint-single-column"],
+  );
+  const singleHeightBreakpoint = resolveTokenLength(
+    tokens.layout.reader["breakpoint-single-height"],
+  );
   const isSingleColumn =
-    activeViewport !== null && (activeViewport.width < 960 || activeViewport.height < 580);
+    activeViewport !== null &&
+    (activeViewport.width < singleColumnBreakpoint ||
+      activeViewport.height < singleHeightBreakpoint);
   const pagesPerSpread = isSingleColumn ? 1 : 2;
 
   let availableHeight = 0;
@@ -373,20 +394,46 @@ export function buildSpreads(
 
   if (activeViewport) {
     const marginRatio =
-      formatting.margins === "tight" ? 0.04 : formatting.margins === "wide" ? 0.16 : 0.09;
-    const minMargin = formatting.margins === "tight" ? 40 : formatting.margins === "wide" ? 56 : 48;
+      formatting.margins === "tight"
+        ? tokens.layout.reader["margin-ratio-tight"]
+        : formatting.margins === "wide"
+          ? tokens.layout.reader["margin-ratio-wide"]
+          : tokens.layout.reader["margin-ratio-standard"];
+    const minMargin =
+      formatting.margins === "tight"
+        ? resolveLayoutPx(tokens.layout.reader["margin-min-tight"], activeViewport)
+        : formatting.margins === "wide"
+          ? resolveLayoutPx(tokens.layout.reader["margin-min-wide"], activeViewport)
+          : resolveLayoutPx(tokens.layout.reader["margin-min-standard"], activeViewport);
     const marginPx = Math.max(minMargin, activeViewport.width * marginRatio);
-    const contentWidth = Math.max(240, activeViewport.width - marginPx * 2);
+    const minContentWidth = resolveLayoutPx(
+      tokens.layout.reader["min-content-width"],
+      activeViewport,
+    );
+    const minColumnWidth = resolveLayoutPx(
+      tokens.layout.reader["min-column-width"],
+      activeViewport,
+    );
+    const contentWidth = Math.max(minContentWidth, activeViewport.width - marginPx * 2);
     const columnWidth = isSingleColumn
       ? contentWidth
-      : Math.max(200, (contentWidth - formatting.columnGapPx) / 2);
-    const charWidth =
-      formatting.fontSizePx *
-      (formatting.fontFamily === "red-hat-mono" && !formatting.publisherFont ? 0.6 : 0.45);
+      : Math.max(minColumnWidth, (contentWidth - formatting.columnGapPx) / 2);
+    const charWidthRatio =
+      formatting.fontFamily === "red-hat-mono" && !formatting.publisherFont
+        ? tokens.layout.reader["char-width-ratio-mono"]
+        : tokens.layout.reader["char-width-ratio-serif"];
+    const charWidth = formatting.fontSizePx * charWidthRatio;
     charsPerLine = Math.max(20, Math.floor(columnWidth / charWidth));
     lineHeightPx = formatting.fontSizePx * formatting.lineHeight;
-    // Account for pt-14 (56px) + pb-14 (56px) + 4px buffer
-    availableHeight = Math.max(160, activeViewport.height - 116);
+    const viewportOffset = resolveLayoutPx(
+      tokens.layout.reader["pagination-viewport-offset"],
+      activeViewport,
+    );
+    const minAvailableHeight = resolveLayoutPx(
+      tokens.layout.reader["min-available-height"],
+      activeViewport,
+    );
+    availableHeight = Math.max(minAvailableHeight, activeViewport.height - viewportOffset);
   }
 
   const spreads: ReaderSpread[] = [];
@@ -2092,6 +2139,11 @@ export function ReadingRoomView({
   };
 
   const headerVisible = headerHovered || headerFocused || activePopover !== null;
+  const spreadUsesTwoColumns =
+    canvasSize.width >= resolveLayoutPx(tokens.layout.reader["breakpoint-single-column"]) &&
+    canvasSize.height >= resolveLayoutPx(tokens.layout.reader["breakpoint-single-height"]);
+  const headerZoneHeight = resolveLayoutPx(tokens.layout.reader["header-zone-height"]);
+  const headerZoneWidth = resolveLayoutPx(tokens.layout.reader["header-zone-width"]);
 
   return (
     <section
@@ -2101,7 +2153,8 @@ export function ReadingRoomView({
       data-theme={readerThemeOverride}
       data-zen-mode={formatting.zenMode ? "true" : undefined}
       onMouseMove={(event) => {
-        const inHeaderZone = event.clientY <= 56 && event.clientX >= window.innerWidth - 256;
+        const inHeaderZone =
+          event.clientY <= headerZoneHeight && event.clientX >= window.innerWidth - headerZoneWidth;
         setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));
       }}
       className="relative h-screen w-screen overflow-hidden flex flex-col bg-background text-on-surface transition-colors duration-theme-crossfade"
@@ -2243,7 +2296,10 @@ export function ReadingRoomView({
               data-testid="reader-spread-grid"
               onMouseUp={handleSpreadMouseUp}
               style={{ columnGap: pxToRel(formatting.columnGapPx, "em") }}
-              className="my-auto grid grid-cols-1 [@media(min-width:960px)_and_(min-height:580px)]:grid-cols-2 gap-y-gutter-xl w-full"
+              className={cn(
+                "my-auto grid gap-y-gutter-xl w-full",
+                spreadUsesTwoColumns ? "grid-cols-2" : "grid-cols-1",
+              )}
             >
               {leftPage ? (
                 <ReaderSpreadPage
@@ -2271,10 +2327,7 @@ export function ReadingRoomView({
                   onOpenExistingHighlight={handleOpenExistingHighlight}
                 />
               ) : (
-                <div
-                  aria-hidden="true"
-                  className="hidden [@media(min-width:960px)_and_(min-height:580px)]:block"
-                />
+                <div aria-hidden="true" className={spreadUsesTwoColumns ? "block" : "hidden"} />
               )}
             </div>
           )}

@@ -38,7 +38,6 @@ import { ThemeLibraryPicker } from "./ThemeLibraryPicker.js";
 import { ThemeModalHeader } from "./ThemeModalHeader.js";
 import { ThemeNameBaseEditor } from "./ThemeNameBaseEditor.js";
 import { ThemeRoleColorList } from "./ThemeRoleColorList.js";
-import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 export const READER_THEME_NAME_ERRORS = {
   empty: "Enter a theme name.",
@@ -920,14 +919,14 @@ function ReaderThemeModalContent({
                 <div className="flex items-baseline justify-between gap-2">
                   <h4
                     data-testid="reader-preview-heading"
-                    className="m-0 text-[15px] font-semibold"
+                    className="m-0 text-ui-md font-semibold"
                     style={{ fontFamily: previewFontFamily }}
                   >
                     Chapter IV · Quiet Rooms
                   </h4>
                   <span
                     data-testid="reader-preview-page"
-                    className="font-mono text-[11px] tabular-nums"
+                    className="font-mono text-mono-sm tabular-nums"
                     style={{ color: resolvedColors.mutedText }}
                   >
                     Page 142

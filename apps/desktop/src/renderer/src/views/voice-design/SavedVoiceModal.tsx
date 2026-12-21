@@ -3,6 +3,7 @@ import {
   Field,
   FieldLabel,
   Icon,
+  IconButton,
   Input,
   Modal,
   Pause,
@@ -218,7 +219,7 @@ export function SavedVoiceModal({
       open={open}
       onOpenChange={(next) => !next && onClose()}
       aria-labelledby={titleId}
-      className="max-w-[360px] p-gutter-md gap-gutter-sm"
+      className="max-w-(--tq-layout-voice-design-modal-max-width) p-gutter-md gap-gutter-sm"
     >
       {!editing ? (
         <>
@@ -238,50 +239,54 @@ export function SavedVoiceModal({
                 <div className="flex items-center gap-1.5">
                   <h2
                     id={titleId}
-                    className="font-title text-[14px] leading-snug font-semibold text-on-surface truncate m-0"
+                    className="font-title text-label-lg leading-snug font-semibold text-on-surface truncate m-0"
                   >
                     {voice.name}
                   </h2>
                   {isActive ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary font-label text-[11px] leading-tight font-semibold shrink-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary font-label text-label-md leading-tight font-semibold shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
                       <span>Active</span>
                     </span>
                   ) : null}
                 </div>
-                <span className="font-mono text-[11px] leading-tight tabular-nums text-on-surface-variant">
+                <span className="font-mono text-mono-sm leading-tight tabular-nums text-on-surface-variant">
                   {sourceLabel} · {getLanguageLabel(voice.language)} · 24 kHz · {durationLabel}
                 </span>
               </div>
             </div>
 
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               onClick={onClose}
               aria-label="Close voice details"
-              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+              className="bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={X} size="sm" />
-            </button>
+            </IconButton>
           </div>
 
           {snippet ? (
-            <p className="font-ui text-[13px] leading-snug text-on-surface-variant text-pretty m-0">
+            <p className="font-ui text-ui-sm leading-snug text-on-surface-variant text-pretty m-0">
               {snippet}
             </p>
           ) : null}
 
           <div className="rounded-control bg-transparent border border-outline-variant/80 px-2.5 py-1.5 flex items-center gap-2">
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               onClick={() => void handleTogglePlay()}
               aria-label={playing ? "Pause voice preview" : "Play voice preview"}
-              className="w-7 h-7 bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+              className="bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={playing ? Pause : Play} size="sm" />
-            </button>
+            </IconButton>
             <WaveformBars count={9} playing={playing} />
-            <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant shrink-0">
+            <span className="font-mono text-mono-sm leading-none tabular-nums text-on-surface-variant shrink-0">
               {durationLabel}
             </span>
           </div>
@@ -299,7 +304,7 @@ export function SavedVoiceModal({
                 size="sm"
                 disabled={isActive}
                 onClick={() => void handleActivate()}
-                className="rounded-control px-3 py-1.5 text-[12px] leading-tight font-semibold"
+                className="rounded-control px-3 py-1.5 text-ui-sm leading-tight font-semibold"
               >
                 {isActive ? "Active in Read-Aloud" : "Use in Read-Aloud"}
               </Button>
@@ -310,7 +315,7 @@ export function SavedVoiceModal({
                     size="sm"
                     disabled={deleting}
                     onClick={() => void handleDelete()}
-                    className="rounded-control px-2.5 py-1.5 text-[12px] leading-tight"
+                    className="rounded-control px-2.5 py-1.5 text-ui-sm leading-tight"
                   >
                     {deleting ? "Discarding…" : "Confirm Discard"}
                   </Button>
@@ -319,30 +324,34 @@ export function SavedVoiceModal({
                     size="sm"
                     disabled={deleting}
                     onClick={() => setConfirmDelete(false)}
-                    className="rounded-control px-2 py-1.5 text-[12px] leading-tight"
+                    className="rounded-control px-2 py-1.5 text-ui-sm leading-tight"
                   >
                     Cancel
                   </Button>
                 </>
               ) : (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   type="button"
                   onClick={() => setConfirmDelete(true)}
-                  className="px-2.5 py-1.5 rounded-control bg-transparent border border-outline-variant/80 text-error hover:bg-error/10 font-label text-[12px] leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  className="px-2.5 py-1.5 rounded-control bg-transparent border border-outline-variant/80 text-error hover:bg-error/10 font-label text-label-md leading-tight font-medium transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   Discard
-                </button>
+                </Button>
               )}
             </div>
 
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               aria-label="Edit voice"
               onClick={() => setEditing(true)}
-              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+              className="bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
             >
               <Icon icon={PenLine} size="sm" />
-            </button>
+            </IconButton>
           </div>
         </>
       ) : (
@@ -350,18 +359,20 @@ export function SavedVoiceModal({
           <div className="flex items-center justify-between gap-2">
             <h2
               id={titleId}
-              className="font-title text-[14px] leading-snug font-semibold text-on-surface m-0"
+              className="font-title text-label-lg leading-snug font-semibold text-on-surface m-0"
             >
               Edit Voice
             </h2>
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               onClick={onClose}
               aria-label="Close voice details"
-              className="w-7 h-7 rounded-control bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+              className="bg-transparent border-0 inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary shrink-0"
             >
               <Icon icon={X} size="sm" />
-            </button>
+            </IconButton>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
@@ -371,7 +382,7 @@ export function SavedVoiceModal({
                 id="modal-voice-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                className="bg-surface-card dark:bg-surface-container"
+                className="bg-surface-container-low"
               />
             </Field>
             <Field>
@@ -380,7 +391,7 @@ export function SavedVoiceModal({
                 id="modal-voice-lang"
                 value={language}
                 onChange={(event) => setLanguage(event.target.value)}
-                className="bg-surface-card dark:bg-surface-container"
+                className="bg-surface-container-low"
               >
                 {VOICE_LANGUAGE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -399,7 +410,7 @@ export function SavedVoiceModal({
               value={description}
               placeholder="Optional voice notes or timbre description"
               onChange={(event) => setDescription(event.target.value)}
-              className="bg-surface-card dark:bg-surface-container resize-none"
+              className="bg-surface-container-low resize-none"
             />
           </Field>
 
@@ -411,7 +422,7 @@ export function SavedVoiceModal({
               value={refText}
               placeholder="Optional reference transcript for cloning"
               onChange={(event) => setRefText(event.target.value)}
-              className="bg-surface-card dark:bg-surface-container resize-none"
+              className="bg-surface-container-low resize-none"
             />
           </Field>
 
@@ -424,7 +435,9 @@ export function SavedVoiceModal({
               aria-label="Orb Palette"
             >
               {ORB_PALETTES.map((palette) => (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   key={palette}
                   type="button"
                   aria-pressed={orbPalette === palette}
@@ -444,7 +457,7 @@ export function SavedVoiceModal({
                     animate={false}
                     className="w-6 h-6 rounded-full"
                   />
-                </button>
+                </Button>
               ))}
             </fieldset>
           </div>
@@ -474,7 +487,7 @@ export function SavedVoiceModal({
               size="sm"
               disabled={saving || !name.trim()}
               onClick={() => void handleSave()}
-              className="rounded-control px-3 py-1.5 text-[12px] leading-tight font-semibold"
+              className="rounded-control px-3 py-1.5 text-ui-sm leading-tight font-semibold"
             >
               {saving ? "Saving…" : "Save Changes"}
             </Button>

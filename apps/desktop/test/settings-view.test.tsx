@@ -1737,13 +1737,19 @@ describe("SettingsView", () => {
 
     const download = within(row).getByRole("button", { name: "Download update v0.2.0" });
     expect(download).toHaveAttribute("title", "Download update v0.2.0");
-    expect(download).toHaveClass("w-7", "h-7");
+    expect(download).toHaveClass(
+      "w-(--tq-layout-control-icon-md)",
+      "h-(--tq-layout-control-icon-md)",
+    );
     const releaseNotes = within(row).getByRole("button", { name: "View release notes" });
     expect(releaseNotes).toHaveAttribute("title", "View v0.2.0 release notes on GitHub");
-    expect(releaseNotes).toHaveClass("w-7", "h-7");
+    expect(releaseNotes).toHaveClass(
+      "w-(--tq-layout-control-icon-md)",
+      "h-(--tq-layout-control-icon-md)",
+    );
     const check = within(row).getByRole("button", { name: "Check for updates" });
     expect(check).toHaveAttribute("title", "Check for updates");
-    expect(check).toHaveClass("w-7", "h-7");
+    expect(check).toHaveClass("w-(--tq-layout-control-icon-md)", "h-(--tq-layout-control-icon-md)");
 
     fireEvent.click(download);
     fireEvent.click(releaseNotes);

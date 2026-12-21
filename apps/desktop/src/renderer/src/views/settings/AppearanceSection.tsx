@@ -6,8 +6,10 @@ import {
   ChevronRight,
   Contrast,
   Icon,
+  IconButton,
   Palette,
   PenLine,
+  SectionHeader,
   SegmentedControl,
   Select,
   cn,
@@ -661,24 +663,23 @@ export function AppearanceSection({
   return (
     <Card variant="shell" data-testid="appearance-section">
       <div className="flex flex-col gap-gutter-sm">
-        <div className="flex items-center justify-between gap-2 px-1.5 py-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon icon={Palette} size="sm" className="shrink-0 text-on-surface-variant" />
-            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-              Appearance
-            </h2>
+        <SectionHeader
+          title="Appearance"
+          icon={Palette}
+          className="px-1.5 py-1"
+          trailing={
             <Badge
               data-testid="appearance-status-badge"
               aria-hidden="true"
               variant="status"
               tone="neutral"
-              className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
+              className="gap-1 px-2 py-0.5 font-mono text-mono-sm leading-tight text-on-surface"
             >
-              <Icon icon={Contrast} size={12} className="text-primary" />
+              <Icon icon={Contrast} size="xs" className="text-primary" />
               <span>{APPEARANCE_MODE_LABELS[displayedMode] ?? "System"}</span>
             </Badge>
-          </div>
-        </div>
+          }
+        />
 
         <div className="flex flex-col gap-2.5">
           {showAppAppearance ? (
@@ -732,16 +733,18 @@ export function AppearanceSection({
                       <option value="system">System</option>
                       <option value="custom">Custom</option>
                     </Select>
-                    <button
+                    <IconButton
+                      variant="ghost"
+                      size="md"
                       ref={brushRef}
                       type="button"
                       aria-label="Edit App Theme"
                       title="Edit App Theme"
                       onClick={openThemeModal}
-                      className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <Icon icon={Brush} size="sm" />
-                    </button>
+                    </IconButton>
                   </div>
                 </div>
 
@@ -779,7 +782,7 @@ export function AppearanceSection({
                           <Select
                             id="app-custom-light-theme-select"
                             data-testid="app-custom-light-theme-select"
-                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            className="w-44 py-1 font-ui text-ui-sm leading-snug"
                             value={selectedAppLightThemeId}
                             onChange={(event) =>
                               handleSelectAppPairTheme("light", event.target.value)
@@ -808,7 +811,7 @@ export function AppearanceSection({
                           <Select
                             id="app-custom-dark-theme-select"
                             data-testid="app-custom-dark-theme-select"
-                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            className="w-44 py-1 font-ui text-ui-sm leading-snug"
                             value={selectedAppDarkThemeId}
                             onChange={(event) =>
                               handleSelectAppPairTheme("dark", event.target.value)
@@ -840,7 +843,7 @@ export function AppearanceSection({
                           <Select
                             id="app-custom-preset-select"
                             data-testid="app-custom-preset-select"
-                            className="w-44 py-1 font-ui text-[12px] leading-snug"
+                            className="w-44 py-1 font-ui text-ui-sm leading-snug"
                             value={selectedCustomAppThemeId}
                             onChange={(event) => handleSelectCustomAppTheme(event.target.value)}
                           >
@@ -850,15 +853,17 @@ export function AppearanceSection({
                               </option>
                             ))}
                           </Select>
-                          <button
+                          <IconButton
+                            variant="ghost"
+                            size="md"
                             type="button"
                             aria-label="Edit selected app theme"
                             title="Edit selected app theme"
                             onClick={openThemeModal}
-                            className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                            className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                           >
                             <Icon icon={PenLine} size="sm" />
-                          </button>
+                          </IconButton>
                         </div>
                       </div>
                     )}
@@ -917,16 +922,18 @@ export function AppearanceSection({
                         <option value="system">System</option>
                         <option value="custom">Custom</option>
                       </Select>
-                      <button
+                      <IconButton
+                        variant="ghost"
+                        size="md"
                         ref={readerBrushRef}
                         type="button"
                         aria-label="Manage E-Reader Themes"
                         title="Manage E-Reader Themes"
                         onClick={openReaderThemeModal}
-                        className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                        className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         <Icon icon={Brush} size="sm" />
-                      </button>
+                      </IconButton>
                     </div>
                   </div>
 
@@ -963,7 +970,7 @@ export function AppearanceSection({
                             <Select
                               id="reader-custom-light-theme-select"
                               data-testid="reader-custom-light-theme-select"
-                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              className="w-44 py-1 font-ui text-ui-sm leading-snug"
                               value={selectedReaderLightThemeId}
                               onChange={(event) =>
                                 handleSelectReaderPairTheme("light", event.target.value)
@@ -992,7 +999,7 @@ export function AppearanceSection({
                             <Select
                               id="reader-custom-dark-theme-select"
                               data-testid="reader-custom-dark-theme-select"
-                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              className="w-44 py-1 font-ui text-ui-sm leading-snug"
                               value={selectedReaderDarkThemeId}
                               onChange={(event) =>
                                 handleSelectReaderPairTheme("dark", event.target.value)
@@ -1024,7 +1031,7 @@ export function AppearanceSection({
                             <Select
                               id="reader-custom-preset-select"
                               data-testid="reader-custom-preset-select"
-                              className="w-44 py-1 font-ui text-[12px] leading-snug"
+                              className="w-44 py-1 font-ui text-ui-sm leading-snug"
                               value={selectedCustomReaderThemeId}
                               onChange={(event) =>
                                 handleSelectCustomReaderTheme(event.target.value)
@@ -1036,15 +1043,17 @@ export function AppearanceSection({
                                 </option>
                               ))}
                             </Select>
-                            <button
+                            <IconButton
+                              variant="ghost"
+                              size="md"
                               type="button"
                               aria-label="Edit selected reader theme"
                               title="Edit selected reader theme"
                               onClick={openReaderThemeModal}
-                              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                              className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                             >
                               <Icon icon={PenLine} size="sm" />
-                            </button>
+                            </IconButton>
                           </div>
                         </div>
                       )}

@@ -184,7 +184,12 @@ describe("AppShell", () => {
       expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();
 
       const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
-      expect(sidebar).toHaveClass("h-full", "w-64", "pt-10", "bg-surface-low");
+      expect(sidebar).toHaveClass(
+        "h-full",
+        "w-64",
+        "pt-(--tq-layout-window-titlebar-height)",
+        "bg-surface-low",
+      );
       expect(
         sidebar.querySelector('[class*="absolute"][class*="-webkit-app-region:drag"]'),
       ).not.toBeNull();
@@ -394,8 +399,8 @@ describe("AppShell", () => {
       });
       expect(fictionToggle).toHaveAttribute("aria-expanded", "true");
       expect(harryToggle).toHaveAttribute("aria-expanded", "true");
-      expect(fictionToggle).toHaveClass("w-5", "shrink-0");
-      expect(harryToggle).toHaveClass("w-5", "shrink-0");
+      expect(fictionToggle).toHaveClass("w-(--tq-layout-control-icon-xs)", "shrink-0");
+      expect(harryToggle).toHaveClass("w-(--tq-layout-control-icon-xs)", "shrink-0");
       expect((fictionRow.firstElementChild as HTMLElement).firstElementChild).toBe(fictionToggle);
       expect((harryRow.firstElementChild as HTMLElement).firstElementChild).toBe(harryToggle);
 

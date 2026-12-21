@@ -547,13 +547,15 @@ export function HighlightColorsSection({
     >
       <div className="flex flex-col gap-0.5">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <button
+          <Button
+            size="unstyled"
+            variant="utility"
             id={triggerId}
             type="button"
             aria-expanded={isExpanded}
             aria-controls={panelId}
             onClick={() => setExpanded((prev) => !prev)}
-            className="self-start rounded px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change group min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+            className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container-low/70 transition-colors duration-state-change group min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
           >
             <Icon
               icon={Palette}
@@ -577,12 +579,12 @@ export function HighlightColorsSection({
                 isExpanded && "rotate-90",
               )}
             />
-          </button>
+          </Button>
           <InfoTooltip label="About Highlight Colors">
             <span>Manage the highlight palette used across your Library and EPUB Reader.</span>
           </InfoTooltip>
         </div>
-        <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+        <p className="m-0 font-ui text-ui-sm text-on-surface-variant">
           Manage the highlight palette used across your Library and EPUB Reader.
         </p>
       </div>

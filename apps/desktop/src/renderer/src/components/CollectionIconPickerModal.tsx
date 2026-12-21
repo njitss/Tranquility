@@ -277,7 +277,7 @@ export function CollectionIconPickerModal({
               Icon color
             </Text>
             <div className="flex items-center gap-2 shrink-0">
-              <input
+              <Input
                 type="text"
                 value={hexDraft}
                 aria-label="Lucide icon hex color"
@@ -288,10 +288,12 @@ export function CollectionIconPickerModal({
                 className="w-20 bg-transparent border-0 p-0 text-right font-mono text-mono-sm uppercase text-on-surface-variant focus:text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
               />
               <label
-                className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                htmlFor="collection-icon-color-picker"
+                className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-control cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
                 style={{ backgroundColor: resolvedSwatchColor }}
               >
-                <input
+                <Input
+                  id="collection-icon-color-picker"
                   type="color"
                   value={resolvedSwatchColor}
                   aria-label="Lucide icon color picker"
@@ -325,7 +327,9 @@ export function CollectionIconPickerModal({
             {visibleNames.map((name) => {
               const selected = draft?.kind === "lucide" && draft.name === name;
               return (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   key={name}
                   type="button"
                   aria-label={`Select Lucide icon ${name}`}
@@ -346,7 +350,7 @@ export function CollectionIconPickerModal({
                     size="sm"
                     fallback={() => <span aria-hidden="true" className="h-4 w-4" />}
                   />
-                </button>
+                </Button>
               );
             })}
           </fieldset>
@@ -394,7 +398,9 @@ export function CollectionIconPickerModal({
             {COMMON_COLLECTION_EMOJIS.map((emoji) => {
               const selected = draft?.kind === "emoji" && draft.emoji === emoji;
               return (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   key={emoji}
                   type="button"
                   aria-label={`Select emoji ${emoji}`}
@@ -403,12 +409,12 @@ export function CollectionIconPickerModal({
                   onClick={() => handleEmojiSelect(emoji)}
                   disabled={applying}
                   className={cn(
-                    "h-9 w-full rounded-default inline-flex items-center justify-center text-lg leading-none text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
+                    "h-9 w-full rounded-default inline-flex items-center justify-center text-title-lg leading-none text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
                     selected && "bg-primary/10 ring-1 ring-primary/40",
                   )}
                 >
                   {emoji}
-                </button>
+                </Button>
               );
             })}
           </fieldset>

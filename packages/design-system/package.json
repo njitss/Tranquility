@@ -22,7 +22,8 @@
     "check:tokens": "node ./scripts/build-tokens.mjs --check",
     "build": "pnpm build:tokens && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:ui-tokens": "node ./scripts/check-ui-tokens.mjs"
   },
   "dependencies": {
     "@tranquility/shared": "workspace:*",

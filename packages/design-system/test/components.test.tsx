@@ -45,7 +45,11 @@ describe("@tranquility/design-system components", () => {
     expect(primary).toHaveClass("rounded-full", "bg-primary", "text-on-primary");
 
     const icon = screen.getByRole("button", { name: "Settings" });
-    expect(icon).toHaveClass("rounded-full", "h-9", "w-9");
+    expect(icon).toHaveClass(
+      "rounded-full",
+      "h-(--tq-layout-control-icon-xl)",
+      "w-(--tq-layout-control-icon-xl)",
+    );
 
     const utility = screen.getByRole("button", { name: "Load" });
     expect(utility).toHaveClass("bg-transparent", "border-0", "text-on-surface-variant");

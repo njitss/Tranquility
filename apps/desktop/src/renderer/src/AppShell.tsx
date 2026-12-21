@@ -606,7 +606,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
           setSettingsOpen(true);
         }}
       />
-      <main className="flex-1 min-w-0 h-full px-gutter-lg pt-10 pb-gutter-lg overflow-y-auto">
+      <main className="flex-1 min-w-0 h-full px-gutter-lg pt-(--tq-layout-window-titlebar-height) pb-gutter-lg overflow-y-auto">
         {libraryFeedback ? (
           <div className="mb-gutter-md">
             <LibraryNoticeBanner

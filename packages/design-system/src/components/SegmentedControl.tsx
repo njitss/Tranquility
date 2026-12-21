@@ -82,7 +82,7 @@ export function SegmentedControl<T extends string = string>({
               isOptionDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
               size === "sm" ? "px-3 py-1 text-label-md" : "px-gutter-md py-1.5 text-label-lg",
               isSelected
-                ? "bg-surface-bright text-on-surface shadow-sm"
+                ? "bg-surface-bright text-on-surface shadow-control"
                 : "text-on-surface-variant hover:text-on-surface",
             )}
           >
