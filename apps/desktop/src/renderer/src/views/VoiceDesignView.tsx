@@ -12,6 +12,7 @@ import {
   type ModelDownloadProgressEvent,
   type PartialAppSettings,
   type TranquilityBridge,
+  customVoiceImportApplied,
 } from "@tranquility/shared";
 import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -550,11 +551,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         tone: hasRejected ? "error" : "status",
         messages: result.outcomes.map(formatImportOutcomeMessage),
       });
-      if (
-        result.outcomes.some(
-          (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
-        )
-      ) {
+      if (customVoiceImportApplied(result)) {
         await refreshVoices();
       }
     } catch {
@@ -587,6 +584,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
       ? {
           providers: desktopState.providers.tts,
           voiceDesignModelInstalled: desktopState.workerHealth?.voice_design_model_installed,
+          mockMode: desktopState.workerHealth?.mock_mode === true,
         }
       : null;
 

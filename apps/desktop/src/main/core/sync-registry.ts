@@ -1,15 +1,8 @@
 import type { SyncEntityName } from "@tranquility/shared";
 import type Database from "better-sqlite3";
 
-/**
- * `voices` becomes part of the shared SyncEntityName and snapshot contracts in
- * #492; it is registered here now so the sync-ready table columns and timestamp
- * clock stay checked as soon as the migration lands.
- */
-export type SyncReadyEntityName = SyncEntityName | "voices";
-
 export interface SyncEntityRegistration {
-  readonly entity: SyncReadyEntityName;
+  readonly entity: SyncEntityName;
   readonly tableName: string;
   readonly createdAtColumn: "created_at" | "added_at";
   readonly requiredColumns: readonly string[];

@@ -4,6 +4,7 @@ import {
   IPC_CHANNELS,
   type LibraryChangeEvent,
   type ReadAloudCommand,
+  customVoiceImportApplied,
   resolveNativeThemeSource,
 } from "@tranquility/shared";
 import {
@@ -593,11 +594,8 @@ async function bootstrapApplication(): Promise<void> {
     },
     onLibraryChanged: () => {
       broadcastLibraryChanged();
-      void appController.refreshWorker().catch(() => undefined);
     },
-    reconcileCustomVoices: () => {
-      customVoiceStore.reconcileProjections();
-    },
+    reconcileCustomVoices: () => appController.handleSyncedCustomVoiceChanges(),
     sync: syncEngine,
   });
   const pickSavePath = async (options: {
@@ -682,12 +680,7 @@ async function bootstrapApplication(): Promise<void> {
         customVoiceStore,
         pickArchivePaths: pickVoiceArchivePaths,
       });
-      if (
-        result.status === "completed" &&
-        result.outcomes.some(
-          (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
-        )
-      ) {
+      if (customVoiceImportApplied(result)) {
         await appController.syncWorkerVoices();
       }
       return result;

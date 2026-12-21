@@ -40,7 +40,7 @@ export interface LibraryBackupRestoreServiceOptions {
   readonly pickArchivePath: LibraryBackupOpenPicker;
   readonly closeReadingRoomWindows: () => void | Promise<void>;
   readonly onLibraryChanged?: () => void;
-  readonly reconcileCustomVoices?: () => void;
+  readonly reconcileCustomVoices?: () => void | Promise<void>;
   readonly sync?: LibraryRestoreSyncPort;
 }
 
@@ -204,9 +204,9 @@ export class LibraryBackupRestoreService {
     }
 
     try {
-      this.options.reconcileCustomVoices?.();
+      await this.options.reconcileCustomVoices?.();
     } catch {
-      // Custom Voice projections are derived state; the restored Library stays committed.
+      // Custom Voice reconciliation is derived state; the restored Library stays committed.
     }
     removeStagingDir(pending.stagingDir);
     try {

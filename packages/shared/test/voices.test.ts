@@ -22,6 +22,7 @@ import {
   UpdateCustomVoiceRequestSchema,
   VoiceDesignPreviewRequestSchema,
   VoiceDesignPreviewResponseSchema,
+  customVoiceImportApplied,
   pickOrbPaletteAndSeed,
 } from "../src/index.js";
 import { IPC_CHANNELS as DirectIpcChannels } from "../src/ipc-channels.js";
@@ -356,6 +357,27 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(() =>
       CustomVoiceImportResultSchema.parse({ status: "completed", outcomes: [{}] }),
     ).toThrow();
+
+    expect(
+      customVoiceImportApplied(
+        CustomVoiceImportResultSchema.parse({ status: "completed", outcomes }),
+      ),
+    ).toBe(true);
+    expect(
+      customVoiceImportApplied(
+        CustomVoiceImportResultSchema.parse({
+          status: "completed",
+          outcomes: outcomes.slice(2),
+        }),
+      ),
+    ).toBe(false);
+    expect(customVoiceImportApplied({ status: "cancelled" })).toBe(false);
+    expect(
+      customVoiceImportApplied({
+        status: "error",
+        message: CUSTOM_VOICE_IMPORT_FAILED_MESSAGE,
+      }),
+    ).toBe(false);
   });
 
   it("exposes Custom Voice and mic permission channels in Zod-free ipc-channels", () => {

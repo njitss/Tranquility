@@ -9,16 +9,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CustomVoice, SyncCustomVoiceRecord } from "@tranquility/shared";
+import type { CustomVoice, SyncCustomVoiceRecord, TTSSettings } from "@tranquility/shared";
 import {
   CustomVoiceSchema,
+  DEFAULT_APP_SETTINGS,
   LIBRARY_BACKUP_FORMAT,
   LibraryBackupManifestSchema,
   LibraryBackupRecordsSchema,
   SyncRecordsSchema,
+  resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+import { reconcileSyncedCustomVoices } from "../src/main/core/custom-voice-reconciliation.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import {
   exportLibraryBackup,
@@ -37,6 +40,8 @@ import {
   makeParts,
   makeRecords,
 } from "./helpers/library-backup-validation-fixtures.js";
+import { createTestProviders } from "./helpers/provider-fixtures.js";
+import { createTestWorkerHealth } from "./helpers/voice-design-fixtures.js";
 import { readZipEntries } from "./helpers/zip-test-helper.js";
 
 const toCustomVoice = (record: SyncCustomVoiceRecord): CustomVoice =>
@@ -62,6 +67,10 @@ const emptySeed = {
   highlights: [],
   notes: [],
   bookmarks: [],
+};
+
+const expectBytesEqual = (actual: Uint8Array, expected: Uint8Array): void => {
+  expect(Buffer.from(actual).equals(Buffer.from(expected))).toBe(true);
 };
 
 describe("Library backup Custom Voices", () => {
@@ -141,7 +150,7 @@ describe("Library backup Custom Voices", () => {
   it("exports active Custom Voice records and deduplicated audio blobs in a format-6 archive", async () => {
     const { repo } = await openRepo();
     const sharedWav = createTestVoiceWav({ durationSec: 4, noise: true });
-    const retiredWav = createTestVoiceWav({ durationSec: 5, noise: true });
+    const retiredWav = createTestVoiceWav({ durationSec: 3 });
     const sharedSha = sha256(sharedWav);
 
     insertVoice(
@@ -202,7 +211,7 @@ describe("Library backup Custom Voices", () => {
         bytes: sharedWav.byteLength,
       },
     ]);
-    expect(voiceEntry.data).toEqual(Buffer.from(sharedWav));
+    expectBytesEqual(voiceEntry.data, sharedWav);
 
     const records = LibraryBackupRecordsSchema.parse(
       JSON.parse(recordsEntry.data.toString("utf8")),
@@ -255,12 +264,12 @@ describe("Library backup Custom Voices", () => {
     if (!stagedVoice) {
       throw new Error("Expected staged voice blob");
     }
-    expect(readFileSync(stagedVoice.path)).toEqual(Buffer.from(sharedWav));
+    expectBytesEqual(readFileSync(stagedVoice.path), sharedWav);
   });
 
   it("aborts export with pending-blobs when an active Custom Voice audio blob is missing", async () => {
     const { repo, blobStore } = await openRepo();
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const audioSha = sha256(wavBytes);
     insertVoice(repo, makeArchiveVoice("voice-missing-audio", audioSha), wavBytes);
     rmSync(blobStore.getVoicePath(audioSha));
@@ -286,7 +295,7 @@ describe("Library backup Custom Voices", () => {
 
   it("validates voice blob manifest entries and rejects missing, unreferenced, malformed, and traversal voice data", async () => {
     const dir = createTempDir();
-    const voiceWav = Buffer.from("archive-voice-wav-bytes");
+    const voiceWav = Buffer.from(createTestVoiceWav({ durationSec: 4 }));
     const voiceSha = sha256(voiceWav);
     const activeVoice = makeArchiveVoice("voice-archive", voiceSha);
     const parts = makeParts({ records: makeRecords({ voices: [activeVoice] }) });
@@ -356,7 +365,7 @@ describe("Library backup Custom Voices", () => {
       reason: "invalid-manifest",
     });
 
-    const unreferencedWav = Buffer.from("unreferenced-voice-wav-bytes");
+    const unreferencedWav = Buffer.from(createTestVoiceWav({ durationSec: 3 }));
     const unreferencedSha = sha256(unreferencedWav);
     const extraVoiceManifest = {
       ...parts.manifest,
@@ -547,8 +556,8 @@ describe("Library backup Custom Voices", () => {
       const projectionDir = join(voicesDir, voiceId);
       const projected = JSON.parse(readFileSync(join(projectionDir, "voice.json"), "utf8"));
       expect(projected).toEqual(voiceStore.get(voiceId));
-      expect(readFileSync(join(projectionDir, "reference.wav"))).toEqual(Buffer.from(sharedWav));
-      expect(Buffer.from(voiceStore.getAudio(voiceId))).toEqual(Buffer.from(sharedWav));
+      expectBytesEqual(readFileSync(join(projectionDir, "reference.wav")), sharedWav);
+      expectBytesEqual(voiceStore.getAudio(voiceId), sharedWav);
     }
 
     const retiredRestored = requireVoice(restoredRecords.voices, "voice-retired");
@@ -578,7 +587,7 @@ describe("Library backup Custom Voices", () => {
     const target = await openRepo();
     const voicesDir = join(target.userDataDir, "voices");
     const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const audioSha = sha256(wavBytes);
     const localVoice = voiceStore.create({
       name: "Surviving Voice",
@@ -670,7 +679,7 @@ describe("Library backup Custom Voices", () => {
     const target = await openRepo();
     const voicesDir = join(target.userDataDir, "voices");
     const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const localVoice = voiceStore.create({
       name: "Untouched Voice",
       language: "en",
@@ -747,5 +756,238 @@ describe("Library backup Custom Voices", () => {
       beforeProjection,
     );
     expect(target.blobStore.hasVoice(sha256(wavBytes))).toBe(true);
+  });
+
+  it("applies active Read-Aloud fallback and keeps Narration Settings unavailable when a format-6 restore tombstones the active Custom Voice", async () => {
+    const scenarios: Array<{
+      readonly label: string;
+      readonly makeCurrentTts: (voiceId: string) => TTSSettings;
+      readonly mockMode: boolean;
+      readonly expectedTts: Partial<TTSSettings>;
+    }> = [
+      {
+        label: "kokoro",
+        makeCurrentTts: (voiceId) => ({
+          ...DEFAULT_APP_SETTINGS.tts,
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+          voiceId,
+        }),
+        mockMode: false,
+        expectedTts: {
+          providerId: "kokoro-tts",
+          modelId: "mlx-community/Kokoro-82M-bf16",
+          voiceId: "af_heart",
+        },
+      },
+      {
+        label: "mock",
+        makeCurrentTts: (voiceId) => ({
+          ...DEFAULT_APP_SETTINGS.tts,
+          providerId: "mock-tts",
+          modelId: "mock-tts-qwen-warm",
+          voiceId,
+        }),
+        mockMode: true,
+        expectedTts: {
+          providerId: "mock-tts",
+          modelId: "mock-tts-qwen-warm",
+          voiceId: "alba-en",
+        },
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const target = await openRepo();
+      const voicesDir = join(target.userDataDir, "voices");
+      const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
+      const wavBytes = createTestVoiceWav({ durationSec: 4 });
+      const localVoice = voiceStore.create({
+        name: `${scenario.label} Active Voice`,
+        language: "en",
+        source: "designed",
+        wavBytes,
+      });
+      const audioSha = sha256(wavBytes);
+      const existingNarrationSettings = {
+        id: "book-real",
+        bookId: "book-real",
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: localVoice.id,
+        speed: 1.25,
+        expressiveness: null,
+        createdAt: "2026-12-15T10:00:00.000Z",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+        deletedAt: null,
+        deviceId: "archive-device",
+      };
+      const parts = makeParts({
+        records: makeRecords({
+          narrationSettings: [existingNarrationSettings],
+          voices: [],
+        }),
+      });
+      const archiveRoot = createTempDir();
+      const archivePath = writeRawArchive(
+        archiveRoot,
+        `format6-no-voices-${scenario.label}.zip`,
+        parts.entries,
+      );
+      let currentTts = scenario.makeCurrentTts(localVoice.id);
+      const workerHealth = createTestWorkerHealth({ mock_mode: scenario.mockMode });
+      const providers = createTestProviders();
+      const service = new LibraryBackupRestoreService({
+        storage: target.repo,
+        userDataDir: target.userDataDir,
+        pickArchivePath: async () => archivePath,
+        closeReadingRoomWindows: vi.fn(),
+        onLibraryChanged: vi.fn(),
+        reconcileCustomVoices: async () => {
+          await reconcileSyncedCustomVoices({
+            customVoiceStore: voiceStore,
+            getCurrentTts: () => currentTts,
+            getRuntimeState: () => ({ workerHealth, providers }),
+            updateSettings: async (patch) => {
+              if (patch.tts) {
+                currentTts = patch.tts;
+              }
+            },
+          });
+        },
+      });
+      const prepared = await service.prepareLibraryRestore();
+      expect(prepared.status).toBe("ready");
+      if (prepared.status !== "ready") {
+        throw new Error(`Expected ready restore for ${scenario.label}`);
+      }
+      await expect(service.confirmLibraryRestore(prepared.restoreToken)).resolves.toEqual({
+        status: "restored",
+      });
+
+      expect(currentTts).toMatchObject(scenario.expectedTts);
+      const restoredRecords = target.repo.exportSyncRecords();
+      const tombstoned = requireVoice(restoredRecords.voices, localVoice.id);
+      expect(tombstoned.deletedAt).not.toBeNull();
+      expect(existsSync(join(voicesDir, localVoice.id))).toBe(false);
+      expect(target.blobStore.hasVoice(audioSha)).toBe(false);
+
+      const narration = restoredRecords.narrationSettings.find((row) => row.id === "book-real");
+      expect(narration).toMatchObject({
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: localVoice.id,
+        speed: 1.25,
+        deletedAt: null,
+      });
+      const resolved = resolveEffectiveNarrationSettings({
+        override: narration ?? null,
+        global: currentTts,
+        providers: providers.tts,
+      });
+      expect(resolved).toMatchObject({
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "alba-en",
+        speed: 1.25,
+        fallback: {
+          kind: "voice",
+          requested: localVoice.id,
+          resolved: "alba-en",
+        },
+      });
+    }
+  });
+
+  it("rejects invalid Custom Voice WAV audio in format-6 backups without changing the Library", async () => {
+    const target = await openRepo();
+    const voicesDir = join(target.userDataDir, "voices");
+    const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
+    const localVoice = voiceStore.create({
+      name: "Untouched Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const beforeRecords = target.repo.exportSyncRecords();
+    const beforeProjection = readFileSync(join(voicesDir, localVoice.id, "voice.json"), "utf8");
+    const archiveRoot = createTempDir();
+
+    const invalidVoiceWavs: Array<{ name: string; bytes: Buffer }> = [
+      { name: "not-wav", bytes: Buffer.from("not-a-wav-file") },
+      {
+        name: "wrong-rate",
+        bytes: Buffer.from(createTestVoiceWav({ sampleRate: 16000, durationSec: 4 })),
+      },
+      {
+        name: "wrong-bits",
+        bytes: Buffer.from(createTestVoiceWav({ bitsPerSample: 8, durationSec: 4 })),
+      },
+      {
+        name: "too-short",
+        bytes: Buffer.from(createTestVoiceWav({ durationSec: 2 })),
+      },
+    ];
+
+    const writeVoiceArchive = (name: string, voiceBytes: Buffer): string => {
+      const voiceSha = sha256(voiceBytes);
+      const parts = makeParts({
+        records: makeRecords({
+          voices: [makeArchiveVoice(`voice-${name}`, voiceSha)],
+        }),
+      });
+      const manifest = {
+        ...parts.manifest,
+        blobs: [
+          ...parts.manifest.blobs,
+          {
+            kind: "voice",
+            path: `blobs/voices/${voiceSha}.wav`,
+            sha256: voiceSha,
+            bytes: voiceBytes.length,
+          },
+        ],
+      };
+      return writeRawArchive(archiveRoot, `${name}.zip`, [
+        { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest)) },
+        ...parts.entries.slice(1),
+        { name: `blobs/voices/${voiceSha}.wav`, data: voiceBytes },
+      ]);
+    };
+
+    let firstInvalidArchive = "";
+    for (const invalid of invalidVoiceWavs) {
+      const archivePath = writeVoiceArchive(invalid.name, invalid.bytes);
+      if (!firstInvalidArchive) {
+        firstInvalidArchive = archivePath;
+      }
+      await expect(validateLibraryBackupArchive(archivePath)).resolves.toMatchObject({
+        status: "invalid",
+        reason: "invalid-voice-audio",
+      });
+    }
+
+    const service = new LibraryBackupRestoreService({
+      storage: target.repo,
+      userDataDir: target.userDataDir,
+      pickArchivePath: async () => firstInvalidArchive,
+      closeReadingRoomWindows: vi.fn(),
+      onLibraryChanged: vi.fn(),
+      reconcileCustomVoices: () => voiceStore.reconcileProjections(),
+    });
+    await expect(service.prepareLibraryRestore()).resolves.toMatchObject({
+      status: "error",
+      reason: "invalid",
+    });
+    expect(SyncRecordsSchema.parse(target.repo.exportSyncRecords())).toEqual(beforeRecords);
+    expect(voiceStore.list()).toEqual([localVoice]);
+    expect(readFileSync(join(voicesDir, localVoice.id, "voice.json"), "utf8")).toBe(
+      beforeProjection,
+    );
+    expect(existsSync(join(voicesDir, "voice-not-wav"))).toBe(false);
+    expect(target.blobStore.hasVoice(sha256(invalidVoiceWavs[0]?.bytes ?? Buffer.alloc(0)))).toBe(
+      false,
+    );
   });
 });

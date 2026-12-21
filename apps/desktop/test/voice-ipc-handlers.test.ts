@@ -40,8 +40,11 @@ vi.mock("electron", () => ({
   },
 }));
 
-import type { AppController } from "../src/main/core/app-controller.js";
-import { type VoiceTransferIpcPort, registerIpcHandlers } from "../src/main/ipc-handlers.js";
+import {
+  type IpcHandlerController,
+  type VoiceTransferIpcPort,
+  registerIpcHandlers,
+} from "../src/main/ipc-handlers.js";
 
 function invoke(channel: string, ...args: unknown[]) {
   const handler = electronMocks.handlers.get(channel);
@@ -53,6 +56,28 @@ function invoke(channel: string, ...args: unknown[]) {
 
 function createFakeVoiceController() {
   return {
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
+    getState: vi.fn(),
+    refreshWorker: vi.fn(),
+    listProviders: vi.fn(),
+    loadModel: vi.fn(),
+    unloadModel: vi.fn(),
+    cancelModelDownload: vi.fn(),
+    deleteModelCache: vi.fn(),
+    speak: vi.fn(),
+    controlSpeech: vi.fn(),
+    setReadAloudSleepTimer: vi.fn(),
+    reportReadAloudActiveChapter: vi.fn(),
+    reportReadAloudChapterBoundary: vi.fn(),
+    subscribeToTtsAudioStream: vi.fn(() => () => {}),
+    sendTtsAck: vi.fn(),
+    getTtsPlaybackConfig: vi.fn(),
+    reportTtsPlaybackProgress: vi.fn(),
+    invalidatePronunciationLexiconCache: vi.fn(),
+    refreshTtsPlaybackConfig: vi.fn(),
+    onTtsPlaybackConfigChanged: vi.fn(() => () => {}),
+    downloadDictationLanguage: vi.fn(),
     listCustomVoices: vi.fn(() => []),
     createCustomVoice: vi.fn(async (req: unknown) => ({ id: "voice-1", req })),
     updateCustomVoice: vi.fn(async (req: unknown) => ({ updated: req })),
@@ -73,7 +98,7 @@ function createFakeVoiceController() {
     setAudioHostConnected: vi.fn(),
     onSettingsChanged: vi.fn(() => () => {}),
     onStateChanged: vi.fn(() => () => {}),
-  };
+  } satisfies IpcHandlerController;
 }
 
 describe("Custom Voice IPC handlers", () => {
@@ -113,7 +138,7 @@ describe("Custom Voice IPC handlers", () => {
     );
     const voiceTransfer: VoiceTransferIpcPort = { exportCustomVoice, importCustomVoices };
     const unregister = registerIpcHandlers(
-      controller as unknown as AppController,
+      controller,
       vi.fn(async () => true),
       undefined,
       undefined,
@@ -227,7 +252,7 @@ describe("Custom Voice IPC handlers", () => {
   it("delegates microphone and permission requests and rejects unavailable voice transfer", async () => {
     const controller = createFakeVoiceController();
     const unregister = registerIpcHandlers(
-      controller as unknown as AppController,
+      controller,
       vi.fn(async () => true),
     );
 
@@ -278,7 +303,7 @@ describe("Custom Voice IPC handlers", () => {
       importCustomVoices: vi.fn(async () => importResult),
     };
     const unregister = registerIpcHandlers(
-      controller as unknown as AppController,
+      controller,
       vi.fn(async () => true),
       undefined,
       undefined,

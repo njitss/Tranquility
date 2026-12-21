@@ -31,6 +31,7 @@ export function formatCustomVoiceProvenance(createdWith: CustomVoiceProvenance |
 export interface CustomVoiceModelAvailability {
   providers: readonly ProviderDescriptor[];
   voiceDesignModelInstalled?: boolean;
+  mockMode?: boolean;
 }
 
 /**
@@ -46,6 +47,9 @@ export function isCustomVoiceModelInstalled(
     return true;
   }
   if (!availability) {
+    return null;
+  }
+  if (availability.mockMode === true) {
     return null;
   }
   if (createdWith.providerId === CUSTOM_VOICE_DESIGN_PROVIDER_ID) {

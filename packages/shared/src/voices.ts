@@ -199,6 +199,16 @@ export const CustomVoiceImportResultSchema = z.discriminatedUnion("status", [
 ]);
 export type CustomVoiceImportResult = z.infer<typeof CustomVoiceImportResultSchema>;
 
+/** True when an import completed with at least one newly stored Custom Voice. */
+export function customVoiceImportApplied(result: CustomVoiceImportResult): boolean {
+  return (
+    result.status === "completed" &&
+    result.outcomes.some(
+      (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
+    )
+  );
+}
+
 export const VoiceDesignPreviewRequestSchema = z.object({
   text: z.string().trim().min(1, "Preview text cannot be empty"),
   instruct: z.string().trim().min(1, "Voice description cannot be empty"),
