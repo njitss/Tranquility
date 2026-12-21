@@ -63,7 +63,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({ test: { include: ["test/sync-snapshot-merge.test.ts"] } });
 ```
 
-Run `pnpm --filter @tranquility/shared build`, then `./node_modules/.bin/stryker run stryker-trial.config.mjs`, and remove the temporary config files and temporary dev dependencies afterwards.
+Run `pnpm --filter @tranquility/shared build`, then `./node_modules/.bin/stryker run stryker-trial.config.mjs`. Afterwards remove the temporary config files, remove the temporary dev dependencies (`pnpm remove -Dw @stryker-mutator/core @stryker-mutator/vitest-runner` or revert `package.json` and `pnpm-lock.yaml`), and verify `git status` is clean so no temporary Stryker dependency/config changes are committed.
 
 ### Results and Findings
 

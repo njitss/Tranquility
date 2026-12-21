@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "recordedAt": "2026-12-21T04:10:25.959Z",
+  "recordedAt": "2026-12-21T04:18:35.512Z",
   "summary": {
     "tests": 1900,
     "skipped": 1
@@ -42,8 +42,8 @@
       "tests": 150,
       "skipped": 0,
       "coverage": {
-        "lines": 96.6831333803811,
-        "branches": 87.53148614609572
+        "lines": 96.64784756527875,
+        "branches": 87.40554156171285
       }
     }
   }

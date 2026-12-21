@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   buildTestHealthReport,
@@ -7,6 +10,7 @@ import {
   renderTestHealthMarkdown,
   summarizeVitestHealth,
 } from "./test-health-report.mjs";
+import TestHealthReporter from "./vitest-health-reporter.mjs";
 
 function desktopSummary(lines = 91, branches = 86) {
   return {
@@ -93,7 +97,7 @@ const CONFIG = {
   ],
 };
 
-const JUNIT = `<testsuites><testsuite name="pytest" tests="10" failures="0" errors="0" skipped="1" time="2.5"></testsuite></testsuites>`;
+const JUNIT = `<testsuites><testsuite name="pytest" tests="10" failures="0" errors="0" skipped="1" time="2.5"><testcase classname="tests.test_alpha" name="alpha" /><testcase classname="tests.test_beta" name="beta" /></testsuite></testsuites>`;
 
 test("parses Python JUnit results into suite health metrics", () => {
   assert.deepEqual(parseJunitXml(JUNIT), {
@@ -104,9 +108,57 @@ test("parses Python JUnit results into suite health metrics", () => {
     retries: 0,
     flakyTests: 0,
     durationMs: 2500,
-    testFiles: 1,
+    testFiles: 2,
     success: true,
   });
+});
+
+test("Vitest health reporter records retry and flake diagnostics plus statuses", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tranquility-health-reporter-"));
+  try {
+    const outputFile = join(dir, "test-health.json");
+    const reporter = new TestHealthReporter({ outputFile });
+    reporter.onTestRunStart();
+    reporter.onTestCaseResult({
+      module: { moduleId: "test/a.test.ts" },
+      fullName: "suite passes after retry",
+      result: () => ({ state: "passed" }),
+      diagnostic: () => ({ duration: 12.5, retryCount: 2, flaky: true }),
+    });
+    reporter.onTestCaseResult({
+      module: { moduleId: "test/a.test.ts" },
+      fullName: "suite fails",
+      result: () => ({ state: "failed" }),
+      diagnostic: () => ({ duration: 3, retryCount: 0, flaky: false }),
+    });
+    reporter.onTestCaseResult({
+      module: { moduleId: "test/b.test.ts" },
+      fullName: "suite skipped",
+      result: () => ({ state: "skipped" }),
+      diagnostic: () => ({ duration: 0, retryCount: 0, flaky: false }),
+    });
+    await reporter.onTestRunEnd([{}, {}], [], "passed");
+
+    const result = JSON.parse(readFileSync(outputFile, "utf-8"));
+    assert.equal(result.modules, 2);
+    assert.equal(result.reason, "passed");
+    assert.ok(result.durationMs >= 0);
+    assert.deepEqual(result.totals, {
+      total: 3,
+      passed: 1,
+      failed: 1,
+      skipped: 1,
+      pending: 0,
+      retryCount: 2,
+      flakyTests: 1,
+    });
+    assert.equal(result.tests[0].retryCount, 2);
+    assert.equal(result.tests[0].flaky, true);
+    assert.equal(result.tests[1].status, "failed");
+    assert.equal(result.tests[2].status, "skipped");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("summarizes Vitest retry and flake diagnostics", () => {

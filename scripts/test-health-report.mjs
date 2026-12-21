@@ -101,6 +101,13 @@ export function parseJunitXml(xml) {
     skipped += Number(suite.skipped ?? 0);
     durationSeconds += Number(suite.time ?? 0);
   }
+  const classNames = new Set();
+  for (const match of xml.matchAll(/<testcase\b([^>]*)>/g)) {
+    const attributes = parseAttributes(match[1]);
+    if (attributes.classname) {
+      classNames.add(attributes.classname);
+    }
+  }
   const failed = failures + errors;
   return {
     tests,
@@ -110,7 +117,7 @@ export function parseJunitXml(xml) {
     retries: 0,
     flakyTests: 0,
     durationMs: Math.round(durationSeconds * 1000),
-    testFiles: suites.length,
+    testFiles: classNames.size > 0 ? classNames.size : suites.length,
     success: failed === 0,
   };
 }
@@ -371,18 +378,15 @@ function collectEvidence() {
 
 export function runTestHealthReport({ writeBaseline = false } = {}) {
   const evidence = collectEvidence();
-  const baseline =
-    existsSync(BASELINE_PATH) && !writeBaseline
-      ? JSON.parse(readFileSync(BASELINE_PATH, "utf-8"))
-      : null;
-  const report = buildTestHealthReport({ ...evidence, baseline });
+  const existingBaseline = existsSync(BASELINE_PATH)
+    ? JSON.parse(readFileSync(BASELINE_PATH, "utf-8"))
+    : null;
+  let report = buildTestHealthReport({ ...evidence, baseline: existingBaseline });
   if (writeBaseline) {
+    const baselineSnapshot = makeBaselineSnapshot(report);
     mkdirSync(dirname(BASELINE_PATH), { recursive: true });
-    writeFileSync(
-      BASELINE_PATH,
-      `${JSON.stringify(makeBaselineSnapshot(report), null, 2)}\n`,
-      "utf8",
-    );
+    writeFileSync(BASELINE_PATH, `${JSON.stringify(baselineSnapshot, null, 2)}\n`, "utf8");
+    report = buildTestHealthReport({ ...evidence, baseline: baselineSnapshot });
   }
   const markdown = renderTestHealthMarkdown(report);
   mkdirSync(OUTPUT_DIR, { recursive: true });
