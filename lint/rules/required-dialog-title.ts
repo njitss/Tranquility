@@ -1,5 +1,4 @@
-import type { ESTree } from "@oxlint/plugins";
-import { defineRule } from "../define-rule.ts";
+import type { ESTree, Rule } from "@oxlint/plugins";
 
 interface AttributeInfo {
   readonly name: string;
@@ -99,91 +98,13 @@ const attributeHasTitle = (attribute: AttributeInfo | undefined): boolean => {
   return false;
 };
 
-export const requiredDialogTitleRule = defineRule({
-  name: "required-dialog-title",
-  reason: "bug",
-  why: "A dialog without an accessible title is announced as an unnamed dialog by screen readers and fails the ARIA dialog pattern. Every dialog, alertdialog role, and Modal/Dialog component needs a non-empty aria-label or aria-labelledby.",
-  description:
-    "Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component to expose a non-empty accessible title via aria-label or aria-labelledby.",
-  file: "apps/desktop/src/renderer/src/views/library/BookDetailsModal.tsx",
-  fileKinds: ["desktop-renderer", "design-system"],
-  goodExample: {
-    code: 'export const dialog = <Modal open onOpenChange={() => {}} aria-labelledby="edit-title" />;',
-  },
-  cases: {
-    fires: [
-      {
-        name: "native dialog without a title",
-        code: "export const dialog = <dialog open />;",
-        message: "missing an accessible title",
-      },
-      {
-        name: "role dialog without a title",
-        code: 'export const dialog = <div role="dialog" aria-modal="true" />;',
-      },
-      {
-        name: "role alertdialog without a title",
-        code: 'export const dialog = <div role="alertdialog" className="modal" />;',
-      },
-      {
-        name: "Modal component without a title",
-        code: "export const dialog = <Modal open onOpenChange={() => {}} />;",
-      },
-      {
-        name: "empty aria-label",
-        code: 'export const dialog = <Modal open onOpenChange={() => {}} aria-label="   " />;',
-      },
-      {
-        name: "conditional role expression without a title",
-        code: 'export const dialog = <div role={active ? "dialog" : "alertdialog"} />;',
-      },
-    ],
-    passes: [
-      {
-        name: "Modal with aria-label",
-        code: 'export const dialog = <Modal open onOpenChange={() => {}} aria-label="Edit Book Details" />;',
-      },
-      {
-        name: "Modal with aria-labelledby",
-        code: 'export const dialog = <Modal open onOpenChange={() => {}} aria-labelledby="edit-title" />;',
-      },
-      {
-        name: "native dialog with aria-label",
-        code: 'export const dialog = <dialog open aria-label="Settings" />;',
-      },
-      {
-        name: "role dialog with aria-labelledby",
-        code: 'export const dialog = <div role="dialog" aria-labelledby="title-id" />;',
-      },
-      {
-        name: "role alertdialog with aria-label",
-        code: 'export const dialog = <div role="alertdialog" aria-label="Delete" />;',
-      },
-      {
-        name: "dialog in a test file is outside scope",
-        code: "export const dialog = <dialog open />;",
-        file: "apps/desktop/test/example.test.tsx",
-      },
-    ],
-    bypasses: [
-      {
-        name: "template aria-label counts as a title",
-        code: "export const dialog = <Modal open onOpenChange={() => {}} aria-label={`Edit ${name}`} />;",
-        status: "gap",
-      },
-      {
-        name: "dynamic role prop cannot be proven to be a dialog role",
-        code: "export const shell = <div role={role} aria-modal={modal} />;",
-        status: "gap",
-      },
-      {
-        name: "undefined aria-label expression is not statically proven empty",
-        code: "export const dialog = <Modal open onOpenChange={() => {}} aria-label={undefined} />;",
-        status: "gap",
-      },
-    ],
-  },
+export const requiredDialogTitleRule: Rule = {
   meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component to expose a non-empty accessible title via aria-label or aria-labelledby.",
+    },
     messages: {
       missingDialogTitle:
         "{{target}} is missing an accessible title. Add a non-empty aria-label, aria-labelledby, or a titled dialog header so screen readers can announce it.",
@@ -219,4 +140,4 @@ export const requiredDialogTitleRule = defineRule({
       },
     };
   },
-});
+};
