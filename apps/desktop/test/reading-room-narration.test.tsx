@@ -22,6 +22,7 @@ import providersFixture from "../../../packages/shared/fixtures/providers.json" 
 };
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 const controllerMocks = vi.hoisted(() => {
   const instances: Array<{
@@ -137,8 +138,8 @@ function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
   const openSettings = vi.fn(async () => {});
   const settingsListeners = new Set<(settings: typeof DEFAULT_APP_SETTINGS) => void>();
   const bridge: TranquilityBridge = {
-    getSettings: vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS)),
-    updateSettings: vi.fn(async () => structuredClone(DEFAULT_APP_SETTINGS)),
+    getSettings: vi.fn(async () => createMockProviderSettings()),
+    updateSettings: vi.fn(async () => createMockProviderSettings()),
     getState: vi.fn(async () => structuredClone(desktopState)),
     refreshWorker: vi.fn(async () => structuredClone(desktopState)),
     listProviders: vi.fn(async () => structuredClone(providers)),
@@ -259,7 +260,7 @@ describe("Reading Room Narration settings", () => {
 
   it("cycles the FAB speed into a per-book override without mutating global Settings and restores inherited speed", async () => {
     const { repository, epubBook } = await makeEpubRepository();
-    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const globalSettings = createMockProviderSettings();
     globalSettings.tts.speed = 1.5;
     const updateSettings = vi.fn(async () => globalSettings);
     const updateSpy = vi.spyOn(repository, "updateNarrationSettings");
@@ -323,7 +324,7 @@ describe("Reading Room Narration settings", () => {
       epubSha256: "b".repeat(64),
     };
     const repository = createTestLibraryRepository({ books: [bookA, bookB] });
-    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const globalSettings = createMockProviderSettings();
     globalSettings.tts.speed = 1.25;
     const updateSettings = vi.fn(async () => globalSettings);
     const { bridge } = createBridgeMock({
@@ -360,7 +361,7 @@ describe("Reading Room Narration settings", () => {
 
   it("creates an explicit speed override from the Settings-style slider and clears only speed", async () => {
     const { repository, epubBook } = await makeEpubRepository();
-    const globalSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const globalSettings = createMockProviderSettings();
     globalSettings.tts.speed = 1.25;
     const { bridge } = createBridgeMock({
       getSettings: vi.fn(async () => structuredClone(globalSettings)),

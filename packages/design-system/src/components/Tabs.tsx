@@ -159,7 +159,7 @@ export function Tab({ value, disabled = false, className, children, onClick, ...
       }}
       className={cn(
         "inline-flex items-center justify-center gap-gutter-xs rounded-full px-gutter-md py-1.5 font-label text-label-md select-none",
-        "transition-all duration-state-change ease-state-change",
+        "transition-[background-color,color,box-shadow,transform] duration-state-change ease-state-change",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
         "disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer",
         isSelected

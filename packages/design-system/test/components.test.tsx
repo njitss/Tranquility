@@ -142,14 +142,28 @@ describe("@tranquility/design-system components", () => {
     const parentClick = vi.fn();
     const onDismiss = vi.fn();
     render(
-      <Chip variant="input" onClick={parentClick} onDismiss={onDismiss} dismissLabel="Remove label">
-        Label
-      </Chip>,
+      <div onClick={parentClick}>
+        <Chip variant="input" onDismiss={onDismiss} dismissLabel="Remove label">
+          Label
+        </Chip>
+      </div>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Remove label" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(parentClick).not.toHaveBeenCalled();
+  });
+
+  it("renders a semantic button when a non-dismiss Chip receives onClick", () => {
+    const onClick = vi.fn();
+    render(
+      <Chip variant="status" onClick={onClick}>
+        Ready
+      </Chip>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("renders Slider, RangeSlider, Typography, and FormControls", () => {

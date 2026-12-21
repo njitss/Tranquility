@@ -7,7 +7,7 @@ import {
   type ReadAloudCommand,
   type ReadAloudSleepTimerSnapshot,
 } from "@tranquility/shared";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type TemplateItem = {
   label?: string;
@@ -173,7 +173,7 @@ function labelsAndSeparators(template: TemplateItem[]): string[] {
 }
 
 async function flushMacrotask() {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await vi.advanceTimersByTimeAsync(0);
 }
 
 async function clickAndFlush(
@@ -189,11 +189,16 @@ async function clickAndFlush(
 
 describe("TrayController", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     electronMocks.buildFromTemplate.mockClear();
     electronMocks.createFromBitmap.mockClear();
     electronMocks.createFromPath.mockClear();
     electronMocks.pathImages.length = 0;
     electronMocks.instances.length = 0;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("keeps the app icon and builds the hidden menu with Open Library, Open Settings, separator, and Quit", async () => {

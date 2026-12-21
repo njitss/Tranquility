@@ -425,6 +425,39 @@ export const tokens = {
       "max-width": "62.5rem",
       "cover-card-max-width": "9.5rem"
     },
+    "home": {
+      "center-max-width": "48.75rem",
+      "hero-max-width": "37.5rem",
+      "hero-line-width": "0.75",
+      "hero-line-opacity": "0.35",
+      "dot-field-height": "29.6875rem",
+      "hover-card-width": "18.75rem",
+      "hover-card-spine-width": "2rem",
+      "hover-card-spine-height": "2.75rem",
+      "hover-card-progress-height": "0.125rem",
+      "ink-reference-width": "76rem",
+      "ink-dot-min-radius": "0.04875rem",
+      "ink-dot-max-radius": "0.07rem",
+      "ink-thread-width": "0.034375rem",
+      "ink-thread-distance": "5.9375rem",
+      "ink-hover-radius": "9.375rem",
+      "ink-drift-x": "0.3125rem",
+      "ink-drift-y": "0.25rem",
+      "ink-hover-top-slack": "2.5rem",
+      "ink-hover-bottom-slack": "1.25rem",
+      "ink-anchor": {
+        "a-x": "2.736rem",
+        "a-y": "21.078125rem",
+        "b-x": "6.536rem",
+        "b-y": "21.375rem",
+        "c-x": "4.56rem",
+        "c-y": "24.640625rem",
+        "d-x": "10.032rem",
+        "d-y": "21.078125rem",
+        "e-x": "4.256rem",
+        "e-y": "28.203125rem"
+      }
+    },
     "voice-design": {
       "max-width": "41.25rem",
       "error-toast-max-width": "22.5rem",
@@ -439,6 +472,15 @@ export const tokens = {
     "highlight-palette": {
       "swatch-size": "1.75rem",
       "max-height": "min(10rem, 30vh)"
+    },
+    "icon-picker": {
+      "grid-columns": 6,
+      "emoji-columns": 8,
+      "grid-gap": "0.375rem",
+      "lucide-row-height": "2.5rem",
+      "lucide-viewport-height": "16rem",
+      "emoji-row-height": "2.25rem",
+      "emoji-viewport-height": "13rem"
     },
     "icon": {
       "xs": "0.875rem",

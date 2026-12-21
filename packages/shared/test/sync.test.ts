@@ -279,6 +279,12 @@ describe("Sync record contracts", () => {
         icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
       }).icon,
     ).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
+    expect(
+      SyncCollectionRecordSchema.parse({
+        ...baseCollection,
+        icon: { kind: "emoji", emoji: "a" },
+      }).icon,
+    ).toBeNull();
     expect(SyncBookCollectionRecordSchema.parse(baseBookCollection)).toEqual(baseBookCollection);
     expect(SyncHighlightRecordSchema.parse(baseHighlight)).toEqual(baseHighlight);
     expect(SyncNoteRecordSchema.parse(baseNote)).toEqual(baseNote);

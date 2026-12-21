@@ -6,7 +6,16 @@ Enforced during cold `code-review` alongside `GLOSSARY.md` and `docs/adr/`. Mech
 
 - **Canonical terminology:** Use terms from `GLOSSARY.md` (`Library`, `Collection`, `Reading Room`, `Annotation`, `Highlight`, `Note`, `Bookmark`, `Passage`, `Settings`, `Dictation`, `Read-Aloud`, `Overlay Pill`) across UI copy, types, and tests.
 - **Single repository host:** `apps/desktop/src/main` owns the authoritative `LibraryRepository` instance and broadcasts `LIBRARY_CHANGED` to all open windows; renderer windows never hold divergent local library copies.
-- **Preload Zod-free invariant:** `packages/shared/src/ipc-channels.ts` must never import `zod` so `apps/desktop/out/preload/index.cjs` requires only `"electron"`.
+- **Preload Zod-free invariant:** `packages/shared/src/ipc-channels.ts` must never import `zod` so `apps/desktop/out/preload/index.cjs` requires only `"electron"`. This is enforced by the `no-restricted-imports` override in `oxlint.config.ts` alongside the preload bridge.
+
+## Lint & Code Cleanliness
+
+- **Biome formats, Oxlint lints:** Biome owns formatting and import organization with its linter disabled. Oxlint runs built-in correctness, React hooks checks, native `no-restricted-imports` boundary overrides, and the repo-local `tranquility/*` plugin at `error` under `--max-warnings 0`; the lint gate also runs the rule fixture tests and checks unused disable directives. Native `oxlint-suppressions.json` ratchets existing findings.
+- **Process boundaries:** Production source may import `electron` only in the desktop main entry/bootstrap/IPC registration/window modules and the preload bridge. Node built-in modules are forbidden in production renderer, preload, and shared package source; `zod` is forbidden in preload and shared IPC channels. Keep these `no-restricted-imports`/`no-require-imports` overrides at error in `oxlint.config.ts`.
+- **Rule authoring:** Add custom rules as plain `@oxlint/plugins` `{ meta, create }` objects under `lint/rules/`, registered in `lint/plugin.ts` (no local factory, catalogue generator, or contract DSL). Scope rules with native `overrides` globs in `oxlint.config.ts`, not custom file-classification logic. Keep fixture coverage in `lint/rules.test.ts`.
+- **Suppressions are typed:** Use `// oxlint-disable-next-line <plugin>/<rule> -- <reason>` only for reviewed exceptions. Bare or unexplained disables, unused disables (`--report-unused-disable-directives`), and production `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck` fail lint.
+- **Debt moves one way:** Native `oxlint-suppressions.json` exists only for legacy sets; small violations are fixed in the introducing change. Generate it with `oxlint --suppress-all`, prune resolved entries with `oxlint --prune-suppressions`, and keep new files at zero.
+- **Do not weaken the gate:** Treat lint configuration, custom rules, suppression handling, and native suppression files as protected invariants. Weakening a rule or adding an exception for a failure requires explicit user decision and cold-review scrutiny; fix the underlying code instead.
 
 ## Electron macOS Windowing & Layout
 

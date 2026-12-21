@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Folder,
+  House,
   Icon,
   IconButton,
   Library,
@@ -89,6 +90,7 @@ export interface LibrarySidebarProps {
   collapsed: boolean;
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
+  onOpenHome: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (
     name: string,
@@ -136,6 +138,7 @@ export function LibrarySidebar({
   collapsed,
   hasUpdateAvailable = false,
   onToggleCollapsed,
+  onOpenHome,
   onSelectCollection,
   onCreateCollection,
   onRenameCollection,
@@ -272,7 +275,7 @@ export function LibrarySidebar({
     }
     trigger.focus();
     setPendingMoveFocusId(null);
-  });
+  }, [pendingMoveFocusId, movingCollection]);
 
   const toggleCollectionExpanded = (collectionId: string) => {
     setCollapsedCollectionIds((prev) => {
@@ -693,7 +696,7 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-(--tq-layout-window-titlebar-height) transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-(--tq-layout-window-titlebar-height) transition-[width] duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
@@ -751,6 +754,22 @@ export function LibrarySidebar({
               size="unstyled"
               variant="utility"
               type="button"
+              onClick={onOpenHome}
+              aria-current={activeRoute === "home" ? "page" : undefined}
+              className={cn(
+                "w-full px-gutter-sm py-2 rounded-default flex items-center justify-start gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                activeRoute === "home"
+                  ? "bg-primary text-on-primary hover:bg-primary hover:text-on-primary"
+                  : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
+              )}
+            >
+              <Icon icon={House} size="md" />
+              <span className="truncate">Home</span>
+            </Button>
+            <Button
+              size="unstyled"
+              variant="utility"
+              type="button"
               onClick={() => setLibraryOpen((prev) => !prev)}
               aria-expanded={libraryOpen}
               className={cn(
@@ -802,20 +821,52 @@ export function LibrarySidebar({
                 </Button>
 
                 <div className="pt-gutter-xs flex flex-col gap-0.5">
-                  <div className="px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs">
-                    <span className="font-label text-label-sm uppercase text-on-surface-variant">
-                      Collections
-                    </span>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      aria-label="New collection"
-                      onClick={() => openCreationForm(null)}
-                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                  <div className="relative">
+                    <div
+                      className={cn(
+                        "px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs",
+                        draggingCollectionId && "invisible",
+                      )}
                     >
-                      <Icon icon={Plus} size="sm" />
-                    </IconButton>
+                      <span className="font-label text-label-sm uppercase text-on-surface-variant">
+                        Collections
+                      </span>
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label="New collection"
+                        onClick={() => openCreationForm(null)}
+                        className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <Icon icon={Plus} size="sm" />
+                      </IconButton>
+                    </div>
+
+                    {draggingCollectionId ? (
+                      <fieldset
+                        aria-label="Top level drop target"
+                        data-drop-target={topLevelDropState ?? undefined}
+                        onDragOver={handleTopLevelDragOver}
+                        onDragLeave={handleTopLevelDragLeave}
+                        onDrop={handleTopLevelDrop}
+                        className={cn(
+                          "absolute inset-x-0 top-0 z-10 m-0 min-w-0 px-gutter-sm py-1 rounded-sm border border-dashed flex items-center gap-gutter-sm font-label text-label-md transition-colors duration-state-change",
+                          topLevelDropState === "valid"
+                            ? "border-primary bg-primary/10 text-on-surface"
+                            : topLevelDropState === "invalid"
+                              ? "border-error/50 bg-error-container/40 text-on-surface-variant"
+                              : "border-outline-variant text-on-surface-variant",
+                        )}
+                      >
+                        <Icon
+                          icon={Folder}
+                          size="xs"
+                          className={topLevelDropState === "valid" ? "text-primary" : undefined}
+                        />
+                        <span className="truncate">Top level</span>
+                      </fieldset>
+                    ) : null}
                   </div>
 
                   {collections.length === 0 && !creatingCollection ? (
@@ -833,31 +884,6 @@ export function LibrarySidebar({
                         Add
                       </Button>
                     </div>
-                  ) : null}
-
-                  {draggingCollectionId ? (
-                    <fieldset
-                      aria-label="Top level drop target"
-                      data-drop-target={topLevelDropState ?? undefined}
-                      onDragOver={handleTopLevelDragOver}
-                      onDragLeave={handleTopLevelDragLeave}
-                      onDrop={handleTopLevelDrop}
-                      className={cn(
-                        "m-0 min-w-0 px-gutter-sm py-1 rounded-sm border border-dashed flex items-center gap-gutter-sm font-label text-label-md transition-colors duration-state-change",
-                        topLevelDropState === "valid"
-                          ? "border-primary bg-primary/10 text-on-surface"
-                          : topLevelDropState === "invalid"
-                            ? "border-error/50 bg-error-container/40 text-on-surface-variant"
-                            : "border-outline-variant text-on-surface-variant",
-                      )}
-                    >
-                      <Icon
-                        icon={Folder}
-                        size="xs"
-                        className={topLevelDropState === "valid" ? "text-primary" : undefined}
-                      />
-                      <span className="truncate">Top level</span>
-                    </fieldset>
                   ) : null}
 
                   {collectionTree.length > 0 ? (
@@ -933,7 +959,7 @@ export function LibrarySidebar({
               onClick={onOpenVoiceDesign}
               aria-current={activeRoute === "voice-design" ? "page" : undefined}
               className={cn(
-                "w-full px-gutter-sm py-2 rounded-default flex items-center gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                "w-full px-gutter-sm py-2 rounded-default flex items-center justify-start gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                 activeRoute === "voice-design"
                   ? "bg-primary text-on-primary"
                   : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
@@ -945,6 +971,20 @@ export function LibrarySidebar({
           </div>
         ) : (
           <div className="flex flex-col items-center gap-gutter-xs">
+            <Button
+              variant="icon"
+              size="icon"
+              onClick={onOpenHome}
+              aria-label="Home"
+              aria-current={activeRoute === "home" ? "page" : undefined}
+              className={
+                activeRoute === "home"
+                  ? "border-primary bg-primary text-on-primary hover:bg-primary hover:text-on-primary"
+                  : undefined
+              }
+            >
+              <Icon icon={House} size="sm" />
+            </Button>
             <Button
               variant="icon"
               size="icon"
@@ -1009,7 +1049,7 @@ export function LibrarySidebar({
           aria-current={settingsOpen ? "page" : undefined}
           className={cn(
             "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
-            collapsed ? "h-9 w-9 justify-center p-0" : "w-full px-gutter-sm py-2",
+            collapsed ? "h-9 w-9 justify-center p-0" : "w-full justify-start px-gutter-sm py-2",
             settingsOpen
               ? "bg-primary text-on-primary"
               : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",

@@ -77,7 +77,7 @@ export function SegmentedControl<T extends string = string>({
           <label
             key={option.value}
             className={cn(
-              "relative inline-flex items-center justify-center rounded-full font-label select-none transition-all duration-state-change ease-state-change",
+              "relative inline-flex items-center justify-center rounded-full font-label select-none transition-[background-color,color,box-shadow,transform] duration-state-change ease-state-change",
               "focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary",
               isOptionDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
               size === "sm" ? "px-3 py-1 text-label-md" : "px-gutter-md py-1.5 text-label-lg",

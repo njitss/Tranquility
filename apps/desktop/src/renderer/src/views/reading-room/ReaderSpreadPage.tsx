@@ -119,7 +119,6 @@ export interface ReaderParagraphProps {
 }
 
 export function ReaderParagraph({
-  pageNumber,
   paragraphIndex,
   paragraph,
   matches,
@@ -218,7 +217,6 @@ export interface ReaderSpreadPageProps {
 
 export function ReaderSpreadPage({
   page,
-  slot,
   pageHighlights,
   chapter,
   paletteEntries,

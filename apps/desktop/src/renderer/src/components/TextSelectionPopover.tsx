@@ -513,7 +513,7 @@ export function TextSelectionPopover({
         style={
           popoverPosition
             ? { maxHeight: popoverPosition.maxHeight, overflowY: "auto" }
-            : { maxHeight: "calc(100vh - 2rem)", overflowY: "auto" }
+            : { maxHeight: "calc(100dvh - 2rem)", overflowY: "auto" }
         }
       >
         <div ref={contentRef} className="flex flex-col gap-gutter-sm">

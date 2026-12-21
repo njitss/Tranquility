@@ -82,7 +82,7 @@ export function SettingsSidebar({
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectSection(entry.section)}
               className={cn(
-                "flex w-full cursor-pointer items-center gap-2 rounded-default px-2.5 py-2 text-left font-label text-label-lg leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
+                "flex w-full cursor-pointer items-center justify-start gap-2 rounded-default px-2.5 py-2 text-left font-label text-label-lg leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
                 active
                   ? "bg-surface-container font-medium text-on-surface"
                   : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",

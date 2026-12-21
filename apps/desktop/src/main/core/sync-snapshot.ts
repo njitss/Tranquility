@@ -34,11 +34,6 @@ import {
   SyncSnapshotRecordsV3Schema,
   SyncSnapshotRecordsV4Schema,
   SyncSnapshotRecordsV5Schema,
-  type SyncSnapshotV2,
-  type SyncSnapshotV3,
-  SyncSnapshotV3Schema,
-  type SyncSnapshotV4,
-  SyncSnapshotV4Schema,
   type SyncSnapshotV5,
   SyncSnapshotV5Schema,
   type SyncSpokenPlaceRecord,
@@ -72,13 +67,6 @@ const SNAPSHOT_ENTITY_NAMES_V1 = [
   "highlights",
   "notes",
   "bookmarks",
-] as const;
-
-const SNAPSHOT_ENTITY_NAMES_V2 = [
-  ...SNAPSHOT_ENTITY_NAMES_V1,
-  "narrationSettings",
-  "pronunciationEntries",
-  "spokenPlaces",
 ] as const;
 
 const SyncSnapshotV1EnvelopeSchema = z

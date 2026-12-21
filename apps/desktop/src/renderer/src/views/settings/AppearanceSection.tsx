@@ -3,7 +3,6 @@ import {
   BookOpenText,
   Brush,
   Card,
-  ChevronRight,
   Contrast,
   Icon,
   IconButton,
@@ -12,7 +11,6 @@ import {
   SectionHeader,
   SegmentedControl,
   Select,
-  cn,
   useSystemPrefersDark,
 } from "@tranquility/design-system";
 import {
@@ -112,7 +110,6 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Paper",
   "Warm",
   "Obsidian",
-  "Match macOS",
   "Light",
   "Dark",
   "System",

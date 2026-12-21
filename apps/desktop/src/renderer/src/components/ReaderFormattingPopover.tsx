@@ -255,9 +255,7 @@ export function ReaderFormattingPopover({
               className="sr-only"
             />
             <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
-            <span className="font-label text-label-md font-medium whitespace-nowrap">
-              Match macOS
-            </span>
+            <span className="font-label text-label-md font-medium whitespace-nowrap">System</span>
           </label>
         </div>
       </fieldset>

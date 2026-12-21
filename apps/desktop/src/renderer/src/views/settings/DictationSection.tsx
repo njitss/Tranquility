@@ -1,10 +1,5 @@
-import { Card, Icon, Mic, SectionHeader } from "@tranquility/design-system";
-import type {
-  AppSettings,
-  DictationStatus,
-  DictationSupportedLanguage,
-  PartialAppSettings,
-} from "@tranquility/shared";
+import { Card, Mic, SectionHeader } from "@tranquility/design-system";
+import type { AppSettings, DictationStatus, PartialAppSettings } from "@tranquility/shared";
 import { useId, useState } from "react";
 import { DictationEnginePanel } from "./DictationEnginePanel.js";
 import { DictationStatusBadge } from "./DictationStatusBadge.js";

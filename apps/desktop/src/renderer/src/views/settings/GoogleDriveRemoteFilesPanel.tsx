@@ -103,7 +103,7 @@ export function GoogleDriveRemoteFilesPanel({
           aria-controls={panelId}
           aria-label={remoteFilesOpen ? "Hide remote files" : "View remote files"}
           onClick={onToggle}
-          className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+          className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center justify-start gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon icon={Eye} size="xs" className="text-on-surface-variant" />
           <span className="font-label text-label-md text-on-surface">Remote files</span>

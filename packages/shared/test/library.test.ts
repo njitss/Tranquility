@@ -5,6 +5,7 @@ import {
   AnnotationSchema,
   BookSchema,
   BookmarkSchema,
+  CollectionIconSchema,
   CollectionSchema,
   CreateCollectionInputSchema,
   DEFAULT_HIGHLIGHT_COLOR,
@@ -382,6 +383,45 @@ describe("Library domain schemas", () => {
         createdAt: "2026-12-20T10:00:00.000Z",
       }),
     ).toThrow();
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "❤️" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "emoji", emoji: "❤️" });
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "👨‍👩‍👧‍👦" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "emoji", emoji: "👨‍👩‍👧‍👦" });
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "🇺🇸" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "emoji", emoji: "🇺🇸" });
+    for (const plainText of ["a", "1", "©"]) {
+      expect(() => CollectionIconSchema.parse({ kind: "emoji", emoji: plainText })).toThrow();
+    }
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "a" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toBeNull();
     expect(() =>
       CollectionSchema.parse({
         id: "col-icon",

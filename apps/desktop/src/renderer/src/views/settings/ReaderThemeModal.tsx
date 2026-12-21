@@ -1,13 +1,5 @@
 import {
-  AlertCircle,
-  Button,
-  Icon,
   Modal,
-  Plus,
-  SegmentedControl,
-  Text,
-  X,
-  cn,
   resolveReaderTheme,
   tokens,
   useSystemPrefersDark,
@@ -48,12 +40,6 @@ export const READER_THEME_NAME_ERRORS = {
 export const READER_THEME_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44.";
 export const READER_THEME_SAVE_ERROR = "Couldn’t save this theme. Try again.";
 export const READER_THEME_DELETE_ERROR = "Couldn’t delete this theme. Try again.";
-
-const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
-  { value: "standard", label: "Standard" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 const READER_ROLE_ROWS: ReadonlyArray<{
   key: ReaderThemeRole;
@@ -184,7 +170,7 @@ function resolvePreviewFormatting(formatting: ReaderFormatting | null | undefine
 
 export function readerFormattingPresetLabel(formatting: ReaderFormatting): string {
   if (formatting.matchSystemTheme) {
-    return "Match macOS";
+    return "System";
   }
   switch (formatting.surfaceTheme) {
     case "warm":
