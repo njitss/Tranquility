@@ -1568,11 +1568,15 @@ export class SqliteLibraryRepository
       onBeforeCommit?.(stored);
     });
     remove();
-    this.blobStore.deleteIfUnreferenced(
-      "voice",
-      row.audio_sha256,
-      this.isCustomVoiceAudioReferenced(row.audio_sha256),
-    );
+    try {
+      this.blobStore.deleteIfUnreferenced(
+        "voice",
+        row.audio_sha256,
+        this.isCustomVoiceAudioReferenced(row.audio_sha256),
+      );
+    } catch {
+      // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
+    }
     return true;
   }
 

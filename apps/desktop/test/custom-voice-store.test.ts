@@ -440,7 +440,7 @@ describe("CustomVoiceStore", () => {
     const designed = writeLegacyVoiceBundle(voicesDir, {
       id: "legacy-designed",
       wavBytes: designedWav,
-      overrides: { name: "Legacy Designed" },
+      overrides: { name: "Legacy Designed", durationSec: 12 },
     });
     const cloned = writeLegacyVoiceBundle(voicesDir, {
       id: "legacy-cloned",
@@ -514,6 +514,7 @@ describe("CustomVoiceStore", () => {
         modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
       },
       playbackEngine: "qwen3-tts-base",
+      durationSec: 4,
       createdAt: "2026-12-17T10:00:00.000Z",
       updatedAt: "2026-12-17T10:00:00.000Z",
     });

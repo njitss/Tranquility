@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -155,7 +154,6 @@ async function bootstrapApplication(): Promise<void> {
   });
   const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
-  mkdirSync(voicesDir, { recursive: true });
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);

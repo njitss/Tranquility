@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -203,6 +203,41 @@ describe("Custom Voices coordination", () => {
     expect(existsSync(join(voicesDir, createdB.id))).toBe(false);
     expect(blobStore.hasVoice(audioSha)).toBe(false);
     expect(controller.listCustomVoices().map((voice) => voice.id)).toEqual(["legacy-voice"]);
+    await controller.dispose();
+  });
+
+  it("completes active-voice deletion and settings fallback when post-commit blob cleanup fails", async () => {
+    const { controller, blobStore } = await createControllerHarness();
+    const wavBytes = buildCustomVoiceWav(4);
+    const created = await controller.createCustomVoice({
+      name: "Sticky Audio",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        voiceId: created.id,
+      },
+    });
+
+    chmodSync(blobStore.voicesDir, 0o500);
+    try {
+      await expect(controller.deleteCustomVoice(created.id)).resolves.toBe(true);
+    } finally {
+      chmodSync(blobStore.voicesDir, 0o700);
+    }
+
+    expect(controller.listCustomVoices()).toEqual([]);
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
     await controller.dispose();
   });
 

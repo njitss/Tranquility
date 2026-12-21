@@ -328,12 +328,13 @@ export class CustomVoiceStore {
         if (!metaStat.isFile() || !wavStat.isFile() || wavStat.size <= 0) {
           continue;
         }
-        const voice = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
-        if (voice.id !== entry) {
+        const wavBytes = toUint8Array(readFileSync(wavPath));
+        const { durationSec } = validateCustomVoiceWav(wavBytes);
+        const parsed = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
+        if (parsed.id !== entry) {
           continue;
         }
-        const wavBytes = toUint8Array(readFileSync(wavPath));
-        validateCustomVoiceWav(wavBytes);
+        const voice = CustomVoiceSchema.parse({ ...parsed, durationSec });
 
         this.repository.insertCustomVoiceRecord(voice, wavBytes, (inserted) => {
           this.materializeProjection(inserted.voice, wavBytes);
@@ -401,6 +402,21 @@ export class CustomVoiceStore {
     }
   }
 
+  private restorePersistedProjection(voiceId: string): void {
+    try {
+      const stored = this.repository.getStoredCustomVoice(voiceId);
+      if (!stored || stored.deletedAt !== null) {
+        return;
+      }
+      this.materializeProjection(
+        stored.voice,
+        this.repository.readCustomVoiceAudio(stored.voice.id),
+      );
+    } catch {
+      // Best-effort recovery; startup reconciliation retries materializing the persisted row.
+    }
+  }
+
   update(rawInput: UpdateCustomVoiceRequest): CustomVoice {
     const input = UpdateCustomVoiceRequestSchema.parse(rawInput);
     const existing = this.repository.getStoredCustomVoice(input.id);
@@ -409,29 +425,41 @@ export class CustomVoiceStore {
     }
     this.assertProjectionTargetSafe(input.id);
     const audioBytes = this.repository.readCustomVoiceAudio(input.id);
-    const updated = this.repository.updateCustomVoiceRecord(
-      input.id,
-      {
-        name: input.name,
-        language: input.language,
-        description: input.description,
-        refText: input.refText,
-        orbPalette: input.orbPalette,
-        orbSeed: input.orbSeed,
-      },
-      (stored) => {
-        this.materializeProjection(stored.voice, audioBytes);
-      },
-    );
-    if (!updated) {
-      throw new Error(`Custom Voice '${input.id}' was not found.`);
+    try {
+      const updated = this.repository.updateCustomVoiceRecord(
+        input.id,
+        {
+          name: input.name,
+          language: input.language,
+          description: input.description,
+          refText: input.refText,
+          orbPalette: input.orbPalette,
+          orbSeed: input.orbSeed,
+        },
+        (stored) => {
+          this.materializeProjection(stored.voice, audioBytes);
+        },
+      );
+      if (!updated) {
+        throw new Error(`Custom Voice '${input.id}' was not found.`);
+      }
+      return updated.voice;
+    } catch (error) {
+      // If commit fails after the callback wrote the projection, restore it from the persisted row.
+      this.restorePersistedProjection(input.id);
+      throw error;
     }
-    return updated.voice;
   }
 
   delete(voiceId: string): boolean {
-    return this.repository.deleteCustomVoiceRecord(voiceId, (stored) => {
-      this.removeProjection(stored.voice.id);
-    });
+    try {
+      return this.repository.deleteCustomVoiceRecord(voiceId, (stored) => {
+        this.removeProjection(stored.voice.id);
+      });
+    } catch (error) {
+      // If commit fails after the callback removed the projection, restore it from the persisted row.
+      this.restorePersistedProjection(voiceId);
+      throw error;
+    }
   }
 }
