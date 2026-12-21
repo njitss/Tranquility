@@ -49,7 +49,14 @@ describe("resolveTokenLength", () => {
   it("rejects malformed or unsupported values", () => {
     expect(() => resolveTokenLength("", context)).toThrow();
     expect(() => resolveTokenLength("4", context)).not.toThrow();
+    expect(resolveTokenLength("-.5rem", context)).toBe(-8);
+    expect(() => resolveTokenLength(".", context)).toThrow();
     expect(() => resolveTokenLength("min(1rem)", context)).toThrow();
+    expect(() => resolveTokenLength("clamp(1rem, 2rem)", context)).toThrow();
+    expect(() => resolveTokenLength("min(1rem, 2rem", context)).toThrow();
+    expect(() => resolveTokenLength("foo(1rem)", context)).toThrow();
+    expect(() => resolveTokenLength("calc(1rem +)", context)).toThrow();
+    expect(() => resolveTokenLength("calc(1rem / 0)", context)).toThrow();
     expect(() => resolveTokenLength("12pt", context)).toThrow();
     expect(() => resolveTokenLength("abc", context)).toThrow();
     expect(() => resolveTokenLength("2ex", context)).toThrow();

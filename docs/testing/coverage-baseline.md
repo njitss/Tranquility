@@ -1,3 +1,5 @@
+> Historical #393 baseline. After #410–#414 coverage work the combined desktop baseline is 91.25% lines/statements, 86.38% branches, and 95.56% functions with 1,520 tests; current package and critical-module floors are recorded in `docs/testing/coverage-policy.md`.
+
 # Desktop Coverage Baseline
 
 Recorded for ticket #393 from the full desktop Vitest coverage run on 2026-12-21 at base commit `a35692f`. Scope is all desktop TypeScript/TSX source (`src/**/*.{ts,tsx}`) except documented type-only modules and the minimal renderer entrypoint in `apps/desktop/vitest.config.ts`; `main/index.ts` and `overlay-main.tsx` are included. Reports include text summary, HTML, lcov, and json-summary outputs under `apps/desktop/coverage/`.
