@@ -940,7 +940,7 @@ export function LibrarySidebar({
               onClick={onOpenVoiceDesign}
               aria-current={activeRoute === "voice-design" ? "page" : undefined}
               className={cn(
-                "w-full px-gutter-sm py-2 rounded-default flex items-center gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                "w-full px-gutter-sm py-2 rounded-default flex items-center justify-start gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                 activeRoute === "voice-design"
                   ? "bg-primary text-on-primary"
                   : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",

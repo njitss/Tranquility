@@ -2665,6 +2665,7 @@ describe("AppShell", () => {
         "true",
       );
       expect(screen.getByRole("button", { name: /All Books/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Voice Design/i })).toHaveClass("justify-start");
     } finally {
       restore();
     }
