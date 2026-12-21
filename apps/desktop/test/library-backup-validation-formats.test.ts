@@ -403,7 +403,7 @@ describe("library backup validation formats", () => {
 
     const sizeMismatchManifest = {
       ...parts.manifest,
-      records: { ...(parts.manifest.records as Record<string, unknown>), bytes: 1 },
+      records: { ...parts.manifest.records, bytes: 1 },
     };
     const sizeMismatchPath = writeArchive(
       dir,
@@ -418,7 +418,7 @@ describe("library backup validation formats", () => {
     const hashMismatchManifest = {
       ...parts.manifest,
       records: {
-        ...(parts.manifest.records as Record<string, unknown>),
+        ...parts.manifest.records,
         sha256: PLACEHOLDER_SHA,
       },
     };

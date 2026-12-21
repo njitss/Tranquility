@@ -987,13 +987,9 @@ export class SqliteLibraryRepository
     this.blobStore.putCoverFromFile(blob.path, blob.ext, blob.sha256);
   }
 
-  restoreLibraryBackup(
-    input: LibraryBackupRecords,
-    options: LibraryBackupRestoreOptions = {},
-  ): void {
+  restoreLibraryBackup(input: LibraryBackupRecords, options: LibraryBackupRestoreOptions): void {
     const isLegacyPalette = !("highlightPalette" in input) || input.highlightPalette === undefined;
-    const restoreVoices =
-      options.formatVersion === undefined ? input.voices !== undefined : options.formatVersion >= 6;
+    const restoreVoices = options.formatVersion >= 6;
     const parsed = LibraryBackupRecordsSchema.parse({
       ...input,
       voices: input.voices ?? [],

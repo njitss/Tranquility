@@ -18,7 +18,6 @@ import {
   SyncRecordsSchema,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import yauzl, { type Entry, type ZipFile } from "yauzl";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import {
@@ -38,46 +37,7 @@ import {
   makeParts,
   makeRecords,
 } from "./helpers/library-backup-validation-fixtures.js";
-
-const readZipEntries = async (
-  archivePath: string,
-): Promise<Array<{ entry: Entry; bytes: Buffer }>> => {
-  const zip = await new Promise<ZipFile>((resolve, reject) => {
-    yauzl.open(archivePath, { lazyEntries: true }, (error, opened) => {
-      if (error || !opened) {
-        reject(error ?? new Error("Could not open zip"));
-        return;
-      }
-      resolve(opened);
-    });
-  });
-  const entries: Array<{ entry: Entry; bytes: Buffer }> = [];
-  try {
-    await new Promise<void>((resolve, reject) => {
-      zip.on("entry", (entry: Entry) => {
-        zip.openReadStream(entry, (error, stream) => {
-          if (error || !stream) {
-            reject(error ?? new Error("Could not open entry stream"));
-            return;
-          }
-          const chunks: Buffer[] = [];
-          stream.on("data", (chunk: Buffer) => chunks.push(chunk));
-          stream.on("end", () => {
-            entries.push({ entry, bytes: Buffer.concat(chunks) });
-            zip.readEntry();
-          });
-          stream.on("error", reject);
-        });
-      });
-      zip.on("end", () => resolve());
-      zip.on("error", reject);
-      zip.readEntry();
-    });
-  } finally {
-    zip.close();
-  }
-  return entries;
-};
+import { readZipEntries } from "./helpers/zip-test-helper.js";
 
 const toCustomVoice = (record: SyncCustomVoiceRecord): CustomVoice =>
   CustomVoiceSchema.parse({
@@ -143,6 +103,17 @@ describe("Library backup Custom Voices", () => {
     repo.insertCustomVoiceRecord(toCustomVoice(record), wavBytes);
   };
 
+  const requireVoice = (
+    voices: readonly SyncCustomVoiceRecord[],
+    id: string,
+  ): SyncCustomVoiceRecord => {
+    const voice = voices.find((candidate) => candidate.id === id);
+    if (!voice) {
+      throw new Error(`Missing Custom Voice ${id}`);
+    }
+    return voice;
+  };
+
   const exportRepo = async (
     repo: SqliteLibraryRepository,
     root: string,
@@ -202,20 +173,21 @@ describe("Library backup Custom Voices", () => {
 
     const root = createTempDir();
     const archivePath = await exportRepo(repo, root);
-    const entries = await readZipEntries(archivePath);
-    expect(entries.map(({ entry }) => entry.fileName)).toEqual([
+    const entries = await readZipEntries(readFileSync(archivePath));
+    expect(entries.map(({ name }) => name)).toEqual([
       "manifest.json",
       "records.json",
       `blobs/voices/${sharedSha}.wav`,
     ]);
-
-    const manifestBytes = entries[0]?.bytes;
-    const recordsBytes = entries[1]?.bytes;
-    const voiceOut = entries[2]?.bytes;
-    if (!manifestBytes || !recordsBytes || !voiceOut) {
+    const manifestEntry = entries[0];
+    const recordsEntry = entries[1];
+    const voiceEntry = entries[2];
+    if (!manifestEntry || !recordsEntry || !voiceEntry) {
       throw new Error("Expected archive entries");
     }
-    const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
+    const manifest = LibraryBackupManifestSchema.parse(
+      JSON.parse(manifestEntry.data.toString("utf8")),
+    );
     expect(manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
       formatVersion: 6,
@@ -230,17 +202,19 @@ describe("Library backup Custom Voices", () => {
         bytes: sharedWav.byteLength,
       },
     ]);
-    expect(voiceOut).toEqual(Buffer.from(sharedWav));
+    expect(voiceEntry.data).toEqual(Buffer.from(sharedWav));
 
-    const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
+    const records = LibraryBackupRecordsSchema.parse(
+      JSON.parse(recordsEntry.data.toString("utf8")),
+    );
     expect(records).toEqual(sourceRecords);
     expect(records.voices.map((voice) => voice.id)).toEqual([
       "voice-cloned",
       "voice-designed",
       "voice-retired",
     ]);
-    expect(records.voices.find((voice) => voice.id === "voice-retired")?.deletedAt).not.toBeNull();
-    expect(records.voices.find((voice) => voice.id === "voice-designed")).toMatchObject({
+    expect(requireVoice(records.voices, "voice-retired").deletedAt).not.toBeNull();
+    expect(requireVoice(records.voices, "voice-designed")).toMatchObject({
       source: "designed",
       createdWith: {
         providerId: "qwen3-tts-voice-design",
@@ -249,7 +223,7 @@ describe("Library backup Custom Voices", () => {
       playbackEngine: "qwen3-tts-base",
       audioSha256: sharedSha,
     });
-    expect(records.voices.find((voice) => voice.id === "voice-cloned")).toMatchObject({
+    expect(requireVoice(records.voices, "voice-cloned")).toMatchObject({
       source: "cloned",
       createdWith: null,
       audioSha256: sharedSha,
@@ -319,7 +293,7 @@ describe("Library backup Custom Voices", () => {
     const manifestWithVoice = {
       ...parts.manifest,
       blobs: [
-        ...(parts.manifest.blobs as unknown[]),
+        ...parts.manifest.blobs,
         {
           kind: "voice",
           path: `blobs/voices/${voiceSha}.wav`,
@@ -363,7 +337,7 @@ describe("Library backup Custom Voices", () => {
     const tombstoneManifest = {
       ...tombstoneParts.manifest,
       blobs: [
-        ...(tombstoneParts.manifest.blobs as unknown[]),
+        ...tombstoneParts.manifest.blobs,
         {
           kind: "epub",
           path: `blobs/voices/${voiceSha}.wav`,
@@ -387,7 +361,7 @@ describe("Library backup Custom Voices", () => {
     const extraVoiceManifest = {
       ...parts.manifest,
       blobs: [
-        ...(manifestWithVoice.blobs as unknown[]),
+        ...manifestWithVoice.blobs,
         {
           kind: "voice",
           path: `blobs/voices/${unreferencedSha}.wav`,
@@ -504,8 +478,7 @@ describe("Library backup Custom Voices", () => {
       wavBytes: sharedWav,
     });
     const beforeLocalVoices = target.repo.exportSyncRecords().voices;
-    const oldLocalBefore = beforeLocalVoices.find((voice) => voice.id === oldLocal.id);
-    expect(oldLocalBefore).toBeDefined();
+    const oldLocalBefore = requireVoice(beforeLocalVoices, oldLocal.id);
     expect(target.blobStore.hasVoice(oldSha)).toBe(true);
     expect(target.blobStore.hasVoice(sharedSha)).toBe(true);
     expect(existsSync(join(voicesDir, oldLocal.id, "voice.json"))).toBe(true);
@@ -528,8 +501,8 @@ describe("Library backup Custom Voices", () => {
     });
 
     const restoredRecords = target.repo.exportSyncRecords();
-    const designed = restoredRecords.voices.find((voice) => voice.id === "voice-restored-designed");
-    const cloned = restoredRecords.voices.find((voice) => voice.id === "voice-restored-cloned");
+    const designed = requireVoice(restoredRecords.voices, "voice-restored-designed");
+    const cloned = requireVoice(restoredRecords.voices, "voice-restored-cloned");
     expect(designed).toMatchObject({
       name: "Restored Designed",
       language: "en",
@@ -561,10 +534,8 @@ describe("Library backup Custom Voices", () => {
       deletedAt: null,
       deviceId: target.repo.deviceId,
     });
-    expect(designed?.updatedAt).not.toBe(sourceDesigned.updatedAt);
-    expect(Date.parse(designed?.updatedAt ?? "")).toBeGreaterThan(
-      Date.parse(oldLocalBefore?.updatedAt ?? ""),
-    );
+    expect(designed.updatedAt).not.toBe(sourceDesigned.updatedAt);
+    expect(Date.parse(designed.updatedAt)).toBeGreaterThan(Date.parse(oldLocalBefore.updatedAt));
 
     expect(
       voiceStore
@@ -580,20 +551,20 @@ describe("Library backup Custom Voices", () => {
       expect(Buffer.from(voiceStore.getAudio(voiceId))).toEqual(Buffer.from(sharedWav));
     }
 
-    const retiredRestored = restoredRecords.voices.find((voice) => voice.id === "voice-retired");
-    expect(retiredRestored?.deletedAt).not.toBeNull();
-    expect(retiredRestored?.deletedAt).toBe(retiredRestored?.updatedAt);
-    expect(retiredRestored?.deviceId).toBe(target.repo.deviceId);
+    const retiredRestored = requireVoice(restoredRecords.voices, "voice-retired");
+    expect(retiredRestored.deletedAt).not.toBeNull();
+    expect(retiredRestored.deletedAt).toBe(retiredRestored.updatedAt);
+    expect(retiredRestored.deviceId).toBe(target.repo.deviceId);
     expect(new Set(restoredRecords.voices.map((voice) => voice.updatedAt)).size).toBe(
       restoredRecords.voices.length,
     );
     expect(existsSync(join(voicesDir, "voice-retired"))).toBe(false);
 
     for (const localId of [oldLocal.id, sharedLocal.id]) {
-      const tombstoned = restoredRecords.voices.find((voice) => voice.id === localId);
-      expect(tombstoned?.deletedAt).not.toBeNull();
-      expect(tombstoned?.deletedAt).toBe(tombstoned?.updatedAt);
-      expect(tombstoned?.deviceId).toBe(target.repo.deviceId);
+      const tombstoned = requireVoice(restoredRecords.voices, localId);
+      expect(tombstoned.deletedAt).not.toBeNull();
+      expect(tombstoned.deletedAt).toBe(tombstoned.updatedAt);
+      expect(tombstoned.deviceId).toBe(target.repo.deviceId);
       expect(existsSync(join(voicesDir, localId))).toBe(false);
     }
     expect(target.blobStore.hasVoice(oldSha)).toBe(false);

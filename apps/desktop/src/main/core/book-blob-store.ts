@@ -167,21 +167,11 @@ export class BookBlobStore {
     return { sha256, path };
   }
 
-  putVoiceFromFile(
-    sourcePath: string,
-    precomputedSha256?: string,
-  ): { sha256: string; path: string } {
-    if (precomputedSha256) {
-      const sha256 = assertSha256(precomputedSha256);
-      const path = this.getVoicePath(sha256);
-      copyAtomic(path, sourcePath);
-      return { sha256, path };
-    }
-    const bytes = readFileSync(sourcePath);
-    const sha256 = sha256Hex(bytes);
-    const path = this.getVoicePath(sha256);
-    writeAtomic(path, bytes);
-    return { sha256, path };
+  putVoiceFromFile(sourcePath: string, sha256: string): { sha256: string; path: string } {
+    const normalized = assertSha256(sha256);
+    const path = this.getVoicePath(normalized);
+    copyAtomic(path, sourcePath);
+    return { sha256: normalized, path };
   }
 
   deleteIfUnreferenced(

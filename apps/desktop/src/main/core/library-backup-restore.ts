@@ -10,7 +10,10 @@ import {
   type StagedLibraryBackupBlob,
   stageLibraryBackupArchive,
 } from "./library-backup-archive.js";
-import type { LibraryBackupRestoreStoragePort } from "./library-backup-storage-port.js";
+import type {
+  LibraryBackupFormatVersion,
+  LibraryBackupRestoreStoragePort,
+} from "./library-backup-storage-port.js";
 import type {
   LibraryRestoreSyncHold,
   LibraryRestoreSyncPort,
@@ -43,7 +46,7 @@ export interface LibraryBackupRestoreServiceOptions {
 
 interface PendingRestore {
   readonly stagingDir: string;
-  readonly formatVersion: number;
+  readonly formatVersion: LibraryBackupFormatVersion;
   readonly records: LibraryBackupRecords;
   readonly stagedBlobs: readonly StagedLibraryBackupBlob[];
   readonly syncHold: LibraryRestoreSyncHold | null;

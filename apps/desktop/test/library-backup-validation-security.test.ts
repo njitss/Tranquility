@@ -269,9 +269,9 @@ describe("library backup validation security", () => {
     const unreferencedManifest = {
       ...parts.manifest,
       blobs: [
-        ...(parts.manifest.blobs as unknown[]),
+        ...parts.manifest.blobs,
         {
-          kind: "epub",
+          kind: "epub" as const,
           path: `blobs/epubs/${unreferencedSha}.epub`,
           sha256: unreferencedSha,
           bytes: unreferencedBytes.length,
@@ -304,8 +304,8 @@ describe("library backup validation security", () => {
 
     const wrongBlobBytesManifest = {
       ...parts.manifest,
-      blobs: (parts.manifest.blobs as Array<Record<string, unknown>>).map((blob, index) =>
-        index === 0 ? { ...blob, bytes: (blob.bytes as number) + 1 } : blob,
+      blobs: parts.manifest.blobs.map((blob, index) =>
+        index === 0 ? { ...blob, bytes: blob.bytes + 1 } : blob,
       ),
     };
     const wrongBlobBytesPath = writeArchive(

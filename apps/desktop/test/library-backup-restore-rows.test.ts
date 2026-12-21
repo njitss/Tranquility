@@ -202,6 +202,7 @@ describe("library backup restore rows", () => {
           },
         ],
       }),
+      { formatVersion: 6 },
     );
 
     const records = repo.exportSyncRecords();
@@ -408,7 +409,7 @@ describe("library backup restore rows", () => {
       ],
     };
 
-    repo.restoreLibraryBackup(archiveRecords);
+    repo.restoreLibraryBackup(archiveRecords, { formatVersion: 6 });
 
     const watermark = "2099-12-31T23:59:59.999Z";
     const records = repo.exportSyncRecords();

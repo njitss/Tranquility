@@ -211,8 +211,32 @@ export const makeRecords = (overrides: Partial<SyncRecords> = {}): SyncRecords =
   ...overrides,
 });
 
+export interface FixtureManifestBlob {
+  kind: "epub" | "cover" | "voice";
+  path: string;
+  sha256: string;
+  bytes: number;
+  ext?: string;
+  [key: string]: unknown;
+}
+
+export interface FixtureManifest {
+  format: string;
+  formatVersion: number;
+  createdAt: string;
+  appVersion: string;
+  records: {
+    path: string;
+    bytes: number;
+    sha256: string;
+    [key: string]: unknown;
+  };
+  blobs: FixtureManifestBlob[];
+  [key: string]: unknown;
+}
+
 export interface FixtureParts {
-  manifest: Record<string, unknown>;
+  manifest: FixtureManifest;
   records: SyncRecords;
   recordsBytes: Buffer;
   manifestBytes: Buffer;
@@ -222,7 +246,7 @@ export interface FixtureParts {
 export function makeParts(overrides: { records?: SyncRecords } = {}): FixtureParts {
   const records = overrides.records ?? makeRecords();
   const recordsBytes = Buffer.from(JSON.stringify(records), "utf8");
-  const manifest: Record<string, unknown> = {
+  const manifest: FixtureManifest = {
     format: LIBRARY_BACKUP_FORMAT,
     formatVersion: LIBRARY_BACKUP_FORMAT_VERSION,
     createdAt: "2026-12-20T10:00:00.000Z",

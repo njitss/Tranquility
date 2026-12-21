@@ -369,7 +369,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
       annotations: 0,
     });
 
-    target.repo.restoreLibraryBackup(validated.records);
+    target.repo.restoreLibraryBackup(validated.records, { formatVersion: 6 });
     const restored = target.repo.exportSyncRecords();
     expect(restored.highlightPalette).toHaveLength(sourceRecords.highlightPalette.length);
     const restoredCustom = restored.highlightPalette.find((entry) => entry.id === custom.id);
@@ -489,7 +489,9 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
               spokenPlaces: [],
             }),
       };
-      repo.restoreLibraryBackup(legacyArchive as unknown as LibraryBackupRecords);
+      repo.restoreLibraryBackup(legacyArchive as unknown as LibraryBackupRecords, {
+        formatVersion: version,
+      });
 
       const records = repo.exportSyncRecords();
       const expectedDefaults = createLegacyHighlightPaletteArchiveRecords();
@@ -589,6 +591,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
         ],
         highlightPalette: [archivePaletteTombstone, archivePaletteActive],
       }),
+      { formatVersion: 4 },
     );
 
     const records = repo.exportSyncRecords();
@@ -711,7 +714,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
         }),
       ],
     });
-    repo.restoreLibraryBackup(tombstoneOnly);
+    repo.restoreLibraryBackup(tombstoneOnly, { formatVersion: 4 });
     expect(await repo.listHighlightPalette()).toEqual([]);
     const afterTombstoneOnly = repo.exportSyncRecords().highlightPalette;
     expect(afterTombstoneOnly.every((entry) => entry.deletedAt !== null)).toBe(true);
@@ -720,7 +723,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
       afterTombstoneOnly.find((entry) => entry.id === "botanical-sage")?.deletedAt,
     ).not.toBeNull();
 
-    repo.restoreLibraryBackup(emptyRecords({ highlightPalette: [] }));
+    repo.restoreLibraryBackup(emptyRecords({ highlightPalette: [] }), { formatVersion: 4 });
     expect(await repo.listHighlightPalette()).toEqual([]);
     const afterEmpty = repo.exportSyncRecords().highlightPalette;
     expect(afterEmpty.every((entry) => entry.deletedAt !== null)).toBe(true);
@@ -739,6 +742,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
             }),
           ],
         }),
+        { formatVersion: 4 },
       ),
     ).toThrow();
     expect(repo.exportSyncRecords()).toEqual(beforeInvalid);
@@ -746,7 +750,9 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
     const overCap = Array.from({ length: 257 }, (_, index) =>
       makePaletteRecord({ id: `hlc-${String(index).padStart(3, "0")}` }),
     );
-    expect(() => repo.restoreLibraryBackup(emptyRecords({ highlightPalette: overCap }))).toThrow();
+    expect(() =>
+      repo.restoreLibraryBackup(emptyRecords({ highlightPalette: overCap }), { formatVersion: 4 }),
+    ).toThrow();
     expect(repo.exportSyncRecords()).toEqual(beforeInvalid);
   });
 
@@ -780,6 +786,7 @@ describe("Cloud Sync and Library Backup v4 Highlight palette", () => {
             }),
           ],
         }),
+        { formatVersion: 4 },
       ),
     ).toThrow();
     expect(repo.exportSyncRecords()).toEqual(before);

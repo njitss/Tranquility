@@ -34,7 +34,10 @@ import {
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 import { ZipFile as YazlZipFile } from "yazl";
-import type { LibraryBackupStoragePort } from "./library-backup-storage-port.js";
+import type {
+  LibraryBackupBlobKind,
+  LibraryBackupStoragePort,
+} from "./library-backup-storage-port.js";
 
 export interface LibraryBackupArchiveLimits {
   readonly maxEntries: number;
@@ -109,7 +112,7 @@ export type LibraryBackupValidationResult =
   | LibraryBackupValidationFailure;
 
 export interface StagedLibraryBackupBlob {
-  readonly kind: BackupBlobKind;
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256: string;
   readonly ext?: string;
   readonly bytes: number;
@@ -212,10 +215,8 @@ interface ArchiveEntryFact {
   readonly tempPath?: string;
 }
 
-type BackupBlobKind = "epub" | "cover" | "voice";
-
 interface BlobEntryFact extends ArchiveEntryFact {
-  readonly kind: BackupBlobKind;
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256FromPath: string;
   readonly ext?: string;
 }
@@ -225,7 +226,7 @@ type EntryClassification =
   | { readonly type: "records" }
   | {
       readonly type: "blob";
-      readonly kind: BackupBlobKind;
+      readonly kind: LibraryBackupBlobKind;
       readonly sha256: string;
       readonly ext?: string;
     };
@@ -254,7 +255,7 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function blobArchivePath(kind: BackupBlobKind, sha256: string, ext?: string): string {
+function blobArchivePath(kind: LibraryBackupBlobKind, sha256: string, ext?: string): string {
   if (!SHA256_RE.test(sha256)) {
     throw new Error("Invalid backup blob digest.");
   }
@@ -327,8 +328,8 @@ function sortAndValidateRecords(input: SyncRecords): LibraryBackupRecords {
 
 function buildRequiredBlobs(
   records: LibraryBackupRecords,
-): Map<string, { kind: BackupBlobKind; sha256: string; ext?: string }> {
-  const required = new Map<string, { kind: BackupBlobKind; sha256: string; ext?: string }>();
+): Map<string, { kind: LibraryBackupBlobKind; sha256: string; ext?: string }> {
+  const required = new Map<string, { kind: LibraryBackupBlobKind; sha256: string; ext?: string }>();
   for (const book of records.books) {
     if (book.deletedAt !== null) {
       continue;
@@ -356,11 +357,11 @@ function buildRequiredBlobs(
   return required;
 }
 
-const BLOB_KIND_ORDER: Record<BackupBlobKind, number> = { epub: 0, cover: 1, voice: 2 };
+const BLOB_KIND_ORDER: Record<LibraryBackupBlobKind, number> = { epub: 0, cover: 1, voice: 2 };
 
 function compareBlobDescriptors(
-  a: { kind: BackupBlobKind; sha256: string; ext?: string },
-  b: { kind: BackupBlobKind; sha256: string; ext?: string },
+  a: { kind: LibraryBackupBlobKind; sha256: string; ext?: string },
+  b: { kind: LibraryBackupBlobKind; sha256: string; ext?: string },
 ): number {
   if (a.kind !== b.kind) {
     return BLOB_KIND_ORDER[a.kind] - BLOB_KIND_ORDER[b.kind];
@@ -369,7 +370,7 @@ function compareBlobDescriptors(
 }
 
 function toManifestBlobEntry(blob: {
-  readonly kind: BackupBlobKind;
+  readonly kind: LibraryBackupBlobKind;
   readonly sha256: string;
   readonly ext?: string;
   readonly sourcePath: string;
@@ -408,7 +409,7 @@ async function writeLibraryBackupArchiveFile(options: {
   readonly targetPath: string;
   readonly records: LibraryBackupRecords;
   readonly blobs: readonly {
-    readonly kind: BackupBlobKind;
+    readonly kind: LibraryBackupBlobKind;
     readonly sha256: string;
     readonly ext?: string;
     readonly sourcePath: string;
@@ -573,7 +574,7 @@ export async function exportLibraryBackup(
         }
 
         const blobsToArchive: Array<{
-          kind: BackupBlobKind;
+          kind: LibraryBackupBlobKind;
           sha256: string;
           ext?: string;
           sourcePath: string;
@@ -1093,7 +1094,7 @@ function validateArchiveFacts(params: {
 
 function stagingBlobPath(
   stagingDir: string,
-  kind: BackupBlobKind,
+  kind: LibraryBackupBlobKind,
   sha256: string,
   ext?: string,
 ): string {
