@@ -175,6 +175,7 @@ export function SavedVoiceCard({
         variant="utility"
         type="button"
         onClick={onExport}
+        aria-label={`Export “${voice.name}”`}
         className="shrink-0 rounded-control px-2 py-1 font-label text-label-md leading-tight"
       >
         Export

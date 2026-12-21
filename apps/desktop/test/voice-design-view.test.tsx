@@ -63,7 +63,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       "true",
     );
 
-    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     expect(within(card).getByText("English")).toBeInTheDocument();
     expect(card.querySelector("canvas[data-voice-orb='sage']")).not.toBeNull();
     fireEvent.click(card);
@@ -104,7 +104,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     });
 
     // Reopen and Discard with confirmation
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const discardDialog = await screen.findByRole("dialog");
     fireEvent.click(within(discardDialog).getByRole("button", { name: /^Discard$/i }));
     await act(async () => {
@@ -181,7 +181,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    const designedCard = await screen.findByRole("button", { name: /Designed Voice/i });
+    const designedCard = await screen.findByRole("button", { name: /^Designed Voice\b/i });
     expect(
       within(designedCard).getByText("Created with Qwen3-TTS Voice Design"),
     ).toBeInTheDocument();
@@ -197,7 +197,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       );
     });
     expect(
-      within(screen.getByRole("button", { name: /Designed Voice/i })).getByText(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).getByText(
         "Model not installed",
       ),
     ).toBeInTheDocument();
@@ -205,24 +205,24 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       emitState(state);
     });
     expect(
-      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
         "Model not installed",
       ),
     ).toBeNull();
 
-    const installedCard = screen.getByRole("button", { name: /Cloned Installed/i });
+    const installedCard = screen.getByRole("button", { name: /^Cloned Installed\b/i });
     expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();
     expect(within(installedCard).queryByText("Model not installed")).toBeNull();
 
-    const missingCard = screen.getByRole("button", { name: /Cloned Missing/i });
+    const missingCard = screen.getByRole("button", { name: /^Cloned Missing\b/i });
     expect(within(missingCard).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
     expect(within(missingCard).getByText("Model not installed")).toBeInTheDocument();
 
-    const noModelCard = screen.getByRole("button", { name: /Cloned Without Model/i });
+    const noModelCard = screen.getByRole("button", { name: /^Cloned Without Model\b/i });
     expect(within(noModelCard).getByText("Created without a Base Model")).toBeInTheDocument();
     expect(within(noModelCard).queryByText("Model not installed")).toBeNull();
 
-    const unknownCard = screen.getByRole("button", { name: /Cloned Unknown/i });
+    const unknownCard = screen.getByRole("button", { name: /^Cloned Unknown\b/i });
     expect(within(unknownCard).getByText("Created with other/model")).toBeInTheDocument();
     expect(within(unknownCard).getByText("Model not installed")).toBeInTheDocument();
 
@@ -271,10 +271,10 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    const designedCard = await screen.findByRole("button", { name: /Designed Voice/i });
+    const designedCard = await screen.findByRole("button", { name: /^Designed Voice\b/i });
     expect(within(designedCard).queryByText("Model not installed")).toBeNull();
     expect(
-      within(screen.getByRole("button", { name: /Cloned Missing/i })).queryByText(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).queryByText(
         "Model not installed",
       ),
     ).toBeNull();
@@ -288,12 +288,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       );
     });
     expect(
-      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
         "Model not installed",
       ),
     ).toBeNull();
     expect(
-      within(screen.getByRole("button", { name: /Cloned Missing/i })).queryByText(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).queryByText(
         "Model not installed",
       ),
     ).toBeNull();
@@ -313,7 +313,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       );
     });
     expect(
-      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).queryByText(
         "Model not installed",
       ),
     ).toBeNull();
@@ -327,12 +327,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       );
     });
     expect(
-      within(screen.getByRole("button", { name: /Designed Voice/i })).getByText(
+      within(screen.getByRole("button", { name: /^Designed Voice\b/i })).getByText(
         "Model not installed",
       ),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("button", { name: /Cloned Missing/i })).getByText(
+      within(screen.getByRole("button", { name: /^Cloned Missing\b/i })).getByText(
         "Model not installed",
       ),
     ).toBeInTheDocument();
@@ -369,7 +369,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    const card = await screen.findByRole("button", { name: /Calm Clara/i });
+    const card = await screen.findByRole("button", { name: /^Calm Clara\b/i });
     fireEvent.click(card);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
@@ -418,7 +418,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     await act(async () => {
       await Promise.resolve();
     });
-    fireEvent.click(screen.getByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Calm Clara\b/i }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Use in Read-Aloud/i }));
     });
@@ -845,7 +845,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const dialog = await screen.findByRole("dialog");
 
     await act(async () => {
@@ -905,7 +905,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /Calm Clara/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Calm Clara\b/i }));
     const dialog = await screen.findByRole("dialog");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play voice preview" }));

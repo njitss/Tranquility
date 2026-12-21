@@ -76,7 +76,7 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     await saveButton.click();
 
     const savedSection = region.getByTestId("saved-voices-section");
-    const designedCard = savedSection.getByRole("button", { name: /Warm Literary Baritone/i });
+    const designedCard = savedSection.getByRole("button", { name: /^Warm Literary Baritone\b/i });
     await expect(designedCard).toBeVisible({ timeout: 10_000 });
     await expect(designedCard.locator("canvas[data-voice-orb]")).toBeVisible();
 
@@ -103,7 +103,7 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     await previewSaveSection.getByLabel("Voice Name").fill("Cloned Reader");
     await saveButton.click();
 
-    await expect(savedSection.getByRole("button", { name: /Cloned Reader/i })).toBeVisible({
+    await expect(savedSection.getByRole("button", { name: /^Cloned Reader\b/i })).toBeVisible({
       timeout: 10_000,
     });
     expect(readVoiceBundleDirs(tempUserData)).toHaveLength(2);
@@ -119,7 +119,7 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
     await modal.getByRole("button", { name: "Orb palette terra" }).click();
     await modal.getByRole("button", { name: "Save Changes" }).click();
 
-    const renamedCard = savedSection.getByRole("button", { name: /Warm Narrator/i });
+    const renamedCard = savedSection.getByRole("button", { name: /^Warm Narrator\b/i });
     await expect(renamedCard).toBeVisible({ timeout: 10_000 });
     const updatedMeta = JSON.parse(
       readFileSync(join(tempUserData, "voices", designedId, "voice.json"), "utf-8"),
@@ -163,12 +163,12 @@ test("Voice Design E2E: design, clone, edit, activate in Settings Read-Aloud, an
 
     // 6. Return to Voice Design -> Discard active Custom Voice -> verify fallback & disk deletion
     await sidebarNav.getByRole("button", { name: "Voice Design" }).click();
-    await savedSection.getByRole("button", { name: /Warm Narrator/i }).click();
+    await savedSection.getByRole("button", { name: /^Warm Narrator\b/i }).click();
     const discardModal = mainPage.getByRole("dialog");
     await discardModal.getByRole("button", { name: "Discard" }).click();
     await discardModal.getByRole("button", { name: "Confirm Discard" }).click();
 
-    await expect(savedSection.getByRole("button", { name: /Warm Narrator/i })).toHaveCount(0);
+    await expect(savedSection.getByRole("button", { name: /^Warm Narrator\b/i })).toHaveCount(0);
     expect(existsSync(join(tempUserData, "voices", designedId))).toBe(false);
 
     const fallbackSettings = await mainPage.evaluate(() => window.tranquility.getSettings());

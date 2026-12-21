@@ -58,48 +58,37 @@ export async function writeCustomVoiceArchive(
     const zip = Object.assign(new YazlZipFile(), { errored: false });
     const zipOutputStream = requireReadableZipStream(zip.outputStream);
     const output = createWriteStream(tempPath, { flags: "wx", mode: 0o600 });
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const fail = (error: unknown): void => {
-        zip.errored = true;
-        zipOutputStream.destroy();
-        output.destroy();
-        if (settled) {
-          return;
-        }
-        settled = true;
-        reject(error);
-      };
-      zip.on("error", fail);
-      pipeline(zipOutputStream, output).then(
-        () => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          resolve();
-        },
-        (error: unknown) => {
-          fail(error);
-        },
-      );
-      const entryOptions = { mtime, mode: 0o100644, compress: true };
-      try {
-        zip.addBuffer(metadataBytes, CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME, entryOptions);
-        if (options.audio.kind === "bytes") {
-          zip.addBuffer(
-            Buffer.from(options.audio.bytes),
-            CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME,
-            entryOptions,
-          );
-        } else {
-          zip.addFile(options.audio.path, CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME, entryOptions);
-        }
-        zip.end();
-      } catch (error) {
-        fail(error);
-      }
+    const outputClosed = new Promise<void>((resolve) => {
+      output.once("close", resolve);
     });
+    const pipe = pipeline(zipOutputStream, output);
+    zip.on("error", (error: unknown) => {
+      zip.errored = true;
+      zipOutputStream.destroy(error instanceof Error ? error : new Error(String(error)));
+    });
+    try {
+      const entryOptions = { mtime, mode: 0o100644, compress: true };
+      zip.addBuffer(metadataBytes, CUSTOM_VOICE_ARCHIVE_METADATA_FILE_NAME, entryOptions);
+      if (options.audio.kind === "bytes") {
+        zip.addBuffer(
+          Buffer.from(options.audio.bytes),
+          CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME,
+          entryOptions,
+        );
+      } else {
+        zip.addFile(options.audio.path, CUSTOM_VOICE_ARCHIVE_AUDIO_FILE_NAME, entryOptions);
+      }
+      zip.end();
+    } catch (error) {
+      zip.errored = true;
+      zipOutputStream.destroy(error instanceof Error ? error : new Error(String(error)));
+    }
+    try {
+      await pipe;
+    } catch (error) {
+      await outputClosed;
+      throw error;
+    }
     renameSync(tempPath, options.targetPath);
   } catch (error) {
     try {

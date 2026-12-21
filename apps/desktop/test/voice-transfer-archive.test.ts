@@ -230,4 +230,21 @@ describe("Custom Voice archive writer", () => {
     ).rejects.toThrow();
     expect(existsSync(missingDirTarget)).toBe(false);
   });
+
+  it("leaves no temporary archive behind across repeated asynchronous write failures", async () => {
+    const dir = createTempDir();
+    const targetPath = join(dir, "out.zip");
+    const voice = createTestCustomVoice();
+
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await expect(
+        writeCustomVoiceArchive({
+          targetPath,
+          voice,
+          audio: { kind: "path", path: join(dir, "missing.wav") },
+        }),
+      ).rejects.toThrow();
+      expect(readdirSync(dir)).toEqual([]);
+    }
+  });
 });

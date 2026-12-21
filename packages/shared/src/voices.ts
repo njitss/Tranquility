@@ -133,24 +133,11 @@ export const UpdateCustomVoiceRequestSchema = z.object({
 });
 export type UpdateCustomVoiceRequest = z.infer<typeof UpdateCustomVoiceRequestSchema>;
 
-export const CustomVoiceArchiveMetadataSchema = z
-  .object({
-    formatVersion: z.literal(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION),
-    id: CustomVoiceIdSchema,
-    name: z.string().trim().min(1),
-    language: z.string().trim().min(1),
-    source: CustomVoiceSourceSchema,
-    description: OptionalNormalizedTextSchema,
-    refText: OptionalNormalizedTextSchema,
-    orbPalette: OrbPaletteSchema,
-    orbSeed: z.number().min(1.0).max(12.0),
-    durationSec: z.number().positive(),
-    createdAt: z.string().min(1),
-    updatedAt: z.string().min(1),
-    createdWith: CustomVoiceProvenanceSchema.nullable(),
-    playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
-  })
-  .strict();
+export const CustomVoiceArchiveMetadataSchema = CustomVoiceWireSchema.extend({
+  formatVersion: z.literal(CUSTOM_VOICE_ARCHIVE_FORMAT_VERSION),
+  createdWith: CustomVoiceProvenanceSchema.nullable(),
+  playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
+}).strict();
 export type CustomVoiceArchiveMetadata = z.infer<typeof CustomVoiceArchiveMetadataSchema>;
 
 export const CustomVoiceExportResultSchema = z.discriminatedUnion("status", [

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { CUSTOM_VOICE_EXPORT_FAILED_MESSAGE, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { VoiceDesignView } from "../src/renderer/src/views/VoiceDesignView.js";
@@ -28,21 +28,20 @@ describe("VoiceDesignView Custom Voice export", () => {
       />,
     );
 
-    expect(await screen.findByRole("button", { name: /Calm Clara/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Warm Arthur/i })).toBeInTheDocument();
-    const claraGroup = screen.getByRole("group", { name: "Calm Clara Custom Voice" });
-    const arthurGroup = screen.getByRole("group", { name: "Warm Arthur Custom Voice" });
-    expect(screen.getAllByRole("button", { name: "Export" })).toHaveLength(2);
+    expect(await screen.findByRole("button", { name: /^Calm Clara\b/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Warm Arthur\b/i })).toBeInTheDocument();
+    const claraExport = screen.getByRole("button", { name: "Export “Calm Clara”" });
+    const arthurExport = screen.getByRole("button", { name: "Export “Warm Arthur”" });
 
     await act(async () => {
-      fireEvent.click(within(claraGroup).getByRole("button", { name: "Export" }));
+      fireEvent.click(claraExport);
     });
     expect(exportCustomVoice).toHaveBeenCalledWith("voice-1");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByRole("status")).toHaveTextContent("“Calm Clara” was exported.");
 
     await act(async () => {
-      fireEvent.click(within(arthurGroup).getByRole("button", { name: "Export" }));
+      fireEvent.click(arthurExport);
     });
     expect(exportCustomVoice).toHaveBeenLastCalledWith("voice-2");
     expect(await screen.findByRole("status")).toHaveTextContent("“Warm Arthur” was exported.");
@@ -72,16 +71,17 @@ describe("VoiceDesignView Custom Voice export", () => {
       />,
     );
 
-    await screen.findByRole("button", { name: /Cancel Voice/i });
+    await screen.findByRole("button", { name: /^Cancel Voice\b/i });
+    const exportButton = screen.getByRole("button", { name: "Export “Cancel Voice”" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      fireEvent.click(exportButton);
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't export this Custom Voice. Try again.",
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      fireEvent.click(exportButton);
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Export cancelled.");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -111,16 +111,17 @@ describe("VoiceDesignView Custom Voice export", () => {
       />,
     );
 
-    await screen.findByRole("button", { name: /Error Voice/i });
+    await screen.findByRole("button", { name: /^Error Voice\b/i });
+    const exportButton = screen.getByRole("button", { name: "Export “Error Voice”" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      fireEvent.click(exportButton);
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't export this Custom Voice. Try again.",
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      fireEvent.click(exportButton);
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(CUSTOM_VOICE_EXPORT_FAILED_MESSAGE);
     expect(screen.queryByText("ipc exploded")).toBeNull();
@@ -138,9 +139,9 @@ describe("VoiceDesignView Custom Voice export", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
-    await screen.findByRole("button", { name: /Error Voice/i });
+    await screen.findByRole("button", { name: /^Error Voice\b/i });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      fireEvent.click(screen.getByRole("button", { name: "Export “Error Voice”" }));
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Export is unavailable.");
   });
@@ -177,8 +178,8 @@ describe("VoiceDesignView Custom Voice export", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
-    await screen.findByRole("button", { name: /Pending Voice/i });
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByRole("button", { name: /^Pending Voice\b/i });
+    fireEvent.click(screen.getByRole("button", { name: "Export “Pending Voice”" }));
     expect(resolveExport).not.toBeNull();
     firstRender.unmount();
     await act(async () => {
@@ -195,8 +196,8 @@ describe("VoiceDesignView Custom Voice export", () => {
         onUpdateSettings={vi.fn()}
       />,
     );
-    await screen.findByRole("button", { name: /Pending Voice/i });
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await screen.findByRole("button", { name: /^Pending Voice\b/i });
+    fireEvent.click(screen.getByRole("button", { name: "Export “Pending Voice”" }));
     expect(rejectExport).not.toBeNull();
     secondRender.unmount();
     await act(async () => {
