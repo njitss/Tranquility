@@ -590,14 +590,15 @@ describe("Book blob propagation", () => {
 
     const firstResult = await createBookBlobPass(blobStore)(context);
 
-    expect(firstResult).toEqual({ pendingCount: 0 });
+    expect(firstResult).toEqual({ pendingCount: 1 });
     expect(transport.remoteEpubs.has(firstSha)).toBe(false);
     expect(transport.remoteEpubs.get(secondSha)).toEqual(new Uint8Array(secondEpub));
     expect(blobStore.hasEpub(firstSha)).toBe(true);
     expect(onLibraryChanged).not.toHaveBeenCalled();
 
     transport.putFailures.delete(firstSha);
-    await createBookBlobPass(blobStore)(context);
+    const retryResult = await createBookBlobPass(blobStore)(context);
+    expect(retryResult).toEqual({ pendingCount: 0 });
     expect(transport.remoteEpubs.get(firstSha)).toEqual(new Uint8Array(firstEpub));
   });
 

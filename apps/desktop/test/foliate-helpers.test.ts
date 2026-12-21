@@ -11,6 +11,7 @@ import {
   computeViewportPageMetrics,
   computeViewportProgressFraction,
   getHighlightColorCss,
+  getHighlightShapeOptions,
   mapFoliateTocToChapters,
   resolveChapterIdFromHref,
 } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
@@ -162,6 +163,15 @@ describe("foliate-helpers", () => {
         palette.filter((entry) => entry.id !== "botanical-sage"),
       ),
     ).toBe(HIGHLIGHT_PALETTE_FALLBACK_COLOR);
+  });
+
+  it("shares token-driven rounded, padded, gap-filled shape options for transient and saved Highlights", () => {
+    expect(getHighlightShapeOptions()).toEqual({
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
   });
 
   it("computes viewport-adaptive chapter and book-wide page metrics from foliate-paginator state", () => {

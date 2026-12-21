@@ -570,6 +570,15 @@ export const SyncFolderCandidateSchema = z
   .strict();
 export type SyncFolderCandidate = z.infer<typeof SyncFolderCandidateSchema>;
 
+const ICLOUD_DRIVE_CONTAINER_NAME = "com~apple~CloudDocs";
+
+export function isICloudDriveFolderPath(path: string | null | undefined): boolean {
+  if (!path) {
+    return false;
+  }
+  return path.replaceAll("\\", "/").split("/").includes(ICLOUD_DRIVE_CONTAINER_NAME);
+}
+
 export const SyncFolderPickResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("picked"), path: z.string().min(1) }).strict(),
   z.object({ status: z.literal("cancelled") }).strict(),
@@ -625,38 +634,38 @@ export const GoogleDriveConnectResultSchema = z.discriminatedUnion("status", [
 ]);
 export type GoogleDriveConnectResult = z.infer<typeof GoogleDriveConnectResultSchema>;
 
-export const GoogleDriveRemoteFileSchema = z
+export const RemoteBookSchema = z
   .object({
-    path: z.string().min(1),
+    title: z.string().min(1),
+    author: z.string().min(1),
   })
   .strict();
-export type GoogleDriveRemoteFile = z.infer<typeof GoogleDriveRemoteFileSchema>;
+export type RemoteBook = z.infer<typeof RemoteBookSchema>;
 
-export const GoogleDriveRemoteFilesErrorReasonSchema = z.enum([
+export const RemoteBooksErrorReasonSchema = z.enum([
   "disconnected",
   "cancelled",
   "auth",
   "permission",
   "offline",
   "timeout",
+  "corrupt",
   "error",
 ]);
-export type GoogleDriveRemoteFilesErrorReason = z.infer<
-  typeof GoogleDriveRemoteFilesErrorReasonSchema
->;
+export type RemoteBooksErrorReason = z.infer<typeof RemoteBooksErrorReasonSchema>;
 
-export const GoogleDriveRemoteFilesResultSchema = z.discriminatedUnion("status", [
+export const RemoteBooksResultSchema = z.discriminatedUnion("status", [
   z
     .object({
       status: z.literal("listed"),
-      files: z.array(GoogleDriveRemoteFileSchema),
+      books: z.array(RemoteBookSchema),
     })
     .strict(),
   z
     .object({
       status: z.literal("error"),
-      reason: GoogleDriveRemoteFilesErrorReasonSchema,
+      reason: RemoteBooksErrorReasonSchema,
     })
     .strict(),
 ]);
-export type GoogleDriveRemoteFilesResult = z.infer<typeof GoogleDriveRemoteFilesResultSchema>;
+export type RemoteBooksResult = z.infer<typeof RemoteBooksResultSchema>;

@@ -1,4 +1,9 @@
-import type { PermissionStatus, TextInjectionResult } from "@tranquility/shared";
+import type {
+  NowPlayingHelperRemoteCommand,
+  PermissionStatus,
+  ReadAloudNowPlayingState,
+  TextInjectionResult,
+} from "@tranquility/shared";
 
 export type HotkeyAction = "dictate" | "speak_selection";
 
@@ -80,6 +85,24 @@ export interface PermissionAdapter {
 export interface AutostartAdapter {
   isEnabled(): Promise<boolean>;
   setEnabled(enabled: boolean): Promise<void>;
+}
+
+export type ReadAloudNowPlayingRemoteCommand = NowPlayingHelperRemoteCommand;
+
+export interface ReadAloudNowPlayingPresentation {
+  state: ReadAloudNowPlayingState;
+  title: string;
+  artist: string;
+  ownerBookId: string | null;
+}
+
+export interface ReadAloudNowPlayingAdapter {
+  start(onRemoteCommand: (command: ReadAloudNowPlayingRemoteCommand) => void): void | Promise<void>;
+  update(presentation: ReadAloudNowPlayingPresentation): void;
+  clear(): void;
+  dispose(): void | Promise<void>;
+  isAvailable?(): boolean;
+  subscribeAvailability?(listener: (available: boolean) => void): () => void;
 }
 
 export interface PlatformAdapterSet {

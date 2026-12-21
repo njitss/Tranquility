@@ -71,6 +71,7 @@ import {
   ACCESSIBILITY_SETTINGS_URL,
   AppleDictationEngine,
   DarwinHotkeyAdapter,
+  DarwinNowPlayingAdapter,
   DarwinSelectionCaptureAdapter,
   DarwinTextInjectorAdapter,
   INPUT_MONITORING_SETTINGS_URL,
@@ -79,6 +80,7 @@ import {
 import {
   createAdaptersForRuntime,
   createDictationEngineForRuntime,
+  createNowPlayingAdapterForRuntime,
   resolveMacHelperPath,
 } from "../src/main/bootstrap.js";
 import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
@@ -441,6 +443,30 @@ describe("bootstrap macOS microphone permissions", () => {
     expect(() => createDictationEngineForRuntime(false, "darwin", { headlessE2e: false })).toThrow(
       /helperPath is required/,
     );
+  });
+
+  it("wires the Darwin Now Playing adapter only in live non-mock macOS mode without eager spawn", () => {
+    electronMocks.spawnMock.mockClear();
+    const live = createNowPlayingAdapterForRuntime(false, "darwin", {
+      helperPath: "/fake/helper",
+      headlessE2e: false,
+    });
+    expect(live).toBeInstanceOf(DarwinNowPlayingAdapter);
+    expect(electronMocks.spawnMock).not.toHaveBeenCalled();
+
+    expect(createNowPlayingAdapterForRuntime(true, "darwin")).toBeNull();
+    expect(
+      createNowPlayingAdapterForRuntime(false, "darwin", {
+        helperPath: "/fake/helper",
+        headlessE2e: true,
+      }),
+    ).toBeNull();
+    expect(
+      createNowPlayingAdapterForRuntime(false, "linux", { helperPath: "/fake/helper" }),
+    ).toBeNull();
+    expect(() =>
+      createNowPlayingAdapterForRuntime(false, "darwin", { headlessE2e: false }),
+    ).toThrow(/helperPath is required/);
   });
 
   it("resolves development and packaged macOS helper paths from explicit inputs", () => {

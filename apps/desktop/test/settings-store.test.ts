@@ -72,6 +72,17 @@ describe("SettingsStore", () => {
     expect(new SettingsStore({ storageDir: dir }).get().general.preloadReadAloudModel).toBe(false);
   });
 
+  it("persists an iCloud Drive sync folder path across reloads without schema changes", () => {
+    const dir = makeTempDir();
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs/Tranquility";
+    const store = new SettingsStore({ storageDir: dir });
+    const updated = store.update({ storage: { syncFolderPath: iCloudPath } });
+    expect(updated.storage.syncFolderPath).toBe(iCloudPath);
+
+    const reloaded = new SettingsStore({ storageDir: dir });
+    expect(reloaded.get().storage.syncFolderPath).toBe(iCloudPath);
+  });
+
   it("rejects invalid updates via Zod schema", () => {
     const dir = makeTempDir();
     const store = new SettingsStore({ storageDir: dir });

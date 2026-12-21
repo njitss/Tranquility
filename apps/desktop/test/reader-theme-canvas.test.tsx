@@ -18,8 +18,17 @@ import {
   TRANSIENT_READ_ALOUD_KEY,
 } from "../src/renderer/src/views/reading-room/FoliateReaderCanvas.js";
 
-const transientAddCalls: Array<{ key: string; options?: { color?: string; opacity?: string } }> =
-  [];
+const transientAddCalls: Array<{
+  key: string;
+  options?: {
+    color?: string;
+    opacity?: string;
+    radius?: number;
+    paddingX?: number;
+    paddingY?: number;
+    fillLineGaps?: boolean;
+  };
+}> = [];
 
 class FakeFoliateView extends HTMLElement {
   initCalled = false;
@@ -33,7 +42,14 @@ class FakeFoliateView extends HTMLElement {
         key: string,
         _range: Range,
         _draw: unknown,
-        options?: { color?: string; opacity?: string },
+        options?: {
+          color?: string;
+          opacity?: string;
+          radius?: number;
+          paddingX?: number;
+          paddingY?: number;
+          fillLineGaps?: boolean;
+        },
       ) => {
         transientAddCalls.push({ key, options });
       },
@@ -128,7 +144,13 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
     ref.current?.setTransientHighlight(0, range);
     const addedAfterInitial = transientAddCalls.at(-1);
     expect(addedAfterInitial?.key).toBe(TRANSIENT_READ_ALOUD_KEY);
-    expect(addedAfterInitial?.options?.color).toBe("#111111");
+    expect(addedAfterInitial?.options).toMatchObject({
+      color: "#111111",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
 
     const updatedColors = { ...initialColors, pageBackground: "#e8dfcf", selection: "#222222" };
     rerender(
@@ -406,7 +428,13 @@ describe("FoliateReaderCanvas resolved reader colors", () => {
         detail: { draw, annotation: { color: undefined } },
       }),
     );
-    expect(draw).toHaveBeenCalledWith(expect.any(Function), { color: "#597D58" });
+    expect(draw).toHaveBeenCalledWith(expect.any(Function), {
+      color: "#597D58",
+      radius: 4,
+      paddingX: 4,
+      paddingY: 3,
+      fillLineGaps: true,
+    });
     view.dispatchEvent(new CustomEvent("draw-annotation", {}));
     view.dispatchEvent(new CustomEvent("show-annotation", { detail: {} }));
     view.dispatchEvent(
