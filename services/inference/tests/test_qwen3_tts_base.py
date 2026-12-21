@@ -55,13 +55,30 @@ def _write_custom_voice(
     language: str,
     ref_text: str | None,
 ) -> Path:
+    """Write a worker-facing projected Custom Voice bundle like the desktop projection."""
     voice_dir = voices_dir / voice_id
     voice_dir.mkdir(parents=True, exist_ok=True)
+    designed = bool(ref_text)
     meta: dict[str, Any] = {
         "id": voice_id,
         "name": name,
         "language": language,
-        "source": "designed" if ref_text else "cloned",
+        "source": "designed" if designed else "cloned",
+        "description": "Projected Custom Voice",
+        "orbPalette": "sage",
+        "orbSeed": 4.2,
+        "durationSec": 4.0,
+        "createdAt": "2026-12-17T10:00:00.000Z",
+        "updatedAt": "2026-12-17T10:00:00.000Z",
+        "createdWith": (
+            {
+                "providerId": "qwen3-tts-voice-design",
+                "modelId": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+            }
+            if designed
+            else None
+        ),
+        "playbackEngine": "qwen3-tts-base",
     }
     if ref_text is not None:
         meta["refText"] = ref_text
@@ -106,6 +123,49 @@ def test_qwen3_base_descriptor_exposes_models_capabilities_and_dynamic_voices(
 
     (voices_dir / "custom-1" / "reference.wav").unlink()
     assert provider.descriptor().voices == []
+
+
+@pytest.mark.asyncio
+async def test_qwen3_base_synthesizes_projected_custom_voice_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voices_dir = tmp_path / "voices"
+    voices_dir.mkdir()
+    monkeypatch.setenv("TRANQUILITY_VOICES_DIR", str(voices_dir))
+    wav_path = _write_custom_voice(
+        voices_dir,
+        "projected-voice",
+        name="Projected Narrator",
+        language="en",
+        ref_text="A projected worker bundle.",
+    )
+
+    fake_model = _FakeBaseModel(chunks_per_call=1)
+    seeds: list[int] = []
+    provider = Qwen3TTSBaseProvider(
+        model_loader=lambda _mid: fake_model,
+        runtime_probe=lambda: (True, None),
+        seed_fn=seeds.append,
+    )
+    await provider.load_model(QWEN3_BASE_MODEL_1_7B)
+
+    chunks = [
+        chunk
+        async for chunk in provider.synthesize_stream(
+            "Projected sentence.",
+            voice_id="projected-voice",
+            params={"language": "en", "expressiveness": 0.35},
+        )
+    ]
+
+    assert len(chunks) == 1
+    assert chunks[0].sample_rate == 24000
+    assert struct.unpack("<4f", chunks[0].pcm_bytes) == pytest.approx(
+        (0.1, -0.1, 0.25, -0.25), abs=1e-6
+    )
+    assert fake_model.calls[0]["ref_audio"] == str(wav_path)
+    assert fake_model.calls[0]["ref_text"] == "A projected worker bundle."
+    assert seeds == [voice_seed("projected-voice")]
 
 
 @pytest.mark.asyncio

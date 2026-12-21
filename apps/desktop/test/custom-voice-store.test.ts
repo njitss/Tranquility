@@ -1,97 +1,36 @@
+import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ORB_PALETTES } from "@tranquility/shared";
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
-
-function buildPcmWav(options: {
-  sampleRate?: number;
-  channels?: number;
-  bitsPerSample?: number;
-  audioFormat?: number;
-  durationSec?: number;
-  junkPayloadSize?: number;
-}): Uint8Array {
-  const sampleRate = options.sampleRate ?? 24000;
-  const channels = options.channels ?? 1;
-  const bitsPerSample = options.bitsPerSample ?? 16;
-  const audioFormat = options.audioFormat ?? 1;
-  const durationSec = options.durationSec ?? 3.5;
-
-  const bytesPerSample = bitsPerSample / 8;
-  const blockAlign = channels * bytesPerSample;
-  const byteRate = sampleRate * blockAlign;
-  const frameCount = Math.round(sampleRate * durationSec);
-  const dataSize = frameCount * blockAlign;
-
-  const junkPayloadSize = options.junkPayloadSize ?? 0;
-  const paddedJunkPayload = junkPayloadSize + (junkPayloadSize % 2);
-  const junkChunkSize = junkPayloadSize > 0 ? 8 + paddedJunkPayload : 0;
-  const totalSize = 12 + junkChunkSize + 24 + 8 + dataSize;
-  const buffer = new ArrayBuffer(totalSize);
-  const view = new DataView(buffer);
-  const bytes = new Uint8Array(buffer);
-
-  const writeAscii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i += 1) {
-      bytes[offset + i] = text.charCodeAt(i);
-    }
-  };
-
-  let offset = 0;
-  writeAscii(offset, "RIFF");
-  view.setUint32(offset + 4, totalSize - 8, true);
-  writeAscii(offset + 8, "WAVE");
-  offset += 12;
-
-  if (junkPayloadSize > 0) {
-    writeAscii(offset, "JUNK");
-    view.setUint32(offset + 4, junkPayloadSize, true);
-    offset += junkChunkSize;
-  }
-
-  writeAscii(offset, "fmt ");
-  view.setUint32(offset + 4, 16, true);
-  view.setUint16(offset + 8, audioFormat, true);
-  view.setUint16(offset + 10, channels, true);
-  view.setUint32(offset + 12, sampleRate, true);
-  view.setUint32(offset + 16, byteRate, true);
-  view.setUint16(offset + 20, blockAlign, true);
-  view.setUint16(offset + 22, bitsPerSample, true);
-  offset += 24;
-
-  writeAscii(offset, "data");
-  view.setUint32(offset + 4, dataSize, true);
-  return bytes;
-}
+import { createTestVoiceWav, writeLegacyVoiceBundle } from "./helpers/custom-voice-fixtures.js";
+import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
 describe("CustomVoiceStore", () => {
-  const tempDirs: string[] = [];
+  const { openRepository, forgetRepository, cleanup } =
+    createSqliteRepositoryHarness("tranquility-voices-");
 
-  const makeVoicesDir = () => {
-    const dir = mkdtempSync(join(tmpdir(), "tranquility-voices-"));
-    tempDirs.push(dir);
-    return dir;
+  afterEach(cleanup);
+
+  const openStore = async (userDataDir?: string) => {
+    const opened = await openRepository(userDataDir ? { userDataDir } : {});
+    const voicesDir = join(opened.userDataDir, "voices");
+    const store = new CustomVoiceStore({ voicesDir, repository: opened.repo });
+    return { ...opened, voicesDir, store };
   };
 
-  afterEach(() => {
-    for (const dir of tempDirs.splice(0)) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("validates 24 kHz mono 16-bit PCM WAV bounds and rejects invalid or oversized files", () => {
-    const voicesDir = makeVoicesDir();
-    const store = new CustomVoiceStore({ voicesDir });
+  it("validates 24 kHz mono 16-bit PCM WAV bounds and rejects invalid or oversized files", async () => {
+    const { store } = await openStore();
 
     expect(() =>
       store.create({
@@ -107,7 +46,7 @@ describe("CustomVoiceStore", () => {
         name: "Wrong Rate",
         language: "en",
         source: "cloned",
-        wavBytes: buildPcmWav({ sampleRate: 16000, durationSec: 4 }),
+        wavBytes: createTestVoiceWav({ sampleRate: 16000, durationSec: 4 }),
       }),
     ).toThrow(/24000|24 kHz/i);
 
@@ -116,7 +55,7 @@ describe("CustomVoiceStore", () => {
         name: "Stereo",
         language: "en",
         source: "cloned",
-        wavBytes: buildPcmWav({ channels: 2, durationSec: 4 }),
+        wavBytes: createTestVoiceWav({ channels: 2, durationSec: 4 }),
       }),
     ).toThrow(/mono/i);
 
@@ -125,7 +64,7 @@ describe("CustomVoiceStore", () => {
         name: "Float32",
         language: "en",
         source: "cloned",
-        wavBytes: buildPcmWav({ audioFormat: 3, bitsPerSample: 32, durationSec: 4 }),
+        wavBytes: createTestVoiceWav({ audioFormat: 3, bitsPerSample: 32, durationSec: 4 }),
       }),
     ).toThrow(/16-bit|PCM/i);
 
@@ -134,7 +73,7 @@ describe("CustomVoiceStore", () => {
         name: "Too Short",
         language: "en",
         source: "cloned",
-        wavBytes: buildPcmWav({ durationSec: 2.9 }),
+        wavBytes: createTestVoiceWav({ durationSec: 2.9 }),
       }),
     ).toThrow(/3.*30/);
 
@@ -143,7 +82,7 @@ describe("CustomVoiceStore", () => {
         name: "Too Long",
         language: "en",
         source: "cloned",
-        wavBytes: buildPcmWav({ durationSec: 30.1 }),
+        wavBytes: createTestVoiceWav({ durationSec: 30.1 }),
       }),
     ).toThrow(/3.*30/);
 
@@ -157,7 +96,7 @@ describe("CustomVoiceStore", () => {
       }),
     ).toThrow(/10 MB/i);
 
-    const truncated = buildPcmWav({ durationSec: 4 }).slice(0, 1000);
+    const truncated = createTestVoiceWav({ durationSec: 4 }).slice(0, 1000);
     expect(() =>
       store.create({
         name: "Truncated",
@@ -168,7 +107,7 @@ describe("CustomVoiceStore", () => {
     ).toThrow();
 
     // Small RIFF header payload size rejects before fmt/data
-    const badRiffSize = buildPcmWav({ durationSec: 4 });
+    const badRiffSize = createTestVoiceWav({ durationSec: 4 });
     new DataView(badRiffSize.buffer).setUint32(4, 16, true);
     expect(() =>
       store.create({
@@ -206,12 +145,86 @@ describe("CustomVoiceStore", () => {
         wavBytes: dataFirst,
       }),
     ).toThrow(/ordering|fmt/i);
+
+    const badSignature = createTestVoiceWav({ durationSec: 4 });
+    badSignature[0] = 0;
+    expect(() =>
+      store.create({
+        name: "Bad Signature",
+        language: "en",
+        source: "cloned",
+        wavBytes: badSignature,
+      }),
+    ).toThrow(/missing RIFF\/WAVE/i);
+
+    const truncatedChunk = createTestVoiceWav({ durationSec: 4 });
+    new DataView(truncatedChunk.buffer).setUint32(40, truncatedChunk.byteLength, true);
+    expect(() =>
+      store.create({
+        name: "Truncated Chunk",
+        language: "en",
+        source: "cloned",
+        wavBytes: truncatedChunk,
+      }),
+    ).toThrow(/truncated payload/i);
+
+    const shortFmt = createTestVoiceWav({ durationSec: 4 });
+    new DataView(shortFmt.buffer).setUint32(16, 8, true);
+    expect(() =>
+      store.create({
+        name: "Short Fmt",
+        language: "en",
+        source: "cloned",
+        wavBytes: shortFmt,
+      }),
+    ).toThrow(/fmt/i);
+
+    const badByteRate = createTestVoiceWav({ durationSec: 4 });
+    new DataView(badByteRate.buffer).setUint32(28, 123, true);
+    expect(() =>
+      store.create({
+        name: "Bad Byte Rate",
+        language: "en",
+        source: "cloned",
+        wavBytes: badByteRate,
+      }),
+    ).toThrow(/byte rate|block alignment/i);
+
+    const missingChunks = createTestVoiceWav({ durationSec: 4 });
+    const missingView = new DataView(missingChunks.buffer);
+    const writeChunkId = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i += 1) {
+        missingChunks[offset + i] = text.charCodeAt(i);
+      }
+    };
+    writeChunkId(12, "JUNK");
+    writeChunkId(36, "JUNK");
+    missingView.setUint32(16, 0, true);
+    missingView.setUint32(40, 0, true);
+    expect(() =>
+      store.create({
+        name: "Missing Chunks",
+        language: "en",
+        source: "cloned",
+        wavBytes: missingChunks,
+      }),
+    ).toThrow(/missing 'fmt ' or 'data'/i);
+
+    const zeroData = createTestVoiceWav({ durationSec: 4 });
+    new DataView(zeroData.buffer).setUint32(40, 0, true);
+    expect(() =>
+      store.create({
+        name: "Zero Data",
+        language: "en",
+        source: "cloned",
+        wavBytes: zeroData,
+      }),
+    ).toThrow(/data.*size/i);
   });
 
-  it("persists Custom Voice bundle with odd-padded chunks and 24 kHz reference.wav across reloads", () => {
-    const voicesDir = makeVoicesDir();
-    const store = new CustomVoiceStore({ voicesDir });
-    const wavBytes = buildPcmWav({ durationSec: 5.0, junkPayloadSize: 9 });
+  it("persists metadata in SQLite, audio in the voice blob store, and the derived worker bundle projection", async () => {
+    const { store, repo, blobStore, voicesDir, userDataDir } = await openStore();
+    const wavBytes = createTestVoiceWav({ durationSec: 5.0, junkPayloadSize: 9 });
 
     const created = store.create({
       name: "  Clara  ",
@@ -231,20 +244,45 @@ describe("CustomVoiceStore", () => {
     expect(created.orbSeed).toBeGreaterThanOrEqual(1.0);
     expect(created.orbSeed).toBeLessThanOrEqual(12.0);
 
-    const bundleDir = join(voicesDir, created.id);
-    expect(existsSync(join(bundleDir, "voice.json"))).toBe(true);
-    expect(existsSync(join(bundleDir, "reference.wav"))).toBe(true);
-    expect(JSON.parse(readFileSync(join(bundleDir, "voice.json"), "utf-8"))).toEqual(created);
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    expect(existsSync(join(userDataDir, "blobs", "voices", `${audioSha}.wav`))).toBe(true);
 
-    const reloaded = new CustomVoiceStore({ voicesDir });
-    expect(reloaded.list()).toEqual([created]);
-    expect(reloaded.get(created.id)).toEqual(created);
-    expect(Buffer.from(reloaded.getAudio(created.id))).toEqual(Buffer.from(wavBytes));
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const row = inspectDb.prepare("SELECT * FROM custom_voices WHERE id = ?").get(created.id) as
+        | Record<string, unknown>
+        | undefined;
+      expect(row).toMatchObject({
+        id: created.id,
+        name: "Clara",
+        language: "en",
+        source: "cloned",
+        description: "Soft evening voice",
+        ref_text: null,
+        orb_palette: created.orbPalette,
+        orb_seed: created.orbSeed,
+        duration_sec: 5,
+        created_with_provider_id: null,
+        created_with_model_id: null,
+        playback_engine: "qwen3-tts-base",
+        audio_sha256: audioSha,
+        created_at: created.createdAt,
+        updated_at: created.updatedAt,
+        deleted_at: null,
+        device_id: repo.deviceId,
+      });
+    } finally {
+      inspectDb.close();
+    }
+
+    const bundleDir = join(voicesDir, created.id);
+    expect(JSON.parse(readFileSync(join(bundleDir, "voice.json"), "utf-8"))).toEqual(created);
+    expect(readFileSync(join(bundleDir, "reference.wav"))).toEqual(Buffer.from(wavBytes));
   });
 
-  it("updates metadata, deletes voice bundles cleanly, and guards against corrupt entries or traversal", () => {
-    const voicesDir = makeVoicesDir();
-    const store = new CustomVoiceStore({ voicesDir });
+  it("updates SQLite and the projection, tombstones deletes, retains shared audio, and guards unsafe paths", async () => {
+    const { store, repo, blobStore, voicesDir, userDataDir } = await openStore();
 
     const created = store.create({
       name: "Original",
@@ -253,7 +291,7 @@ describe("CustomVoiceStore", () => {
       description: "Warm narrator",
       refText: "Preview sentence.",
       orbPalette: "terra",
-      wavBytes: buildPcmWav({ durationSec: 3.0 }),
+      wavBytes: createTestVoiceWav({ durationSec: 3.0 }),
     });
     expect(created.orbPalette).toBe("terra");
     expect(created.createdWith).toEqual({
@@ -261,6 +299,7 @@ describe("CustomVoiceStore", () => {
       modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
     });
     expect(created.playbackEngine).toBe("qwen3-tts-base");
+    const sharedWav = store.getAudio(created.id);
 
     const updated = store.update({
       id: created.id,
@@ -273,56 +312,19 @@ describe("CustomVoiceStore", () => {
     expect(updated.refText).toBe("Preview sentence.");
     expect(updated.orbPalette).toBe("eucalyptus");
     expect(updated.createdAt).toBe(created.createdAt);
+    expect(updated.updatedAt).not.toBe(created.updatedAt);
     expect(updated.createdWith).toEqual(created.createdWith);
     expect(updated.playbackEngine).toBe("qwen3-tts-base");
-
-    // Corrupt / incomplete bundle and symlink escape should be ignored by list()
-    const incompleteDir = join(voicesDir, "incomplete-voice");
-    mkdirSync(incompleteDir, { recursive: true });
-    writeFileSync(join(incompleteDir, "voice.json"), "{bad-json", "utf-8");
-
-    const outsideDir = makeVoicesDir();
-    writeFileSync(join(outsideDir, "voice.json"), JSON.stringify({ ...created, id: "escape" }));
-    writeFileSync(join(outsideDir, "reference.wav"), buildPcmWav({ durationSec: 3.0 }));
-    symlinkSync(outsideDir, join(voicesDir, "escape"));
-
-    // Symlinked directory escape and directory-named reference.wav are ignored, and delete("escape") must not delete symlink
-    expect(store.list()).toEqual([updated]);
-    expect(store.get("escape")).toBeNull();
-    expect(store.delete("escape")).toBe(false);
-    expect(existsSync(join(outsideDir, "voice.json"))).toBe(true);
-
-    const dirAsWav = join(voicesDir, "dir-wav-voice");
-    mkdirSync(join(dirAsWav, "reference.wav"), { recursive: true });
-    writeFileSync(
-      join(dirAsWav, "voice.json"),
-      JSON.stringify({ ...created, id: "dir-wav-voice" }),
+    expect(JSON.parse(readFileSync(join(voicesDir, created.id, "voice.json"), "utf-8"))).toEqual(
+      updated,
     );
-    expect(store.get("dir-wav-voice")).toBeNull();
 
-    expect(() => store.delete("../outside")).toThrow();
-    expect(store.delete("nonexistent")).toBe(false);
-    expect(store.delete(created.id)).toBe(true);
-    expect(existsSync(join(voicesDir, created.id))).toBe(false);
-    expect(store.list()).toEqual([]);
-
-    // Removing voicesDir externally does not crash get/update/delete
-    rmSync(voicesDir, { recursive: true, force: true });
-    expect(store.get("nonexistent")).toBeNull();
-    expect(store.delete("nonexistent")).toBe(false);
-  });
-
-  it("records cloned provenance, preserves it on update, and normalizes legacy bundles without rewriting files", () => {
-    const voicesDir = makeVoicesDir();
-    const store = new CustomVoiceStore({ voicesDir });
-    const wavBytes = buildPcmWav({ durationSec: 4.0 });
-
-    const clonedWithModel = store.create(
+    const second = store.create(
       {
-        name: "Base Voice",
+        name: "Shared Audio",
         language: "en",
         source: "cloned",
-        wavBytes,
+        wavBytes: sharedWav,
       },
       {
         createdWith: {
@@ -331,84 +333,383 @@ describe("CustomVoiceStore", () => {
         },
       },
     );
-    expect(clonedWithModel.createdWith).toEqual({
+    const audioSha = createHash("sha256").update(sharedWav).digest("hex");
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+
+    expect(store.delete(created.id)).toBe(true);
+    expect(store.get(created.id)).toBeNull();
+    expect(store.list().map((voice) => voice.id)).toEqual([second.id]);
+    expect(() => store.getAudio(created.id)).toThrow(/not found/i);
+    expect(() => store.update({ id: created.id, name: "Ghost" })).toThrow(/not found/i);
+    expect(store.delete(created.id)).toBe(false);
+    expect(existsSync(join(voicesDir, created.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    expect(Buffer.from(store.getAudio(second.id))).toEqual(Buffer.from(sharedWav));
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      const tombstone = inspectDb
+        .prepare("SELECT deleted_at, updated_at, audio_sha256 FROM custom_voices WHERE id = ?")
+        .get(created.id) as
+        | { deleted_at: string | null; updated_at: string; audio_sha256: string }
+        | undefined;
+      expect(tombstone?.deleted_at).not.toBeNull();
+      expect(tombstone?.updated_at).toBe(tombstone?.deleted_at);
+      expect(tombstone?.audio_sha256).toBe(audioSha);
+    } finally {
+      inspectDb.close();
+    }
+
+    expect(store.delete(second.id)).toBe(true);
+    expect(store.list()).toEqual([]);
+    expect(existsSync(join(voicesDir, second.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+    expect(existsSync(join(userDataDir, "blobs", "voices", `${audioSha}.wav`))).toBe(false);
+
+    // Invalid IDs and symlinked bundle directories are rejected without touching outside files.
+    expect(() => store.delete("../outside")).toThrow(/invalid custom voice id/i);
+    expect(() => store.getAudio("a/b")).toThrow(/invalid custom voice id/i);
+    const outsideRoot = join(userDataDir, "outside-voices");
+    const outside = writeLegacyVoiceBundle(outsideRoot, { id: "escape" });
+    mkdirSync(voicesDir, { recursive: true });
+    symlinkSync(outside.bundleDir, join(voicesDir, "escape"));
+    expect(store.get("escape")).toBeNull();
+    expect(store.delete("escape")).toBe(false);
+    expect(existsSync(outside.voiceJsonPath)).toBe(true);
+    expect(store.delete("nonexistent")).toBe(false);
+    expect(() => store.get("../bad")).toThrow(/invalid custom voice id/i);
+
+    // Removing voicesDir externally does not crash reads, and update repairs the projection.
+    const third = store.create({
+      name: "Persistent",
+      language: "en",
+      source: "cloned",
+      wavBytes: sharedWav,
+    });
+    const fourth = store.create({
+      name: "Symlink Target",
+      language: "en",
+      source: "cloned",
+      wavBytes: sharedWav,
+    });
+    rmSync(voicesDir, { recursive: true, force: true });
+    expect(store.get(third.id)?.name).toBe("Persistent");
+    expect(store.delete("nonexistent")).toBe(false);
+    const repaired = store.update({ id: third.id, name: "Repaired" });
+    expect(repaired.name).toBe("Repaired");
+    expect(existsSync(join(voicesDir, third.id, "voice.json"))).toBe(true);
+    expect(existsSync(join(voicesDir, third.id, "reference.wav"))).toBe(true);
+    expect(repo.listCustomVoices().map((voice) => voice.name)).toEqual([
+      "Repaired",
+      "Symlink Target",
+    ]);
+
+    rmSync(join(voicesDir, fourth.id), { recursive: true, force: true });
+    const outsideFourth = writeLegacyVoiceBundle(outsideRoot, {
+      id: fourth.id,
+      wavBytes: sharedWav,
+    });
+    symlinkSync(outsideFourth.bundleDir, join(voicesDir, fourth.id));
+    expect(() => store.update({ id: fourth.id, name: "Escaped" })).toThrow(/not a safe directory/i);
+    expect(existsSync(outsideFourth.voiceJsonPath)).toBe(true);
+    expect(store.get(fourth.id)?.name).toBe("Symlink Target");
+    expect(store.delete(fourth.id)).toBe(true);
+    expect(existsSync(outsideFourth.voiceJsonPath)).toBe(true);
+
+    // Missing blob audio surfaces as not found.
+    const fifth = store.create({
+      name: "Missing Blob",
+      language: "en",
+      source: "cloned",
+      wavBytes: sharedWav,
+    });
+    rmSync(join(userDataDir, "blobs", "voices"), { recursive: true, force: true });
+    expect(() => store.getAudio(fifth.id)).toThrow(/not found/i);
+
+    rmSync(voicesDir, { recursive: true, force: true });
+    expect(store.delete(third.id)).toBe(true);
+    expect(store.delete(fifth.id)).toBe(true);
+    expect(store.list()).toEqual([]);
+  });
+
+  it("backfills legacy bundles into SQLite and blobs idempotently, normalizes provenance, and skips malformed entries", async () => {
+    const { repo, userDataDir, blobStore } = await openRepository();
+    const voicesDir = join(userDataDir, "voices");
+    const designedWav = createTestVoiceWav({ durationSec: 4 });
+    const clonedWav = createTestVoiceWav({ durationSec: 5 });
+    const designed = writeLegacyVoiceBundle(voicesDir, {
+      id: "legacy-designed",
+      wavBytes: designedWav,
+      overrides: { name: "Legacy Designed", durationSec: 12 },
+    });
+    const cloned = writeLegacyVoiceBundle(voicesDir, {
+      id: "legacy-cloned",
+      wavBytes: clonedWav,
+      overrides: { id: "legacy-cloned", name: "Legacy Cloned", source: "cloned" },
+    });
+
+    // Malformed entries match what the legacy list() ignored.
+    mkdirSync(join(voicesDir, "bad-json"), { recursive: true });
+    writeFileSync(join(voicesDir, "bad-json", "voice.json"), "{bad-json", "utf-8");
+    writeFileSync(join(voicesDir, "bad-json", "reference.wav"), designedWav);
+    const missingWav = writeLegacyVoiceBundle(voicesDir, {
+      id: "missing-wav",
+      wavBytes: designedWav,
+    });
+    rmSync(missingWav.wavPath);
+    mkdirSync(join(voicesDir, "missing-meta"), { recursive: true });
+    writeFileSync(join(voicesDir, "missing-meta", "reference.wav"), designedWav);
+    const dirWav = writeLegacyVoiceBundle(voicesDir, {
+      id: "dir-wav",
+      wavBytes: designedWav,
+    });
+    rmSync(dirWav.wavPath);
+    mkdirSync(dirWav.wavPath);
+    writeFileSync(join(voicesDir, "not-a-directory"), "ignore me", "utf-8");
+    mkdirSync(join(voicesDir, "bad..id"), { recursive: true });
+    writeLegacyVoiceBundle(voicesDir, {
+      id: "bad-wav",
+      wavBytes: new Uint8Array([1, 2, 3, 4]),
+    });
+    writeLegacyVoiceBundle(voicesDir, {
+      id: "wrong-id",
+      wavBytes: designedWav,
+      overrides: { id: "different-id" },
+    });
+    writeLegacyVoiceBundle(voicesDir, {
+      id: "bad-provenance",
+      wavBytes: designedWav,
+      overrides: { createdWith: { providerId: "", modelId: "x" } },
+    });
+    writeLegacyVoiceBundle(voicesDir, {
+      id: "bad-metadata",
+      wavBytes: designedWav,
+      overrides: { orbSeed: 99 },
+    });
+    const outsideRoot = join(userDataDir, "outside-voices");
+    const outside = writeLegacyVoiceBundle(outsideRoot, { id: "escape", wavBytes: designedWav });
+    symlinkSync(outside.bundleDir, join(voicesDir, "escape"));
+
+    const book = (await repo.listBooks())[0];
+    if (!book) {
+      throw new Error("Expected a seeded book");
+    }
+    await repo.updateNarrationSettings(book.id, {
       providerId: "qwen3-tts-base",
-      modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+      voiceId: "legacy-designed",
     });
-    expect(clonedWithModel.playbackEngine).toBe("qwen3-tts-base");
 
-    const updatedCloned = store.update({
-      id: clonedWithModel.id,
-      name: "Renamed Base Voice",
-      language: "de",
-      refText: "Transcript.",
-    });
-    expect(updatedCloned.createdWith).toEqual(clonedWithModel.createdWith);
-    expect(updatedCloned.playbackEngine).toBe("qwen3-tts-base");
-
-    // Legacy bundles without provenance or playbackEngine normalize on read without file writes.
-    const legacyDesignedDir = join(voicesDir, "legacy-designed");
-    mkdirSync(legacyDesignedDir, { recursive: true });
-    const legacyDesignedPayload = {
+    const store = new CustomVoiceStore({ voicesDir, repository: repo });
+    const listed = store.list();
+    expect(listed.map((voice) => voice.id)).toEqual(["legacy-cloned", "legacy-designed"]);
+    const listedDesigned = listed.find((voice) => voice.id === "legacy-designed");
+    const listedCloned = listed.find((voice) => voice.id === "legacy-cloned");
+    expect(listedDesigned).toMatchObject({
       id: "legacy-designed",
       name: "Legacy Designed",
-      language: "en",
       source: "designed",
-      description: "Old bundle",
-      orbPalette: "sage",
-      orbSeed: 4.2,
+      createdWith: {
+        providerId: "qwen3-tts-voice-design",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      },
+      playbackEngine: "qwen3-tts-base",
       durationSec: 4,
       createdAt: "2026-12-17T10:00:00.000Z",
       updatedAt: "2026-12-17T10:00:00.000Z",
-    };
-    const legacyDesignedPath = join(legacyDesignedDir, "voice.json");
-    const legacyDesignedRaw = JSON.stringify(legacyDesignedPayload, null, 2);
-    writeFileSync(legacyDesignedPath, legacyDesignedRaw, "utf-8");
-    writeFileSync(join(legacyDesignedDir, "reference.wav"), wavBytes);
-
-    const legacyClonedDir = join(voicesDir, "legacy-cloned");
-    mkdirSync(legacyClonedDir, { recursive: true });
-    const legacyClonedPayload = {
-      ...legacyDesignedPayload,
-      id: "legacy-cloned",
-      name: "Legacy Cloned",
-      source: "cloned",
-    };
-    const legacyClonedPath = join(legacyClonedDir, "voice.json");
-    const legacyClonedRaw = JSON.stringify(legacyClonedPayload, null, 2);
-    writeFileSync(legacyClonedPath, legacyClonedRaw, "utf-8");
-    writeFileSync(join(legacyClonedDir, "reference.wav"), wavBytes);
-
-    const listed = store.list();
-    const designed = listed.find((voice) => voice.id === "legacy-designed");
-    const cloned = listed.find((voice) => voice.id === "legacy-cloned");
-    expect(designed?.createdWith).toEqual({
-      providerId: "qwen3-tts-voice-design",
-      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
     });
-    expect(designed?.playbackEngine).toBe("qwen3-tts-base");
-    expect(cloned?.createdWith).toBeNull();
-    expect(cloned?.playbackEngine).toBe("qwen3-tts-base");
-    expect(readFileSync(legacyDesignedPath, "utf-8")).toBe(legacyDesignedRaw);
-    expect(readFileSync(legacyClonedPath, "utf-8")).toBe(legacyClonedRaw);
+    expect(listedCloned).toMatchObject({
+      id: "legacy-cloned",
+      source: "cloned",
+      createdWith: null,
+      playbackEngine: "qwen3-tts-base",
+    });
+    expect(Buffer.from(store.getAudio("legacy-designed"))).toEqual(Buffer.from(designedWav));
+    expect(Buffer.from(store.getAudio("legacy-cloned"))).toEqual(Buffer.from(clonedWav));
+    expect(blobStore.hasVoice(createHash("sha256").update(designedWav).digest("hex"))).toBe(true);
+    expect(JSON.parse(readFileSync(designed.voiceJsonPath, "utf-8"))).toEqual(listedDesigned);
+    expect(readFileSync(designed.wavPath)).toEqual(Buffer.from(designedWav));
+    expect(existsSync(outside.voiceJsonPath)).toBe(true);
+    expect(await repo.getNarrationSettings(book.id)).toMatchObject({
+      voiceId: "legacy-designed",
+    });
 
-    const updatedLegacy = store.update({ id: "legacy-designed", name: "Still Designed" });
-    expect(updatedLegacy.createdWith).toEqual(designed?.createdWith);
-    expect(updatedLegacy.playbackEngine).toBe("qwen3-tts-base");
+    const inspectRows = () => {
+      const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+      try {
+        return inspectDb
+          .prepare(
+            "SELECT id, name, language, source, created_with_provider_id, created_with_model_id, playback_engine, audio_sha256, created_at, updated_at, deleted_at, device_id FROM custom_voices ORDER BY id ASC",
+          )
+          .all() as Array<Record<string, unknown>>;
+      } finally {
+        inspectDb.close();
+      }
+    };
+    const firstRows = inspectRows();
+    expect(firstRows).toHaveLength(2);
+    expect(firstRows[0]).toMatchObject({
+      id: "legacy-cloned",
+      created_with_provider_id: null,
+      created_with_model_id: null,
+      playback_engine: "qwen3-tts-base",
+      created_at: "2026-12-17T10:00:00.000Z",
+      updated_at: "2026-12-17T10:00:00.000Z",
+      deleted_at: null,
+      device_id: repo.deviceId,
+    });
+    expect(firstRows[1]).toMatchObject({
+      id: "legacy-designed",
+      created_with_provider_id: "qwen3-tts-voice-design",
+      created_with_model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      playback_engine: "qwen3-tts-base",
+    });
 
-    // Malformed provenance shapes are ignored just like other corrupt bundles.
-    const malformedDir = join(voicesDir, "malformed-provenance");
-    mkdirSync(malformedDir, { recursive: true });
+    // Repeated startup is idempotent: same rows, same normalized projection, no duplicate blobs.
+    store.delete("legacy-designed");
+    expect(store.list().map((voice) => voice.id)).toEqual(["legacy-cloned"]);
+    writeLegacyVoiceBundle(voicesDir, {
+      id: "legacy-designed",
+      wavBytes: designedWav,
+      overrides: { name: "Resurrect Attempt" },
+    });
+    repo.close();
+    forgetRepository(repo);
+
+    const reopened = await openRepository({ userDataDir });
+    const reopenedStore = new CustomVoiceStore({
+      voicesDir,
+      repository: reopened.repo,
+    });
+    expect(reopenedStore.list().map((voice) => voice.id)).toEqual(["legacy-cloned"]);
+    expect(existsSync(join(voicesDir, "legacy-designed"))).toBe(false);
+    expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
+    const reopenedRows = inspectRows();
+    expect(reopenedRows).toHaveLength(2);
+    expect(reopenedRows.find((row) => row.id === "legacy-designed")?.deleted_at).not.toBeNull();
+    expect(reopenedRows.find((row) => row.id === "legacy-cloned")).toMatchObject({
+      updated_at: listedCloned?.updatedAt,
+      device_id: reopened.repo.deviceId,
+    });
+
+    // Stale, damaged, or missing projections for active rows are repaired from SQLite and the blob.
     writeFileSync(
-      join(malformedDir, "voice.json"),
-      JSON.stringify({
-        ...legacyDesignedPayload,
-        id: "malformed-provenance",
-        createdWith: { providerId: "", modelId: "x" },
-      }),
+      cloned.voiceJsonPath,
+      JSON.stringify({ ...listedCloned, name: "Stale Name" }),
       "utf-8",
     );
-    writeFileSync(join(malformedDir, "reference.wav"), wavBytes);
-    expect(store.get("malformed-provenance")).toBeNull();
+    const repairedMetaStore = new CustomVoiceStore({ voicesDir, repository: reopened.repo });
+    expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
+    expect(repairedMetaStore.list().map((voice) => voice.id)).toEqual(["legacy-cloned"]);
+
+    const corruptedWav = Buffer.from(readFileSync(cloned.wavPath));
+    corruptedWav[100] = (corruptedWav[100] ?? 0) ^ 0xff;
+    writeFileSync(cloned.wavPath, corruptedWav);
+    new CustomVoiceStore({ voicesDir, repository: reopened.repo });
+    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+
+    rmSync(cloned.wavPath);
+    new CustomVoiceStore({ voicesDir, repository: reopened.repo });
+    expect(existsSync(cloned.wavPath)).toBe(true);
+    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+
+    rmSync(cloned.bundleDir, { recursive: true, force: true });
+    new CustomVoiceStore({ voicesDir, repository: reopened.repo });
+    expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
+    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+  });
+
+  it("keeps SQLite, blob store, and projection coherent when projection writes or removals fail", async () => {
+    const { store, repo, blobStore, voicesDir, userDataDir } = await openStore();
+    const failingWav = createTestVoiceWav({ durationSec: 4 });
+    const failingSha = createHash("sha256").update(failingWav).digest("hex");
+
+    chmodSync(voicesDir, 0o500);
+    try {
+      expect(() =>
+        store.create({
+          name: "Failing Create",
+          language: "en",
+          source: "cloned",
+          wavBytes: failingWav,
+        }),
+      ).toThrow();
+    } finally {
+      chmodSync(voicesDir, 0o700);
+    }
+    expect(store.list()).toEqual([]);
+    expect(blobStore.hasVoice(failingSha)).toBe(false);
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(
+        inspectDb.prepare("SELECT COUNT(*) AS count FROM custom_voices").get() as {
+          count: number;
+        },
+      ).toEqual({ count: 0 });
+    } finally {
+      inspectDb.close();
+    }
+
+    const created = store.create({
+      name: "Stable Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes: failingWav,
+    });
+    const projectionDir = join(voicesDir, created.id);
+    const originalProjection = readFileSync(join(projectionDir, "voice.json"), "utf-8");
+
+    chmodSync(projectionDir, 0o500);
+    try {
+      expect(() => store.update({ id: created.id, name: "Must Roll Back" })).toThrow();
+    } finally {
+      chmodSync(projectionDir, 0o700);
+    }
+    expect(store.get(created.id)).toEqual(created);
+    expect(readFileSync(join(projectionDir, "voice.json"), "utf-8")).toBe(originalProjection);
+    expect(blobStore.hasVoice(failingSha)).toBe(true);
+
+    chmodSync(projectionDir, 0o500);
+    try {
+      expect(() => store.delete(created.id)).toThrow();
+    } finally {
+      chmodSync(projectionDir, 0o700);
+    }
+    expect(store.get(created.id)).toEqual(created);
+    expect(existsSync(join(projectionDir, "voice.json"))).toBe(true);
+    expect(blobStore.hasVoice(failingSha)).toBe(true);
+    const inspectDeleteDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(
+        inspectDeleteDb
+          .prepare("SELECT deleted_at, name FROM custom_voices WHERE id = ?")
+          .get(created.id),
+      ).toEqual({ deleted_at: null, name: "Stable Voice" });
+    } finally {
+      inspectDeleteDb.close();
+    }
+
+    expect(store.delete(created.id)).toBe(true);
+    expect(store.list()).toEqual([]);
+    expect(existsSync(projectionDir)).toBe(false);
+    expect(blobStore.hasVoice(failingSha)).toBe(false);
+    expect(repo.listCustomVoices()).toEqual([]);
+  });
+
+  it("creates the voices directory when absent and rejects invalid create metadata", async () => {
+    const { repo, userDataDir } = await openRepository();
+    const voicesDir = join(userDataDir, "missing-voices-dir");
+    const store = new CustomVoiceStore({ voicesDir, repository: repo });
+    expect(store.list()).toEqual([]);
+    expect(existsSync(voicesDir)).toBe(true);
+
+    expect(() =>
+      store.create({
+        name: "   ",
+        language: "en",
+        source: "cloned",
+        wavBytes: createTestVoiceWav(),
+      }),
+    ).toThrow();
   });
 });

@@ -8,7 +8,7 @@ import {
 } from "@tranquility/shared";
 import Database from "better-sqlite3";
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 const MAX_SCHEMA_VERSION = 2_147_483_647;
 
@@ -206,6 +206,37 @@ const COLLECTION_ICONS_V7_SCHEMA_SQL = `
 ALTER TABLE collections ADD COLUMN icon_json TEXT;
 `;
 
+/**
+ * Append-only migration 8 (v8 custom_voices).
+ * Never edit after release; append a new migration instead.
+ */
+const CUSTOM_VOICES_V8_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS custom_voices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  language TEXT NOT NULL,
+  source TEXT NOT NULL,
+  description TEXT,
+  ref_text TEXT,
+  orb_palette TEXT NOT NULL,
+  orb_seed REAL NOT NULL,
+  duration_sec REAL NOT NULL,
+  created_with_provider_id TEXT,
+  created_with_model_id TEXT,
+  playback_engine TEXT NOT NULL,
+  audio_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  device_id TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_voices_active
+  ON custom_voices(deleted_at, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_custom_voices_audio
+  ON custom_voices(audio_sha256, deleted_at);
+`;
+
 export interface SqliteMigration {
   readonly to: number;
   up(db: Database.Database): void;
@@ -278,6 +309,12 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = Object.freeze([
       if (!columns.some((column) => column.name === "icon_json")) {
         db.exec(COLLECTION_ICONS_V7_SCHEMA_SQL);
       }
+    },
+  }),
+  Object.freeze({
+    to: 8,
+    up(db: Database.Database): void {
+      db.exec(CUSTOM_VOICES_V8_SCHEMA_SQL);
     },
   }),
 ]);

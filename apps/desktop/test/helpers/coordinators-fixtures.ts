@@ -28,8 +28,10 @@ import { vi } from "vitest";
 import type { ReadAloudNowPlayingAdapter } from "../../src/main/adapters/interfaces.js";
 import { createMockAdapters } from "../../src/main/adapters/mocks.js";
 import { AppController } from "../../src/main/core/app-controller.js";
+import { BookBlobStore } from "../../src/main/core/book-blob-store.js";
 import { CustomVoiceStore } from "../../src/main/core/custom-voice-store.js";
 import { SettingsStore } from "../../src/main/core/settings-store.js";
+import { SqliteLibraryRepository } from "../../src/main/core/sqlite-library-repository.js";
 import type { NarrationSettingsReader } from "../../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../../src/main/core/worker-client.js";
 
@@ -219,31 +221,33 @@ export class FakeWorkerClient implements InferenceWorkerClientPort {
 }
 
 const controllerHarnessDirs: string[] = [];
+const controllerHarnessRepos: SqliteLibraryRepository[] = [];
 
 export function cleanupControllerHarnessDirs(): void {
+  while (controllerHarnessRepos.length > 0) {
+    controllerHarnessRepos.pop()?.close();
+  }
   for (const dir of controllerHarnessDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+interface ControllerHarnessOptions {
+  onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+  preloadReadAloudModel?: boolean;
+  configureWorker?: (workerClient: FakeWorkerClient) => void;
+  dictationEngine?: DictationEngine;
+  narrationSettingsReader?: NarrationSettingsReader;
+  nowPlaying?: ReadAloudNowPlayingAdapter;
+  seedLegacyVoices?: (voicesDir: string) => void;
+  configureSettings?: (settingsStore: SettingsStore) => void;
+}
+
 export async function createControllerHarness(
   configureAdaptersOrOptions?:
     | ((adapters: ReturnType<typeof createMockAdapters>) => void)
-    | {
-        onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
-        preloadReadAloudModel?: boolean;
-        configureWorker?: (workerClient: FakeWorkerClient) => void;
-        dictationEngine?: DictationEngine;
-        narrationSettingsReader?: NarrationSettingsReader;
-        nowPlaying?: ReadAloudNowPlayingAdapter;
-      },
-  options?: {
-    preloadReadAloudModel?: boolean;
-    configureWorker?: (workerClient: FakeWorkerClient) => void;
-    dictationEngine?: DictationEngine;
-    narrationSettingsReader?: NarrationSettingsReader;
-    nowPlaying?: ReadAloudNowPlayingAdapter;
-  },
+    | ControllerHarnessOptions,
+  options?: ControllerHarnessOptions,
 ) {
   const configureAdapters =
     typeof configureAdaptersOrOptions === "function" ? configureAdaptersOrOptions : undefined;
@@ -267,6 +271,7 @@ export async function createControllerHarness(
   if (resolvedOptions.preloadReadAloudModel) {
     settingsStore.update({ general: { preloadReadAloudModel: true } });
   }
+  resolvedOptions.configureSettings?.(settingsStore);
   const workerClient = new FakeWorkerClient();
   resolvedOptions.configureWorker?.(workerClient);
   const adapters = createMockAdapters();
@@ -274,7 +279,18 @@ export async function createControllerHarness(
   const overlayVisibilitySpy = vi.fn();
   const themeChangeSpy = vi.fn();
 
-  const customVoiceStore = new CustomVoiceStore({ voicesDir: join(dir, "voices") });
+  const voicesDir = join(dir, "voices");
+  resolvedOptions.seedLegacyVoices?.(voicesDir);
+  const blobStore = new BookBlobStore(dir);
+  const libraryRepository = await SqliteLibraryRepository.open({
+    userDataDir: dir,
+    blobStore,
+  });
+  controllerHarnessRepos.push(libraryRepository);
+  const customVoiceStore = new CustomVoiceStore({
+    voicesDir,
+    repository: libraryRepository,
+  });
 
   const controller = new AppController({
     settingsStore,
@@ -295,6 +311,9 @@ export async function createControllerHarness(
     controller,
     settingsStore,
     customVoiceStore,
+    libraryRepository,
+    blobStore,
+    voicesDir,
     workerClient,
     adapters,
     overlayVisibilitySpy,

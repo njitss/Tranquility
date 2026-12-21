@@ -74,17 +74,20 @@ function copyAtomic(targetPath: string, sourcePath: string): void {
 }
 
 /**
- * Content-addressed binary store under userData/blobs/{epubs,covers} with atomic writes.
+ * Content-addressed binary store under userData/blobs/{epubs,covers,voices} with atomic writes.
  */
 export class BookBlobStore {
   readonly epubsDir: string;
   readonly coversDir: string;
+  readonly voicesDir: string;
 
   constructor(userDataDir: string) {
     this.epubsDir = join(userDataDir, "blobs", "epubs");
     this.coversDir = join(userDataDir, "blobs", "covers");
+    this.voicesDir = join(userDataDir, "blobs", "voices");
     mkdirSync(this.epubsDir, { recursive: true });
     mkdirSync(this.coversDir, { recursive: true });
+    mkdirSync(this.voicesDir, { recursive: true });
   }
 
   getEpubPath(sha256: string): string {
@@ -95,12 +98,20 @@ export class BookBlobStore {
     return join(this.coversDir, `${assertSha256(sha256)}.${normalizeCoverExt(ext)}`);
   }
 
+  getVoicePath(sha256: string): string {
+    return join(this.voicesDir, `${assertSha256(sha256)}.wav`);
+  }
+
   hasEpub(sha256: string): boolean {
     return existsSync(this.getEpubPath(sha256));
   }
 
   hasCover(sha256: string, ext: string): boolean {
     return existsSync(this.getCoverPath(sha256, ext));
+  }
+
+  hasVoice(sha256: string): boolean {
+    return existsSync(this.getVoicePath(sha256));
   }
 
   putEpubFromFile(
@@ -149,8 +160,15 @@ export class BookBlobStore {
     return { sha256, ext: normalizedExt, path };
   }
 
+  putVoiceBytes(bytes: Uint8Array): { sha256: string; path: string } {
+    const sha256 = sha256Hex(bytes);
+    const path = this.getVoicePath(sha256);
+    writeAtomic(path, bytes);
+    return { sha256, path };
+  }
+
   deleteIfUnreferenced(
-    kind: "epub" | "cover",
+    kind: "epub" | "cover" | "voice",
     sha256: string,
     isReferenced: boolean,
     ext?: string,
@@ -159,7 +177,11 @@ export class BookBlobStore {
       return false;
     }
     const targetPath =
-      kind === "epub" ? this.getEpubPath(sha256) : this.getCoverPath(sha256, ext ?? "");
+      kind === "epub"
+        ? this.getEpubPath(sha256)
+        : kind === "voice"
+          ? this.getVoicePath(sha256)
+          : this.getCoverPath(sha256, ext ?? "");
     if (!existsSync(targetPath)) {
       return false;
     }

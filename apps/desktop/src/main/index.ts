@@ -155,7 +155,6 @@ async function bootstrapApplication(): Promise<void> {
   const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
-  const customVoiceStore = new CustomVoiceStore({ voicesDir });
   const initialSettings = settingsStore.get();
   nativeTheme.themeSource = resolveNativeThemeSource(initialSettings);
   const helperPath = resolveMacHelperPath({
@@ -271,6 +270,10 @@ async function bootstrapApplication(): Promise<void> {
     ),
   });
   cleanup.add("library-repository", () => libraryRepository.close());
+  const customVoiceStore = new CustomVoiceStore({
+    voicesDir,
+    repository: libraryRepository,
+  });
 
   let mcpServer: McpHttpServerController | null = null;
   const appController = new AppController({

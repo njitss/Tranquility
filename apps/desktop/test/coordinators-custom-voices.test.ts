@@ -1,33 +1,15 @@
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   cleanupControllerHarnessDirs,
   createControllerHarness,
 } from "./helpers/coordinators-fixtures.js";
+import { createTestVoiceWav, writeLegacyVoiceBundle } from "./helpers/custom-voice-fixtures.js";
 
-function buildCustomVoiceWav(durationSec = 3.5): Uint8Array {
-  const dataSize = Math.round(24000 * durationSec) * 2;
-  const buf = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buf);
-  const bytes = new Uint8Array(buf);
-  const writeAscii = (off: number, s: string) => {
-    for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
-  };
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + dataSize, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, 24000, true);
-  view.setUint32(28, 48000, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeAscii(36, "data");
-  view.setUint32(40, dataSize, true);
-  return bytes;
-}
+const buildCustomVoiceWav = (durationSec = 3.5): Uint8Array => createTestVoiceWav({ durationSec });
 
 afterEach(cleanupControllerHarnessDirs);
 
@@ -144,6 +126,119 @@ describe("Custom Voices coordination", () => {
     expect(persisted.find((voice) => voice.id === clonedWithBase.id)?.createdWith).toEqual(
       clonedWithBase.createdWith,
     );
+  });
+
+  it("backfills legacy voices on startup, materializes worker projections, and tombstones deletes while retaining shared audio", async () => {
+    const legacyWav = createTestVoiceWav({ durationSec: 3.5 });
+    const { controller, voicesDir, blobStore } = await createControllerHarness({
+      seedLegacyVoices: (dir) => {
+        writeLegacyVoiceBundle(dir, {
+          id: "legacy-voice",
+          wavBytes: legacyWav,
+          overrides: { name: "Legacy Voice" },
+        });
+        writeLegacyVoiceBundle(dir, {
+          id: "broken-voice",
+          wavBytes: new Uint8Array([1, 2, 3]),
+        });
+      },
+      configureSettings: (store) => {
+        store.update({
+          tts: {
+            providerId: "qwen3-tts-base",
+            modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+            voiceId: "legacy-voice",
+          },
+        });
+      },
+    });
+
+    expect(controller.getSettings().tts.voiceId).toBe("legacy-voice");
+    expect(controller.listCustomVoices()).toMatchObject([
+      {
+        id: "legacy-voice",
+        name: "Legacy Voice",
+        createdWith: {
+          providerId: "qwen3-tts-voice-design",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+        },
+        playbackEngine: "qwen3-tts-base",
+      },
+    ]);
+    expect(Buffer.from(controller.getCustomVoiceAudio("legacy-voice"))).toEqual(
+      Buffer.from(legacyWav),
+    );
+    expect(
+      JSON.parse(readFileSync(join(voicesDir, "legacy-voice", "voice.json"), "utf-8")),
+    ).toEqual(controller.listCustomVoices()[0]);
+
+    const wavBytes = buildCustomVoiceWav(4);
+    const createdA = await controller.createCustomVoice({
+      name: "Voice A",
+      language: "en",
+      source: "designed",
+      wavBytes,
+    });
+    const createdB = await controller.createCustomVoice({
+      name: "Voice B",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    expect(JSON.parse(readFileSync(join(voicesDir, createdA.id, "voice.json"), "utf-8"))).toEqual(
+      createdA,
+    );
+    expect(readFileSync(join(voicesDir, createdA.id, "reference.wav"))).toEqual(
+      Buffer.from(wavBytes),
+    );
+
+    await expect(controller.deleteCustomVoice(createdA.id)).resolves.toBe(true);
+    expect(existsSync(join(voicesDir, createdA.id))).toBe(false);
+    expect(existsSync(join(voicesDir, createdB.id))).toBe(true);
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+
+    await expect(controller.deleteCustomVoice(createdB.id)).resolves.toBe(true);
+    expect(existsSync(join(voicesDir, createdB.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+    expect(controller.listCustomVoices().map((voice) => voice.id)).toEqual(["legacy-voice"]);
+    await controller.dispose();
+  });
+
+  it("completes active-voice deletion and settings fallback when post-commit blob cleanup fails", async () => {
+    const { controller, blobStore } = await createControllerHarness();
+    const wavBytes = buildCustomVoiceWav(4);
+    const created = await controller.createCustomVoice({
+      name: "Sticky Audio",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        voiceId: created.id,
+      },
+    });
+
+    chmodSync(blobStore.voicesDir, 0o500);
+    try {
+      await expect(controller.deleteCustomVoice(created.id)).resolves.toBe(true);
+    } finally {
+      chmodSync(blobStore.voicesDir, 0o700);
+    }
+
+    expect(controller.listCustomVoices()).toEqual([]);
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    expect(blobStore.hasVoice(audioSha)).toBe(true);
+    await controller.dispose();
   });
 
   it("manages Custom Voices, refreshes worker providers, falls back to Kokoro on active deletion, and requests mic permission", async () => {

@@ -122,6 +122,28 @@ describe("sync storage clock seed", () => {
         }
       }
       rawDb
+        .prepare(`
+          INSERT INTO custom_voices (
+            id, name, language, source, description, ref_text, orb_palette, orb_seed,
+            duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
+            audio_sha256, created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, ?)
+        `)
+        .run(
+          "voice-future",
+          "Future Voice",
+          "en",
+          "cloned",
+          "sage",
+          4.2,
+          4.0,
+          "qwen3-tts-base",
+          "b".repeat(64),
+          "2099-05-07T00:00:00.000Z",
+          "2099-05-07T00:00:00.000Z",
+          "device-local",
+        );
+      rawDb
         .prepare("UPDATE reader_formatting SET updated_at = ? WHERE id = 'default'")
         .run("2099-12-01T00:00:00.000Z");
     } finally {
@@ -132,7 +154,7 @@ describe("sync storage clock seed", () => {
     expect(third.storage.deviceId).toBe(first.storage.deviceId);
     const afterRawReopen = await third.repo.createCollection({ name: "After Raw Reopen" });
     expect(Date.parse(afterRawReopen.createdAt)).toBeGreaterThan(
-      Date.parse("2099-05-06T00:00:00.000Z"),
+      Date.parse("2099-05-07T00:00:00.000Z"),
     );
     expect(Date.parse(afterRawReopen.createdAt)).toBeLessThan(
       Date.parse("2099-12-01T00:00:00.000Z"),
@@ -173,6 +195,7 @@ describe("sync storage clock seed", () => {
         createdAtColumn: "created_at",
       },
       { entity: "spokenPlaces", tableName: "spoken_places", createdAtColumn: "created_at" },
+      { entity: "voices", tableName: "custom_voices", createdAtColumn: "created_at" },
     ]);
     for (const registration of SYNC_ENTITY_REGISTRY) {
       expect(registration.requiredColumns).toEqual(

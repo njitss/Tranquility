@@ -77,11 +77,36 @@ describe("BookBlobStore", () => {
     expect(store.hasCover(coverSha, ext)).toBe(false);
   });
 
+  it("stores voice reference audio blobs by SHA-256 and deletes them only when unreferenced", () => {
+    const userDataDir = createTempDir();
+    const store = new BookBlobStore(userDataDir);
+
+    const wavBytes = Buffer.from("RIFF-voice-reference-wav-bytes");
+    const expectedSha = createHash("sha256").update(wavBytes).digest("hex");
+    const voiceRecord = store.putVoiceBytes(wavBytes);
+
+    expect(voiceRecord.sha256).toBe(expectedSha);
+    expect(voiceRecord.path).toBe(store.getVoicePath(expectedSha));
+    expect(store.getVoicePath(expectedSha)).toBe(
+      join(userDataDir, "blobs", "voices", `${expectedSha}.wav`),
+    );
+    expect(store.hasVoice(expectedSha)).toBe(true);
+    expect(readFileSync(voiceRecord.path)).toEqual(wavBytes);
+    expect(store.putVoiceBytes(wavBytes)).toEqual(voiceRecord);
+
+    expect(store.deleteIfUnreferenced("voice", expectedSha, true)).toBe(false);
+    expect(store.hasVoice(expectedSha)).toBe(true);
+    expect(store.deleteIfUnreferenced("voice", expectedSha, false)).toBe(true);
+    expect(store.hasVoice(expectedSha)).toBe(false);
+    expect(store.deleteIfUnreferenced("voice", expectedSha, false)).toBe(false);
+  });
+
   it("rejects invalid SHA-256 hashes or unsafe cover extensions to prevent path traversal", () => {
     const store = new BookBlobStore(createTempDir());
 
     expect(() => store.getEpubPath("../secret")).toThrow(/invalid sha-256/i);
     expect(() => store.getCoverPath("not-a-hash", "jpg")).toThrow(/invalid sha-256/i);
+    expect(() => store.getVoicePath("../secret")).toThrow(/invalid sha-256/i);
     expect(() => store.putCover(Buffer.from("x"), "../exe")).toThrow(
       /unsupported cover extension/i,
     );
