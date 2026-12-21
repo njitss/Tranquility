@@ -11,7 +11,6 @@ import {
   type Chapter,
   type Collection,
   type CollectionIcon,
-  CollectionIconSchema,
   type CreateBookmarkInput,
   CreateBookmarkInputSchema,
   type CreateCollectionInput,
@@ -105,6 +104,7 @@ import {
   normalizePronunciationKey,
   normalizePronunciationPhrase,
   normalizePronunciationRespelling,
+  parseStoredCollectionIcon,
   pronunciationEntryId,
   resolveEffectiveCollectionParentIds,
 } from "@tranquility/shared";
@@ -209,7 +209,7 @@ interface CollectionRow {
 }
 
 function parseCollectionIcon(iconJson: string | null): CollectionIcon | null {
-  return iconJson === null ? null : CollectionIconSchema.parse(parseJsonColumn(iconJson));
+  return iconJson === null ? null : parseStoredCollectionIcon(parseJsonColumn(iconJson));
 }
 
 function serializeCollectionIcon(icon: CollectionIcon | null | undefined): string | null {

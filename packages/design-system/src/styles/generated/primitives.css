@@ -140,6 +140,13 @@
   --tq-layout-dialog-highlight-color-name-min-width: 7.5rem;
   --tq-layout-highlight-palette-swatch-size: 1.75rem;
   --tq-layout-highlight-palette-max-height: min(10rem, 30vh);
+  --tq-layout-icon-picker-grid-columns: 6;
+  --tq-layout-icon-picker-emoji-columns: 8;
+  --tq-layout-icon-picker-grid-gap: 0.375rem;
+  --tq-layout-icon-picker-lucide-row-height: 2.5rem;
+  --tq-layout-icon-picker-lucide-viewport-height: 16rem;
+  --tq-layout-icon-picker-emoji-row-height: 2.25rem;
+  --tq-layout-icon-picker-emoji-viewport-height: 13rem;
   --tq-layout-icon-xs: 0.875rem;
   --tq-layout-icon-sm: 1rem;
   --tq-layout-icon-md: 1.125rem;

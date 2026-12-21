@@ -440,6 +440,15 @@ export const tokens = {
       "swatch-size": "1.75rem",
       "max-height": "min(10rem, 30vh)"
     },
+    "icon-picker": {
+      "grid-columns": 6,
+      "emoji-columns": 8,
+      "grid-gap": "0.375rem",
+      "lucide-row-height": "2.5rem",
+      "lucide-viewport-height": "16rem",
+      "emoji-row-height": "2.25rem",
+      "emoji-viewport-height": "13rem"
+    },
     "icon": {
       "xs": "0.875rem",
       "sm": "1rem",
