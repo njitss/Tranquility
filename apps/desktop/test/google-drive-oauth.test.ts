@@ -1049,4 +1049,15 @@ describe("GoogleDriveOAuthClient authorization code + PKCE", () => {
     expect(notFound).toBe(404);
     await secondSession.close();
   });
+  it("rejects duplicate loopback callbacks and allows repeated session close", async () => {
+    const session = await createLoopbackOAuthSession();
+    const callbackPromise = session.waitForCallback();
+    const first = await fetch(`${session.redirectUri}?code=one&state=s1`);
+    expect(first.status).toBe(200);
+    const duplicate = await fetch(`${session.redirectUri}?code=two&state=s2`);
+    expect(duplicate.status).toBe(409);
+    await expect(callbackPromise).resolves.toMatchObject({ code: "one", state: "s1" });
+    await session.close();
+    await expect(session.close()).resolves.toBeUndefined();
+  });
 });
