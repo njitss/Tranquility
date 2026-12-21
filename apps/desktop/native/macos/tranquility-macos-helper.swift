@@ -2211,6 +2211,9 @@ final class NowPlayingController {
         let play = commandCenter.playCommand
         let pause = commandCenter.pauseCommand
         let toggle = commandCenter.togglePlayPauseCommand
+        let next = commandCenter.nextTrackCommand
+        let previous = commandCenter.previousTrackCommand
+        let stop = commandCenter.stopCommand
         let playTarget = play.addTarget { [weak self] _ in
             self?.handleRemoteCommand("play") ?? .commandFailed
         }
@@ -2220,10 +2223,22 @@ final class NowPlayingController {
         let toggleTarget = toggle.addTarget { [weak self] _ in
             self?.handleRemoteCommand("toggle") ?? .commandFailed
         }
+        let nextTarget = next.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("next") ?? .commandFailed
+        }
+        let previousTarget = previous.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("previous") ?? .commandFailed
+        }
+        let stopTarget = stop.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("stop") ?? .commandFailed
+        }
         commandTargets = [
             (play, playTarget),
             (pause, pauseTarget),
             (toggle, toggleTarget),
+            (next, nextTarget),
+            (previous, previousTarget),
+            (stop, stopTarget),
         ]
     }
 
@@ -2231,6 +2246,9 @@ final class NowPlayingController {
         commandCenter.playCommand.isEnabled = enabled
         commandCenter.pauseCommand.isEnabled = enabled
         commandCenter.togglePlayPauseCommand.isEnabled = enabled
+        commandCenter.nextTrackCommand.isEnabled = enabled
+        commandCenter.previousTrackCommand.isEnabled = enabled
+        commandCenter.stopCommand.isEnabled = enabled
     }
 
     private func handleRemoteCommand(_ command: String) -> MPRemoteCommandHandlerStatus {
