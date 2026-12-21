@@ -71,7 +71,6 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
   const updateCollection = vi.fn((collectionId: string, input: { name: string }) =>
     inner.updateCollection(collectionId, input),
   );
-  );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
   const createCollection = vi.fn((input: CreateCollectionInput) => inner.createCollection(input));
   const updateBook = vi.fn((bookId: string, patch: UpdateBookInput) =>
