@@ -181,6 +181,23 @@ export function readDocumentRootFontSizePx(): number {
   return cachedRootFontSizePx;
 }
 
+export interface FoliateHighlightShapeOptions {
+  radius: number;
+  paddingX: number;
+  paddingY: number;
+  fillLineGaps: true;
+}
+
+export function getHighlightShapeOptions(): FoliateHighlightShapeOptions {
+  const context = { rootFontSize: readDocumentRootFontSizePx() };
+  return {
+    radius: resolveTokenLength(tokens.layout.reader["transient-highlight-radius"], context),
+    paddingX: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-x"], context),
+    paddingY: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-y"], context),
+    fillLineGaps: true,
+  };
+}
+
 export function buildFoliatePaginatorAttributes(
   formatting: ReaderFormatting,
   viewportWidth: number,
