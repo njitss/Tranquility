@@ -13,7 +13,7 @@ function collection(
   parentId: string | null,
   createdAt = "2026-01-01T00:00:00.000Z",
 ): Collection {
-  return { id, name: id, parentId, createdAt };
+  return { id, name: id, parentId, icon: null, createdAt };
 }
 
 const nestedCollections: Collection[] = [

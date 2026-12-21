@@ -24,6 +24,8 @@ pnpm install
 uv sync --directory services/inference --extra mlx
 ```
 
+`pnpm install` also runs `lefthook install` through the root `prepare` script, so the staged-file pre-commit hook (Biome/Ruff fixes plus Oxlint and relevant guardrails) is configured automatically in fresh clones and worktrees. See [docs/agents/pipeline.md](docs/agents/pipeline.md) for hook behavior, CI checks, branch protection, security settings, dependency automation, and release prerequisites.
+
 ## Development & Mock Mode
 
 Start the desktop app and local Python worker together in deterministic mock mode (`TRANQUILITY_MOCK_MODE=1`, requiring zero model weights or OS accessibility permissions):

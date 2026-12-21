@@ -1,4 +1,15 @@
-import { AlertCircle, Icon, Mic, Pause, Play, Square, Text, cn } from "@tranquility/design-system";
+import {
+  AlertCircle,
+  Icon,
+  IconButton,
+  LoaderCircle,
+  Mic,
+  Pause,
+  Play,
+  Square,
+  Text,
+  cn,
+} from "@tranquility/design-system";
 import {
   DICTATION_RECORDING_SUBTITLE,
   DICTATION_TRANSCRIBING_SUBTITLE,
@@ -49,8 +60,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
         : (overlay.errorMessage ?? dictationErrorCopy("recognition-failed"));
 
     return (
-      <div className="w-screen h-screen flex items-center justify-center p-1.5">
-        {/* biome-ignore lint/a11y/useSemanticElements: Stitch Overlay Pill status capsule uses role="status" */}
+      <div className="w-screen h-dvh flex items-center justify-center p-1.5">
         <div
           role="status"
           aria-live="polite"
@@ -70,26 +80,7 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
             </span>
           ) : null}
           {isTranscribing ? (
-            <svg
-              className="w-4 h-4 animate-spin text-primary shrink-0"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle
-                className="opacity-25"
-                cx="12"
-                cy="12"
-                r="9"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              />
-              <path
-                className="opacity-95"
-                fill="currentColor"
-                d="M12 3a9 9 0 0 1 9 9h-2.5A6.5 6.5 0 0 0 12 5.5V3z"
-              />
-            </svg>
+            <Icon icon={LoaderCircle} size="sm" className="animate-spin text-primary shrink-0" />
           ) : null}
           {isError ? (
             <Icon icon={AlertCircle} size="sm" className="text-error shrink-0" aria-hidden="true" />
@@ -111,9 +102,9 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
   }
 
   return (
-    <div className="w-screen h-screen flex items-center justify-center p-1.5">
+    <div className="w-screen h-dvh flex items-center justify-center p-1.5">
       <div
-        className="tq-pill-glass flex items-center gap-2.5 w-full max-w-[368px] min-h-[54px] px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
+        className="tq-pill-glass flex items-center gap-2.5 w-full max-w-(--tq-layout-overlay-pill-max-width) min-h-(--tq-layout-overlay-pill-min-height) px-gutter-md py-2 rounded-full border border-outline-variant text-on-surface"
         data-testid="overlay-pill"
       >
         <span
@@ -140,24 +131,28 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
         {showPlayPause || showStop ? (
           <div className="flex items-center gap-1.5 shrink-0">
             {showPlayPause ? (
-              <button
+              <IconButton
+                variant="primary"
+                size="lg"
                 type="button"
                 aria-label={isSpeaking ? "Pause Read-Aloud" : "Play Read-Aloud"}
                 onClick={isSpeaking ? onPause : onResume}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary text-on-primary shadow-sm hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="shadow-control active:scale-95"
               >
                 <Icon icon={isSpeaking ? Pause : Play} size="xs" />
-              </button>
+              </IconButton>
             ) : null}
             {showStop ? (
-              <button
+              <IconButton
+                variant="soft"
+                size="lg"
                 type="button"
                 aria-label="Stop Read-Aloud"
                 onClick={onStop}
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-container-high border border-outline-variant text-on-surface hover:border-error/60 hover:text-error active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="hover:border-error/60 hover:text-error active:scale-95"
               >
                 <Icon icon={Square} size="xs" />
-              </button>
+              </IconButton>
             ) : null}
           </div>
         ) : null}

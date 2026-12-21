@@ -1,10 +1,5 @@
-import { Card, Icon, Mic } from "@tranquility/design-system";
-import type {
-  AppSettings,
-  DictationStatus,
-  DictationSupportedLanguage,
-  PartialAppSettings,
-} from "@tranquility/shared";
+import { Card, Mic, SectionHeader } from "@tranquility/design-system";
+import type { AppSettings, DictationStatus, PartialAppSettings } from "@tranquility/shared";
 import { useId, useState } from "react";
 import { DictationEnginePanel } from "./DictationEnginePanel.js";
 import { DictationStatusBadge } from "./DictationStatusBadge.js";
@@ -127,13 +122,12 @@ export function DictationSection({
   return (
     <Card variant="shell" data-testid="dictation-section">
       <div className="flex flex-col gap-gutter-sm">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 px-1.5 py-1">
-          <Icon icon={Mic} size="sm" className="shrink-0 text-on-surface-variant" />
-          <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-            Dictation (STT)
-          </h2>
-          <DictationStatusBadge dictation={dictation} />
-        </div>
+        <SectionHeader
+          title="Dictation (STT)"
+          icon={Mic}
+          className="px-1.5 py-1"
+          trailing={<DictationStatusBadge dictation={dictation} />}
+        />
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-col gap-2 px-2 py-1.5">
             {showStatus ? (

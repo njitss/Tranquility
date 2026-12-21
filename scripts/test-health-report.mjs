@@ -296,7 +296,7 @@ export function renderTestHealthMarkdown(report) {
     "| Package | Tests | Δ Tests | Passed | Failed | Skipped | Retries | Flaky | Duration | Lines | Branches | Functions | Statements |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
-  for (const [key, pkg] of Object.entries(report.packages)) {
+  for (const pkg of Object.values(report.packages)) {
     lines.push(
       `| ${pkg.label} | ${pkg.tests} | ${formatSigned(pkg.delta.tests)} | ${pkg.passed} | ${pkg.failed} | ${pkg.skipped} | ${pkg.retries} | ${pkg.flakyTests} | ${Math.round(pkg.durationMs / 100) / 10}s | ${formatMetric(pkg.coverage.lines)} | ${formatMetric(pkg.coverage.branches)} | ${formatMetric(pkg.coverage.functions)} | ${formatMetric(pkg.coverage.statements)} |`,
     );

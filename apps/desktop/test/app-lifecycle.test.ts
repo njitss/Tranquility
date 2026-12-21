@@ -57,16 +57,17 @@ describe("CleanupRunner", () => {
       const logError = vi.fn();
       const runner = new CleanupRunner({ logError });
       let completed = false;
-      runner.add(
-        "dictation-prepare",
-        () =>
-          new Promise<void>((resolve) => {
-            setTimeout(() => {
-              completed = true;
-              resolve();
-            }, 6_000);
-          }),
-      );
+      let resolvePrepare!: () => void;
+      const preparePromise = new Promise<void>((resolve) => {
+        resolvePrepare = resolve;
+      });
+      runner.add("dictation-prepare", () => {
+        setTimeout(() => {
+          completed = true;
+          resolvePrepare();
+        }, 6_000);
+        return preparePromise;
+      });
       const run = runner.run();
       await vi.advanceTimersByTimeAsync(5_999);
       expect(completed).toBe(false);

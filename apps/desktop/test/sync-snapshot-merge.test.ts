@@ -74,6 +74,7 @@ const makeCollection = (
 ): SyncCollectionRecord => ({
   name: "Field Notes",
   parentId: null,
+  icon: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -209,6 +210,31 @@ describe("pure sync record merge", () => {
       },
     ]);
     expect(downgradeAttempt.books.find((book) => book.id === "book-1")).toEqual(merged.books[0]);
+  });
+
+  it("merges Collection icon updates with the winning Collection record", () => {
+    const local = emptyRecords();
+    local.collections = [
+      makeCollection({
+        id: "col-icon",
+        icon: { kind: "lucide", name: "book-open", color: "#3a7d44" },
+      }),
+    ];
+    const remote = emptyRecords();
+    remote.collections = [
+      makeCollection({
+        id: "col-icon",
+        icon: { kind: "emoji", emoji: "📚" },
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: "device-b",
+      }),
+    ];
+
+    const merged = mergeSyncRecords([local, remote]);
+    expect(merged.collections.find((collection) => collection.id === "col-icon")?.icon).toEqual({
+      kind: "emoji",
+      emoji: "📚",
+    });
   });
 
   it("applies equal-time device tie-breaking and the conservative tombstone rule", () => {

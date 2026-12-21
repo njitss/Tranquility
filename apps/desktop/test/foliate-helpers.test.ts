@@ -55,6 +55,17 @@ describe("foliate-helpers", () => {
 
     const narrowAttrs = buildFoliatePaginatorAttributes(formatting, 680);
     expect(narrowAttrs.maxColumnCount).toBe("1");
+
+    const tightAttrs = buildFoliatePaginatorAttributes({ ...formatting, margins: "tight" }, 1100);
+    expect(tightAttrs.margin).toMatch(/px$/);
+    expect(tightAttrs.maxInlineSize).toMatch(/px$/);
+
+    const standardAttrs = buildFoliatePaginatorAttributes(
+      { ...formatting, margins: "standard" },
+      1100,
+    );
+    expect(standardAttrs.margin).toMatch(/px$/);
+    expect(standardAttrs.maxInlineSize).toMatch(/px$/);
   });
 
   it("injects resolved reader colors into iframe styles for current and future chapters", () => {

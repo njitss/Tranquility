@@ -501,6 +501,7 @@ describe("InferenceWorkerClient", () => {
   });
 
   it("handles malformed SSE frames, SSE error responses, and reconnects until unsubscribed", async () => {
+    vi.useFakeTimers();
     const encoder = new TextEncoder();
     const validEvent = {
       type: "model_state",
@@ -555,7 +556,8 @@ describe("InferenceWorkerClient", () => {
     unsubscribe();
     client.close();
     const callsAfterClose = fetchMock.mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await vi.advanceTimersByTimeAsync(25);
     expect(fetchMock.mock.calls.length).toBe(callsAfterClose);
+    vi.useRealTimers();
   });
 });
