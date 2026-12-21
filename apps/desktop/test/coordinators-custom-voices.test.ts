@@ -1,0 +1,170 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  cleanupControllerHarnessDirs,
+  createControllerHarness,
+} from "./helpers/coordinators-fixtures.js";
+
+afterEach(cleanupControllerHarnessDirs);
+
+describe("Custom Voices coordination", () => {
+  it("manages Custom Voices, refreshes worker providers, falls back to Kokoro on active deletion, and requests mic permission", async () => {
+    const buildWav = (durationSec = 3.5) => {
+      const dataSize = Math.round(24000 * durationSec) * 2;
+      const buf = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      const writeAscii = (off: number, s: string) => {
+        for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
+      };
+      writeAscii(0, "RIFF");
+      view.setUint32(4, 36 + dataSize, true);
+      writeAscii(8, "WAVE");
+      writeAscii(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, 24000, true);
+      view.setUint32(28, 48000, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeAscii(36, "data");
+      view.setUint32(40, dataSize, true);
+      return bytes;
+    };
+
+    const { controller, workerClient, adapters } = await createControllerHarness();
+    const initialListCalls = workerClient.listProvidersCalls;
+
+    const preview = await controller.previewVoiceDesign({
+      text: "Testing preview.",
+      instruct: "Warm voice",
+      language: "en",
+      expressiveness: 0.35,
+    });
+    expect(preview.sample_rate).toBe(24000);
+    expect(workerClient.previewCalls).toHaveLength(1);
+
+    const wav = buildWav(3.5);
+    const createdA = await controller.createCustomVoice({
+      name: "Voice A",
+      language: "en",
+      source: "designed",
+      refText: "Testing preview.",
+      wavBytes: wav,
+    });
+    const createdB = await controller.createCustomVoice({
+      name: "Voice B",
+      language: "en",
+      source: "cloned",
+      wavBytes: wav,
+    });
+    expect(workerClient.listProvidersCalls).toBe(initialListCalls + 2);
+    expect(controller.listCustomVoices().map((v) => v.id)).toEqual([createdA.id, createdB.id]);
+    expect(Buffer.from(controller.getCustomVoiceAudio(createdA.id))).toEqual(Buffer.from(wav));
+
+    const updatedA = await controller.updateCustomVoice({
+      id: createdA.id,
+      name: "Voice A Updated",
+    });
+    expect(updatedA.name).toBe("Voice A Updated");
+    expect(workerClient.listProvidersCalls).toBe(initialListCalls + 3);
+
+    // Select Voice A on qwen3-tts-base; deleting Voice B keeps settings intact
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        voiceId: createdA.id,
+      },
+    });
+    await expect(controller.deleteCustomVoice(createdB.id)).resolves.toBe(true);
+    expect(controller.getSettings().tts.voiceId).toBe(createdA.id);
+    expect(controller.getSettings().tts.providerId).toBe("qwen3-tts-base");
+
+    // Deleting active Voice A under qwen3-tts-base falls back to Kokoro
+    await expect(controller.deleteCustomVoice(createdA.id)).resolves.toBe(true);
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    expect(workerClient.listProvidersCalls).toBe(initialListCalls + 5);
+
+    // Deleting active Custom Voice under mock-tts falls back to mock-tts built-in voice (not kokoro)
+    const createdC = await controller.createCustomVoice({
+      name: "Voice C",
+      language: "en",
+      source: "cloned",
+      wavBytes: wav,
+    });
+    await controller.updateSettings({
+      tts: {
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: createdC.id,
+      },
+    });
+    await expect(controller.deleteCustomVoice(createdC.id)).resolves.toBe(true);
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "mock-tts",
+      modelId: "mock-tts-qwen-warm",
+      voiceId: "alba-en",
+    });
+
+    // Stale listProviders response must not overwrite newer state.providers
+    let resolveStale!: (value: Awaited<ReturnType<typeof workerClient.listProviders>>) => void;
+    const stalePromise = new Promise<Awaited<ReturnType<typeof workerClient.listProviders>>>(
+      (resolve) => {
+        resolveStale = resolve;
+      },
+    );
+    const origListProviders = workerClient.listProviders.bind(workerClient);
+    let call = 0;
+    workerClient.listProviders = () => {
+      call += 1;
+      if (call === 1) {
+        return stalePromise;
+      }
+      return Promise.resolve({ stt: [], tts: [] });
+    };
+    const p1 = controller.listProviders();
+    const p2 = controller.listProviders();
+    await p2;
+    resolveStale({
+      stt: [],
+      tts: [
+        {
+          id: "stale-engine",
+          name: "Stale Engine",
+          kind: "tts",
+          installed: true,
+          capabilities: {
+            streaming_input: false,
+            streaming_output: true,
+            native_speed: true,
+            native_pitch: false,
+            expressiveness: false,
+            voice_cloning: false,
+            offline: true,
+          },
+          supported_languages: ["en"],
+          voices: [],
+          models: [],
+        },
+      ],
+    });
+    await p1;
+    workerClient.listProviders = origListProviders;
+    expect(controller.getState().providers.tts).toEqual([]);
+
+    // Microphone permission request updates AppController state
+    adapters.permissions.microphone = "prompt";
+    adapters.permissions.nextRequestedMicrophone = "granted";
+    const micStatus = await controller.requestMicrophonePermission();
+    expect(micStatus).toBe("granted");
+    expect(controller.getState().permissions.microphone).toBe("granted");
+
+    await controller.dispose();
+  });
+});
