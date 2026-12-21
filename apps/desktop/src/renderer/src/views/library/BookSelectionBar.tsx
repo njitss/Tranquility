@@ -220,8 +220,8 @@ export function BookSelectionBar({
                     : "border-primary bg-primary text-on-primary",
                 )}
               >
-                {membership === "all" ? <Icon icon={Check} size={12} /> : null}
-                {membership === "some" ? <Icon icon={Minus} size={12} /> : null}
+                {membership === "all" ? <Icon icon={Check} size="xs" /> : null}
+                {membership === "some" ? <Icon icon={Minus} size="xs" /> : null}
               </span>
             </label>
             {children.length > 0 ? renderCollectionOptions(children, depth + 1) : null}

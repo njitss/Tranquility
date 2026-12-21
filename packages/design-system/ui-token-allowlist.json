@@ -12,6 +12,54 @@
       "path": "packages/design-system/src/components/BrandIcons.tsx",
       "count": 3,
       "reason": "Apple iCloud and Google Drive provider marks preserve official brand colors."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/components/ReaderFormattingPopover.tsx",
+      "count": 2,
+      "reason": "Reader Theme preview swatches use resolved theme role colors."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/components/TextSelectionPopover.tsx",
+      "count": 2,
+      "reason": "Passage popover positioning is computed from live selection geometry."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/views/library/BookGridCard.tsx",
+      "count": 1,
+      "reason": "Book cover fallback colors come from design-system cover tone tokens."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/views/library/BookListRow.tsx",
+      "count": 1,
+      "reason": "Book cover fallback colors come from design-system cover tone tokens."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "apps/desktop/src/renderer/src/views/reading-room/ReaderSpreadPage.tsx",
+      "count": 1,
+      "reason": "Reader prose typography comes from persisted ReaderFormatting values."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "packages/design-system/src/components/FabPill.tsx",
+      "count": 1,
+      "reason": "FabPill open-width CSS variable overrides from DS width tokens."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "packages/design-system/src/components/Icon.tsx",
+      "count": 1,
+      "reason": "Icon sizing CSS variables resolve from DS icon size tokens."
+    },
+    {
+      "rule": "dynamic-style-expression",
+      "path": "packages/design-system/src/components/ProgressBar.tsx",
+      "count": 1,
+      "reason": "Progress bar width follows clamped runtime progress percentage."
     }
   ]
 }

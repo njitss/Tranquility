@@ -219,7 +219,7 @@ describe("@tranquility/design-system primitives", () => {
         <MenuItem icon={BookOpen} tone="danger" onClick={onMenu}>
           Remove Book
         </MenuItem>
-        <SectionHeader title="Settings Section" icon={Brush} description="Helper copy" />
+        <SectionHeader title="Settings Section" icon={Brush} trailing={<span>Trailing</span>} />
       </div>,
     );
 
@@ -233,7 +233,7 @@ describe("@tranquility/design-system primitives", () => {
     expect(onMenu).toHaveBeenCalledTimes(1);
 
     expect(screen.getByRole("heading", { name: "Settings Section" })).toHaveClass("text-label-lg");
-    expect(screen.getByText("Helper copy")).toHaveClass("text-ui-sm");
+    expect(screen.getByText("Trailing")).toBeInTheDocument();
   });
 
   it("renders Stepper with decrease/increase buttons, formatted readout, and min/max/step clamping", () => {

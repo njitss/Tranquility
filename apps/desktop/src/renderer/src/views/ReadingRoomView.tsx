@@ -78,7 +78,11 @@ import {
   type BookSearchState,
   runBookSearch,
 } from "./reading-room/book-search.js";
-import { FONT_FAMILY_MAP, resolveReaderTextAlign } from "./reading-room/foliate-helpers.js";
+import {
+  FONT_FAMILY_MAP,
+  readDocumentRootFontSizePx,
+  resolveReaderTextAlign,
+} from "./reading-room/foliate-helpers.js";
 import { formatWholeBookPageLabel } from "./reading-room/page-index.js";
 import type { FoliatePageMeasurer } from "./reading-room/page-measurer.js";
 import { resolveReadAloudChapterForSection } from "./reading-room/read-aloud-chapters.js";
@@ -111,24 +115,16 @@ const MARGIN_INLINE_MAP: Record<ReaderMargins, string> = {
   wide: "var(--tq-layout-reader-margin-wide)",
 };
 
-function readRootFontSizePx(): number {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return 16;
-  }
-  const parsed = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 16;
-}
-
 function resolveLayoutPx(token: string, viewport?: ViewportSize): number {
   return resolveTokenLength(token, {
-    rootFontSize: readRootFontSizePx(),
+    rootFontSize: readDocumentRootFontSizePx(),
     viewportWidth: viewport?.width ?? (typeof window !== "undefined" ? window.innerWidth : 0),
     viewportHeight: viewport?.height ?? (typeof window !== "undefined" ? window.innerHeight : 0),
   });
 }
 
 function pxToRel(px: number, unit: "rem" | "em"): string {
-  return `${Number((px / resolveTokenLength("1rem")).toFixed(3))}${unit}`;
+  return `${Number((px / readDocumentRootFontSizePx()).toFixed(3))}${unit}`;
 }
 
 const EMPTY_LIVE_PAGE_NUMBERS: Readonly<Record<string, number>> = Object.freeze({});

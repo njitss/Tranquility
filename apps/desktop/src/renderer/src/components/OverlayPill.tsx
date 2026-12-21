@@ -138,19 +138,19 @@ export function OverlayPill({ overlay, onPause, onResume, onStop }: OverlayPillP
                 type="button"
                 aria-label={isSpeaking ? "Pause Read-Aloud" : "Play Read-Aloud"}
                 onClick={isSpeaking ? onPause : onResume}
-                className="inline-flex items-center justify-center bg-primary text-on-primary shadow-control hover:brightness-105 active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="shadow-control active:scale-95"
               >
                 <Icon icon={isSpeaking ? Pause : Play} size="xs" />
               </IconButton>
             ) : null}
             {showStop ? (
               <IconButton
-                variant="danger"
+                variant="soft"
                 size="lg"
                 type="button"
                 aria-label="Stop Read-Aloud"
                 onClick={onStop}
-                className="inline-flex items-center justify-center bg-surface-container-high border border-outline-variant text-on-surface hover:border-error/60 hover:text-error active:scale-95 transition-all duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="hover:border-error/60 hover:text-error active:scale-95"
               >
                 <Icon icon={Square} size="xs" />
               </IconButton>

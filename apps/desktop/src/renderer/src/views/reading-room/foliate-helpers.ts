@@ -166,11 +166,19 @@ export function buildFoliateStyles(
  * Note: foliate-paginator parses `--_gap` as a percentage (`5%`), not pixels; `renderer.page` is
  * section-relative while `renderer.atStart`/`atEnd` and `location` are book-wide.
  */
+export function readDocumentRootFontSizePx(): number {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return resolveTokenLength("1rem");
+  }
+  const parsed = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : resolveTokenLength("1rem");
+}
+
 export function buildFoliatePaginatorAttributes(
   formatting: ReaderFormatting,
   viewportWidth: number,
 ): FoliatePaginatorAttributes {
-  const context = { rootFontSize: resolveTokenLength("1rem"), viewportWidth };
+  const context = { rootFontSize: readDocumentRootFontSizePx(), viewportWidth };
   const singleColumnBreakpoint = resolveTokenLength(
     tokens.layout.reader["foliate-single-column-breakpoint"],
     context,

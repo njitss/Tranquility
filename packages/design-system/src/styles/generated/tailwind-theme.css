@@ -206,6 +206,15 @@
   --spacing-layout-reader-foliate-single-column-breakpoint: var(--tq-layout-reader-foliate-single-column-breakpoint);
   --spacing-layout-reader-foliate-gap-default-percent: var(--tq-layout-reader-foliate-gap-default-percent);
   --spacing-layout-reader-foliate-overlayer-highlight-opacity: var(--tq-layout-reader-foliate-overlayer-highlight-opacity);
+  --spacing-layout-reader-pending-download-max-width: var(--tq-layout-reader-pending-download-max-width);
+  --spacing-layout-reader-pending-download-icon-size: var(--tq-layout-reader-pending-download-icon-size);
+  --spacing-layout-reader-transient-search-opacity-light: var(--tq-layout-reader-transient-search-opacity-light);
+  --spacing-layout-reader-transient-search-opacity-dark: var(--tq-layout-reader-transient-search-opacity-dark);
+  --spacing-layout-reader-transient-read-aloud-opacity-light: var(--tq-layout-reader-transient-read-aloud-opacity-light);
+  --spacing-layout-reader-transient-read-aloud-opacity-dark: var(--tq-layout-reader-transient-read-aloud-opacity-dark);
+  --spacing-layout-reader-transient-highlight-radius: var(--tq-layout-reader-transient-highlight-radius);
+  --spacing-layout-reader-transient-highlight-padding-x: var(--tq-layout-reader-transient-highlight-padding-x);
+  --spacing-layout-reader-transient-highlight-padding-y: var(--tq-layout-reader-transient-highlight-padding-y);
   --spacing-layout-popover-compact-width: var(--tq-layout-popover-compact-width);
   --spacing-layout-popover-medium-width: var(--tq-layout-popover-medium-width);
   --spacing-layout-popover-narration-width: var(--tq-layout-popover-narration-width);

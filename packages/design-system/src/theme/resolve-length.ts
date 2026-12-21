@@ -52,8 +52,7 @@ function resolveExpression(value: string, context: Required<LengthResolutionCont
       const maximum = resolveExpression(args[2] ?? "", context);
       return Math.min(maximum, Math.max(minimum, preferred));
     }
-    const expected = fn === "min" ? 2 : 2;
-    if (args.length < expected) {
+    if (args.length < 2) {
       throw new Error(`${fn}() requires at least two arguments: "${value}"`);
     }
     const numbers = args.map((arg) => resolveExpression(arg, context));

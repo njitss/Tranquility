@@ -545,7 +545,7 @@ export function StorageSection({
             >
               <Icon
                 icon={statusBadgeIcon}
-                size={12}
+                size="xs"
                 className={cn("text-primary", status.busy && "animate-spin")}
               />
               <span>{status.label}</span>

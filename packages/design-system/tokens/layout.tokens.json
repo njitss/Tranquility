@@ -104,6 +104,37 @@
       "foliate-overlayer-highlight-opacity": {
         "$type": "number",
         "$value": 0.38
+      },
+      "pending-download-max-width": {
+        "$value": "28rem"
+      },
+      "pending-download-icon-size": {
+        "$value": "2.75rem"
+      },
+      "transient-search-opacity-light": {
+        "$type": "number",
+        "$value": 0.22
+      },
+      "transient-search-opacity-dark": {
+        "$type": "number",
+        "$value": 0.24
+      },
+      "transient-read-aloud-opacity-light": {
+        "$type": "number",
+        "$value": 0.32
+      },
+      "transient-read-aloud-opacity-dark": {
+        "$type": "number",
+        "$value": 0.3
+      },
+      "transient-highlight-radius": {
+        "$value": "0.25rem"
+      },
+      "transient-highlight-padding-x": {
+        "$value": "0.25rem"
+      },
+      "transient-highlight-padding-y": {
+        "$value": "0.1875rem"
       }
     },
     "popover": {

@@ -556,7 +556,9 @@ export function AnnotationOverviewPopover({
                   isSelected ? "ring-2 ring-offset-2 ring-primary ring-offset-surface" : "",
                 )}
               >
-                {isSelected ? <Check size={12} strokeWidth={3} aria-hidden="true" /> : null}
+                {isSelected ? (
+                  <Icon icon={Check} size="xs" strokeWidth={3} aria-hidden="true" />
+                ) : null}
               </Button>
             );
           })}

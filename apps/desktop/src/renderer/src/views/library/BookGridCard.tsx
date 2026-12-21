@@ -94,7 +94,7 @@ export function BookGridCard({
               </span>
               <Icon
                 icon={LoaderCircle}
-                size={15}
+                size="xs"
                 className="animate-spin text-primary"
                 aria-hidden="true"
               />
@@ -144,7 +144,7 @@ export function BookGridCard({
               aria-label={annotationLabel}
               className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
             >
-              <Icon icon={PenLine} size={13} />
+              <Icon icon={PenLine} size="xs" />
               <span>{book.annotationCount}</span>
             </span>
           ) : null}

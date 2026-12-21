@@ -1,4 +1,8 @@
-import { type ResolvedReaderRoleColors, tokens } from "@tranquility/design-system";
+import {
+  type ResolvedReaderRoleColors,
+  resolveTokenLength,
+  tokens,
+} from "@tranquility/design-system";
 import {
   type Bookmark,
   type Chapter,
@@ -26,6 +30,7 @@ import {
   getFallbackReaderColors,
   getHighlightColorCss,
   mapFoliateTocToChapters,
+  readDocumentRootFontSizePx,
   resolveChapterIdFromHref,
 } from "./foliate-helpers.js";
 import {
@@ -63,19 +68,31 @@ export function getTransientSearchMatchColor(theme: "light" | "dark"): string {
 }
 
 export function getTransientSearchMatchOpacity(theme: "light" | "dark"): string {
-  return theme === "dark" ? "0.24" : "0.22";
+  return String(
+    tokens.layout.reader[
+      theme === "dark" ? "transient-search-opacity-dark" : "transient-search-opacity-light"
+    ],
+  );
 }
 
 export function getTransientReadAloudOpacity(theme: "light" | "dark"): string {
-  return theme === "dark" ? "0.3" : "0.32";
+  return String(
+    tokens.layout.reader[
+      theme === "dark" ? "transient-read-aloud-opacity-dark" : "transient-read-aloud-opacity-light"
+    ],
+  );
 }
 
-const TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS = {
-  radius: 4,
-  paddingX: 4,
-  paddingY: 3,
-  fillLineGaps: true,
-} as const;
+function getTransientHighlightOptions() {
+  const rootFontSize = readDocumentRootFontSizePx();
+  const context = { rootFontSize };
+  return {
+    radius: resolveTokenLength(tokens.layout.reader["transient-highlight-radius"], context),
+    paddingX: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-x"], context),
+    paddingY: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-y"], context),
+    fillLineGaps: true,
+  } as const;
+}
 
 interface FoliateHighlightOptions {
   color?: string;
@@ -552,7 +569,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 formattingRef.current.effectiveReaderColors.selection,
               ),
               opacity: getTransientReadAloudOpacity(formattingRef.current.resolvedTheme),
-              ...TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS,
+              ...getTransientHighlightOptions(),
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.
@@ -579,7 +596,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             target.overlayer.add(TRANSIENT_SEARCH_MATCH_KEY, range, drawFn, {
               color: getTransientSearchMatchColor(formattingRef.current.resolvedTheme),
               opacity: getTransientSearchMatchOpacity(formattingRef.current.resolvedTheme),
-              ...TRANSIENT_READ_ALOUD_HIGHLIGHT_OPTIONS,
+              ...getTransientHighlightOptions(),
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.

@@ -97,6 +97,15 @@
   --tq-layout-reader-foliate-single-column-breakpoint: 47.5rem;
   --tq-layout-reader-foliate-gap-default-percent: 5;
   --tq-layout-reader-foliate-overlayer-highlight-opacity: 0.38;
+  --tq-layout-reader-pending-download-max-width: 28rem;
+  --tq-layout-reader-pending-download-icon-size: 2.75rem;
+  --tq-layout-reader-transient-search-opacity-light: 0.22;
+  --tq-layout-reader-transient-search-opacity-dark: 0.24;
+  --tq-layout-reader-transient-read-aloud-opacity-light: 0.32;
+  --tq-layout-reader-transient-read-aloud-opacity-dark: 0.3;
+  --tq-layout-reader-transient-highlight-radius: 0.25rem;
+  --tq-layout-reader-transient-highlight-padding-x: 0.25rem;
+  --tq-layout-reader-transient-highlight-padding-y: 0.1875rem;
   --tq-layout-popover-compact-width: 20rem;
   --tq-layout-popover-medium-width: 24rem;
   --tq-layout-popover-narration-width: min(38.75rem, calc(100vw - 2.5rem));

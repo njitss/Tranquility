@@ -379,7 +379,16 @@ export const tokens = {
       "foliate-max-inline-size-wide": "33.75rem",
       "foliate-single-column-breakpoint": "47.5rem",
       "foliate-gap-default-percent": 5,
-      "foliate-overlayer-highlight-opacity": 0.38
+      "foliate-overlayer-highlight-opacity": 0.38,
+      "pending-download-max-width": "28rem",
+      "pending-download-icon-size": "2.75rem",
+      "transient-search-opacity-light": 0.22,
+      "transient-search-opacity-dark": 0.24,
+      "transient-read-aloud-opacity-light": 0.32,
+      "transient-read-aloud-opacity-dark": 0.3,
+      "transient-highlight-radius": "0.25rem",
+      "transient-highlight-padding-x": "0.25rem",
+      "transient-highlight-padding-y": "0.1875rem"
     },
     "popover": {
       "compact-width": "20rem",

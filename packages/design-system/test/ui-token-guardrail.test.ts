@@ -98,7 +98,7 @@ describe("check-ui-tokens guardrail CLI", () => {
       join(ws.root, "apps/desktop/src/renderer/src/Bad.tsx"),
       `export function Bad() {
         return (
-          <div className="text-ink-muted bg-surface-hover text-[11px] h-[38px] rounded shadow-sm dark:bg-surface-container" style={{ width: "12px", color: "#ff00aa" }}>
+          <div className="text-ink-muted bg-surface-hover text-[11px] h-[38px] rounded shadow-sm dark:bg-surface-container" style={{ width: "12px", color: "#ff00aa" }}><span style={dynamicStyle} /></div>
             <button className="text-on-surface">Click</button>
             <input />
           </div>
@@ -115,6 +115,7 @@ describe("check-ui-tokens guardrail CLI", () => {
     expect(result.stderr).toContain("unknown-token-utility");
     expect(result.stderr).toContain("arbitrary-pixel-value");
     expect(result.stderr).toContain("inline-pixel-style");
+    expect(result.stderr).toContain("dynamic-style-expression");
     expect(result.stderr).toContain("raw-hex-color");
     expect(result.stderr).toContain("dark-variant-swap");
     expect(result.stderr).toContain("raw-interactive-control");

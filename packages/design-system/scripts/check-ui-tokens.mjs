@@ -10,7 +10,9 @@ const defaultAllowlistPath = join(pkgRoot, "ui-token-allowlist.json");
 const RULES = [
   "unknown-token-utility",
   "arbitrary-pixel-value",
+  "arbitrary-raw-value",
   "inline-pixel-style",
+  "dynamic-style-expression",
   "raw-hex-color",
   "dark-variant-swap",
   "raw-interactive-control",
@@ -284,6 +286,16 @@ function scanFile(relativePath, absolutePath, kinds, knowledge) {
       push("arbitrary-pixel-value", match.index ?? 0, match[0].trim());
     }
 
+    // Arbitrary non-token layout/typography values (e.g. w-[22rem]) outside CSS vars.
+    const rawValueRegex =
+      /(?:^|[\s"'`])(?:[a-z0-9-]+:)*[a-z][a-z0-9-]*-\[[^\]\s"'`]*(?:\d+(?:\.\d+)?)(?:rem|em|vh|vw|%)[^\]\s"'`]*\]/g;
+    for (const match of source.matchAll(rawValueRegex)) {
+      if (match[0].includes("var(--tq-")) {
+        continue;
+      }
+      push("arbitrary-raw-value", match.index ?? 0, match[0].trim());
+    }
+
     // Class-token validation.
     for (const literal of extractStringLiterals(source)) {
       if (!literal.text.includes("-") && !literal.text.includes(":")) {
@@ -302,6 +314,12 @@ function scanFile(relativePath, absolutePath, kinds, knowledge) {
           push("unknown-token-utility", literal.index, token);
         }
       }
+    }
+
+    // Unsupported dynamic style expressions (non-object style props).
+    const dynamicStyleRegex = /style=\{\s*(?!\{)/g;
+    for (const match of source.matchAll(dynamicStyleRegex)) {
+      push("dynamic-style-expression", match.index ?? 0, "style={...}");
     }
 
     // Inline pixel style literals.

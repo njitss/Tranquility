@@ -926,7 +926,7 @@ function AppThemeModalContent({
                       color: resolvedColors.onAccent,
                     }}
                   >
-                    <Icon icon={Palette} size={13} />
+                    <Icon icon={Palette} size="xs" />
                     <span>Appearance</span>
                   </div>
                 </div>

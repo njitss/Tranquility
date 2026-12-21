@@ -675,7 +675,7 @@ export function AppearanceSection({
               tone="neutral"
               className="gap-1 px-2 py-0.5 font-mono text-mono-sm leading-tight text-on-surface"
             >
-              <Icon icon={Contrast} size={12} className="text-primary" />
+              <Icon icon={Contrast} size="xs" className="text-primary" />
               <span>{APPEARANCE_MODE_LABELS[displayedMode] ?? "System"}</span>
             </Badge>
           }

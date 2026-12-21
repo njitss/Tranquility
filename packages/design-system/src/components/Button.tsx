@@ -26,7 +26,6 @@ export const buttonVariants = cva(
         md: "px-gutter-md py-gutter-sm text-label-lg",
         lg: "px-gutter-lg py-2.5 text-label-lg",
         icon: "h-(--tq-layout-control-icon-xl) w-(--tq-layout-control-icon-xl) p-0 text-label-lg",
-        xs: "px-2 py-1 text-label-md",
       },
     },
     defaultVariants: {

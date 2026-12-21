@@ -94,7 +94,7 @@ export function VoicePromptCard({
                   onClick={() => onApplyPreset(preset)}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent border border-dotted border-outline-variant font-label text-label-md leading-tight font-medium text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                 >
-                  <Icon icon={preset.icon} size={13} />
+                  <Icon icon={preset.icon} size="xs" />
                   <span>{preset.label}</span>
                 </Button>
               ))}
