@@ -75,8 +75,12 @@ function mapError(error: unknown): RemoteBooksResult {
       return { status: "error", reason: "permission" };
     case "timeout":
       return { status: "error", reason: "timeout" };
-    case "pending":
     case "unavailable":
+      return {
+        status: "error",
+        reason: getProviderErrorCode(error).toUpperCase() === "EUNKNOWN" ? "error" : "offline",
+      };
+    case "pending":
     default:
       return { status: "error", reason: "error" };
   }

@@ -138,11 +138,16 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/Title — Author/);
     expect(doc).not.toMatch(/Remote files/);
     expect(doc).toMatch(/read-only/i);
+    expect(doc).toMatch(/every connected \*\*Sync Provider\*\*/i);
+    expect(doc).toMatch(/iCloud Drive and Another Folder/i);
+    expect(doc).toMatch(/never creates? folders|never creates directories|no directory creation/i);
     expect(readme).toMatch(/Remote Books/);
     expect(readme).toMatch(/See books stored in the cloud/);
     expect(readme).toMatch(/Title — Author/);
     expect(readme).not.toMatch(/Remote files/);
     expect(readme).toMatch(/read-only/i);
+    expect(readme).toMatch(/every connected \*\*Sync Provider\*\*/i);
+    expect(readme).toMatch(/iCloud Drive and Another Folder/i);
   });
 
   it("records the manual live-account verification gate alongside deterministic CI seams", () => {

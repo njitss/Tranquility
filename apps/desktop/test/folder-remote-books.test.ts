@@ -384,7 +384,8 @@ describe("FolderRemoteBooksLister", () => {
       { method: "readdir", error: new ProviderFsError("EACCES", "denied"), reason: "permission" },
       { method: "readdir", error: new ProviderFsError("EPERM", "denied"), reason: "permission" },
       { method: "readdir", error: new ProviderFsError("ETIMEDOUT", "timeout"), reason: "timeout" },
-      { method: "readdir", error: new ProviderFsError("EIO", "io error"), reason: "error" },
+      { method: "readdir", error: new ProviderFsError("EIO", "io error"), reason: "offline" },
+      { method: "readdir", error: new ProviderFsError("ENOTDIR", "not a dir"), reason: "offline" },
       { method: "readdir", error: new Error("boom"), reason: "error" },
     ];
     for (const testCase of cases) {

@@ -33,6 +33,7 @@ import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
+import { FolderRemoteBooksLister } from "./core/folder-remote-books.js";
 import { GoogleDriveApiClient } from "./core/google-drive-api.js";
 import {
   GoogleDriveOAuthClient,
@@ -493,7 +494,33 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listRemoteBooks: () => googleDriveRemoteBooks.listBooks(),
+    listRemoteBooks: async () => {
+      if (isGoogleDriveConnectedInSettings()) {
+        return googleDriveRemoteBooks.listBooks();
+      }
+      const folderPath = settingsStore.get().storage.syncFolderPath;
+      if (!folderPath) {
+        return { status: "error", reason: "disconnected" };
+      }
+      const fs = new WorkerProviderFileSystem();
+      try {
+        const folderRemoteBooks = new FolderRemoteBooksLister({
+          folderPath,
+          fs,
+          isConnected: () => {
+            const storage = settingsStore.get().storage;
+            return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
+          },
+        });
+        return await folderRemoteBooks.listBooks();
+      } finally {
+        try {
+          await fs.dispose();
+        } catch {
+          // Disposing the read-only listing worker is best-effort.
+        }
+      }
+    },
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();
