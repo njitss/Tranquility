@@ -1583,11 +1583,7 @@ export class SqliteLibraryRepository
       });
       insert();
     } catch (error) {
-      this.blobStore.deleteIfUnreferenced(
-        "voice",
-        blob.sha256,
-        this.isCustomVoiceAudioReferenced(blob.sha256),
-      );
+      this.deleteUnreferencedCustomVoiceAudio(blob.sha256);
       throw error;
     }
     this.noteSyncTimestamp(voice.updatedAt);
@@ -1712,15 +1708,26 @@ export class SqliteLibraryRepository
     });
     remove();
     try {
-      this.blobStore.deleteIfUnreferenced(
-        "voice",
-        row.audio_sha256,
-        this.isCustomVoiceAudioReferenced(row.audio_sha256),
-      );
+      this.deleteUnreferencedCustomVoiceAudio(row.audio_sha256);
     } catch {
       // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
     }
     return true;
+  }
+
+  listStoredCustomVoices(): StoredCustomVoice[] {
+    const rows = this.db
+      .prepare("SELECT * FROM custom_voices ORDER BY created_at ASC, id ASC")
+      .all() as CustomVoiceRow[];
+    return rows.map((row) => parseCustomVoiceRow(row));
+  }
+
+  deleteUnreferencedCustomVoiceAudio(audioSha256: string): boolean {
+    return this.blobStore.deleteIfUnreferenced(
+      "voice",
+      audioSha256,
+      this.isCustomVoiceAudioReferenced(audioSha256),
+    );
   }
 
   readCustomVoiceAudio(voiceId: string): Uint8Array {
