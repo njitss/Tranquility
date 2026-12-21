@@ -3,6 +3,7 @@ import {
   CreateCustomVoiceRequestSchema,
   type CustomVoiceExportResult,
   CustomVoiceIdSchema,
+  type CustomVoiceImportResult,
   DICTATION_AVAILABLE,
   DeleteModelCacheRequestSchema,
   type GoogleDriveConnectPhase,
@@ -87,6 +88,7 @@ export interface LibraryBackupIpcPort {
 
 export interface VoiceTransferIpcPort {
   exportCustomVoice(voiceId: string): Promise<CustomVoiceExportResult>;
+  importCustomVoices(): Promise<CustomVoiceImportResult>;
 }
 
 export interface IpcHandlerOptions {
@@ -305,18 +307,34 @@ export function registerIpcHandlers(
     return request === undefined ? options.onOpenSettings() : options.onOpenSettings(request);
   });
 
+  const notifyVoiceMutation = (): void => {
+    const changeEvent: LibraryChangeEvent = { kind: "library" };
+    broadcast(IPC_CHANNELS.LIBRARY_CHANGED, changeEvent);
+    options.onLibraryMutated?.(changeEvent);
+  };
   ipcMain.handle(IPC_CHANNELS.VOICES_LIST, () => controller.listCustomVoices());
   ipcMain.handle(IPC_CHANNELS.VOICES_CREATE, (_event, rawRequest: unknown) => {
     const req = CreateCustomVoiceRequestSchema.parse(rawRequest);
-    return controller.createCustomVoice(req);
+    return controller.createCustomVoice(req).then((created) => {
+      notifyVoiceMutation();
+      return created;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_UPDATE, (_event, rawRequest: unknown) => {
     const req = UpdateCustomVoiceRequestSchema.parse(rawRequest);
-    return controller.updateCustomVoice(req);
+    return controller.updateCustomVoice(req).then((updated) => {
+      notifyVoiceMutation();
+      return updated;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_DELETE, (_event, rawId: unknown) => {
     const id = CustomVoiceIdSchema.parse(rawId);
-    return controller.deleteCustomVoice(id);
+    return controller.deleteCustomVoice(id).then((deleted) => {
+      if (deleted) {
+        notifyVoiceMutation();
+      }
+      return deleted;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICES_GET_AUDIO, (_event, rawId: unknown) => {
     const id = CustomVoiceIdSchema.parse(rawId);
@@ -330,6 +348,22 @@ export function registerIpcHandlers(
       return unavailableVoiceTransfer();
     }
     return options.voiceTransfer.exportCustomVoice(id);
+  });
+  ipcMain.handle(IPC_CHANNELS.VOICES_IMPORT, () => {
+    if (!options.voiceTransfer) {
+      return unavailableVoiceTransfer();
+    }
+    return options.voiceTransfer.importCustomVoices().then((result) => {
+      if (
+        result.status === "completed" &&
+        result.outcomes.some(
+          (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
+        )
+      ) {
+        notifyVoiceMutation();
+      }
+      return result;
+    });
   });
   ipcMain.handle(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, (_event, rawRequest: unknown) => {
     const req = VoiceDesignPreviewRequestSchema.parse(rawRequest);

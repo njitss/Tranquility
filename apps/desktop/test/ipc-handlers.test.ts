@@ -1,4 +1,8 @@
-import { CUSTOM_VOICE_EXPORT_FAILED_MESSAGE, IPC_CHANNELS } from "@tranquility/shared";
+import {
+  CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
+  type CustomVoiceImportResult,
+  IPC_CHANNELS,
+} from "@tranquility/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -1135,7 +1139,25 @@ describe("registerIpcHandlers", () => {
         ? ({ status: "exported" } as const)
         : ({ status: "error", message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE } as const),
     );
-    const voiceTransfer: VoiceTransferIpcPort = { exportCustomVoice };
+    const importCustomVoices = vi.fn(
+      async (): Promise<CustomVoiceImportResult> => ({
+        status: "completed",
+        outcomes: [
+          {
+            status: "imported" as const,
+            fileName: "Shared Voice.zip",
+            voiceId: "shared-voice",
+            voiceName: "Shared Voice",
+          },
+          {
+            status: "rejected" as const,
+            fileName: "Broken.zip",
+            message: "This archive is invalid.",
+          },
+        ],
+      }),
+    );
+    const voiceTransfer: VoiceTransferIpcPort = { exportCustomVoice, importCustomVoices };
     const unregister = registerIpcHandlers(
       controller as unknown as AppController,
       vi.fn(async () => true),
@@ -1212,6 +1234,24 @@ describe("registerIpcHandlers", () => {
       message: CUSTOM_VOICE_EXPORT_FAILED_MESSAGE,
     });
 
+    await expect(invoke(IPC_CHANNELS.VOICES_IMPORT)).resolves.toEqual({
+      status: "completed",
+      outcomes: [
+        {
+          status: "imported",
+          fileName: "Shared Voice.zip",
+          voiceId: "shared-voice",
+          voiceName: "Shared Voice",
+        },
+        {
+          status: "rejected",
+          fileName: "Broken.zip",
+          message: "This archive is invalid.",
+        },
+      ],
+    });
+    expect(importCustomVoices).toHaveBeenCalledTimes(1);
+
     await invoke(IPC_CHANNELS.VOICE_DESIGN_PREVIEW, {
       text: "Preview line.",
       instruct: "Warm voice",
@@ -1259,6 +1299,76 @@ describe("registerIpcHandlers", () => {
     await expect(invoke(IPC_CHANNELS.VOICES_EXPORT, "voice-1")).rejects.toThrow(
       "Voice transfer service is unavailable.",
     );
+    await expect(invoke(IPC_CHANNELS.VOICES_IMPORT)).rejects.toThrow(
+      "Voice transfer service is unavailable.",
+    );
+  });
+
+  it("broadcasts Library changes and notifies sync after Custom Voice mutations and successful imports", async () => {
+    const { controller } = createFakeController();
+    const aliveWin = {
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() },
+    };
+    electronMocks.windows.push(aliveWin);
+    const onLibraryMutated = vi.fn();
+    let importResult: CustomVoiceImportResult = { status: "cancelled" };
+    const voiceTransfer: VoiceTransferIpcPort = {
+      exportCustomVoice: vi.fn(async () => ({ status: "exported" as const })),
+      importCustomVoices: vi.fn(async () => importResult),
+    };
+    const unregister = registerIpcHandlers(
+      controller as unknown as AppController,
+      vi.fn(async () => true),
+      undefined,
+      undefined,
+      { voiceTransfer, onLibraryMutated },
+    );
+
+    const wavBytes = new Uint8Array([82, 73, 70, 70]);
+    await invoke(IPC_CHANNELS.VOICES_CREATE, {
+      name: "Created Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+    expect(onLibraryMutated).toHaveBeenLastCalledWith({ kind: "library" });
+
+    const callsBeforeImport = onLibraryMutated.mock.calls.length;
+    await invoke(IPC_CHANNELS.VOICES_IMPORT);
+    expect(onLibraryMutated).toHaveBeenCalledTimes(callsBeforeImport);
+
+    for (const outcomes of [
+      [],
+      [{ status: "rejected" as const, fileName: "bad.zip", message: "Invalid." }],
+      [{ status: "skipped-identical" as const, fileName: "same.zip", voiceName: "Same" }],
+    ]) {
+      importResult = { status: "completed", outcomes };
+      await invoke(IPC_CHANNELS.VOICES_IMPORT);
+      expect(onLibraryMutated).toHaveBeenCalledTimes(callsBeforeImport);
+    }
+
+    importResult = {
+      status: "completed",
+      outcomes: [
+        {
+          status: "imported-copy",
+          fileName: "copy.zip",
+          voiceId: "copy-voice",
+          voiceName: "Copy Voice",
+        },
+      ],
+    };
+    await invoke(IPC_CHANNELS.VOICES_IMPORT);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+    expect(onLibraryMutated).toHaveBeenCalledWith({ kind: "library" });
+    expect(onLibraryMutated).toHaveBeenCalledTimes(callsBeforeImport + 1);
+    unregister();
   });
 
   it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {
