@@ -86,6 +86,7 @@ function createFakeSyncPort() {
     detectSyncFolders: vi.fn(async () => [{ label: "iCloud Drive", path: "/Users/tester/iCloud" }]),
     pickSyncFolder: vi.fn(async () => ({ status: "picked" as const, path: "/Users/tester/Pick" })),
     connectSyncFolder: vi.fn(async () => ({ status: "connected" as const })),
+    openICloudSettings: vi.fn(async () => undefined),
     getGoogleDriveAvailability: vi.fn(() => true),
     connectGoogleDrive: vi.fn(async () => ({ status: "connected" as const })),
     cancelGoogleDriveConnect: vi.fn(async () => undefined),
@@ -158,6 +159,13 @@ describe("sync IPC handlers", () => {
     });
     expect(port.connectSyncFolder).toHaveBeenCalledWith("/Users/tester/Drive");
 
+    await expect(invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS)).resolves.toBeUndefined();
+    expect(port.openICloudSettings).toHaveBeenCalledTimes(1);
+    await expect(
+      invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS, "https://example.invalid/arbitrary"),
+    ).resolves.toBeUndefined();
+    expect(port.openICloudSettings).toHaveBeenCalledTimes(2);
+
     expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET)).toBe(true);
     expect(port.getGoogleDriveAvailability).toHaveBeenCalledTimes(1);
     await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT)).resolves.toEqual({
@@ -199,6 +207,7 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DETECT_FOLDERS, []],
       [IPC_CHANNELS.SYNC_PICK_FOLDER, []],
       [IPC_CHANNELS.SYNC_CONNECT, ["/Users/tester/Drive"]],
+      [IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT, []],
@@ -256,6 +265,7 @@ describe("sync IPC handlers", () => {
       IPC_CHANNELS.SYNC_DETECT_FOLDERS,
       IPC_CHANNELS.SYNC_PICK_FOLDER,
       IPC_CHANNELS.SYNC_CONNECT,
+      IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,

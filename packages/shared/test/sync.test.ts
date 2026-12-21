@@ -1016,5 +1016,6 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES).toBe(
       "tranquility:sync:google-drive-list-files",
     );
+    expect(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS).toBe("tranquility:sync:open-icloud-settings");
   });
 });

@@ -156,6 +156,7 @@ export interface TTSAudioStreamFrame {
 }
 
 export interface TranquilityBridge {
+  platform?: string;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: PartialAppSettings): Promise<AppSettings>;
   getState(): Promise<DesktopAppState>;
@@ -215,6 +216,7 @@ export interface TranquilityBridge {
   detectSyncFolders?(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder?(): Promise<SyncFolderPickResult>;
   connectSyncFolder?(path: string): Promise<SyncConnectResult>;
+  openICloudSettings?(): Promise<void>;
   getGoogleDriveAvailability?(): Promise<boolean>;
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
