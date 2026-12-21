@@ -35,11 +35,11 @@ describe("createIpcLibraryRepository", () => {
 
     const collection = await repo.createCollection({
       name: "Architecture",
-      icon: { kind: "lucide", name: "building-2", color: null },
+      icon: { kind: "lucide", name: "building-2", color: "#3A7D44" },
     });
     expect(collection.name).toBe("Architecture");
     expect(collection.parentId).toBeNull();
-    expect(collection.icon).toEqual({ kind: "lucide", name: "building-2", color: null });
+    expect(collection.icon).toEqual({ kind: "lucide", name: "building-2", color: "#3a7d44" });
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(true);
 
     const childCollection = await repo.createCollection({

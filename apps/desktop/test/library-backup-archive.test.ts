@@ -435,7 +435,7 @@ describe("Library backup archive core", () => {
     const { repo } = await createSeededRepository();
     const parent = await repo.createCollection({
       name: "Parent Collection",
-      icon: { kind: "lucide", name: "book-heart", color: null },
+      icon: { kind: "lucide", name: "book-heart", color: "#3A7D44" },
     });
     const child = await repo.createCollection({ name: "Child Collection", parentId: parent.id });
     await repo.createCollection({ name: "Grandchild Collection", parentId: child.id });
@@ -482,7 +482,7 @@ describe("Library backup archive core", () => {
     expect(restoredParent).toMatchObject({
       parentId: null,
       deletedAt: null,
-      icon: { kind: "lucide", name: "book-heart", color: null },
+      icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
     });
     expect(restoredChild).toMatchObject({ parentId: parent.id });
     expect(restoredChild?.deletedAt).not.toBeNull();

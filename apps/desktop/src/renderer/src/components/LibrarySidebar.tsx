@@ -83,6 +83,7 @@ export interface LibrarySidebarProps {
   settingsOpen?: boolean;
   activeCollectionId: string | null;
   theme: AppTheme;
+  primaryColor: string;
   customThemeActive?: boolean;
   collapsed: boolean;
   hasUpdateAvailable?: boolean;
@@ -121,6 +122,7 @@ export function LibrarySidebar({
   settingsOpen = false,
   activeCollectionId,
   theme,
+  primaryColor,
   customThemeActive = false,
   collapsed,
   hasUpdateAvailable = false,
@@ -996,6 +998,7 @@ export function LibrarySidebar({
           key={iconPickerCollection.id}
           collectionName={iconPickerCollection.name}
           icon={iconPickerCollection.icon}
+          primaryColor={primaryColor}
           onApply={(icon) => onUpdateCollectionIcon(iconPickerCollection.id, icon)}
           onClose={() => setIconPickerCollectionId(null)}
         />

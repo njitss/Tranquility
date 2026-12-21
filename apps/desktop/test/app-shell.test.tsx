@@ -610,6 +610,151 @@ describe("AppShell", () => {
     }
   });
 
+  it("edits, validates, clears, and persists a Lucide Collection icon color from the picker", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    customSettings.appearance.appTheme = {
+      activeCustomThemeId: "theme-app-color",
+      customThemes: [
+        {
+          id: "theme-app-color",
+          name: "Color Theme",
+          baseMode: "standard",
+          colors: {
+            accent: "#123456",
+          },
+        },
+      ],
+    };
+    const { restore } = installBridgeMock({
+      getSettings: vi.fn().mockResolvedValue(customSettings),
+    });
+
+    try {
+      render(<AppShell repository={repository} />);
+      await vi.waitFor(() => {
+        expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
+      });
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      const rowElement = row as HTMLElement;
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      const hexInput = within(dialog).getByRole("textbox", { name: "Lucide icon hex color" });
+      const colorPicker = within(dialog).getByLabelText("Lucide icon color picker");
+      expect(hexInput).toHaveValue("#123456");
+      expect(colorPicker).toHaveValue("#123456");
+      expect(within(dialog).queryByRole("button", { name: /default/i })).not.toBeInTheDocument();
+
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "Search Lucide icons" }), {
+        target: { value: "book-open" },
+      });
+      fireEvent.click(
+        await within(dialog).findByRole("button", { name: "Select Lucide icon book-open" }),
+      );
+      const preview = within(dialog).getByRole("img", { name: "Collection icon preview" });
+      await vi.waitFor(() => {
+        expect(preview.querySelector("svg.lucide-book-open")).toHaveClass("text-primary");
+      });
+
+      fireEvent.change(hexInput, { target: { value: "not-a-color" } });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Enter a 6-digit hex color like #3A7D44.",
+      );
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+      expect((await repository.listCollections())[0]?.icon).toBeNull();
+
+      fireEvent.change(hexInput, { target: { value: "#AA3344" } });
+      expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+      await vi.waitFor(() => {
+        const icon = preview.querySelector("svg.lucide-book-open");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#aa3344");
+        expect(icon).not.toHaveClass("text-primary");
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toEqual({
+        kind: "lucide",
+        name: "book-open",
+        color: "#aa3344",
+      });
+      await vi.waitFor(() => {
+        const icon = rowElement.querySelector("svg.lucide-book-open");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#aa3344");
+        expect(icon).not.toHaveClass("text-primary");
+      });
+
+      fireEvent.click(within(row).getByRole("button", { name: "Field Notes" }));
+      expect(await screen.findByRole("heading", { name: "Field Notes" })).toBeInTheDocument();
+      await vi.waitFor(() => {
+        const icon = rowElement.querySelector("svg.lucide-book-open");
+        expect(icon).toHaveAttribute("stroke", "#aa3344");
+        expect(icon).not.toHaveClass("text-primary");
+      });
+
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const reopenDialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      const reopenHex = within(reopenDialog).getByRole("textbox", {
+        name: "Lucide icon hex color",
+      });
+      const reopenPicker = within(reopenDialog).getByLabelText("Lucide icon color picker");
+      expect(reopenHex).toHaveValue("#AA3344");
+      expect(reopenPicker).toHaveValue("#aa3344");
+
+      fireEvent.change(reopenPicker, { target: { value: "#00ff00" } });
+      expect(reopenHex).toHaveValue("#00FF00");
+      const reopenPreview = within(reopenDialog).getByRole("img", {
+        name: "Collection icon preview",
+      });
+      await vi.waitFor(() => {
+        const icon = reopenPreview.querySelector("svg.lucide-book-open");
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute("stroke", "#00ff00");
+      });
+
+      fireEvent.change(reopenHex, { target: { value: "" } });
+      await vi.waitFor(() => {
+        expect(reopenPreview.querySelector("svg.lucide-book-open")).toHaveClass("text-primary");
+      });
+      fireEvent.blur(reopenHex);
+      expect(reopenHex).toHaveValue("#123456");
+      fireEvent.click(within(reopenDialog).getByRole("button", { name: "Apply" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Change Collection icon Field Notes" }),
+        ).not.toBeInTheDocument();
+      });
+      expect((await repository.listCollections())[0]?.icon).toEqual({
+        kind: "lucide",
+        name: "book-open",
+        color: null,
+      });
+      await vi.waitFor(() => {
+        expect(rowElement.querySelector("svg.lucide-book-open")).toHaveClass("text-primary");
+      });
+    } finally {
+      restore();
+    }
+  });
+
   it("opens Move Collection from the sidebar menu with cycle-safe indented destinations and preselected effective parent", async () => {
     const repository = createTestLibraryRepository({
       collections: [

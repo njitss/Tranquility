@@ -11,15 +11,22 @@ import {
   cn,
   searchLucideCatalogIconNames,
 } from "@tranquility/design-system";
-import type { CollectionIcon } from "@tranquility/shared";
+import { type CollectionIcon, normalizeHexColor } from "@tranquility/shared";
 import { useMemo, useRef, useState } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "./CollectionIcon.js";
 
 const LUCIDE_PAGE_SIZE = 48;
+export const COLLECTION_ICON_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44.";
+
+function initialHexDraft(icon: CollectionIcon | null, primaryColor: string): string {
+  const color = icon?.kind === "lucide" ? icon.color : null;
+  return (color ?? primaryColor).toUpperCase();
+}
 
 export interface CollectionIconPickerModalProps {
   collectionName: string;
   icon: CollectionIcon | null;
+  primaryColor: string;
   onApply: (icon: CollectionIcon | null) => Promise<void> | void;
   onClose: () => void;
 }
@@ -30,10 +37,16 @@ export interface CollectionIconPickerModalProps {
 export function CollectionIconPickerModal({
   collectionName,
   icon,
+  primaryColor,
   onApply,
   onClose,
 }: CollectionIconPickerModalProps) {
   const [draft, setDraft] = useState<CollectionIcon | null>(icon);
+  const [lucideColor, setLucideColor] = useState<string | null>(
+    icon?.kind === "lucide" ? icon.color : null,
+  );
+  const [hexDraft, setHexDraft] = useState(() => initialHexDraft(icon, primaryColor));
+  const [hexError, setHexError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [resultPage, setResultPage] = useState(0);
   const [applying, setApplying] = useState(false);
@@ -45,9 +58,57 @@ export function CollectionIconPickerModal({
   const pageStart = currentPage * LUCIDE_PAGE_SIZE;
   const visibleNames = matchingNames.slice(pageStart, pageStart + LUCIDE_PAGE_SIZE);
   const selectedLucideName = draft?.kind === "lucide" ? draft.name : null;
+  const resolvedSwatchColor = (lucideColor ?? primaryColor).toLowerCase();
+
+  const setDraftLucideColor = (nextColor: string | null) => {
+    setLucideColor(nextColor);
+    setDraft((previous) =>
+      previous?.kind === "lucide" ? { ...previous, color: nextColor } : previous,
+    );
+  };
+
+  const handleColorHexChange = (rawValue: string) => {
+    setHexDraft(rawValue);
+    if (rawValue.trim() === "") {
+      setHexError(null);
+      setDraftLucideColor(null);
+      return;
+    }
+    const normalized = normalizeHexColor(rawValue);
+    if (!normalized) {
+      setHexError(COLLECTION_ICON_HEX_ERROR);
+      return;
+    }
+    setHexError(null);
+    setDraftLucideColor(normalized);
+  };
+
+  const handleColorPickerChange = (value: string) => {
+    const normalized = normalizeHexColor(value);
+    if (!normalized) {
+      return;
+    }
+    setHexDraft(normalized.toUpperCase());
+    setHexError(null);
+    setDraftLucideColor(normalized);
+  };
+
+  const handleColorHexBlur = () => {
+    if (hexDraft.trim() === "") {
+      setHexDraft((lucideColor ?? primaryColor).toUpperCase());
+      setHexError(null);
+    }
+  };
+
+  const handleRemoveIcon = () => {
+    setDraft(null);
+    setLucideColor(null);
+    setHexDraft(primaryColor.toUpperCase());
+    setHexError(null);
+  };
 
   const handleApply = async () => {
-    if (applying) {
+    if (applying || hexError !== null) {
       return;
     }
     setApplying(true);
@@ -108,7 +169,7 @@ export function CollectionIconPickerModal({
           type="button"
           variant="tertiary"
           size="sm"
-          onClick={() => setDraft(null)}
+          onClick={handleRemoveIcon}
           disabled={applying}
         >
           Remove icon
@@ -120,6 +181,41 @@ export function CollectionIconPickerModal({
           <Tab value="lucide">Lucide</Tab>
         </TabList>
         <TabPanel value="lucide" className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <Text as="span" variant="label-md" tone="muted">
+              Icon color
+            </Text>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="text"
+                value={hexDraft}
+                aria-label="Lucide icon hex color"
+                aria-invalid={hexError ? true : undefined}
+                onChange={(event) => handleColorHexChange(event.target.value)}
+                onBlur={handleColorHexBlur}
+                disabled={applying}
+                className="w-20 bg-transparent border-0 p-0 text-right font-mono text-mono-sm uppercase text-on-surface-variant focus:text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
+              />
+              <label
+                className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                style={{ backgroundColor: resolvedSwatchColor }}
+              >
+                <input
+                  type="color"
+                  value={resolvedSwatchColor}
+                  aria-label="Lucide icon color picker"
+                  onChange={(event) => handleColorPickerChange(event.target.value)}
+                  disabled={applying}
+                  className="opacity-0 absolute inset-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
+                />
+              </label>
+            </div>
+          </div>
+          {hexError ? (
+            <p role="alert" className="m-0 font-ui text-label-md text-error">
+              {hexError}
+            </p>
+          ) : null}
           <Input
             ref={searchInputRef}
             aria-label="Search Lucide icons"
@@ -144,7 +240,7 @@ export function CollectionIconPickerModal({
                   aria-label={`Select Lucide icon ${name}`}
                   aria-pressed={selected}
                   title={name}
-                  onClick={() => setDraft({ kind: "lucide", name, color: null })}
+                  onClick={() => setDraft({ kind: "lucide", name, color: lucideColor })}
                   disabled={applying}
                   className={cn(
                     "h-10 w-full rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed",
@@ -207,7 +303,7 @@ export function CollectionIconPickerModal({
           variant="primary"
           size="sm"
           onClick={() => void handleApply()}
-          disabled={applying}
+          disabled={applying || hexError !== null}
         >
           Apply
         </Button>
