@@ -340,11 +340,20 @@ describe("Custom Voice audio blob propagation", () => {
     const blobStore = new BookBlobStore(createTempDir());
     const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const stored = blobStore.putVoiceBytes(wavBytes);
-    const transport = new FakeVoiceBlobTransport();
-    const incomplete = {
-      ...transport,
-      scanBlobs: undefined,
-    } as unknown as FakeVoiceBlobTransport;
+    const incomplete: SyncTransport = {
+      validateFolder: async () => {
+        throw new Error("Not used by blob propagation.");
+      },
+      scanSnapshots: async () => {
+        throw new Error("Not used by blob propagation.");
+      },
+      readSnapshot: async () => {
+        throw new Error("Not used by blob propagation.");
+      },
+      writeSnapshot: async () => {
+        throw new Error("Not used by blob propagation.");
+      },
+    };
     const missing = createPassContext(
       blobStore,
       createFakeStorage([makeVoice({ id: "voice-pending", audioSha256: "e".repeat(64) })]),
@@ -361,16 +370,15 @@ describe("Custom Voice audio blob propagation", () => {
     await expect(createBookBlobPass(blobStore)(localOnly.context)).resolves.toEqual({
       pendingCount: 0,
     });
-    const throwingStore = {
-      hasVoice: () => {
-        throw new Error("voice probe failed");
-      },
-    } as unknown as BookBlobStore;
+    const hasVoiceSpy = vi.spyOn(blobStore, "hasVoice").mockImplementationOnce(() => {
+      throw new Error("voice probe failed");
+    });
     await expect(
-      createBookBlobPass(throwingStore)(
+      createBookBlobPass(blobStore)(
         createPassContext(blobStore, missing.context.storage, incomplete).context,
       ),
     ).resolves.toEqual({ pendingCount: 1 });
+    hasVoiceSpy.mockRestore();
   });
 
   it("throws for voice scan failures, isolates thrown upload faults, and stops on abort", async () => {
