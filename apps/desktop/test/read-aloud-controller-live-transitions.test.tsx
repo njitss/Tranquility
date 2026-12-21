@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-vi.mock("../src/renderer/src/vendor/foliate-js/view.js", () => ({}));
 import { ReadingRoomReadAloudController } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
 import {
   createFakeReaderPort,
@@ -12,7 +11,6 @@ import {
 describe("ReadingRoomReadAloudController — live spine transitions", () => {
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
   });
 
   it("highlights live-document sentences when continuous playback crosses into a new spine section with chapter-boundary reporting", async () => {
