@@ -22,6 +22,7 @@ function createHarness(
     isWorkerGroupAlive?: () => boolean;
     workerPid?: number | null;
     workerPidFile?: string;
+    electronExecPath?: string | null;
   } = {},
 ) {
   const children: FakeChild[] = [];
@@ -47,6 +48,7 @@ function createHarness(
     readWorkerPid,
     removeWorkerPidFile,
     workerPidFile: options.workerPidFile,
+    electronExecPath: options.electronExecPath,
     terminationTimeoutMs: options.terminationTimeoutMs ?? 1000,
     groupPollIntervalMs: options.groupPollIntervalMs ?? 10,
     command: process.execPath,
@@ -88,6 +90,47 @@ describe("dev supervisor", () => {
     harness.children[1]?.emit("close", 0, null);
     expect(harness.exit).toHaveBeenCalledTimes(1);
     expect(harness.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("passes the branded dev Electron executable through ELECTRON_EXEC_PATH", () => {
+    const harness = createHarness({
+      electronExecPath: "/tmp/Tranquility.app/Contents/MacOS/Electron",
+    });
+    harness.supervisor.start();
+    expect(harness.spawnFn).toHaveBeenCalledWith(
+      process.execPath,
+      ["electron-vite.js", "dev"],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          ELECTRON_EXEC_PATH: "/tmp/Tranquility.app/Contents/MacOS/Electron",
+        }),
+      }),
+    );
+  });
+
+  it("omits ELECTRON_EXEC_PATH when dev Electron identity setup is unavailable", () => {
+    const child = new FakeChild();
+    const spawnFn = vi.fn(() => child);
+    const supervisor = createDevSupervisor({
+      spawnFn,
+      exit: vi.fn(),
+      log: vi.fn(),
+      env: {},
+      electronExecPath: null,
+      command: process.execPath,
+      commandArgs: ["electron-vite.js", "dev"],
+    });
+    supervisor.start();
+    expect(spawnFn).toHaveBeenCalledWith(
+      process.execPath,
+      ["electron-vite.js", "dev"],
+      expect.objectContaining({
+        env: {
+          TRANQUILITY_DEV_RESTART: "1",
+          TRANQUILITY_WORKER_PID_FILE: expect.any(String),
+        },
+      }),
+    );
   });
 
   it("resolves the local electron-vite dev CLI by default", () => {
