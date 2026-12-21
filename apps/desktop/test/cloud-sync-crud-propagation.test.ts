@@ -1191,7 +1191,7 @@ describe("Library CRUD Cloud Sync propagation", () => {
       });
       expect(harness.timers.scheduled.size).toBe(1);
       const failedUploadOutcome = await harness.fireDebouncedSync();
-      expect(failedUploadOutcome).toMatchObject({ phase: "synced", pendingCount: 0 });
+      expect(failedUploadOutcome).toMatchObject({ phase: "synced", pendingCount: 1 });
       expect(harness.remoteCoverBytes(replacementSha, "png")).toBeNull();
       expect(harness.localCoverBytes(replacementSha, "png")).toEqual(replacementBytes);
       expect(harness.remoteCoverBytes(initialCoverSha, "png")).toEqual(initialCoverBytes);

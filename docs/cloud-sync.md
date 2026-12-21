@@ -9,7 +9,7 @@ CI runs deterministic fake OAuth, fake Drive API/in-memory Drive client, and rea
 - Every sync-ready Library mutation through `LIBRARY_CALL` (books, collections, book–collection associations, highlights, notes, bookmarks, Highlight palette, pronunciation entries, Narration Settings, and spoken places) triggers the debounced **Cloud Sync** cycle, while reads and local-only Reader formatting do not.
 - Create, edit, and delete/restore mutations write the expected **Tranquility** snapshot records (`Tranquility/devices/<deviceId>.json`) and tombstones for both the fake Google Drive client and the folder transport, including the macOS iCloud Drive folder path `~/Library/Mobile Documents/com~apple~CloudDocs`.
 - Deletions propagate as tombstones and never remote-delete remote snapshot or blob data; unchanged records merge deterministically.
-- EPUB and cover blob propagation covers upload, download, skip/already-exists, pending counts, and SHA-256 verification for both transports.
+- EPUB and cover blob propagation covers upload, download, skip/already-exists, pending counts (including failed uploads that remain pending until retried), and SHA-256 verification for both transports.
 - Pause/resume, **Sync now**, newer-format refusal, corrupt/partial-failure handling with retry, restart persistence, and disconnect behave consistently without live credentials or network.
 - The environment-gated real-provider check (`TRANQUILITY_REAL_PROVIDER_CHECK=1`) described below is manual-only and never required by CI.
 
