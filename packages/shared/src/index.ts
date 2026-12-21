@@ -10,6 +10,7 @@ export * from "./library-seed.js";
 export * from "./library.js";
 export * from "./mcp.js";
 export * from "./narration-settings.js";
+export * from "./now-playing-protocol.js";
 export * from "./pronunciation.js";
 export * from "./providers.js";
 export * from "./read-aloud-sleep-timer.js";

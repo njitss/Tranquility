@@ -46,6 +46,7 @@ function subscribeChannel<T>(channel: string, listener: (payload: T) => void): (
 
 const bridge: TranquilityBridge = {
   platform: process.platform,
+  usesNativeNowPlaying: process.platform === "darwin",
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
   updateSettings: (patch: PartialAppSettings) =>
     ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch),

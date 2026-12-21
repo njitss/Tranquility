@@ -157,6 +157,8 @@ export interface TTSAudioStreamFrame {
 
 export interface TranquilityBridge {
   platform?: string;
+  /** Native macOS Now Playing bridge is authoritative over navigator.mediaSession when true. */
+  readonly usesNativeNowPlaying?: boolean;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: PartialAppSettings): Promise<AppSettings>;
   getState(): Promise<DesktopAppState>;

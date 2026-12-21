@@ -57,6 +57,7 @@ describe("preload bridge", () => {
     const { name, bridge } = electronPreloadMocks.getExposed();
     expect(name).toBe("tranquility");
     expect(bridge).not.toBeNull();
+    expect(bridge?.usesNativeNowPlaying).toBe(process.platform === "darwin");
 
     await bridge?.libraryCall?.({
       method: "moveCollection",

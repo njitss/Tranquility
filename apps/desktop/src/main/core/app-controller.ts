@@ -52,6 +52,7 @@ import type {
   HotkeyBinding,
   HotkeyRegistrationResult,
   PlatformAdapterSet,
+  ReadAloudNowPlayingAdapter,
 } from "../adapters/interfaces.js";
 import type { CustomVoiceStore } from "./custom-voice-store.js";
 import {
@@ -60,6 +61,7 @@ import {
   type DictationTimers,
 } from "./dictation-coordinator.js";
 import { MockDictationEngine } from "./dictation-engine.js";
+import { ReadAloudNowPlayingController } from "./read-aloud-now-playing.js";
 import {
   type ReadAloudSleepTimerClock,
   ReadAloudSleepTimerCoordinator,
@@ -104,6 +106,7 @@ export interface AppControllerDeps {
   onDockModeChange?: (mode: DockMode) => void;
   onThemeChange?: (theme: NativeThemeSource) => void;
   onMcpServerEnabledChange?: (enabled: boolean) => Promise<void> | void;
+  nowPlaying?: ReadAloudNowPlayingAdapter;
   getPronunciationEntries?: (
     bookId?: string | null,
   ) => Promise<readonly PronunciationEntry[]> | readonly PronunciationEntry[];
@@ -170,9 +173,12 @@ export class AppController {
   public readonly dictation: DictationCoordinator;
   public readonly tts: TTSQueueCoordinator;
   public readonly sleepTimer: ReadAloudSleepTimerCoordinator;
+  public readonly nowPlaying: ReadAloudNowPlayingController;
   private sleepTimerStopHandler:
     | ((request: ReadAloudSleepTimerStopRequest) => Promise<void> | void)
     | null = null;
+  private readAloudCommandHandler: ((command: ReadAloudCommand) => Promise<void> | void) | null =
+    null;
 
   private state: DesktopAppState = {
     workerConnected: false,
@@ -257,6 +263,14 @@ export class AppController {
       onStopPlayback: (request) => this.sleepTimerStopHandler?.(request),
     });
 
+    this.nowPlaying = new ReadAloudNowPlayingController({
+      bridge: deps.nowPlaying ?? null,
+      dispatchCommand: (command) =>
+        this.readAloudCommandHandler
+          ? this.readAloudCommandHandler(command)
+          : this.dispatchGenericReadAloudCommand(command),
+    });
+
     this.tts = new TTSQueueCoordinator({
       settingsStore: this.settingsStore,
       workerClient: this.workerClient,
@@ -279,6 +293,9 @@ export class AppController {
       },
       onEffectivePlaybackConfig: (config) => {
         this.applyTtsPlaybackConfig(config);
+      },
+      onReadAloudPresentationChanged: (presentation) => {
+        this.nowPlaying.update(presentation);
       },
     });
     ttsCoordinator = this.tts;
@@ -490,6 +507,7 @@ export class AppController {
     await this.refreshDictationStatus();
 
     this.dictation.start();
+    this.nowPlaying.start();
     this.tts.start();
     this.unsubModelEvents =
       this.workerClient.subscribeToModelEvents?.((event) => {
@@ -852,6 +870,10 @@ export class AppController {
     this.sleepTimerStopHandler = handler;
   }
 
+  setReadAloudCommandHandler(handler: (command: ReadAloudCommand) => Promise<void> | void): void {
+    this.readAloudCommandHandler = handler;
+  }
+
   getReadAloudSleepTimer(): ReadAloudSleepTimerSnapshot {
     return this.sleepTimer.getSnapshot();
   }
@@ -1041,6 +1063,11 @@ export class AppController {
       sessionCleanups.push(Promise.resolve(this.tts.dispose()));
     } catch {
       // Coordinator disposal is best-effort during shutdown.
+    }
+    try {
+      sessionCleanups.push(Promise.resolve(this.nowPlaying.dispose()));
+    } catch {
+      // Now Playing teardown is best-effort during shutdown.
     }
     await Promise.allSettled(sessionCleanups);
     await this.unloadModelsForShutdown();

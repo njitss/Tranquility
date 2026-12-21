@@ -21,6 +21,7 @@ import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
   createDictationEngineForRuntime,
+  createNowPlayingAdapterForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
@@ -141,6 +142,10 @@ async function bootstrapApplication(): Promise<void> {
     helperPath,
     getLanguage: () => settingsStore.get().stt.language,
   });
+  const nowPlayingAdapter = createNowPlayingAdapterForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath,
+  });
 
   const updateService = new UpdateService({
     currentVersion: app.getVersion(),
@@ -258,6 +263,7 @@ async function bootstrapApplication(): Promise<void> {
       await mcpServer?.setEnabled(enabled);
     },
     getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
+    nowPlaying: nowPlayingAdapter ?? undefined,
   });
   cleanup.add("app-controller", () => appController.dispose());
 
@@ -384,6 +390,9 @@ async function bootstrapApplication(): Promise<void> {
       expectedSessionId: request.expectedSessionId,
       requesterBookId: request.requesterBookId,
     }),
+  );
+  appController.setReadAloudCommandHandler((command) =>
+    readAloudCommandDispatcher.dispatch(command),
   );
 
   if (runtime.headlessE2e) {

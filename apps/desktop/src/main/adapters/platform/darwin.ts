@@ -19,6 +19,9 @@ import {
   type DictationPrepareRequest,
   type DictationStopResult,
   type DictationUnavailableReason,
+  NOW_PLAYING_PROTOCOL_VERSION,
+  type NowPlayingHelperCommand,
+  NowPlayingHelperEventSchema,
   type PermissionStatus,
   type TextInjectionResult,
 } from "@tranquility/shared";
@@ -30,6 +33,9 @@ import type {
   HotkeyRegistrationResult,
   PermissionAdapter,
   PermissionCheckResult,
+  ReadAloudNowPlayingAdapter,
+  ReadAloudNowPlayingPresentation,
+  ReadAloudNowPlayingRemoteCommand,
 } from "../interfaces.js";
 
 export const ACCESSIBILITY_SETTINGS_URL =
@@ -918,6 +924,294 @@ export class DarwinHotkeyAdapter implements HotkeyAdapter {
     this.upListeners.clear();
     this.registrationListeners.clear();
     await helperStop;
+  }
+}
+
+export interface DarwinNowPlayingAdapterOptions {
+  helperPath: string;
+  spawnFn?: typeof spawn;
+  reconnectDelayMs?: number;
+  readyTimeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Long-lived NDJSON bridge to the macOS Now Playing helper. The helper owns
+ * MPNowPlayingInfoCenter/MPRemoteCommandCenter; this adapter only advertises
+ * Read-Aloud state and forwards remote commands.
+ */
+export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
+  private readonly helperPath: string;
+  private readonly spawnFn: typeof spawn;
+  private readonly reconnectDelayMs: number;
+  private readonly readyTimeoutMs: number;
+  private readonly env?: NodeJS.ProcessEnv;
+
+  private child: ChildProcess | null = null;
+  private buffer = "";
+  private ready = false;
+  private disposed = false;
+  private disposePromise: Promise<void> | null = null;
+  private desiredPresentation: ReadAloudNowPlayingPresentation | null = null;
+  private onRemoteCommand: ((command: ReadAloudNowPlayingRemoteCommand) => void) | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private readyTimer: NodeJS.Timeout | null = null;
+
+  constructor(options: DarwinNowPlayingAdapterOptions) {
+    this.helperPath = options.helperPath;
+    this.spawnFn = options.spawnFn ?? spawn;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? 500;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? 1500;
+    this.env = options.env;
+  }
+
+  start(onRemoteCommand: (command: ReadAloudNowPlayingRemoteCommand) => void): void {
+    this.onRemoteCommand = onRemoteCommand;
+    if (this.disposed || this.child !== null || this.reconnectTimer !== null) {
+      return;
+    }
+    this.spawnHelper();
+  }
+
+  isAvailable(): boolean {
+    return !this.disposed && this.child !== null && this.ready;
+  }
+
+  update(presentation: ReadAloudNowPlayingPresentation): void {
+    if (this.disposed) {
+      return;
+    }
+    this.desiredPresentation = { ...presentation };
+    if (this.ready) {
+      this.writeCommand({
+        type: "update",
+        protocolVersion: NOW_PLAYING_PROTOCOL_VERSION,
+        ...presentation,
+      });
+    }
+  }
+
+  clear(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.desiredPresentation = null;
+    if (this.ready) {
+      this.writeCommand({ type: "clear", protocolVersion: NOW_PLAYING_PROTOCOL_VERSION });
+    }
+  }
+
+  private writeCommand(command: NowPlayingHelperCommand): void {
+    const stdin = this.child?.stdin;
+    if (!stdin) {
+      return;
+    }
+    try {
+      stdin.write(`${JSON.stringify(command)}\n`);
+    } catch {
+      // Helper teardown races are recovered by reconnection.
+    }
+  }
+
+  private clearReadyTimer(): void {
+    if (this.readyTimer !== null) {
+      clearTimeout(this.readyTimer);
+      this.readyTimer = null;
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer !== null) {
+      return;
+    }
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.disposed && this.child === null) {
+        this.spawnHelper();
+      }
+    }, this.reconnectDelayMs);
+    this.reconnectTimer.unref?.();
+  }
+
+  private detachChild(child: ChildProcess): void {
+    if (this.child !== child) {
+      return;
+    }
+    this.child = null;
+    this.ready = false;
+    this.buffer = "";
+    this.clearReadyTimer();
+  }
+
+  private handleChildExit(child: ChildProcess): void {
+    if (this.child !== child) {
+      return;
+    }
+    this.detachChild(child);
+    this.scheduleReconnect();
+  }
+
+  private spawnHelper(): void {
+    if (this.disposed || this.child !== null) {
+      return;
+    }
+    let child: ChildProcess;
+    try {
+      child = this.spawnFn(this.helperPath, ["now-playing"], {
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: this.env ?? process.env,
+      });
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.child = child;
+    this.ready = false;
+    this.buffer = "";
+
+    const readyTimer = setTimeout(() => {
+      if (this.child !== child || this.ready) {
+        return;
+      }
+      this.detachChild(child);
+      try {
+        child.stdin?.end();
+      } catch {
+        // Ignore stdin teardown failures.
+      }
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore already-exited helpers.
+      }
+      this.scheduleReconnect();
+    }, this.readyTimeoutMs);
+    readyTimer.unref?.();
+    this.readyTimer = readyTimer;
+
+    const handleLine = (line: string): void => {
+      if (this.child !== child || line.trim().length === 0) {
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const event = NowPlayingHelperEventSchema.safeParse(parsed);
+      if (!event.success) {
+        return;
+      }
+      const value = event.data;
+      if (value.type === "ready") {
+        if (this.ready) {
+          return;
+        }
+        this.ready = true;
+        this.clearReadyTimer();
+        if (this.desiredPresentation) {
+          this.writeCommand({
+            type: "update",
+            protocolVersion: NOW_PLAYING_PROTOCOL_VERSION,
+            ...this.desiredPresentation,
+          });
+        }
+        return;
+      }
+      if (value.type === "remote-command") {
+        if (this.ready) {
+          this.onRemoteCommand?.(value.command);
+        }
+        return;
+      }
+      // Error events acknowledge malformed commands without changing state.
+    };
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      if (this.child !== child) {
+        return;
+      }
+      this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      let newlineIndex = this.buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = this.buffer.slice(0, newlineIndex).replace(/\r$/, "");
+        this.buffer = this.buffer.slice(newlineIndex + 1);
+        handleLine(line);
+        if (this.child !== child) {
+          return;
+        }
+        newlineIndex = this.buffer.indexOf("\n");
+      }
+    });
+
+    child.once("error", () => {
+      this.handleChildExit(child);
+    });
+    child.once("exit", () => {
+      this.handleChildExit(child);
+    });
+    child.once("close", () => {
+      this.handleChildExit(child);
+    });
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
+    this.disposed = true;
+    this.clearReconnectTimer();
+    this.clearReadyTimer();
+    const child = this.child;
+    this.child = null;
+    this.ready = false;
+    this.buffer = "";
+    this.desiredPresentation = null;
+    this.onRemoteCommand = null;
+    if (!child) {
+      this.disposePromise = Promise.resolve();
+      return this.disposePromise;
+    }
+    const wait = hasChildExited(child)
+      ? Promise.resolve()
+      : waitForChildExitBounded(child, HELPER_FORCE_KILL_MS, () => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore termination failures for already-exited helpers.
+          }
+        });
+    try {
+      child.stdin?.write(
+        `${JSON.stringify({
+          type: "clear",
+          protocolVersion: NOW_PLAYING_PROTOCOL_VERSION,
+        })}\n`,
+      );
+    } catch {
+      // Best-effort Now Playing release during teardown.
+    }
+    try {
+      child.stdin?.end();
+    } catch {
+      // Ignore stdin teardown failures.
+    }
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Ignore already-exited helpers.
+    }
+    this.disposePromise = wait.then(() => undefined);
+    return this.disposePromise;
   }
 }
 
