@@ -94,6 +94,7 @@ export {
   Headphones,
   Highlighter,
   History,
+  House,
   Info,
   Languages,
   Library,

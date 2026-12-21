@@ -93,6 +93,7 @@ export {
   Headphones,
   Highlighter,
   History,
+  House,
   Icon,
   Info,
   Languages,

@@ -222,6 +222,95 @@
         "$value": "9.5rem"
       }
     },
+    "home": {
+      "top-padding": {
+        "$value": "clamp(0.75rem, 3vh, 2.25rem)"
+      },
+      "hero-width": {
+        "$value": "clamp(17rem, 44vw, 34rem)"
+      },
+      "hero-height": {
+        "$value": "clamp(7.5rem, 25vh, 15.5rem)"
+      },
+      "hero-line-width": {
+        "$value": "0.0625rem"
+      },
+      "hero-line-opacity": {
+        "$value": "0.42"
+      },
+      "hero-header-gap": {
+        "$value": "clamp(0.25rem, 1.2vh, 0.875rem)"
+      },
+      "header-gap": {
+        "$value": "clamp(0.25rem, 0.8vh, 0.625rem)"
+      },
+      "pills-gap": {
+        "$value": "clamp(0.75rem, 1.8vh, 1.5rem)"
+      },
+      "pills-bottom-gap": {
+        "$value": "clamp(1rem, 3vh, 2.5rem)"
+      },
+      "title-size": {
+        "$value": "clamp(2.25rem, 4.4vw, 3.75rem)"
+      },
+      "title-line-height": {
+        "$value": "1.08"
+      },
+      "title-tracking": {
+        "$value": "0.01em"
+      },
+      "subtitle-size": {
+        "$value": "clamp(0.875rem, 1.15vw, 1.0625rem)"
+      },
+      "subtitle-tracking": {
+        "$value": "0.02em"
+      },
+      "hover-card-width": {
+        "$value": "min(22rem, calc(100vw - 4rem))"
+      },
+      "hover-card-spine-width": {
+        "$value": "1.625rem"
+      },
+      "hover-card-spine-height": {
+        "$value": "4.25rem"
+      },
+      "hover-card-progress-height": {
+        "$value": "0.125rem"
+      },
+      "ink-min-height": {
+        "$value": "clamp(9rem, 30vh, 22rem)"
+      },
+      "ink-cell-size": {
+        "$value": "8rem"
+      },
+      "ink-dot-radius": {
+        "$value": "0.105rem"
+      },
+      "ink-dot-active-radius": {
+        "$value": "0.15rem"
+      },
+      "ink-edge-width": {
+        "$value": "0.0625rem"
+      },
+      "ink-edge-active-width": {
+        "$value": "0.11rem"
+      },
+      "ink-hover-radius": {
+        "$value": "8rem"
+      },
+      "ink-anchor-offset-x": {
+        "$value": "2.25rem"
+      },
+      "ink-anchor-offset-y": {
+        "$value": "2rem"
+      },
+      "ink-anchor-width": {
+        "$value": "3.75rem"
+      },
+      "ink-anchor-height": {
+        "$value": "3.1rem"
+      }
+    },
     "voice-design": {
       "max-width": {
         "$value": "41.25rem"

@@ -53,6 +53,17 @@
       var(--tq-ease-surface-enter) var(--tq-delay-stagger) both;
 }
 
+.tq-home-title {
+  font-size: var(--tq-layout-home-title-size);
+  line-height: var(--tq-layout-home-title-line-height);
+  letter-spacing: var(--tq-layout-home-title-tracking);
+}
+
+.tq-home-subtitle {
+  font-size: var(--tq-layout-home-subtitle-size);
+  letter-spacing: var(--tq-layout-home-subtitle-tracking);
+}
+
 #reader-search-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;

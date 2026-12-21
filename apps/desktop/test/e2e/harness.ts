@@ -27,6 +27,17 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+export async function openLibrary(page: Page): Promise<void> {
+  const libraryPill = page.locator("main").getByRole("button", { name: "Library", exact: true });
+  await expect(libraryPill).toBeVisible({ timeout: 15_000 });
+  await libraryPill.click();
+  await expect(page.getByRole("region", { name: "Library" })).toBeVisible({ timeout: 15_000 });
+  const expandButton = page.getByRole("button", { name: /Expand sidebar/i });
+  if ((await expandButton.count()) > 0) {
+    await expandButton.click();
+  }
+}
+
 export async function waitForWindowByUrl(
   electronApp: ElectronApplication,
   predicate: (url: string) => boolean,

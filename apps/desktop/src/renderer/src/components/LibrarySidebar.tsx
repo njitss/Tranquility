@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Folder,
+  House,
   Icon,
   IconButton,
   Library,
@@ -89,6 +90,7 @@ export interface LibrarySidebarProps {
   collapsed: boolean;
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
+  onOpenHome: () => void;
   onSelectCollection: (collectionId: string | null) => void;
   onCreateCollection: (
     name: string,
@@ -136,6 +138,7 @@ export function LibrarySidebar({
   collapsed,
   hasUpdateAvailable = false,
   onToggleCollapsed,
+  onOpenHome,
   onSelectCollection,
   onCreateCollection,
   onRenameCollection,
@@ -751,6 +754,22 @@ export function LibrarySidebar({
               size="unstyled"
               variant="utility"
               type="button"
+              onClick={onOpenHome}
+              aria-current={activeRoute === "home" ? "page" : undefined}
+              className={cn(
+                "w-full px-gutter-sm py-2 rounded-default flex items-center justify-start gap-gutter-sm font-label text-label-lg transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                activeRoute === "home"
+                  ? "bg-primary text-on-primary hover:bg-primary hover:text-on-primary"
+                  : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
+              )}
+            >
+              <Icon icon={House} size="md" />
+              <span className="truncate">Home</span>
+            </Button>
+            <Button
+              size="unstyled"
+              variant="utility"
+              type="button"
               onClick={() => setLibraryOpen((prev) => !prev)}
               aria-expanded={libraryOpen}
               className={cn(
@@ -952,6 +971,20 @@ export function LibrarySidebar({
           </div>
         ) : (
           <div className="flex flex-col items-center gap-gutter-xs">
+            <Button
+              variant="icon"
+              size="icon"
+              onClick={onOpenHome}
+              aria-label="Home"
+              aria-current={activeRoute === "home" ? "page" : undefined}
+              className={
+                activeRoute === "home"
+                  ? "border-primary bg-primary text-on-primary hover:bg-primary hover:text-on-primary"
+                  : undefined
+              }
+            >
+              <Icon icon={House} size="sm" />
+            </Button>
             <Button
               variant="icon"
               size="icon"
