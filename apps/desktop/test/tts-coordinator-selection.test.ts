@@ -5,7 +5,7 @@ import { SelectionCaptureError } from "../src/main/adapters/platform/darwin.js";
 
 import { TRANSIENT_OVERLAY_ERROR_MS } from "../src/main/core/tts-coordinator.js";
 
-import { createCoordinatorHarness } from "./helpers/tts-coordinator-fixtures.js";
+import { createCoordinatorHarness, flushPromises } from "./helpers/tts-coordinator-fixtures.js";
 
 describe("Read-Aloud selection speech", () => {
   it("speaks trimmed selection, ignores blank selection, and discards stale selection captures", async () => {
@@ -296,7 +296,7 @@ describe("Read-Aloud selection speech", () => {
     expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
 
     resolveCancel({ session_id: "sess-1", status: "cancelled", sentence_index: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
 
     expect(overlays.at(-1)).toMatchObject({ phase: "speaking", sessionId: "sess-2" });
     expect(overlays.some((overlay) => overlay.phase === "error")).toBe(false);

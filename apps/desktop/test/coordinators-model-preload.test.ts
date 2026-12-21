@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupControllerHarnessDirs,
   createControllerHarness,
+  flushAsyncWork,
 } from "./helpers/coordinators-fixtures.js";
 
 import { TTS_MODEL_DOWNLOADING_MESSAGE } from "../src/main/core/tts-coordinator.js";
@@ -53,7 +54,7 @@ describe("Read-Aloud Model preload at launch", () => {
       state: "ready",
       error_message: null,
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay.errorMessage).toBeNull();
 
     await controller.dispose();
@@ -87,7 +88,7 @@ describe("Read-Aloud Model preload at launch", () => {
     const controlCallsBefore = workerClient.controlCalls.length;
 
     await controller.updateSettings({ general: { preloadReadAloudModel: false } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(workerClient.unloadCalls).toHaveLength(0);
     expect(workerClient.controlCalls).toHaveLength(controlCallsBefore);
     expect(workerClient.ttsState).toBe("ready");
@@ -148,7 +149,7 @@ describe("Read-Aloud Model preload at launch", () => {
     });
 
     await vi.waitFor(() => expect(ttsLoadAttempts).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     expect(controller.getState().overlay).toMatchObject({
       phase: "idle",
       errorMessage: null,

@@ -1,4 +1,4 @@
-import type { TTSControlResponse, TTSSpeakResponse } from "@tranquility/shared";
+import type { TTSControlResponse } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 
 import { createCoordinatorHarness } from "./helpers/tts-coordinator-fixtures.js";

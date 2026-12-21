@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupControllerHarnessDirs,
   createControllerHarness,
+  flushAsyncWork,
 } from "./helpers/coordinators-fixtures.js";
 
 afterEach(cleanupControllerHarnessDirs);
@@ -23,7 +24,7 @@ describe("Read-Aloud Model speech and streaming", () => {
 
     adapters.selectionCapture.nextSelection = "Latest selection.";
     adapters.hotkeys.triggerDown("speak_selection");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncWork();
     workerClient.ttsState = "ready";
     workerClient.emitModelEvent({
       type: "model_state",
@@ -35,7 +36,7 @@ describe("Read-Aloud Model speech and streaming", () => {
     });
 
     await vi.waitFor(() => expect(workerClient.speakCalls).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(1);
     expect(workerClient.speakCalls[0]?.text).toBe("Latest selection.");
     await vi.waitFor(() => {
@@ -84,7 +85,7 @@ describe("Read-Aloud Model speech and streaming", () => {
     });
     expect(workerClient.speakCalls).toHaveLength(0);
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
 
     adapters.selectionCapture.nextSelection = "Still downloading.";
@@ -94,7 +95,7 @@ describe("Read-Aloud Model speech and streaming", () => {
         "Read-Aloud Model is downloading. Wait for it to finish in Settings.",
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await flushAsyncWork();
     expect(workerClient.speakCalls).toHaveLength(0);
     expect(workerClient.loadCalls.filter((call) => call.kind === "tts")).toHaveLength(1);
 

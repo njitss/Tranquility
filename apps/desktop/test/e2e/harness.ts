@@ -1,5 +1,6 @@
+import { existsSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type ElectronApplication,
@@ -23,6 +24,17 @@ export function isProcessAlive(pid: number): boolean {
       return false;
     }
     throw err;
+  }
+}
+
+export async function openLibrary(page: Page): Promise<void> {
+  const libraryPill = page.locator("main").getByRole("button", { name: "Library", exact: true });
+  await expect(libraryPill).toBeVisible({ timeout: 15_000 });
+  await libraryPill.click();
+  await expect(page.getByRole("region", { name: "Library" })).toBeVisible({ timeout: 15_000 });
+  const expandButton = page.getByRole("button", { name: /Expand sidebar/i });
+  if ((await expandButton.count()) > 0) {
+    await expandButton.click();
   }
 }
 
@@ -52,6 +64,17 @@ export async function launchTranquilityApp(userDataDir: string): Promise<{
   mainPage: Page;
   overlayPage: Page;
 }> {
+  const settingsPath = join(userDataDir, "settings.json");
+  if (!existsSync(settingsPath)) {
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        stt: { providerId: "mock-stt", modelId: "mock-stt-base" },
+        tts: { providerId: "mock-tts", modelId: "mock-tts-qwen-warm", voiceId: "alba-en" },
+      }),
+      "utf-8",
+    );
+  }
   const electronApp = await electron.launch({
     executablePath: electronExecutablePath,
     args: ["--mute-audio", mainEntry],

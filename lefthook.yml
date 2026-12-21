@@ -1,12 +1,39 @@
 pre-commit:
-  parallel: true
+  parallel: false
   commands:
     biome:
       glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css}"
       run: pnpm exec biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
+    oxlint:
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      run: pnpm exec oxlint --config oxlint.config.ts --max-warnings 0 --report-unused-disable-directives --no-error-on-unmatched-pattern {staged_files}
     ruff:
       root: "services/inference/"
       glob: "*.py"
       run: uv run --no-sync ruff check --fix {staged_files} && uv run --no-sync ruff format {staged_files}
       stage_fixed: true
+    ui-tokens:
+      glob:
+        - "apps/desktop/src/renderer/src/**"
+        - "packages/design-system/src/**"
+        - "packages/design-system/ui-token-allowlist.json"
+        - "packages/design-system/scripts/build-tokens.mjs"
+        - "packages/design-system/scripts/check-ui-tokens.mjs"
+        - "packages/design-system/tokens/**"
+        - "packages/design-system/src/styles/generated/**"
+      run: pnpm check:ui-tokens
+    design-tokens:
+      glob:
+        - "packages/design-system/tokens/**"
+        - "packages/design-system/scripts/build-tokens.mjs"
+        - "packages/design-system/src/generated/**"
+        - "packages/design-system/src/styles/generated/**"
+      run: pnpm --filter @tranquility/design-system check:tokens
+    lint-rules:
+      glob:
+        - "lint/**"
+        - "oxlint.config.ts"
+        - "oxlint-suppressions.json"
+        - "package.json"
+      run: pnpm run lint:rules

@@ -183,16 +183,102 @@ export function timeStretchMonoPcm(
   return output;
 }
 
+const NATIVE_AUDIO_NODES = new WeakMap<object, AudioNode>();
+
+function unwrapAudioNode(destination: unknown): AudioNode {
+  if (typeof destination === "object" && destination !== null) {
+    const native = NATIVE_AUDIO_NODES.get(destination);
+
+    if (native !== undefined) return native;
+  }
+
+  return destination as AudioNode;
+}
+
+function wrapNativeBufferSource(node: AudioBufferSourceNode): AudioBufferSourceNodeLike {
+  const wrapper: AudioBufferSourceNodeLike = {
+    get buffer() {
+      return node.buffer;
+    },
+    set buffer(value) {
+      node.buffer = value as AudioBuffer | null;
+    },
+    get playbackRate() {
+      return node.playbackRate;
+    },
+    get onended() {
+      const handler = node.onended;
+      return handler === null ? null : () => handler.call(node, new Event("ended"));
+    },
+    set onended(handler) {
+      node.onended = handler === null ? null : () => handler();
+    },
+    connect: (destination) => {
+      node.connect(unwrapAudioNode(destination));
+    },
+    disconnect: () => {
+      node.disconnect();
+    },
+    start: (when, offset) => {
+      node.start(when, offset);
+    },
+    stop: () => {
+      node.stop();
+    },
+  };
+
+  NATIVE_AUDIO_NODES.set(wrapper, node);
+  return wrapper;
+}
+
+function wrapNativeGainNode(node: GainNode): GainNodeLike {
+  const wrapper: GainNodeLike = {
+    get gain() {
+      return node.gain;
+    },
+    connect: (destination) => {
+      node.connect(unwrapAudioNode(destination));
+    },
+    disconnect: () => {
+      node.disconnect();
+    },
+  };
+
+  NATIVE_AUDIO_NODES.set(wrapper, node);
+  return wrapper;
+}
+
 function defaultCreateAudioContext(): AudioContextLike {
   const Ctor =
-    typeof window !== "undefined"
-      ? window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-      : undefined;
+    typeof window !== "undefined" ? window.AudioContext || window.webkitAudioContext : undefined;
   if (!Ctor) {
     throw new Error("Web Audio API is unavailable in this environment.");
   }
-  return new Ctor() as unknown as AudioContextLike;
+  const context = new Ctor();
+  return {
+    get currentTime() {
+      return context.currentTime;
+    },
+    get state() {
+      return context.state;
+    },
+    get destination() {
+      return context.destination;
+    },
+    get onstatechange() {
+      const handler = context.onstatechange;
+      return handler === null ? null : () => handler.call(context, new Event("statechange"));
+    },
+    set onstatechange(handler) {
+      context.onstatechange = handler === null ? null : () => handler();
+    },
+    createBuffer: (channels, length, sampleRate) =>
+      context.createBuffer(channels, length, sampleRate),
+    createBufferSource: () => wrapNativeBufferSource(context.createBufferSource()),
+    createGain: () => wrapNativeGainNode(context.createGain()),
+    resume: () => context.resume(),
+    close: () => context.close(),
+  };
 }
 
 function defaultMediaSession(): MediaSessionLike | null {

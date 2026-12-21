@@ -1,6 +1,5 @@
 import {
   type AppSettings,
-  DEFAULT_APP_SETTINGS,
   type HealthResponse,
   type ModelEvent,
   type ModelLifecycleState,
@@ -18,6 +17,7 @@ import { createMockAdapters } from "../../src/main/adapters/mocks.js";
 import type { SettingsStore } from "../../src/main/core/settings-store.js";
 import { TTSQueueCoordinator } from "../../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../../src/main/core/worker-client.js";
+import { createMockProviderSettings } from "./mock-provider-settings.js";
 
 export async function flushPromises(): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
@@ -27,8 +27,8 @@ export async function flushPromises(): Promise<void> {
 
 export function makeHealth(
   ttsState: ModelLifecycleState,
-  providerId: string | null = DEFAULT_APP_SETTINGS.tts.providerId,
-  modelId: string | null = DEFAULT_APP_SETTINGS.tts.modelId,
+  providerId: string | null = "mock-tts",
+  modelId: string | null = "mock-tts-qwen-warm",
   errorMessage: string | null = null,
 ): HealthResponse {
   return {
@@ -48,7 +48,7 @@ export function makeHealth(
 }
 
 export function createCoordinatorHarness(
-  settings: AppSettings = DEFAULT_APP_SETTINGS,
+  settings: AppSettings = createMockProviderSettings(),
   options: { modelEvents?: boolean } = {},
 ) {
   const overlays: OverlayViewState[] = [];

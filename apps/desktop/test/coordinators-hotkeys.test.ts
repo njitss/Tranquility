@@ -3,6 +3,7 @@ import { MockPermissionAdapter } from "../src/main/adapters/mocks.js";
 import {
   cleanupControllerHarnessDirs,
   createControllerHarness,
+  flushAsyncWork,
 } from "./helpers/coordinators-fixtures.js";
 
 import { MockDictationEngine } from "../src/main/core/dictation-engine.js";
@@ -249,7 +250,7 @@ describe("Dictation and Read-Aloud hotkeys", () => {
           sessionId: null,
         });
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushAsyncWork();
 
       expect(workerClient.speakCalls).toHaveLength(0);
       expect(unhandled).toEqual([]);

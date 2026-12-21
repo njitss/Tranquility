@@ -42,7 +42,7 @@ describe("Read-Aloud Reading Room owner routing", () => {
       type: "started",
       session_id: "mcp-session-1",
       total_sentences: 1,
-      timestamp_ms: Date.now(),
+      timestamp_ms: 100,
     });
     expect(controller.getActiveOwnerBookId()).toBeNull();
     expect(controller.getState().overlay.ownerBookId).toBeNull();

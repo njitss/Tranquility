@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AppController } from "../src/main/core/app-controller.js";
 import {
   cleanupControllerHarnessDirs,
   createControllerHarness,

@@ -1,4 +1,4 @@
-import { ChevronRight, Icon, cn } from "@tranquility/design-system";
+import { Button, ChevronRight, Icon, cn } from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
 import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
 
@@ -37,7 +37,9 @@ export function CollectionBreadcrumb({
                 )
               ) : (
                 <>
-                  <button
+                  <Button
+                    size="unstyled"
+                    variant="utility"
                     type="button"
                     onClick={() => onSelectCollection?.(collection.id)}
                     className={cn(
@@ -49,7 +51,7 @@ export function CollectionBreadcrumb({
                       <CollectionIconRenderer icon={collection.icon} size="xs" />
                     ) : null}
                     {collection.name}
-                  </button>
+                  </Button>
                   <Icon icon={ChevronRight} size="xs" />
                 </>
               )}

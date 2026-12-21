@@ -1,4 +1,4 @@
-import { Card, Text, cn } from "@tranquility/design-system";
+import { Button, Card, Text, cn } from "@tranquility/design-system";
 import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
 import type { DragEvent, MouseEvent } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
@@ -74,7 +74,9 @@ export function ChildCollectionSection({
           variant="label-md"
           className="flex flex-wrap items-center gap-gutter-sm"
         >
-          <button
+          <Button
+            size="unstyled"
+            variant="utility"
             type="button"
             onClick={() => onSelectCollection?.(child.id)}
             className={cn(
@@ -84,7 +86,7 @@ export function ChildCollectionSection({
           >
             {child.icon ? <CollectionIconRenderer icon={child.icon} size="xs" /> : null}
             {child.name}
-          </button>{" "}
+          </Button>{" "}
           <span className="font-label text-label-md font-normal text-on-surface-variant">
             {formatDirectBookCount(books.length)}
           </span>

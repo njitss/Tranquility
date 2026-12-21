@@ -1,12 +1,9 @@
-import {
-  DEFAULT_APP_SETTINGS,
-  type HealthResponse,
-  type ModelStateResponse,
-} from "@tranquility/shared";
+import type { HealthResponse, ModelStateResponse } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 
 import { TTS_MODEL_DOWNLOADING_MESSAGE } from "../src/main/core/tts-coordinator.js";
 
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 import {
   createCoordinatorHarness,
   flushPromises,
@@ -37,8 +34,8 @@ describe("Read-Aloud Model preload and readiness", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -83,8 +80,8 @@ describe("Read-Aloud Model preload and readiness", () => {
 
     resolveLoad({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -104,8 +101,8 @@ describe("Read-Aloud Model preload and readiness", () => {
     vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
     vi.mocked(workerClient.loadModel).mockResolvedValueOnce({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "downloading",
       error_message: null,
     });
@@ -149,7 +146,7 @@ describe("Read-Aloud Model preload and readiness", () => {
   });
 
   it("preloads the selected Model with TTS config, shares one in-flight load with speech, and emits no overlay state on its own", async () => {
-    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings = createMockProviderSettings();
     settings.tts.expressiveness = 0.75;
     settings.tts.providerConfig["mock-tts"] = { instruct: "Calm narration" };
     const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness(settings);
@@ -289,8 +286,8 @@ describe("Read-Aloud Model preload and readiness", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "error",
       error_message: "TTS model exploded.",
     });
@@ -330,8 +327,8 @@ describe("Read-Aloud Model preload and readiness", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -384,8 +381,8 @@ describe("Read-Aloud Model preload and readiness", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -422,8 +419,8 @@ describe("Read-Aloud Model preload and readiness", () => {
 
     resolveLoad({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -474,8 +471,8 @@ describe("Read-Aloud Model preload and readiness", () => {
       emitModelEvent({
         type: "model_state",
         kind: "tts",
-        provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-        model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+        provider_id: "mock-tts",
+        model_id: "mock-tts-qwen-warm",
         state: "ready",
         error_message: null,
       });
@@ -536,7 +533,7 @@ describe("Read-Aloud Model preload and readiness", () => {
     const second = coordinator.speakSelection();
     await vi.waitFor(() => expect(resolveSecondCapture).toBeDefined());
     resolveSecondCapture("Second selection.");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
     expect(overlays).toEqual([]);
 
     resolveHealth(makeHealth("downloading"));

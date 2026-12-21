@@ -85,7 +85,7 @@ export function BookCollection({
   ) : (
     <section
       aria-label="Book list"
-      className="rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant overflow-visible"
+      className="rounded-lg bg-surface-container-low border border-outline-variant overflow-visible"
     >
       <ul
         aria-label="Editorial list"

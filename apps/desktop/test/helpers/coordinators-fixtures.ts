@@ -32,6 +32,13 @@ import { SettingsStore } from "../../src/main/core/settings-store.js";
 import type { NarrationSettingsReader } from "../../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../../src/main/core/worker-client.js";
 
+export async function flushAsyncWork(): Promise<void> {
+  await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
 export class FakeWorkerClient implements InferenceWorkerClientPort {
   public sttState: "unloaded" | "ready" = "unloaded";
   public ttsState: "unloaded" | "downloading" | "loading" | "ready" = "unloaded";
@@ -240,6 +247,17 @@ export async function createControllerHarness(
   const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
   controllerHarnessDirs.push(dir);
   const settingsStore = new SettingsStore({ storageDir: dir });
+  settingsStore.update({
+    tts: {
+      providerId: "mock-tts",
+      modelId: "mock-tts-qwen-warm",
+      voiceId: "alba-en",
+    },
+    stt: {
+      providerId: "mock-stt",
+      modelId: "mock-stt-base",
+    },
+  });
   if (resolvedOptions.preloadReadAloudModel) {
     settingsStore.update({ general: { preloadReadAloudModel: true } });
   }
