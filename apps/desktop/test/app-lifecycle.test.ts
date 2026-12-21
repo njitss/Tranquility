@@ -187,7 +187,7 @@ describe("AppLifecycleController", () => {
     expect(harness.relaunch).not.toHaveBeenCalled();
   });
 
-  it("unloads and cleans up before relaunching on Reload App in packaged builds", async () => {
+  it("unloads and cleans up before relaunching on Reload Tranquility in packaged builds", async () => {
     const harness = createHarness({ isPackaged: true });
     harness.controller.requestReloadApp();
     expect(harness.controller.isQuitting()).toBe(true);
@@ -231,7 +231,7 @@ describe("AppLifecycleController", () => {
     await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(0));
     expect(harness.relaunch).not.toHaveBeenCalled();
     expect(harness.logError).toHaveBeenCalledWith(
-      expect.stringContaining("Reload App requires the pnpm dev supervisor"),
+      expect.stringContaining("Reload Tranquility requires the pnpm dev supervisor"),
     );
     expect(harness.order).toEqual([
       "quit",

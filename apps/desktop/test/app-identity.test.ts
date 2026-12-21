@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -134,8 +134,8 @@ describe("legacy dev userData migration", () => {
     });
 
     expect(result).toBe("skipped-existing-target");
-    expect(existsSync(join(legacyDir, "library.txt"))).toBe(true);
-    expect(existsSync(join(targetDir, "library.txt"))).toBe(true);
+    expect(readFileSync(join(legacyDir, "library.txt"), "utf-8")).toBe("preserved library data");
+    expect(readFileSync(join(targetDir, "library.txt"), "utf-8")).toBe("current data");
   });
 
   it("skips when there is no legacy directory", () => {
@@ -149,6 +149,23 @@ describe("legacy dev userData migration", () => {
       }),
     ).toBe("skipped-missing-legacy");
     expect(existsSync(join(appDataDir, "Tranquility"))).toBe(false);
+  });
+
+  it("leaves an existing Tranquility directory untouched when there is no legacy directory", () => {
+    const appDataDir = makeTempAppDataDir();
+    const targetDir = join(appDataDir, "Tranquility");
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(join(targetDir, "library.txt"), "current data");
+
+    const result = migrateLegacyDevUserData({
+      isPackaged: false,
+      env: {},
+      appDataDir,
+    });
+
+    expect(result).toBe("skipped-missing-legacy");
+    expect(existsSync(join(appDataDir, "@tranquility/desktop"))).toBe(false);
+    expect(readFileSync(join(targetDir, "library.txt"), "utf-8")).toBe("current data");
   });
 
   it("skips migration when the explicit userData override is set", () => {
@@ -203,5 +220,47 @@ describe("legacy dev userData migration", () => {
       expect.stringContaining("could not migrate legacy dev userData"),
     );
     expect(logError).toHaveBeenCalledWith(expect.stringContaining("permission denied"));
+  });
+
+  it("logs non-Error migration failures without deleting legacy data", () => {
+    const appDataDir = makeTempAppDataDir();
+    const legacyDir = createLegacyUserData(appDataDir);
+    const logError = vi.fn();
+    const failure: unknown = "string failure";
+
+    const result = migrateLegacyDevUserData({
+      isPackaged: false,
+      env: {},
+      appDataDir,
+      rename: () => {
+        throw failure;
+      },
+      logError,
+    });
+
+    expect(result).toBe("failed");
+    expect(existsSync(join(legacyDir, "library.txt"))).toBe(true);
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining("string failure"));
+  });
+
+  it("logs migration failures to stderr when no custom logger is supplied", () => {
+    const appDataDir = makeTempAppDataDir();
+    createLegacyUserData(appDataDir);
+    const stderrWrite = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const result = migrateLegacyDevUserData({
+        isPackaged: false,
+        env: {},
+        appDataDir,
+        rename: () => {
+          throw new Error("disk full");
+        },
+      });
+
+      expect(result).toBe("failed");
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+    } finally {
+      stderrWrite.mockRestore();
+    }
   });
 });

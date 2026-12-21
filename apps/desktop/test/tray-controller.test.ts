@@ -737,14 +737,14 @@ describe("TrayController", () => {
       "/app/resources/tray/appTemplate.png",
     );
     expect(appIcon).toBe(electronMocks.pathImages.at(-1));
-    expect((appIcon as TemplateImageMock).setTemplateImage).toHaveBeenCalledWith(true);
+    expect(electronMocks.pathImages.at(-1)?.setTemplateImage).toHaveBeenCalledWith(true);
 
     electronMocks.createFromPath.mockClear();
     const winFactory = createTrayIconFactory("/app/resources/tray", "win32");
     const tileIcon = winFactory.createAppIcon();
     expect(electronMocks.createFromPath).toHaveBeenCalledWith("/app/resources/tray/appTile.png");
     expect(tileIcon).toBe(electronMocks.pathImages.at(-1));
-    expect((tileIcon as TemplateImageMock).setTemplateImage).not.toHaveBeenCalled();
+    expect(electronMocks.pathImages.at(-1)?.setTemplateImage).not.toHaveBeenCalled();
 
     const builderConfig = readFileSync(join(__dirname, "../electron-builder.yml"), "utf-8");
     expect(builderConfig).toContain("extraResources:");
