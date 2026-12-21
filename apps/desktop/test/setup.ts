@@ -8,4 +8,8 @@ afterEach(() => {
   if (typeof window !== "undefined") {
     Reflect.deleteProperty(window, "tranquility");
   }
+  if (typeof document !== "undefined") {
+    delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
+  }
 });
