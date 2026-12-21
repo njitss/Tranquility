@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ORB_PALETTES } from "@tranquility/shared";
 import Database from "better-sqlite3";
@@ -593,7 +601,9 @@ describe("CustomVoiceStore", () => {
     expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
     expect(repairedMetaStore.list().map((voice) => voice.id)).toEqual(["legacy-cloned"]);
 
-    writeFileSync(cloned.wavPath, createTestVoiceWav({ durationSec: 6 }));
+    const corruptedWav = Buffer.from(readFileSync(cloned.wavPath));
+    corruptedWav[100] = (corruptedWav[100] ?? 0) ^ 0xff;
+    writeFileSync(cloned.wavPath, corruptedWav);
     new CustomVoiceStore({ voicesDir, repository: reopened.repo });
     expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
 
@@ -601,6 +611,88 @@ describe("CustomVoiceStore", () => {
     new CustomVoiceStore({ voicesDir, repository: reopened.repo });
     expect(existsSync(cloned.wavPath)).toBe(true);
     expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+
+    rmSync(cloned.bundleDir, { recursive: true, force: true });
+    new CustomVoiceStore({ voicesDir, repository: reopened.repo });
+    expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
+    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+  });
+
+  it("keeps SQLite, blob store, and projection coherent when projection writes or removals fail", async () => {
+    const { store, repo, blobStore, voicesDir, userDataDir } = await openStore();
+    const failingWav = createTestVoiceWav({ durationSec: 4 });
+    const failingSha = createHash("sha256").update(failingWav).digest("hex");
+
+    chmodSync(voicesDir, 0o500);
+    try {
+      expect(() =>
+        store.create({
+          name: "Failing Create",
+          language: "en",
+          source: "cloned",
+          wavBytes: failingWav,
+        }),
+      ).toThrow();
+    } finally {
+      chmodSync(voicesDir, 0o700);
+    }
+    expect(store.list()).toEqual([]);
+    expect(blobStore.hasVoice(failingSha)).toBe(false);
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(
+        inspectDb.prepare("SELECT COUNT(*) AS count FROM custom_voices").get() as {
+          count: number;
+        },
+      ).toEqual({ count: 0 });
+    } finally {
+      inspectDb.close();
+    }
+
+    const created = store.create({
+      name: "Stable Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes: failingWav,
+    });
+    const projectionDir = join(voicesDir, created.id);
+    const originalProjection = readFileSync(join(projectionDir, "voice.json"), "utf-8");
+
+    chmodSync(projectionDir, 0o500);
+    try {
+      expect(() => store.update({ id: created.id, name: "Must Roll Back" })).toThrow();
+    } finally {
+      chmodSync(projectionDir, 0o700);
+    }
+    expect(store.get(created.id)).toEqual(created);
+    expect(readFileSync(join(projectionDir, "voice.json"), "utf-8")).toBe(originalProjection);
+    expect(blobStore.hasVoice(failingSha)).toBe(true);
+
+    chmodSync(projectionDir, 0o500);
+    try {
+      expect(() => store.delete(created.id)).toThrow();
+    } finally {
+      chmodSync(projectionDir, 0o700);
+    }
+    expect(store.get(created.id)).toEqual(created);
+    expect(existsSync(join(projectionDir, "voice.json"))).toBe(true);
+    expect(blobStore.hasVoice(failingSha)).toBe(true);
+    const inspectDeleteDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(
+        inspectDeleteDb
+          .prepare("SELECT deleted_at, name FROM custom_voices WHERE id = ?")
+          .get(created.id),
+      ).toEqual({ deleted_at: null, name: "Stable Voice" });
+    } finally {
+      inspectDeleteDb.close();
+    }
+
+    expect(store.delete(created.id)).toBe(true);
+    expect(store.list()).toEqual([]);
+    expect(existsSync(projectionDir)).toBe(false);
+    expect(blobStore.hasVoice(failingSha)).toBe(false);
+    expect(repo.listCustomVoices()).toEqual([]);
   });
 
   it("creates the voices directory when absent and rejects invalid create metadata", async () => {

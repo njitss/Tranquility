@@ -153,7 +153,6 @@ describe("Sync record contracts", () => {
       "pronunciationEntries",
       "narrationSettings",
       "spokenPlaces",
-      "voices",
     ]);
   });
 

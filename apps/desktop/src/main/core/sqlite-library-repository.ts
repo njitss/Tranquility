@@ -338,6 +338,7 @@ export interface StoredCustomVoice {
   readonly voice: CustomVoice;
   readonly audioSha256: string;
   readonly deletedAt: string | null;
+  readonly deviceId: string;
 }
 
 export interface CreateCustomVoiceRecordInput {
@@ -383,7 +384,12 @@ function parseCustomVoiceRow(row: CustomVoiceRow): StoredCustomVoice {
         : null,
     playbackEngine: row.playback_engine,
   });
-  return { voice, audioSha256: row.audio_sha256, deletedAt: row.deleted_at };
+  return {
+    voice,
+    audioSha256: row.audio_sha256,
+    deletedAt: row.deleted_at,
+    deviceId: row.device_id,
+  };
 }
 
 function selectWinningRecords<T extends SyncRecordMergeMetadata>(
@@ -1377,13 +1383,17 @@ export class SqliteLibraryRepository
     return maxUpdatedAtMs;
   }
 
-  listCustomVoices(): CustomVoice[] {
+  listActiveStoredCustomVoices(): StoredCustomVoice[] {
     const rows = this.db
       .prepare(
         "SELECT * FROM custom_voices WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC",
       )
       .all() as CustomVoiceRow[];
-    return rows.map((row) => parseCustomVoiceRow(row).voice);
+    return rows.map((row) => parseCustomVoiceRow(row));
+  }
+
+  listCustomVoices(): CustomVoice[] {
+    return this.listActiveStoredCustomVoices().map((stored) => stored.voice);
   }
 
   getStoredCustomVoice(voiceId: string): StoredCustomVoice | null {
@@ -1394,7 +1404,10 @@ export class SqliteLibraryRepository
     return row ? parseCustomVoiceRow(row) : null;
   }
 
-  createCustomVoiceRecord(input: CreateCustomVoiceRecordInput): StoredCustomVoice {
+  createCustomVoiceRecord(
+    input: CreateCustomVoiceRecordInput,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): StoredCustomVoice {
     const id = randomUUID();
     const now = this.nowIso();
     const defaults = pickOrbPaletteAndSeed(id);
@@ -1413,39 +1426,53 @@ export class SqliteLibraryRepository
       createdWith: input.createdWith,
       playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
     });
-    return this.insertCustomVoiceRecord(voice, input.wavBytes);
+    return this.insertCustomVoiceRecord(voice, input.wavBytes, onInserted);
   }
 
-  insertCustomVoiceRecord(voiceInput: CustomVoice, audioBytes: Uint8Array): StoredCustomVoice {
+  insertCustomVoiceRecord(
+    voiceInput: CustomVoice,
+    audioBytes: Uint8Array,
+    onInserted?: (stored: StoredCustomVoice) => void,
+  ): StoredCustomVoice {
     const voice = CustomVoiceSchema.parse(voiceInput);
     const blob = this.blobStore.putVoiceBytes(audioBytes);
+    const stored: StoredCustomVoice = {
+      voice,
+      audioSha256: blob.sha256,
+      deletedAt: null,
+      deviceId: this.deviceId,
+    };
     try {
-      this.db
-        .prepare(`
-          INSERT INTO custom_voices (
-            id, name, language, source, description, ref_text, orb_palette, orb_seed,
-            duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
-            audio_sha256, created_at, updated_at, deleted_at, device_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-        `)
-        .run(
-          voice.id,
-          voice.name,
-          voice.language,
-          voice.source,
-          voice.description ?? null,
-          voice.refText ?? null,
-          voice.orbPalette,
-          voice.orbSeed,
-          voice.durationSec,
-          voice.createdWith?.providerId ?? null,
-          voice.createdWith?.modelId ?? null,
-          voice.playbackEngine,
-          blob.sha256,
-          voice.createdAt,
-          voice.updatedAt,
-          this.deviceId,
-        );
+      const insert = this.db.transaction(() => {
+        this.db
+          .prepare(`
+            INSERT INTO custom_voices (
+              id, name, language, source, description, ref_text, orb_palette, orb_seed,
+              duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
+              audio_sha256, created_at, updated_at, deleted_at, device_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+          `)
+          .run(
+            voice.id,
+            voice.name,
+            voice.language,
+            voice.source,
+            voice.description ?? null,
+            voice.refText ?? null,
+            voice.orbPalette,
+            voice.orbSeed,
+            voice.durationSec,
+            voice.createdWith?.providerId ?? null,
+            voice.createdWith?.modelId ?? null,
+            voice.playbackEngine,
+            blob.sha256,
+            voice.createdAt,
+            voice.updatedAt,
+            this.deviceId,
+          );
+        onInserted?.(stored);
+      });
+      insert();
     } catch (error) {
       this.blobStore.deleteIfUnreferenced(
         "voice",
@@ -1455,12 +1482,13 @@ export class SqliteLibraryRepository
       throw error;
     }
     this.noteSyncTimestamp(voice.updatedAt);
-    return { voice, audioSha256: blob.sha256, deletedAt: null };
+    return stored;
   }
 
   updateCustomVoiceRecord(
     voiceId: string,
     patch: UpdateCustomVoiceRecordInput,
+    onUpdated?: (stored: StoredCustomVoice) => void,
   ): StoredCustomVoice | null {
     const id = CustomVoiceIdSchema.parse(voiceId);
     const existing = this.getStoredCustomVoice(id);
@@ -1481,27 +1509,41 @@ export class SqliteLibraryRepository
       orbSeed: patch.orbSeed ?? existing.voice.orbSeed,
       updatedAt,
     });
-    this.db
-      .prepare(`
-        UPDATE custom_voices
-        SET name = ?, language = ?, description = ?, ref_text = ?, orb_palette = ?,
-            orb_seed = ?, updated_at = ?
-        WHERE id = ? AND deleted_at IS NULL
-      `)
-      .run(
-        updated.name,
-        updated.language,
-        updated.description ?? null,
-        updated.refText ?? null,
-        updated.orbPalette,
-        updated.orbSeed,
-        updated.updatedAt,
-        id,
-      );
-    return { voice: updated, audioSha256: existing.audioSha256, deletedAt: null };
+    const stored: StoredCustomVoice = {
+      voice: updated,
+      audioSha256: existing.audioSha256,
+      deletedAt: null,
+      deviceId: this.deviceId,
+    };
+    const update = this.db.transaction(() => {
+      this.db
+        .prepare(`
+          UPDATE custom_voices
+          SET name = ?, language = ?, description = ?, ref_text = ?, orb_palette = ?,
+              orb_seed = ?, updated_at = ?, device_id = ?
+          WHERE id = ? AND deleted_at IS NULL
+        `)
+        .run(
+          updated.name,
+          updated.language,
+          updated.description ?? null,
+          updated.refText ?? null,
+          updated.orbPalette,
+          updated.orbSeed,
+          updated.updatedAt,
+          this.deviceId,
+          id,
+        );
+      onUpdated?.(stored);
+    });
+    update();
+    return stored;
   }
 
-  deleteCustomVoiceRecord(voiceId: string): boolean {
+  deleteCustomVoiceRecord(
+    voiceId: string,
+    onBeforeCommit?: (stored: StoredCustomVoice) => void,
+  ): boolean {
     const id = CustomVoiceIdSchema.parse(voiceId);
     const row = this.db
       .prepare("SELECT * FROM custom_voices WHERE id = ? AND deleted_at IS NULL")
@@ -1509,12 +1551,23 @@ export class SqliteLibraryRepository
     if (!row) {
       return false;
     }
+    const existing = parseCustomVoiceRow(row);
     const now = this.nowIso();
-    this.db
-      .prepare(
-        "UPDATE custom_voices SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-      )
-      .run(now, now, id);
+    const stored: StoredCustomVoice = {
+      voice: CustomVoiceSchema.parse({ ...existing.voice, updatedAt: now }),
+      audioSha256: existing.audioSha256,
+      deletedAt: now,
+      deviceId: this.deviceId,
+    };
+    const remove = this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE custom_voices SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL",
+        )
+        .run(now, now, this.deviceId, id);
+      onBeforeCommit?.(stored);
+    });
+    remove();
     this.blobStore.deleteIfUnreferenced(
       "voice",
       row.audio_sha256,

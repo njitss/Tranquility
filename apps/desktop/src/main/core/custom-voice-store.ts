@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -24,7 +24,7 @@ import {
   UpdateCustomVoiceRequestSchema,
   VOICE_DESIGN_PROVENANCE,
 } from "@tranquility/shared";
-import type { SqliteLibraryRepository } from "./sqlite-library-repository.js";
+import type { SqliteLibraryRepository, StoredCustomVoice } from "./sqlite-library-repository.js";
 
 export const MAX_CUSTOM_VOICE_WAV_BYTES = 10 * 1024 * 1024;
 export const CUSTOM_VOICE_SAMPLE_RATE = 24_000;
@@ -258,8 +258,8 @@ export class CustomVoiceStore {
     rmSync(bundleDir, { recursive: true, force: true });
   }
 
-  private projectionMatches(voiceId: string, expected: CustomVoice): boolean {
-    const bundleDir = this.resolveSafeBundleDir(voiceId);
+  private projectionMatches(stored: StoredCustomVoice): boolean {
+    const bundleDir = this.resolveSafeBundleDir(stored.voice.id);
     if (!bundleDir) {
       return false;
     }
@@ -273,17 +273,29 @@ export class CustomVoiceStore {
         return false;
       }
       const projected = CustomVoiceSchema.parse(JSON.parse(readFileSync(metaPath, "utf-8")));
-      if (JSON.stringify(projected) !== JSON.stringify(expected)) {
+      if (JSON.stringify(projected) !== JSON.stringify(stored.voice)) {
         return false;
       }
-      const wavBytes = toUint8Array(readFileSync(wavPath));
-      const storedBytes = this.repository.readCustomVoiceAudio(voiceId);
-      return (
-        wavBytes.byteLength === storedBytes.byteLength &&
-        wavBytes.every((byte, index) => byte === storedBytes[index])
-      );
+      const wavSha256 = createHash("sha256").update(readFileSync(wavPath)).digest("hex");
+      return wavSha256 === stored.audioSha256;
     } catch {
       return false;
+    }
+  }
+
+  private reconcileActiveProjections(): void {
+    for (const stored of this.repository.listActiveStoredCustomVoices()) {
+      try {
+        if (this.projectionMatches(stored)) {
+          continue;
+        }
+        this.materializeProjection(
+          stored.voice,
+          this.repository.readCustomVoiceAudio(stored.voice.id),
+        );
+      } catch {
+        // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+      }
     }
   }
 
@@ -302,12 +314,7 @@ export class CustomVoiceStore {
         if (existing) {
           if (existing.deletedAt !== null) {
             this.removeProjection(entry);
-            continue;
           }
-          if (this.projectionMatches(entry, existing.voice)) {
-            continue;
-          }
-          this.materializeProjection(existing.voice, this.repository.readCustomVoiceAudio(entry));
           continue;
         }
 
@@ -328,12 +335,14 @@ export class CustomVoiceStore {
         const wavBytes = toUint8Array(readFileSync(wavPath));
         validateCustomVoiceWav(wavBytes);
 
-        const stored = this.repository.insertCustomVoiceRecord(voice, wavBytes);
-        this.materializeProjection(stored.voice, wavBytes);
+        this.repository.insertCustomVoiceRecord(voice, wavBytes, (inserted) => {
+          this.materializeProjection(inserted.voice, wavBytes);
+        });
       } catch {
         // Skip malformed or unreadable legacy bundles, matching the legacy list() behavior.
       }
     }
+    this.reconcileActiveProjections();
   }
 
   list(): CustomVoice[] {
@@ -360,19 +369,36 @@ export class CustomVoiceStore {
         : CustomVoiceProvenanceSchema.nullable().parse(options.createdWith ?? null);
     const { durationSec } = validateCustomVoiceWav(input.wavBytes);
 
-    const stored = this.repository.createCustomVoiceRecord({
-      name: input.name,
-      language: input.language,
-      source: input.source,
-      description: input.description,
-      refText: input.refText,
-      orbPalette: input.orbPalette,
-      createdWith,
-      durationSec,
-      wavBytes: input.wavBytes,
-    });
-    this.materializeProjection(stored.voice, input.wavBytes);
-    return stored.voice;
+    let attemptedId: string | null = null;
+    try {
+      const stored = this.repository.createCustomVoiceRecord(
+        {
+          name: input.name,
+          language: input.language,
+          source: input.source,
+          description: input.description,
+          refText: input.refText,
+          orbPalette: input.orbPalette,
+          createdWith,
+          durationSec,
+          wavBytes: input.wavBytes,
+        },
+        (inserted) => {
+          attemptedId = inserted.voice.id;
+          this.materializeProjection(inserted.voice, input.wavBytes);
+        },
+      );
+      return stored.voice;
+    } catch (error) {
+      if (attemptedId !== null) {
+        try {
+          this.removeProjection(attemptedId);
+        } catch {
+          // Best-effort cleanup of a partial projection after the row transaction rolled back.
+        }
+      }
+      throw error;
+    }
   }
 
   update(rawInput: UpdateCustomVoiceRequest): CustomVoice {
@@ -382,27 +408,30 @@ export class CustomVoiceStore {
       throw new Error(`Custom Voice '${input.id}' was not found.`);
     }
     this.assertProjectionTargetSafe(input.id);
-    const updated = this.repository.updateCustomVoiceRecord(input.id, {
-      name: input.name,
-      language: input.language,
-      description: input.description,
-      refText: input.refText,
-      orbPalette: input.orbPalette,
-      orbSeed: input.orbSeed,
-    });
+    const audioBytes = this.repository.readCustomVoiceAudio(input.id);
+    const updated = this.repository.updateCustomVoiceRecord(
+      input.id,
+      {
+        name: input.name,
+        language: input.language,
+        description: input.description,
+        refText: input.refText,
+        orbPalette: input.orbPalette,
+        orbSeed: input.orbSeed,
+      },
+      (stored) => {
+        this.materializeProjection(stored.voice, audioBytes);
+      },
+    );
     if (!updated) {
       throw new Error(`Custom Voice '${input.id}' was not found.`);
     }
-    this.materializeProjection(updated.voice, this.repository.readCustomVoiceAudio(input.id));
     return updated.voice;
   }
 
   delete(voiceId: string): boolean {
-    const deleted = this.repository.deleteCustomVoiceRecord(voiceId);
-    if (!deleted) {
-      return false;
-    }
-    this.removeProjection(voiceId);
-    return true;
+    return this.repository.deleteCustomVoiceRecord(voiceId, (stored) => {
+      this.removeProjection(stored.voice.id);
+    });
   }
 }
