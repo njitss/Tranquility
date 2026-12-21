@@ -179,6 +179,30 @@ describe("Custom Voice archive writer", () => {
     );
   });
 
+  it("writes deterministic archive bytes for identical voice and audio inputs", async () => {
+    const dir = createTempDir();
+    const voice = createTestCustomVoice({
+      id: "deterministic-voice",
+      updatedAt: "2026-12-18T09:30:00.000Z",
+    });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
+    const firstPath = join(dir, "first.zip");
+    const secondPath = join(dir, "second.zip");
+
+    await writeCustomVoiceArchive({
+      targetPath: firstPath,
+      voice,
+      audio: { kind: "bytes", bytes: wavBytes },
+    });
+    await writeCustomVoiceArchive({
+      targetPath: secondPath,
+      voice,
+      audio: { kind: "bytes", bytes: wavBytes },
+    });
+
+    expect(readFileSync(firstPath)).toEqual(readFileSync(secondPath));
+  });
+
   it("leaves no partial file or temp artifact behind on failure and preserves an existing target", async () => {
     const dir = createTempDir();
     const targetPath = join(dir, "Voice.zip");

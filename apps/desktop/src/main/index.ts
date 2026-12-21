@@ -588,28 +588,36 @@ async function bootstrapApplication(): Promise<void> {
     },
     sync: syncEngine,
   });
+  const pickSavePath = async (options: {
+    readonly title: string;
+    readonly defaultPath: string;
+    readonly filters: readonly {
+      readonly name: string;
+      readonly extensions: readonly string[];
+    }[];
+  }): Promise<string | null> => {
+    const parent = settingsWindow?.getWindow() ?? undefined;
+    const saveOptions = {
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: options.filters.map((filter) => ({
+        name: filter.name,
+        extensions: [...filter.extensions],
+      })),
+    };
+    const result = parent
+      ? await dialog.showSaveDialog(parent, saveOptions)
+      : await dialog.showSaveDialog(saveOptions);
+    if (result.canceled || !result.filePath) {
+      return null;
+    }
+    return result.filePath;
+  };
   const libraryBackupPort: LibraryBackupIpcPort = {
     exportLibraryBackup: () =>
       exportLibraryBackup({
         source: libraryRepository,
-        pickSavePath: async (options) => {
-          const parent = settingsWindow?.getWindow() ?? undefined;
-          const saveOptions = {
-            title: options.title,
-            defaultPath: options.defaultPath,
-            filters: options.filters.map((filter) => ({
-              name: filter.name,
-              extensions: [...filter.extensions],
-            })),
-          };
-          const result = parent
-            ? await dialog.showSaveDialog(parent, saveOptions)
-            : await dialog.showSaveDialog(saveOptions);
-          if (result.canceled || !result.filePath) {
-            return null;
-          }
-          return result.filePath;
-        },
+        pickSavePath,
         documentsDir: app.getPath("documents"),
         appVersion: app.getVersion(),
         withSyncHold: (task) => syncEngine.withExportHold(task),
@@ -630,24 +638,7 @@ async function bootstrapApplication(): Promise<void> {
         voiceId,
         source: voiceExportSource,
         documentsDir: app.getPath("documents"),
-        pickSavePath: async (options) => {
-          const parent = settingsWindow?.getWindow() ?? undefined;
-          const saveOptions = {
-            title: options.title,
-            defaultPath: options.defaultPath,
-            filters: options.filters.map((filter) => ({
-              name: filter.name,
-              extensions: [...filter.extensions],
-            })),
-          };
-          const result = parent
-            ? await dialog.showSaveDialog(parent, saveOptions)
-            : await dialog.showSaveDialog(saveOptions);
-          if (result.canceled || !result.filePath) {
-            return null;
-          }
-          return result.filePath;
-        },
+        pickSavePath,
       }),
   };
   const unregisterIpc = registerIpcHandlers(

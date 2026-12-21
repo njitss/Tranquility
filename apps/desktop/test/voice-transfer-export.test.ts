@@ -52,13 +52,41 @@ describe("Custom Voice export flow", () => {
   });
 
   it("sanitizes voice names into safe .zip filenames", () => {
+    const hasLoneSurrogate = (value: string): boolean => {
+      for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = value.charCodeAt(index + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            index += 1;
+            continue;
+          }
+          return true;
+        }
+        if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     expect(sanitizeCustomVoiceExportFilename("Calm Clara")).toBe("Calm Clara.zip");
     expect(sanitizeCustomVoiceExportFilename("../../etc/passwd")).toBe("etc passwd.zip");
     expect(sanitizeCustomVoiceExportFilename("  ..  ")).toBe("custom-voice.zip");
     expect(sanitizeCustomVoiceExportFilename("Line\nBreak\u0000Name")).toBe("Line Break Name.zip");
+    expect(sanitizeCustomVoiceExportFilename("Voice\u0085\u009f\u202Ename")).toBe("Voice name.zip");
+    expect(sanitizeCustomVoiceExportFilename("Voice\uD800Name")).toBe("Voice Name.zip");
     expect(sanitizeCustomVoiceExportFilename("My Voice...  ")).toBe("My Voice.zip");
     expect(sanitizeCustomVoiceExportFilename("Mädchen Stimme")).toBe("Mädchen Stimme.zip");
-    expect(sanitizeCustomVoiceExportFilename("a".repeat(150))).toBe(`${"a".repeat(100)}.zip`);
+    expect(sanitizeCustomVoiceExportFilename("a".repeat(150))).toBe(`${"a".repeat(120)}.zip`);
+
+    for (const name of ["語".repeat(100), "😀".repeat(100)]) {
+      const filename = sanitizeCustomVoiceExportFilename(name);
+      expect(filename.endsWith(".zip")).toBe(true);
+      expect(Buffer.byteLength(filename, "utf8")).toBeLessThanOrEqual(124);
+      expect(hasLoneSurrogate(filename)).toBe(false);
+    }
+    expect([...sanitizeCustomVoiceExportFilename("😀".repeat(100)).slice(0, -4)]).toHaveLength(30);
   });
 
   it("offers a sanitized default filename and writes nothing when the save dialog is cancelled", async () => {

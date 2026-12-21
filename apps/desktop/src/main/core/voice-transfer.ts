@@ -158,22 +158,39 @@ export interface ExportCustomVoiceArchiveOptions {
   readonly pickSavePath: CustomVoiceSavePicker;
 }
 
-function replaceControlCharacters(value: string): string {
+const MAX_VOICE_FILENAME_STEM_BYTES = 120;
+const UNSAFE_FILENAME_CHARACTER = /[<>:"/\\|?*]|\p{Cc}|\p{Cf}/u;
+
+function replaceUnsafeFilenameCharacters(value: string): string {
   let result = "";
-  for (const character of value) {
+  for (const character of value.normalize("NFC")) {
     const code = character.codePointAt(0) ?? 0;
-    result += code < 0x20 || code === 0x7f ? " " : character;
+    const isLoneSurrogate = code >= 0xd800 && code <= 0xdfff;
+    result += isLoneSurrogate || UNSAFE_FILENAME_CHARACTER.test(character) ? " " : character;
   }
   return result;
 }
 
+function truncateFilenameStem(value: string): string {
+  let result = "";
+  let bytes = 0;
+  for (const character of value) {
+    const characterBytes = Buffer.byteLength(character, "utf8");
+    if (bytes + characterBytes > MAX_VOICE_FILENAME_STEM_BYTES) {
+      break;
+    }
+    result += character;
+    bytes += characterBytes;
+  }
+  return result.replace(/[.\s]+$/g, "");
+}
+
 function sanitizeVoiceFilenameStem(name: string): string {
-  const cleaned = replaceControlCharacters(name.normalize("NFC"))
-    .replace(/[<>:"/\\|?*]/g, " ")
+  const cleaned = replaceUnsafeFilenameCharacters(name)
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^[.\s]+|[.\s]+$/g, "");
-  const stem = cleaned.slice(0, 100).replace(/[.\s]+$/g, "");
+  const stem = truncateFilenameStem(cleaned);
   return stem.length > 0 ? stem : "custom-voice";
 }
 
