@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type AppSettings, DEFAULT_APP_SETTINGS, type DesktopAppState } from "@tranquility/shared";
+import { type AppSettings, type DesktopAppState } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 import { createTestProviders } from "./helpers/provider-fixtures.js";
 import {
   createBridgeMock,
@@ -17,7 +18,7 @@ describe("SettingsView — speech", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -78,7 +79,7 @@ describe("SettingsView — speech", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={onUpdateSettings}
       />,
     );
@@ -169,7 +170,7 @@ describe("SettingsView — speech", () => {
     });
 
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.expressiveness = 0.5;
 
     render(
@@ -287,7 +288,7 @@ describe("SettingsView — speech", () => {
     }
     mockProvider.capabilities.expressiveness = false;
     const { bridge } = createBridgeMock(createTestState({ providers }));
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.providerId = "mock-tts";
     settings.tts.modelId = "mock-tts-qwen-warm";
     settings.tts.expressiveness = 0.5;
@@ -333,7 +334,7 @@ describe("SettingsView — speech", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -673,7 +674,7 @@ describe("SettingsView — speech", () => {
       speak: speakMock,
     });
 
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.providerId = "kokoro-tts";
     settings.tts.modelId = "mlx-community/Kokoro-82M-bf16";
     settings.tts.voiceId = "af_heart";
@@ -840,9 +841,7 @@ describe("SettingsView — speech", () => {
 
     // Omitted bridge disables Play and shows offline banner
     cleanup();
-    render(
-      <SettingsView settings={structuredClone(DEFAULT_APP_SETTINGS)} onUpdateSettings={vi.fn()} />,
-    );
+    render(<SettingsView settings={createMockProviderSettings()} onUpdateSettings={vi.fn()} />);
     expect(screen.getByTestId("worker-offline-banner")).toBeInTheDocument();
     selectSettingsSection("Read-Aloud (TTS)");
     expandSettingsDisclosure("Tune your model");

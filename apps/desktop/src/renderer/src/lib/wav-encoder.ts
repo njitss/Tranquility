@@ -147,9 +147,7 @@ export async function decodeAudioBlobTo24kMonoWav(
   if (decodeAudio) {
     decoded = await decodeAudio(rawBuffer);
   } else {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
       throw new Error("Web Audio API is unavailable in this environment.");
     }
@@ -226,9 +224,7 @@ export async function startMicRecording(): Promise<MicRecorderSession> {
     throw new Error("Microphone capture is unavailable in this environment.");
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) {
     for (const track of stream.getTracks()) {
       track.stop();

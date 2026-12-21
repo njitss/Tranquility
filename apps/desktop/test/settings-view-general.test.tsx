@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type AppSettings, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
+import { type AppSettings } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 import {
   createBridgeMock,
   createTestState,
@@ -21,7 +22,7 @@ describe("SettingsView — general", () => {
         },
       }),
     );
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     const { unmount } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />,
@@ -82,7 +83,7 @@ describe("SettingsView — general", () => {
       }),
     );
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
@@ -155,7 +156,7 @@ describe("SettingsView — general", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -252,7 +253,7 @@ describe("SettingsView — general", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -315,7 +316,7 @@ describe("SettingsView — general", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -374,7 +375,7 @@ describe("SettingsView — general", () => {
     const { rerender } = render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={onUpdateSettings}
       />,
     );
@@ -387,7 +388,12 @@ describe("SettingsView — general", () => {
         /local AI apps like Claude Code, Cursor, VS Code, Codex, and Gemini CLI/i,
       ),
     ).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: "About Built-in MCP server" }));
+    const mcpInfoButton = within(card).getByRole("button", {
+      name: "About Built-in MCP server",
+    });
+    fireEvent.click(mcpInfoButton);
+    const mcpHeaderActions = mcpInfoButton.parentElement?.parentElement;
+    expect(mcpHeaderActions).toHaveClass("flex", "items-center");
     const tooltip = screen.getByRole("tooltip");
     expect(
       within(tooltip).getByText(
@@ -400,6 +406,7 @@ describe("SettingsView — general", () => {
     expect(within(tooltip).getByText(/Tranquility must stay running/i)).toBeInTheDocument();
 
     const mcpSwitch = within(card).getByRole("switch", { name: /Built-in MCP server/i });
+    expect(mcpSwitch.parentElement?.parentElement).toBe(mcpHeaderActions);
     expect(mcpSwitch).toHaveAttribute("aria-checked", "false");
     expect(within(card).getByTestId("mcp-server-status")).toHaveTextContent("Stopped");
     expect(within(card).queryByRole("button", { name: /^Retry$/i })).not.toBeInTheDocument();
@@ -474,7 +481,7 @@ describe("SettingsView — general", () => {
     }
     fireEvent.change(searchInput, { target: { value: "" } });
 
-    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const enabledSettings: AppSettings = createMockProviderSettings();
     enabledSettings.general.mcpServerEnabled = true;
     rerender(
       <SettingsView
@@ -515,7 +522,7 @@ describe("SettingsView — general", () => {
       getMcpServerStatus,
       regenerateMcpServerToken,
     });
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.general.mcpServerEnabled = true;
 
     render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
@@ -673,7 +680,7 @@ describe("SettingsView — general", () => {
   it("renders the Preload Read-Aloud Model General switch with tooltip copy, toggle states, and search terms", () => {
     const { bridge } = createBridgeMock();
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     const { rerender } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
@@ -691,7 +698,7 @@ describe("SettingsView — general", () => {
       general: { preloadReadAloudModel: true },
     });
 
-    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const enabledSettings: AppSettings = createMockProviderSettings();
     enabledSettings.general.preloadReadAloudModel = true;
     rerender(
       <SettingsView

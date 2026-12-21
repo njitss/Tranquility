@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { DEFAULT_APP_SETTINGS, type UpdateStateSnapshot } from "@tranquility/shared";
+import type { UpdateStateSnapshot } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 import { createBridgeMock, selectSettingsSection } from "./helpers/settings-view-fixtures.js";
 
 describe("SettingsView — updates", () => {
@@ -29,7 +30,7 @@ describe("SettingsView — updates", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
         updateState={updateState}
         onCheckForUpdates={onCheckForUpdates}
@@ -80,7 +81,7 @@ describe("SettingsView — updates", () => {
       render(
         <SettingsView
           bridge={bridge}
-          settings={structuredClone(DEFAULT_APP_SETTINGS)}
+          settings={createMockProviderSettings()}
           onUpdateSettings={vi.fn()}
           updateState={updateState}
           onCheckForUpdates={onCheckForUpdates}
@@ -151,7 +152,7 @@ describe("SettingsView — updates", () => {
       render(
         <SettingsView
           bridge={bridge}
-          settings={structuredClone(DEFAULT_APP_SETTINGS)}
+          settings={createMockProviderSettings()}
           onUpdateSettings={vi.fn()}
           updateState={updateState}
           onCheckForUpdates={vi.fn()}
@@ -227,7 +228,7 @@ describe("SettingsView — updates", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -257,7 +258,7 @@ describe("SettingsView — updates", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );

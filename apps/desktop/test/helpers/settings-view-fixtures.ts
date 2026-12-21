@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import type { DesktopAppState, TranquilityBridge } from "@tranquility/shared";
 import { vi } from "vitest";
 import { createTestBridge } from "./bridge-factory.js";
+import { createMockProviderSettings } from "./mock-provider-settings.js";
 import { createTestProviders } from "./provider-fixtures.js";
 
 export function createTestState(overrides?: Partial<DesktopAppState>): DesktopAppState {
@@ -63,6 +64,8 @@ export function createBridgeMock(
 
   const bridge = createTestBridge(
     {
+      getSettings: vi.fn().mockResolvedValue(createMockProviderSettings()),
+      updateSettings: vi.fn().mockResolvedValue(createMockProviderSettings()),
       loadModel: vi.fn().mockResolvedValue({
         kind: "stt",
         provider_id: "mock-stt",

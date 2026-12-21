@@ -23,7 +23,7 @@ export function DictationStatusBadge({ dictation }: DictationStatusBadgeProps) {
         aria-busy="true"
         className={cn(
           badgeVariants({ variant: "status", tone: "neutral" }),
-          "gap-1 px-2 py-0.5 font-mono text-[11px] font-normal",
+          "gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal",
         )}
       >
         <Icon icon={LoaderCircle} size="xs" className="animate-spin text-primary" />
@@ -37,7 +37,7 @@ export function DictationStatusBadge({ dictation }: DictationStatusBadgeProps) {
         data-testid="dictation-status-badge"
         variant="status"
         tone="neutral"
-        className="gap-1 px-2 py-0.5 font-mono text-[11px] font-normal"
+        className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal"
       >
         <Icon icon={Sparkles} size="xs" className="text-primary" />
         <span>Mock Dictation · Test mode</span>
@@ -50,7 +50,7 @@ export function DictationStatusBadge({ dictation }: DictationStatusBadgeProps) {
         data-testid="dictation-status-badge"
         variant="status"
         tone="neutral"
-        className="gap-1 px-2 py-0.5 font-mono text-[11px] font-normal"
+        className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal"
       >
         <Icon icon={CircleCheck} size="xs" className="text-primary" />
         <span>ready</span>
@@ -62,7 +62,7 @@ export function DictationStatusBadge({ dictation }: DictationStatusBadgeProps) {
       data-testid="dictation-status-badge"
       variant="status"
       tone="neutral"
-      className="gap-1 px-2 py-0.5 font-mono text-[11px] font-normal"
+      className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal"
     >
       <Icon icon={MicOff} size="xs" className="text-on-surface-variant" />
       <span>unavailable</span>

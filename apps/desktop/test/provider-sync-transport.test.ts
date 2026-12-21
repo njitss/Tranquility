@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppSettingsSchema, PartialAppSettingsSchema, type SyncRecords } from "@tranquility/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { type ProviderFileSystem, ProviderFsError } from "../src/main/core/provider-file-system.js";
+import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import type { ProviderFileStats } from "../src/main/core/provider-file-system.js";
 import { WorkerProviderFileSystem } from "../src/main/core/provider-fs-worker-client.js";
 import {

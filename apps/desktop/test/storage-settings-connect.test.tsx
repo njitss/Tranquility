@@ -328,6 +328,7 @@ describe("StorageSettings — connect", () => {
 
     const trigger = within(card).getByRole("button", { name: "View remote files" });
     expect(trigger).toBeVisible();
+    expect(trigger).toHaveClass("justify-start");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     const panel = within(card).getByTestId("google-drive-remote-files-panel");
     expect(trigger).toHaveAttribute("aria-controls", panel.id);
