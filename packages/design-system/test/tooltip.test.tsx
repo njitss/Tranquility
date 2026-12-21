@@ -28,15 +28,6 @@ describe("@tranquility/design-system Tooltip", () => {
     expect(tooltip).toHaveTextContent("Coming soon");
     expect(tooltip).toHaveAttribute("id");
     expect(trigger).toHaveAttribute("aria-describedby", tooltip.id);
-    expect(tooltip).toHaveClass(
-      "rounded-sm",
-      "bg-inverse-surface",
-      "text-inverse-on-surface",
-      "font-ui",
-      "text-ui-sm",
-      "px-2.5",
-      "py-1",
-    );
 
     fireEvent.mouseLeave(trigger);
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();

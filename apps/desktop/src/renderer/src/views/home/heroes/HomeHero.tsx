@@ -21,13 +21,8 @@ const HERO_LAYER_CLASS = [
  */
 export function HomeHero({ hero }: HomeHeroProps) {
   return (
-    <div
-      data-testid="home-hero"
-      data-active-hero={hero}
-      className="relative flex h-full w-full items-center justify-center"
-    >
+    <div className="relative flex h-full w-full items-center justify-center">
       <div
-        data-testid="home-hero-hankies"
         aria-hidden={hero !== "hankies"}
         className={cn(
           HERO_LAYER_CLASS,
@@ -37,7 +32,6 @@ export function HomeHero({ hero }: HomeHeroProps) {
         <ClothWireframeHero active={hero === "hankies"} />
       </div>
       <div
-        data-testid="home-hero-voice-design"
         aria-hidden={hero !== "voice-design"}
         className={cn(
           HERO_LAYER_CLASS,
@@ -47,7 +41,6 @@ export function HomeHero({ hero }: HomeHeroProps) {
         <VoiceWaveHero active={hero === "voice-design"} />
       </div>
       <div
-        data-testid="home-hero-aurelius"
         aria-hidden={hero !== "aurelius-ai"}
         className={cn(
           HERO_LAYER_CLASS,

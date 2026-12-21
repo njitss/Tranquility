@@ -113,6 +113,26 @@ describe("Home hero artwork components", () => {
     expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
   });
 
+  it("keeps batched Aurelius stroke and dot opacity within Stitch bounds", () => {
+    const strokeAlphas: number[] = [];
+    const fillAlphas: number[] = [];
+    context.stroke = vi.fn(() => {
+      strokeAlphas.push(context.globalAlpha);
+    });
+    context.fill = vi.fn(() => {
+      fillAlphas.push(context.globalAlpha);
+    });
+
+    renderWithTheme(<AureliusHero active />);
+
+    expect(strokeAlphas.length).toBeGreaterThan(0);
+    expect(fillAlphas.length).toBeGreaterThan(0);
+    expect(Math.min(...strokeAlphas)).toBeGreaterThanOrEqual(0.025);
+    expect(Math.max(...strokeAlphas)).toBeLessThanOrEqual(0.68);
+    expect(Math.min(...fillAlphas)).toBeGreaterThanOrEqual(0.2);
+    expect(Math.max(...fillAlphas)).toBeLessThanOrEqual(0.86);
+  });
+
   it("pauses the Aurelius constellation when active changes to false", () => {
     const { rerender } = renderWithTheme(<AureliusHero active />);
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);

@@ -87,23 +87,19 @@ describe("HomeView", () => {
   it("renders each Home hero animation as its own decorative canvas layer with Hankies active by default", () => {
     renderHomeView();
 
-    const hero = screen.getByTestId("home-hero");
-    expect(hero).toHaveAttribute("data-active-hero", "hankies");
-
-    for (const [testId, layerTestId] of [
-      ["cloth-wireframe-hero", "home-hero-hankies"],
-      ["aurelius-hero", "home-hero-aurelius"],
-      ["voice-wave-hero", "home-hero-voice-design"],
-    ] as const) {
+    const heroCanvases = [
+      ["cloth-wireframe-hero", "hankies"],
+      ["aurelius-hero", "aurelius"],
+      ["voice-wave-hero", "voice"],
+    ] as const;
+    for (const [testId] of heroCanvases) {
       const canvas = screen.getByTestId(testId);
       expect(canvas.tagName).toBe("CANVAS");
       expect(canvas).toHaveAttribute("aria-hidden", "true");
-      expect(screen.getByTestId(layerTestId)).toBeInTheDocument();
-    }
-
-    expect(screen.getByTestId("home-hero-hankies")).toHaveAttribute("aria-hidden", "false");
-    for (const inactiveLayerId of ["home-hero-aurelius", "home-hero-voice-design"]) {
-      expect(screen.getByTestId(inactiveLayerId)).toHaveAttribute("aria-hidden", "true");
+      expect(canvas.parentElement).toHaveAttribute(
+        "aria-hidden",
+        testId === "cloth-wireframe-hero" ? "false" : "true",
+      );
     }
 
     const inkConstellation = screen.getByTestId("ink-constellation-field");
@@ -121,15 +117,14 @@ describe("HomeView", () => {
     const library = screen.getByRole("button", { name: "Library" });
     const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
     const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
-    const layerTestIds = {
-      hankies: "home-hero-hankies",
-      "voice-design": "home-hero-voice-design",
-      "aurelius-ai": "home-hero-aurelius",
+    const heroCanvases = {
+      hankies: "cloth-wireframe-hero",
+      "voice-design": "voice-wave-hero",
+      "aurelius-ai": "aurelius-hero",
     } as const;
-    const expectActiveHero = (hero: keyof typeof layerTestIds) => {
-      expect(screen.getByTestId("home-hero")).toHaveAttribute("data-active-hero", hero);
-      for (const [layerHero, testId] of Object.entries(layerTestIds)) {
-        expect(screen.getByTestId(testId)).toHaveAttribute(
+    const expectActiveHero = (hero: keyof typeof heroCanvases) => {
+      for (const [layerHero, canvasTestId] of Object.entries(heroCanvases)) {
+        expect(screen.getByTestId(canvasTestId).parentElement).toHaveAttribute(
           "aria-hidden",
           layerHero === hero ? "false" : "true",
         );

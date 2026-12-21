@@ -249,7 +249,9 @@ describe("Home canvas layers", () => {
     expect(context.stroke).toHaveBeenCalled();
 
     const staleFrame = runNextFrame(0);
+    const rafBeforeNextFrame = requestAnimationFrameMock.mock.calls.length;
     runNextFrame(16);
+    expect(requestAnimationFrameMock.mock.calls.length).toBeGreaterThan(rafBeforeNextFrame);
 
     fireEvent.mouseMove(canvas, { clientX: 227.6, clientY: 187.3 });
     runNextFrame(32);
@@ -257,25 +259,49 @@ describe("Home canvas layers", () => {
 
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
     const resizeObserver = FakeResizeObserver.instances.at(-1);
+    const clearBeforeResize = context.clearRect.mock.calls.length;
     resizeObserver?.trigger();
+    expect(context.clearRect.mock.calls.length).toBeGreaterThan(clearBeforeResize);
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
     resizeObserver?.trigger();
 
     const intersectionObserver = FakeIntersectionObserver.instances.at(-1);
     intersectionObserver?.trigger([]);
+    const cancelBeforePause = cancelAnimationFrameMock.mock.calls.length;
     intersectionObserver?.trigger([{ isIntersecting: false } as IntersectionObserverEntry]);
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforePause + 1);
+    const rafBeforeResume = requestAnimationFrameMock.mock.calls.length;
     intersectionObserver?.trigger([{ isIntersecting: true } as IntersectionObserverEntry]);
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeResume + 1);
 
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    const cancelBeforeVisibility = cancelAnimationFrameMock.mock.calls.length;
     fireEvent(document, new Event("visibilitychange"));
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeVisibility + 1);
     staleFrame?.(48);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    const rafBeforeVisible = requestAnimationFrameMock.mock.calls.length;
     fireEvent(document, new Event("visibilitychange"));
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeVisible + 1);
 
+    const cancelBeforeReducedMotion = cancelAnimationFrameMock.mock.calls.length;
     emitReducedMotion(true);
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeReducedMotion + 1);
+
+    context.arc.mockClear();
     fireEvent.mouseMove(canvas, { clientX: 227.6, clientY: 187.3 });
+    const hoverRadii = context.arc.mock.calls.map(([, , radius]) => radius as number);
+    context.arc.mockClear();
     fireEvent.mouseLeave(canvas);
+    const restRadii = context.arc.mock.calls.map(([, , radius]) => radius as number);
+    expect(hoverRadii.length).toBeGreaterThan(0);
+    expect(hoverRadii.reduce((sum, radius) => sum + radius, 0)).toBeGreaterThan(
+      restRadii.reduce((sum, radius) => sum + radius, 0),
+    );
+
+    const rafBeforeMotionRestored = requestAnimationFrameMock.mock.calls.length;
     emitReducedMotion(false);
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeMotionRestored + 1);
 
     unmount();
     expect(resizeObserver?.disconnect).toHaveBeenCalled();
@@ -293,13 +319,25 @@ describe("Home canvas layers", () => {
 
     const { unmount } = renderWithTheme(<ClothWireframeHero />);
     const staleFrame = runNextFrame(0);
+    const cancelBeforeHide = cancelAnimationFrameMock.mock.calls.length;
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
     fireEvent(document, new Event("visibilitychange"));
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeHide + 1);
     staleFrame?.(16);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    const rafBeforeShow = requestAnimationFrameMock.mock.calls.length;
     fireEvent(document, new Event("visibilitychange"));
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeShow + 1);
+
+    const cancelBeforeReducedMotion = cancelAnimationFrameMock.mock.calls.length;
+    const clearBeforeReducedMotion = context.clearRect.mock.calls.length;
     emitReducedMotion(true);
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeReducedMotion + 1);
+    expect(context.clearRect.mock.calls.length).toBe(clearBeforeReducedMotion + 1);
+
+    const rafBeforeMotionRestored = requestAnimationFrameMock.mock.calls.length;
     emitReducedMotion(false);
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeMotionRestored + 1);
     unmount();
   });
 
@@ -315,28 +353,47 @@ describe("Home canvas layers", () => {
     const { unmount } = renderWithTheme(<VoiceWaveHero active />);
     expect(context.stroke).toHaveBeenCalledTimes(7);
     runNextFrame(0);
+    const rafBeforeNextFrame = requestAnimationFrameMock.mock.calls.length;
     runNextFrame(16);
+    expect(requestAnimationFrameMock.mock.calls.length).toBeGreaterThan(rafBeforeNextFrame);
 
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
     const resizeObserver = FakeResizeObserver.instances.at(-1);
+    const clearBeforeResize = context.clearRect.mock.calls.length;
     resizeObserver?.trigger();
+    expect(context.clearRect.mock.calls.length).toBeGreaterThan(clearBeforeResize);
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
     resizeObserver?.trigger();
 
     const intersectionObserver = FakeIntersectionObserver.instances.at(-1);
     intersectionObserver?.trigger([]);
+    const cancelBeforePause = cancelAnimationFrameMock.mock.calls.length;
     intersectionObserver?.trigger([{ isIntersecting: false } as IntersectionObserverEntry]);
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforePause + 1);
+    const rafBeforeResume = requestAnimationFrameMock.mock.calls.length;
     intersectionObserver?.trigger([{ isIntersecting: true } as IntersectionObserverEntry]);
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeResume + 1);
 
     const staleFrame = runNextFrame(32);
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    const cancelBeforeHide = cancelAnimationFrameMock.mock.calls.length;
     fireEvent(document, new Event("visibilitychange"));
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeHide + 1);
     staleFrame?.(48);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    const rafBeforeShow = requestAnimationFrameMock.mock.calls.length;
     fireEvent(document, new Event("visibilitychange"));
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeShow + 1);
 
+    const cancelBeforeReducedMotion = cancelAnimationFrameMock.mock.calls.length;
+    const clearBeforeReducedMotion = context.clearRect.mock.calls.length;
     emitReducedMotion(true);
+    expect(cancelAnimationFrameMock.mock.calls.length).toBe(cancelBeforeReducedMotion + 1);
+    expect(context.clearRect.mock.calls.length).toBe(clearBeforeReducedMotion + 1);
+
+    const rafBeforeMotionRestored = requestAnimationFrameMock.mock.calls.length;
     emitReducedMotion(false);
+    expect(requestAnimationFrameMock.mock.calls.length).toBe(rafBeforeMotionRestored + 1);
 
     unmount();
     expect(resizeObserver?.disconnect).toHaveBeenCalled();
