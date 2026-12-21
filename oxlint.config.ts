@@ -107,7 +107,7 @@ export default defineConfig({
     "packages/design-system/dist/**",
   ],
   jsPlugins: ["./lint/plugin.ts"],
-  plugins: ["react"],
+  plugins: ["react", "typescript"],
   categories: {
     correctness: "error",
     suspicious: "off",
@@ -118,6 +118,7 @@ export default defineConfig({
     nursery: "off",
   },
   rules: {
+    "typescript/no-this-alias": "off",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "react/refs": "off",
@@ -165,6 +166,7 @@ export default defineConfig({
       ],
       rules: {
         "no-restricted-imports": restrictedImports([electronRestriction]),
+        "typescript/no-require-imports": ["error", { allow: ["^wordnet-db$"] }],
       },
     },
     {
@@ -172,6 +174,7 @@ export default defineConfig({
       excludeFiles: testExcludes,
       rules: {
         "no-restricted-imports": restrictedImports([electronRestriction, nodeBuiltinRestriction]),
+        "typescript/no-require-imports": "error",
       },
     },
     {
@@ -179,6 +182,7 @@ export default defineConfig({
       excludeFiles: testExcludes,
       rules: {
         "no-restricted-imports": restrictedImports([nodeBuiltinRestriction, zodRestriction]),
+        "typescript/no-require-imports": "error",
       },
     },
     {
@@ -186,6 +190,7 @@ export default defineConfig({
       excludeFiles: testExcludes,
       rules: {
         "no-restricted-imports": restrictedImports([electronRestriction]),
+        "typescript/no-require-imports": "error",
       },
     },
     {
@@ -193,6 +198,7 @@ export default defineConfig({
       excludeFiles: ["packages/shared/src/ipc-channels.ts", ...testExcludes],
       rules: {
         "no-restricted-imports": restrictedImports([electronRestriction, nodeBuiltinRestriction]),
+        "typescript/no-require-imports": "error",
       },
     },
     {
@@ -203,6 +209,7 @@ export default defineConfig({
           nodeBuiltinRestriction,
           zodRestriction,
         ]),
+        "typescript/no-require-imports": "error",
       },
     },
     {
@@ -210,6 +217,7 @@ export default defineConfig({
       excludeFiles: testExcludes,
       rules: {
         "no-restricted-imports": restrictedImports([electronRestriction]),
+        "typescript/no-require-imports": "error",
       },
     },
   ],

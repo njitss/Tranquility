@@ -1,5 +1,5 @@
 pre-commit:
-  parallel: true
+  parallel: false
   commands:
     biome:
       glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css}"
@@ -18,8 +18,10 @@ pre-commit:
         - "apps/desktop/src/renderer/src/**"
         - "packages/design-system/src/**"
         - "packages/design-system/ui-token-allowlist.json"
+        - "packages/design-system/scripts/build-tokens.mjs"
         - "packages/design-system/scripts/check-ui-tokens.mjs"
         - "packages/design-system/tokens/**"
+        - "packages/design-system/src/styles/generated/**"
       run: pnpm check:ui-tokens
     design-tokens:
       glob:

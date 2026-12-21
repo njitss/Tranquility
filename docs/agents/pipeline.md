@@ -6,9 +6,9 @@ Canonical reference for local hooks, CI, repository protections, security featur
 
 - The root workspace depends on `lefthook` and runs `"prepare": "lefthook install"`, so `pnpm install` installs the git pre-commit hook in fresh clones and agent worktrees.
 - Run `uv sync --directory services/inference` (or the README setup command) before committing Python changes so the Ruff environment is available.
-- `lefthook.yml` runs a parallel, staged-file pre-commit hook:
+- `lefthook.yml` runs a sequential, staged-file pre-commit hook:
   - Biome `check --write` fixes/formats staged JavaScript, TypeScript, JSON, and CSS files.
-  - Oxlint checks staged JavaScript and TypeScript files with the repository config, `--max-warnings 0`, and `--report-unused-disable-directives`.
+  - Oxlint checks staged JavaScript and TypeScript files with the repository config, `--max-warnings 0`, and `--report-unused-disable-directives`; boundary overrides include built-in `no-restricted-imports` and `no-require-imports`.
   - Ruff `check --fix` followed by `ruff format` fixes/formats staged Python files under `services/inference/`.
   - When relevant files are staged, the UI token guardrail and design-token freshness check run, and custom lint-rule fixture tests run for lint rule/config/suppression changes.
   - Biome and Ruff re-stage fixed files with `stage_fixed: true`; unfixable lint or parse errors reject the commit.
