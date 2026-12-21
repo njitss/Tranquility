@@ -22,6 +22,7 @@ function createHarness(
     isWorkerGroupAlive?: () => boolean;
     workerPid?: number | null;
     workerPidFile?: string;
+    electronExecPath?: string | null;
   } = {},
 ) {
   const children: FakeChild[] = [];
@@ -47,6 +48,7 @@ function createHarness(
     readWorkerPid,
     removeWorkerPidFile,
     workerPidFile: options.workerPidFile,
+    electronExecPath: options.electronExecPath,
     terminationTimeoutMs: options.terminationTimeoutMs ?? 1000,
     groupPollIntervalMs: options.groupPollIntervalMs ?? 10,
     command: process.execPath,
@@ -88,6 +90,17 @@ describe("dev supervisor", () => {
     harness.children[1]?.emit("close", 0, null);
     expect(harness.exit).toHaveBeenCalledTimes(1);
     expect(harness.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("passes the branded dev Electron executable through ELECTRON_EXEC_PATH", () => {
+    const harness = createHarness({
+      electronExecPath: "/tmp/Tranquility.app/Contents/MacOS/Electron",
+    });
+    harness.supervisor.start();
+    const options = harness.spawnFn.mock.calls[0]?.[2] as {
+      env: Record<string, string>;
+    };
+    expect(options.env.ELECTRON_EXEC_PATH).toBe("/tmp/Tranquility.app/Contents/MacOS/Electron");
   });
 
   it("resolves the local electron-vite dev CLI by default", () => {

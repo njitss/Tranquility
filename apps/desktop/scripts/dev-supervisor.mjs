@@ -78,6 +78,7 @@ export function createDevSupervisor(options = {}) {
   const spawnFn = options.spawnFn ?? spawn;
   const exit = options.exit ?? ((code) => process.exit(code));
   const log = options.log ?? ((message) => process.stdout.write(`${message}\n`));
+  const electronExecPath = options.electronExecPath ?? null;
   const terminationTimeoutMs = options.terminationTimeoutMs ?? 10_000;
   const groupPollIntervalMs = options.groupPollIntervalMs ?? 50;
   const killGroup = options.killGroup ?? process.platform !== "win32";
@@ -186,6 +187,7 @@ export function createDevSupervisor(options = {}) {
       cwd,
       env: {
         ...env,
+        ...(electronExecPath ? { ELECTRON_EXEC_PATH: electronExecPath } : {}),
         TRANQUILITY_DEV_RESTART: "1",
         TRANQUILITY_WORKER_PID_FILE: pidFile,
       },
@@ -308,7 +310,12 @@ export function createDevSupervisor(options = {}) {
 
 const invokedPath = process.argv[1];
 if (invokedPath && import.meta.url === pathToFileURL(resolve(invokedPath)).href) {
-  const supervisor = createDevSupervisor();
+  const require = createRequire(import.meta.url);
+  const { ensureDevElectronIdentity } = require("./ensure-dev-electron-identity.cjs");
+  const devIdentity = ensureDevElectronIdentity();
+  const supervisor = createDevSupervisor({
+    electronExecPath: devIdentity.executablePath,
+  });
   for (const signal of SUPERVISOR_SIGNALS) {
     process.on(signal, () => {
       supervisor.stop(signal);
