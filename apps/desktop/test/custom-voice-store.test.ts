@@ -745,6 +745,37 @@ describe("CustomVoiceStore", () => {
     expect(repo.listCustomVoices()).toEqual([]);
   });
 
+  it("reconciles tombstoned projections defensively without touching unrelated directories or failing when voicesDir is absent", async () => {
+    const { store, repo, voicesDir } = await openStore();
+    const created = store.create({
+      name: "Tombstoned Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes: createTestVoiceWav({ durationSec: 4 }),
+    });
+    const projectionDir = join(voicesDir, created.id);
+    expect(existsSync(join(projectionDir, "voice.json"))).toBe(true);
+    expect(repo.deleteCustomVoiceRecord(created.id)).toBe(true);
+    const unsafeDir = join(voicesDir, "bad..entry");
+    mkdirSync(unsafeDir);
+
+    chmodSync(projectionDir, 0o500);
+    try {
+      expect(() => store.reconcileProjections()).not.toThrow();
+    } finally {
+      chmodSync(projectionDir, 0o700);
+    }
+    expect(existsSync(join(projectionDir, "voice.json"))).toBe(true);
+    expect(existsSync(unsafeDir)).toBe(true);
+
+    store.reconcileProjections();
+    expect(existsSync(projectionDir)).toBe(false);
+    expect(existsSync(unsafeDir)).toBe(true);
+
+    rmSync(voicesDir, { recursive: true, force: true });
+    expect(() => store.reconcileProjections()).not.toThrow();
+  });
+
   it("creates the voices directory when absent and rejects invalid create metadata", async () => {
     const { repo, userDataDir } = await openRepository();
     const voicesDir = join(userDataDir, "missing-voices-dir");

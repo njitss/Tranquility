@@ -10,7 +10,10 @@ import {
   type StagedLibraryBackupBlob,
   stageLibraryBackupArchive,
 } from "./library-backup-archive.js";
-import type { LibraryBackupRestoreStoragePort } from "./library-backup-storage-port.js";
+import type {
+  LibraryBackupFormatVersion,
+  LibraryBackupRestoreStoragePort,
+} from "./library-backup-storage-port.js";
 import type {
   LibraryRestoreSyncHold,
   LibraryRestoreSyncPort,
@@ -37,11 +40,13 @@ export interface LibraryBackupRestoreServiceOptions {
   readonly pickArchivePath: LibraryBackupOpenPicker;
   readonly closeReadingRoomWindows: () => void | Promise<void>;
   readonly onLibraryChanged?: () => void;
+  readonly reconcileCustomVoices?: () => void;
   readonly sync?: LibraryRestoreSyncPort;
 }
 
 interface PendingRestore {
   readonly stagingDir: string;
+  readonly formatVersion: LibraryBackupFormatVersion;
   readonly records: LibraryBackupRecords;
   readonly stagedBlobs: readonly StagedLibraryBackupBlob[];
   readonly syncHold: LibraryRestoreSyncHold | null;
@@ -120,6 +125,7 @@ export class LibraryBackupRestoreService {
       const restoreToken = randomUUID();
       const pending: PendingRestore = {
         stagingDir,
+        formatVersion: staged.manifest.formatVersion,
         records: staged.records,
         stagedBlobs: staged.stagedBlobs,
         syncHold,
@@ -185,7 +191,9 @@ export class LibraryBackupRestoreService {
         });
       }
       await this.options.closeReadingRoomWindows();
-      this.options.storage.restoreLibraryBackup(pending.records);
+      this.options.storage.restoreLibraryBackup(pending.records, {
+        formatVersion: pending.formatVersion,
+      });
     } catch {
       await this.releaseFailedRestore(pending);
       return {
@@ -195,6 +203,11 @@ export class LibraryBackupRestoreService {
       };
     }
 
+    try {
+      this.options.reconcileCustomVoices?.();
+    } catch {
+      // Custom Voice projections are derived state; the restored Library stays committed.
+    }
     removeStagingDir(pending.stagingDir);
     try {
       this.options.onLibraryChanged?.();

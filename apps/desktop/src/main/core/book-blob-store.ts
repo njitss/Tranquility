@@ -167,6 +167,13 @@ export class BookBlobStore {
     return { sha256, path };
   }
 
+  putVoiceFromFile(sourcePath: string, sha256: string): { sha256: string; path: string } {
+    const normalized = assertSha256(sha256);
+    const path = this.getVoicePath(normalized);
+    copyAtomic(path, sourcePath);
+    return { sha256: normalized, path };
+  }
+
   deleteIfUnreferenced(
     kind: "epub" | "cover" | "voice",
     sha256: string,

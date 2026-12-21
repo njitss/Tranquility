@@ -12,13 +12,13 @@ export const STORAGE_SYNC_TOOLTIP_COPY =
 export const SYNC_BACKUP_SUMMARY = "Keep your Library in a local or synced folder.";
 
 export const LIBRARY_BACKUP_DESCRIPTION =
-  "Save a portable copy of your Library, or restore a backup file. Restoring replaces your current Library.";
+  "Save a portable copy of your Library, including Custom Voices, or restore a backup file. Restoring replaces your current Library.";
 
 export const RESTORE_LIBRARY_BACKUP_WARNING =
   "This replaces your current Library on this Mac and cannot be undone. Open Reading Room windows will close. If sync is active, the restored Library will sync afterward.";
 
 export const BACKUP_EXPORT_PENDING_COPY =
-  "Some book files are still downloading. Finish downloading them before backing up.";
+  "Some book or voice files are still downloading. Finish downloading them before backing up.";
 export const BACKUP_EXPORT_FAILED_COPY = "Couldn’t save the Library backup. Try again.";
 export const BACKUP_SAVED_COPY = "Library backup saved.";
 export const RESTORE_NEWER_BACKUP_COPY =

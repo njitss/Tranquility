@@ -6,7 +6,9 @@ import type { Book, LibrarySeedData } from "@tranquility/shared";
 import { SyncRecordsSchema } from "@tranquility/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { BookBlobStore } from "../src/main/core/book-blob-store.js";
+import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { SqliteLibraryRepository } from "../src/main/core/sqlite-library-repository.js";
+import { createTestVoiceWav } from "./helpers/custom-voice-fixtures.js";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -143,5 +145,57 @@ describe("SQLite Library backup storage source", () => {
     expect(JSON.stringify(source.records)).not.toContain("book-local-seed");
     expect(JSON.stringify(source.blobs)).not.toContain(coverTombstoneRecord.sha256);
     expect(sha256(epubA)).toBe(epubASha);
+  });
+
+  it("includes active Custom Voice audio blobs once per shared hash and excludes tombstoned voices", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    const repo = await SqliteLibraryRepository.open({
+      userDataDir,
+      blobStore,
+      seed: { books: [], collections: [], highlights: [], notes: [], bookmarks: [] },
+    });
+    repos.push(repo);
+    const voiceStore = new CustomVoiceStore({
+      voicesDir: join(userDataDir, "voices"),
+      repository: repo,
+    });
+    const sharedWav = createTestVoiceWav({ durationSec: 4, noise: true });
+    const sharedSha = sha256(sharedWav);
+    const first = voiceStore.create({
+      name: "First Voice",
+      language: "en",
+      source: "designed",
+      wavBytes: sharedWav,
+    });
+    const second = voiceStore.create({
+      name: "Second Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes: sharedWav,
+    });
+    const retiredWav = createTestVoiceWav({ durationSec: 5, noise: true });
+    const retiredSha = sha256(retiredWav);
+    const retired = voiceStore.create({
+      name: "Retired Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes: retiredWav,
+    });
+    expect(voiceStore.delete(retired.id)).toBe(true);
+    blobStore.putVoiceBytes(retiredWav);
+
+    const source = repo.readLibraryBackupSource();
+    const records = SyncRecordsSchema.parse(source.records);
+    expect(records.voices.map((voice) => voice.id).sort()).toEqual(
+      [first.id, second.id, retired.id].sort(),
+    );
+    expect(records.voices.find((voice) => voice.id === retired.id)?.deletedAt).not.toBeNull();
+    expect(
+      source.blobs
+        .filter((blob) => blob.kind === "voice")
+        .map((blob) => ({ kind: blob.kind, sha256: blob.sha256, path: blob.path })),
+    ).toEqual([{ kind: "voice", sha256: sharedSha, path: blobStore.getVoicePath(sharedSha) }]);
+    expect(source.blobs.some((blob) => blob.sha256 === retiredSha)).toBe(false);
   });
 });

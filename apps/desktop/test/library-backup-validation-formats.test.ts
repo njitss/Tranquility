@@ -53,7 +53,7 @@ describe("library backup validation formats", () => {
     }
     expect(result.manifest).toMatchObject({
       format: LIBRARY_BACKUP_FORMAT,
-      formatVersion: 5,
+      formatVersion: 6,
       createdAt: "2026-12-20T10:00:00.000Z",
     });
     expect(result.records.books.map((book) => book.id)).toEqual(["book-real"]);
@@ -69,12 +69,12 @@ describe("library backup validation formats", () => {
       "newer.zip",
       entriesWithManifest(parts, {
         ...parts.manifest,
-        formatVersion: 6,
+        formatVersion: 7,
         futureField: true,
       }),
     );
     const newer = await validateLibraryBackupArchive(newerPath);
-    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 6 });
+    expect(newer).toMatchObject({ status: "newer-format", formatVersion: 7 });
     if (newer.status === "newer-format") {
       expect(newer.message).toMatch(/newer version of Tranquility/i);
     }
@@ -106,6 +106,7 @@ describe("library backup validation formats", () => {
       narrationSettings: _narrationSettings,
       pronunciationEntries: _pronunciationEntries,
       spokenPlaces: _spokenPlaces,
+      voices: _voices,
       ...v1ExpectedRecords
     } = parts.records;
     const v1Records = {
@@ -142,6 +143,7 @@ describe("library backup validation formats", () => {
       narrationSettings: [],
       pronunciationEntries: [],
       spokenPlaces: [],
+      voices: [],
     });
     expect(v1.records.collections[0]?.parentId).toBeNull();
     expect(v1.records.highlightPalette.map((record) => record.id)).toEqual([
@@ -183,6 +185,7 @@ describe("library backup validation formats", () => {
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
+        voices: [],
       });
       expect(v2MissingArrays.records.collections[0]?.parentId).toBeNull();
     }
@@ -400,7 +403,7 @@ describe("library backup validation formats", () => {
 
     const sizeMismatchManifest = {
       ...parts.manifest,
-      records: { ...(parts.manifest.records as Record<string, unknown>), bytes: 1 },
+      records: { ...parts.manifest.records, bytes: 1 },
     };
     const sizeMismatchPath = writeArchive(
       dir,
@@ -415,7 +418,7 @@ describe("library backup validation formats", () => {
     const hashMismatchManifest = {
       ...parts.manifest,
       records: {
-        ...(parts.manifest.records as Record<string, unknown>),
+        ...parts.manifest.records,
         sha256: PLACEHOLDER_SHA,
       },
     };

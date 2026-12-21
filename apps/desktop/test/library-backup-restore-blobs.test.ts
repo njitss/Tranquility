@@ -205,6 +205,7 @@ describe("library backup restore blobs", () => {
           }),
         ],
       }),
+      { formatVersion: 6 },
     );
 
     expect(blobStore.hasEpub(sharedEpubSha)).toBe(true);
@@ -271,6 +272,7 @@ describe("library backup restore blobs", () => {
           }),
         ],
       }),
+      { formatVersion: 5 },
     );
 
     const restored = repo.exportSyncRecords();
@@ -330,6 +332,7 @@ describe("library backup restore blobs", () => {
             }),
           ],
         }),
+        { formatVersion: 6 },
       ),
     ).not.toThrow();
 
@@ -398,6 +401,7 @@ describe("library backup restore blobs", () => {
             },
           ],
         }),
+        { formatVersion: 6 },
       ),
     ).toThrow();
 
@@ -457,6 +461,7 @@ describe("library backup restore blobs", () => {
       emptyRecords({
         books: [makeArchiveBook("book-archive", { title: "Restored Content" })],
       }),
+      { formatVersion: 6 },
     );
 
     deviceB.writeSyncMerge(deviceA.repo.exportSyncRecords());
