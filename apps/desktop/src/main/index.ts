@@ -21,6 +21,7 @@ import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
   createDictationEngineForRuntime,
+  createNowPlayingAdapterForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
@@ -48,6 +49,7 @@ import {
   GoogleDriveTokenStore,
   createElectronSafeStorageCipher,
 } from "./core/google-drive-token-store.js";
+import { openICloudSettings } from "./core/icloud-drive.js";
 import { exportLibraryBackup } from "./core/library-backup-archive.js";
 import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
@@ -140,6 +142,10 @@ async function bootstrapApplication(): Promise<void> {
     headlessE2e: runtime.headlessE2e,
     helperPath,
     getLanguage: () => settingsStore.get().stt.language,
+  });
+  const nowPlayingAdapter = createNowPlayingAdapterForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath,
   });
 
   const updateService = new UpdateService({
@@ -258,6 +264,7 @@ async function bootstrapApplication(): Promise<void> {
       await mcpServer?.setEnabled(enabled);
     },
     getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
+    nowPlaying: nowPlayingAdapter ?? undefined,
   });
   cleanup.add("app-controller", () => appController.dispose());
 
@@ -385,6 +392,9 @@ async function bootstrapApplication(): Promise<void> {
       requesterBookId: request.requesterBookId,
     }),
   );
+  appController.setReadAloudCommandHandler((command) =>
+    readAloudCommandDispatcher.dispatch(command),
+  );
 
   if (runtime.headlessE2e) {
     const e2eGlobal = globalThis as typeof globalThis & {
@@ -488,6 +498,7 @@ async function bootstrapApplication(): Promise<void> {
       }
       return result;
     },
+    openICloudSettings: () => openICloudSettings(shell),
     getGoogleDriveAvailability: () => true,
     connectGoogleDrive: () =>
       googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),

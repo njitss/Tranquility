@@ -30,6 +30,7 @@ import {
   SyncSpokenPlaceRecordSchema,
   SyncStateSnapshotSchema,
   SyncStorageProviderSchema,
+  isICloudDriveFolderPath,
   pronunciationEntryId,
 } from "../src/index.js";
 import { IPC_CHANNELS } from "../src/ipc-channels.js";
@@ -994,6 +995,21 @@ describe("Sync state, folder, and storage settings contracts", () => {
     ).toBe(false);
   });
 
+  it("recognizes connected iCloud Drive folder paths by the CloudDocs container", () => {
+    expect(
+      isICloudDriveFolderPath("/Users/reader/Library/Mobile Documents/com~apple~CloudDocs"),
+    ).toBe(true);
+    expect(
+      isICloudDriveFolderPath(
+        "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs/Tranquility",
+      ),
+    ).toBe(true);
+    expect(isICloudDriveFolderPath("/Users/reader/Dropbox/Tranquility")).toBe(false);
+    expect(isICloudDriveFolderPath("/Users/reader/com~apple~CloudDocs-backup")).toBe(false);
+    expect(isICloudDriveFolderPath(null)).toBe(false);
+    expect(isICloudDriveFolderPath("")).toBe(false);
+  });
+
   it("declares dedicated sync IPC channels", () => {
     expect(IPC_CHANNELS.SYNC_STATE_GET).toBe("tranquility:sync:state-get");
     expect(IPC_CHANNELS.SYNC_STATE_CHANGED).toBe("tranquility:sync:state-changed");
@@ -1004,5 +1020,6 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
     expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
     expect(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS).toBe("tranquility:sync:list-remote-books");
+    expect(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS).toBe("tranquility:sync:open-icloud-settings");
   });
 });

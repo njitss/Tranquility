@@ -57,6 +57,7 @@ describe("preload bridge", () => {
     const { name, bridge } = electronPreloadMocks.getExposed();
     expect(name).toBe("tranquility");
     expect(bridge).not.toBeNull();
+    expect(bridge?.usesNativeNowPlaying).toBe(process.platform === "darwin");
 
     await bridge?.libraryCall?.({
       method: "moveCollection",
@@ -298,6 +299,7 @@ describe("preload bridge", () => {
 
     const { bridge } = electronPreloadMocks.getExposed();
     expect(bridge).not.toBeNull();
+    expect(bridge?.platform).toBe(process.platform);
 
     await bridge?.getSyncState?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_STATE_GET);
@@ -312,6 +314,11 @@ describe("preload bridge", () => {
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
       IPC_CHANNELS.SYNC_CONNECT,
       "/Users/tester/Drive",
+    );
+
+    await bridge?.openICloudSettings?.();
+    expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
+      IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS,
     );
 
     await bridge?.getGoogleDriveAvailability?.();

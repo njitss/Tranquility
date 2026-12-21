@@ -150,6 +150,25 @@ describe("Google Drive cloud sync documentation", () => {
     expect(readme).toMatch(/iCloud Drive and Another Folder/i);
   });
 
+  it("documents the guided iCloud Drive local-folder flow and ADR 0006", () => {
+    expect(doc).toMatch(/0006-icloud-drive-sync-uses-local-folder/);
+    expect(doc).toMatch(/com~apple~CloudDocs/);
+    expect(doc).toMatch(/System Settings → Apple Account → iCloud/);
+    expect(doc).toMatch(/Open iCloud Settings/);
+    expect(doc).toMatch(/x-apple\.systempreferences:/);
+    expect(doc).toMatch(/Check again/);
+    expect(doc).toMatch(/refocus|focus/i);
+    expect(doc).toMatch(/Sign in with Apple/);
+    expect(doc).toMatch(/no in-app Apple ID|never presents an account form/i);
+    expect(doc).toMatch(/iCloud-specific|iCloud Drive isn’t available/i);
+    expect(readme).toMatch(/com~apple~CloudDocs/);
+    expect(readme).toMatch(/System Settings → Apple Account → iCloud/);
+    expect(readme).toMatch(/Open iCloud Settings/);
+    expect(readme).toMatch(/Check again/);
+    expect(readme).toMatch(/0006-icloud-drive-sync-uses-local-folder|ADR 0006/);
+    expect(readme).toMatch(/no in-app Apple ID|without an account login/i);
+  });
+
   it("records the manual live-account verification gate alongside deterministic CI seams", () => {
     expect(doc).toMatch(/manual verification gate/i);
     expect(doc).toMatch(/no live Google credentials/i);

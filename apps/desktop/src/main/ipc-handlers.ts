@@ -65,6 +65,7 @@ export interface StorageSyncIpcPort {
   detectSyncFolders(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder(): Promise<SyncFolderPickResult>;
   connectSyncFolder(path: string): Promise<SyncConnectResult>;
+  openICloudSettings(): Promise<void>;
   getGoogleDriveAvailability(): boolean;
   connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect(): Promise<void>;
@@ -398,6 +399,12 @@ export function registerIpcHandlers(
       return unavailableSync();
     }
     return options.sync.connectSyncFolder(folderPath);
+  });
+  ipcMain.handle(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS, () => {
+    if (!options.sync) {
+      return unavailableSync();
+    }
+    return options.sync.openICloudSettings();
   });
   ipcMain.handle(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET, () => {
     if (!options.sync) {

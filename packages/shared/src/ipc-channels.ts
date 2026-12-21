@@ -61,6 +61,7 @@ export const IPC_CHANNELS = {
   SYNC_GOOGLE_DRIVE_CANCEL_CONNECT: "tranquility:sync:google-drive-cancel-connect",
   SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED: "tranquility:sync:google-drive-connect-phase-changed",
   SYNC_LIST_REMOTE_BOOKS: "tranquility:sync:list-remote-books",
+  SYNC_OPEN_ICLOUD_SETTINGS: "tranquility:sync:open-icloud-settings",
   SYNC_DISCONNECT: "tranquility:sync:disconnect",
   SYNC_SET_PAUSED: "tranquility:sync:set-paused",
   SYNC_NOW: "tranquility:sync:now",

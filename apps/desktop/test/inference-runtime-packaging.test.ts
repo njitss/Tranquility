@@ -764,6 +764,7 @@ describe("macOS packaging configuration", () => {
       "dictation",
       "dictation-request-speech",
       "inject",
+      "now-playing",
     ]) {
       expect(helper).toMatch(new RegExp(`case "${mode}":`));
     }
@@ -856,6 +857,7 @@ describe("macOS packaging configuration", () => {
       "Speech",
       "AVFAudio",
       "AVFoundation",
+      "MediaPlayer",
     ]) {
       expect(script).toContain(`-framework ${framework}`);
     }
@@ -898,13 +900,14 @@ describe("macOS dictation helper documentation", () => {
       "dictation",
       "dictation-request-speech",
       "inject",
+      "now-playing",
     ]) {
       expect(nativeReadme).toMatch(new RegExp(`\`${mode}(?:\`| )`));
     }
     expect(nativeReadme).toMatch(/arm64/);
     expect(nativeReadme).toMatch(/macOS 11/);
     expect(nativeReadme).toContain("minos 11.0");
-    for (const framework of ["Speech", "AVFAudio", "AVFoundation"]) {
+    for (const framework of ["Speech", "AVFAudio", "AVFoundation", "MediaPlayer"]) {
       expect(nativeReadme).toContain(framework);
     }
     expect(nativeReadme).toMatch(/single (binary|helper)/i);
@@ -930,6 +933,31 @@ describe("macOS dictation helper documentation", () => {
     expect(nativeReadme).toContain("dist/mac-arm64/Tranquility.app");
     expect(nativeReadme).toContain("APP=/Applications/Tranquility.app");
     expect(nativeReadme).toMatch(/before installing/i);
+  });
+
+  it("documents the native macOS Now Playing bridge and physical hardware verification gate", () => {
+    const helper = readFileSync(
+      path.join(desktopDir, "native/macos/tranquility-macos-helper.swift"),
+      "utf8",
+    );
+    expect(helper).toContain("MPNowPlayingInfoCenter");
+    expect(helper).toContain("MPRemoteCommandCenter");
+    expect(helper).toContain("nowPlayingProtocolVersion");
+    expect(nativeReadme).toContain("MPNowPlayingInfoCenter");
+    expect(nativeReadme).toContain("MPRemoteCommandCenter");
+    expect(nativeReadme).toContain("now-playing");
+    for (const topic of [
+      /keyboard media keys/i,
+      /AirPods|headphone inline/i,
+      /Control Center/,
+      /paused/i,
+      /hand-back/i,
+      /Spotify/,
+      /other audio/i,
+      /not interrupted|concurrently|duck/i,
+    ]) {
+      expect(nativeReadme).toMatch(topic);
+    }
   });
 
   it("documents the physical-macOS-only manual verification checklist without falsely automating it", () => {
