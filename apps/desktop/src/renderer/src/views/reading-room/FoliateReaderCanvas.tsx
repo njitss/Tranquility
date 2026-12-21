@@ -1,8 +1,4 @@
-import {
-  type ResolvedReaderRoleColors,
-  resolveTokenLength,
-  tokens,
-} from "@tranquility/design-system";
+import { type ResolvedReaderRoleColors, tokens } from "@tranquility/design-system";
 import {
   type Bookmark,
   type Chapter,
@@ -29,8 +25,8 @@ import {
   computeViewportProgressFraction,
   getFallbackReaderColors,
   getHighlightColorCss,
+  getHighlightShapeOptions,
   mapFoliateTocToChapters,
-  readDocumentRootFontSizePx,
   resolveChapterIdFromHref,
 } from "./foliate-helpers.js";
 import {
@@ -81,17 +77,6 @@ export function getTransientReadAloudOpacity(theme: "light" | "dark"): string {
       theme === "dark" ? "transient-read-aloud-opacity-dark" : "transient-read-aloud-opacity-light"
     ],
   );
-}
-
-function getTransientHighlightOptions() {
-  const rootFontSize = readDocumentRootFontSizePx();
-  const context = { rootFontSize };
-  return {
-    radius: resolveTokenLength(tokens.layout.reader["transient-highlight-radius"], context),
-    paddingX: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-x"], context),
-    paddingY: resolveTokenLength(tokens.layout.reader["transient-highlight-padding-y"], context),
-    fillLineGaps: true,
-  } as const;
 }
 
 interface FoliateHighlightOptions {
@@ -569,7 +554,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 formattingRef.current.effectiveReaderColors.selection,
               ),
               opacity: getTransientReadAloudOpacity(formattingRef.current.resolvedTheme),
-              ...getTransientHighlightOptions(),
+              ...getHighlightShapeOptions(),
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.
@@ -596,7 +581,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             target.overlayer.add(TRANSIENT_SEARCH_MATCH_KEY, range, drawFn, {
               color: getTransientSearchMatchColor(formattingRef.current.resolvedTheme),
               opacity: getTransientSearchMatchOpacity(formattingRef.current.resolvedTheme),
-              ...getTransientHighlightOptions(),
+              ...getHighlightShapeOptions(),
             });
           } catch {
             // Ignore detached range errors during rapid section transitions.
@@ -1108,8 +1093,8 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
             const detail = (
               event as CustomEvent<{
                 draw: (
-                  fn: (rects: DOMRect[], options?: { color?: string }) => SVGElement,
-                  opts?: { color?: string },
+                  fn: (rects: DOMRect[], options?: FoliateHighlightOptions) => SVGElement,
+                  opts?: FoliateHighlightOptions,
                 ) => void;
                 annotation: { color?: string };
               }>
@@ -1122,6 +1107,7 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
                 detail.annotation.color ?? "botanical-sage",
                 highlightPaletteRef.current,
               ),
+              ...getHighlightShapeOptions(),
             });
           });
 

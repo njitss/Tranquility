@@ -39,7 +39,7 @@ import {
   GoogleDriveOAuthClient,
   resolveGoogleDriveOAuthConfig,
 } from "./core/google-drive-oauth.js";
-import { GoogleDriveRemoteFilesLister } from "./core/google-drive-remote-files.js";
+import { GoogleDriveRemoteBooksLister } from "./core/google-drive-remote-books.js";
 import {
   GoogleDriveConnectionService,
   createGoogleDriveSyncTransportFactory,
@@ -473,7 +473,7 @@ async function bootstrapApplication(): Promise<void> {
     const storage = settingsStore.get().storage;
     return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
   };
-  const googleDriveRemoteFiles = new GoogleDriveRemoteFilesLister({
+  const googleDriveRemoteBooks = new GoogleDriveRemoteBooksLister({
     client: new GoogleDriveApiClient({
       getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
     }),
@@ -502,7 +502,7 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listGoogleDriveRemoteFiles: () => googleDriveRemoteFiles.listFiles(),
+    listRemoteBooks: () => googleDriveRemoteBooks.listBooks(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();

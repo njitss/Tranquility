@@ -132,10 +132,16 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/resumable/i);
     expect(doc).toMatch(/revoke/i);
     expect(doc).toMatch(/never deletes remote Tranquility data/i);
-    expect(doc).toMatch(/Read-only remote files view/i);
-    expect(doc).toMatch(/Remote files/);
+    expect(doc).toMatch(/Read-only Remote Books view/i);
+    expect(doc).toMatch(/Remote Books/);
+    expect(doc).toMatch(/See books stored in the cloud/);
+    expect(doc).toMatch(/Title — Author/);
+    expect(doc).not.toMatch(/Remote files/);
     expect(doc).toMatch(/read-only/i);
-    expect(readme).toMatch(/Remote files/);
+    expect(readme).toMatch(/Remote Books/);
+    expect(readme).toMatch(/See books stored in the cloud/);
+    expect(readme).toMatch(/Title — Author/);
+    expect(readme).not.toMatch(/Remote files/);
     expect(readme).toMatch(/read-only/i);
   });
 

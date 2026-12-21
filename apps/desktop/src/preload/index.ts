@@ -7,7 +7,6 @@ import type {
   DesktopAppState,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  GoogleDriveRemoteFilesResult,
   LibraryChangeEvent,
   LibraryRpcRequest,
   LoadModelRequest,
@@ -18,6 +17,7 @@ import type {
   ReadAloudChapterBoundaryRequest,
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
+  RemoteBooksResult,
   SetReadAloudSleepTimerRequest,
   SettingsSection,
   SyncStateSnapshot,
@@ -145,8 +145,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT),
   onGoogleDriveConnectPhaseChanged: (listener: (phase: GoogleDriveConnectPhase) => void) =>
     subscribeChannel(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED, listener),
-  listGoogleDriveRemoteFiles: (): Promise<GoogleDriveRemoteFilesResult> =>
-    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES),
+  listRemoteBooks: (): Promise<RemoteBooksResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS),
   disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
   setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
   syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),
