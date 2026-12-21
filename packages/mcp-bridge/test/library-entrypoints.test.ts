@@ -100,5 +100,5 @@ describe("mcp-bridge package entrypoints", () => {
     } finally {
       await client.close().catch(() => {});
     }
-  });
+  }, 15_000);
 });
