@@ -56,6 +56,11 @@ describe("ReadAloudFab", () => {
 
     const region = screen.getByRole("region", { name: /Read-Aloud playback controls/i });
     expect(region).toBeVisible();
+    const restIcon = Array.from(region.children).find(
+      (child) => child.getAttribute("aria-hidden") === "true",
+    );
+    expect(restIcon).toBeDefined();
+    expect(restIcon?.querySelector("svg")).not.toBeNull();
     expect(within(region).getByRole("button", { name: /Play Read-Aloud/i })).toBeInTheDocument();
     const expandedButtons = within(region).getAllByRole("button");
     expect(

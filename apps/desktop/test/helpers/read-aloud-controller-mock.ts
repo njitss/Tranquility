@@ -1,4 +1,5 @@
 import type {
+  EpubCfi,
   ReadAloudActiveChapterRequest,
   ReadAloudChapterBoundaryRequest,
 } from "@tranquility/shared";
@@ -15,8 +16,8 @@ export interface MockReadAloudControllerOptions {
     autoFollow: boolean;
     errorMessage: string | null;
     isUnsupportedLanguage: boolean;
-    activeCfi: null;
-    resumeCfi: null;
+    activeCfi: EpubCfi | null;
+    resumeCfi: EpubCfi | null;
     hasSpokenPlace?: boolean;
     spokenPlaceNotice?: string | null;
   }) => void;

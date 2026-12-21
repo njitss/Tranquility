@@ -440,6 +440,10 @@ export function resetReadingRoomSearchTestEnvironment(): void {
 }
 
 export function restoreReadingRoomSearchTestEnvironment(): void {
+  if (originalResizeObserver === undefined) {
+    Reflect.deleteProperty(globalThis, "ResizeObserver");
+    return;
+  }
   Object.defineProperty(globalThis, "ResizeObserver", {
     configurable: true,
     writable: true,

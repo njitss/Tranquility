@@ -1,19 +1,12 @@
-import {
-  DEFAULT_APP_SETTINGS,
-  DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
-  type DesktopAppState,
-  type OverlayViewState,
-  type TranquilityBridge,
-} from "@tranquility/shared";
+import { DEFAULT_APP_SETTINGS, type TranquilityBridge } from "@tranquility/shared";
 import { vi } from "vitest";
-import { createTestBridge } from "./bridge-factory.js";
+import { createTestBridge, createTestDesktopState } from "./bridge-factory.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./library-fixtures.js";
 import { createTestProviders } from "./provider-fixtures.js";
 
 export function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
   const providers = createTestProviders();
-  const desktopState = {
-    workerConnected: true,
+  const desktopState = createTestDesktopState({
     workerHealth: {
       status: "ok",
       version: "0.1.0",
@@ -29,41 +22,7 @@ export function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
       playback_state: "idle",
     },
     providers,
-    overlay: {
-      phase: "idle",
-      subtitle: null,
-      sessionId: null,
-      ownerBookId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: null,
-    } satisfies OverlayViewState,
-    permissions: {
-      microphone: "granted",
-      accessibility: "granted",
-      inputMonitoring: "granted",
-      postEvent: "granted",
-    },
-    readAloudShortcut: {
-      active: "Option+Fn",
-      optionFnAvailable: true,
-      fallbackAvailable: true,
-      optionFnReason: null,
-    },
-    dictation: {
-      engine: "mock",
-      api: "mock",
-      state: "ready",
-      reason: null,
-      requestedLanguage: "auto",
-      resolvedLocale: "en-US",
-      supportedLanguages: [],
-      shortcut: { status: "unavailable", accelerator: "Alt+Space", unavailableReason: null },
-    },
-    readAloudTimer: DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
-    modelDownloads: {},
-  } as unknown as DesktopAppState;
+  });
   const openSettings = vi.fn(async () => {});
   const bridge = createTestBridge(
     {
