@@ -7,7 +7,7 @@ export interface SettingsSubsectionHeaderProps {
   expanded: boolean;
   panelId: string;
   onToggle: () => void;
-  description: string;
+  description?: string;
   info?: ReactNode;
   buttonTestId?: string;
   leading?: ReactNode;
@@ -42,7 +42,7 @@ export function SettingsSubsectionHeader({
           aria-controls={panelId}
           onClick={onToggle}
           className={cn(
-            "group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change",
+            "group -ml-1.5 inline-flex min-w-0 cursor-pointer items-center justify-start gap-1.5 rounded-default px-1.5 py-1 text-left transition-colors duration-state-change",
             hoverClassName,
             focusVisibleClassName,
           )}
@@ -67,9 +67,11 @@ export function SettingsSubsectionHeader({
         </Button>
         {info}
       </div>
-      <Text variant="ui-sm" tone="muted">
-        {description}
-      </Text>
+      {description ? (
+        <Text variant="ui-sm" tone="muted">
+          {description}
+        </Text>
+      ) : null}
     </div>
   );
 }

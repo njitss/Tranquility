@@ -194,6 +194,34 @@ describe("DarwinNowPlayingAdapter", () => {
     ]);
   });
 
+  it("publishes availability changes as the helper becomes ready, exits, reconnects, and disposes", async () => {
+    vi.useFakeTimers();
+    const { adapter, children } = createHarness({ reconnectDelayMs: 100 });
+    const availability: boolean[] = [];
+    const unsubscribe = adapter.subscribeAvailability((available) => availability.push(available));
+    adapter.start(() => {});
+    const first = children[0];
+    expect(availability).toEqual([]);
+
+    first?.emitStdout(
+      `${JSON.stringify({ type: "ready", protocolVersion: 1, mode: "now-playing" })}\n`,
+    );
+    expect(availability).toEqual([true]);
+
+    first?.emit("exit", 1, null);
+    expect(availability).toEqual([true, false]);
+
+    vi.advanceTimersByTime(100);
+    children[1]?.emitStdout(
+      `${JSON.stringify({ type: "ready", protocolVersion: 1, mode: "now-playing" })}\n`,
+    );
+    expect(availability).toEqual([true, false, true]);
+
+    await adapter.dispose();
+    expect(availability).toEqual([true, false, true, false]);
+    unsubscribe();
+  });
+
   it("clears Now Playing and terminates the helper cleanly on dispose", async () => {
     const { adapter, children, spawnFn } = createHarness();
     adapter.start(() => {});

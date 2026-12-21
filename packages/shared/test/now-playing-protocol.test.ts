@@ -8,11 +8,15 @@ import {
   NowPlayingHelperReadyEventSchema,
   NowPlayingHelperRemoteCommandEventSchema,
   NowPlayingHelperUpdateCommandSchema,
+  READ_ALOUD_NOW_PLAYING_ARTIST,
+  READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
 } from "../src/index.js";
 
 describe("Read-Aloud Now Playing helper protocol contracts", () => {
   it("validates versioned update and clear commands with playback metadata", () => {
     expect(NOW_PLAYING_PROTOCOL_VERSION).toBe(1);
+    expect(READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE).toBe("Tranquility Read-Aloud");
+    expect(READ_ALOUD_NOW_PLAYING_ARTIST).toBe("Tranquility");
 
     expect(
       NowPlayingHelperUpdateCommandSchema.parse({
@@ -41,6 +45,17 @@ describe("Read-Aloud Now Playing helper protocol contracts", () => {
         artist: "Tranquility",
       }),
     ).toMatchObject({ state: "paused" });
+
+    expect(
+      NowPlayingHelperCommandSchema.parse({
+        type: "update",
+        protocolVersion: 1,
+        state: "playing",
+        title: "The lantern flickered.",
+        artist: "Tranquility",
+        ownerBookId: null,
+      }),
+    ).toMatchObject({ ownerBookId: null });
 
     expect(
       NowPlayingHelperClearCommandSchema.parse({

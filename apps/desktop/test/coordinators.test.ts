@@ -238,6 +238,7 @@ class FakeNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
     { type: "update"; presentation: ReadAloudNowPlayingPresentation } | { type: "clear" }
   > = [];
   private remoteListener: ((command: ReadAloudNowPlayingRemoteCommand) => void) | null = null;
+  private readonly availabilityListeners = new Set<(available: boolean) => void>();
 
   start(onRemoteCommand: (command: ReadAloudNowPlayingRemoteCommand) => void): void {
     this.started = true;
@@ -254,6 +255,23 @@ class FakeNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
 
   isAvailable(): boolean {
     return this.available;
+  }
+
+  subscribeAvailability(listener: (available: boolean) => void): () => void {
+    this.availabilityListeners.add(listener);
+    return () => {
+      this.availabilityListeners.delete(listener);
+    };
+  }
+
+  setAvailable(available: boolean): void {
+    if (this.available === available) {
+      return;
+    }
+    this.available = available;
+    for (const listener of [...this.availabilityListeners]) {
+      listener(available);
+    }
   }
 
   async dispose(): Promise<void> {
@@ -1962,6 +1980,20 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("publishes native Now Playing bridge availability in AppController state", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    nowPlaying.available = false;
+    const { controller } = await createHarness({ nowPlaying });
+
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(false);
+    nowPlaying.setAvailable(true);
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(true);
+    nowPlaying.setAvailable(false);
+    expect(controller.getState().nativeNowPlayingAvailable).toBe(false);
+
+    await controller.dispose();
+  });
+
   it("advertises Read-Aloud Now Playing across playback, sentence, pause, owner, and terminal state transitions", async () => {
     const nowPlaying = new FakeNowPlayingAdapter();
     const { controller, workerClient } = await createHarness({ nowPlaying });
@@ -2195,6 +2227,46 @@ describe("AppController & Coordinators", () => {
 
     nowPlaying.emitRemote("next");
     expect(sent).toHaveLength(3);
+
+    await controller.dispose();
+  });
+
+  it("clears the Read-Aloud sleep timer on native Now Playing stop using the owning book and expected session", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    const { controller, workerClient } = await createHarness({ nowPlaying });
+    workerClient.ttsState = "ready";
+    const sent: Array<{ bookId: string; message: ReadAloudCommandMessage }> = [];
+    const dispatcher = new ReadAloudCommandDispatcher({
+      getActivePlayback: () => controller.getActivePlayback(),
+      getLastOwnerPlayback: () => controller.getLastOwnerPlayback(),
+      getTerminalErrorPlayback: () => controller.getTerminalErrorPlayback(),
+      sendToReadingRoomWindow: (bookId, message) => {
+        sent.push({ bookId, message });
+        return bookId === "book-a";
+      },
+      dispatchGeneric: (command, options) =>
+        controller.dispatchGenericReadAloudCommand(
+          command,
+          options?.expectedSessionId,
+          options?.requesterBookId,
+        ),
+    });
+    controller.setReadAloudCommandHandler((command) => dispatcher.dispatch(command));
+
+    await controller.speak({ text: "Owner book sentence." }, "book-a");
+    expect(controller.setReadAloudSleepTimer({ mode: "15m" }, "book-a")).toMatchObject({
+      mode: "15m",
+      ownerBookId: "book-a",
+      ownerSessionId: "sess-1",
+    });
+
+    nowPlaying.emitRemote("stop");
+
+    await vi.waitFor(() => expect(controller.getState().readAloudTimer.mode).toBe("off"));
+    expect(sent).toEqual([
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-1" } },
+    ]);
+    expect(controller.getState().readAloudTimer.mode).toBe("off");
 
     await controller.dispose();
   });

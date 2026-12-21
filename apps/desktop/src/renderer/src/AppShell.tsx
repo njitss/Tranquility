@@ -183,7 +183,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
 
     const host = new WebAudioPlaybackHost({
-      mediaSession: bridge.usesNativeNowPlaying ? null : undefined,
+      mediaSessionFallbackEnabled: !bridge.usesNativeNowPlaying,
       onAck: (ack) => {
         void bridge.ackTtsSentence?.(ack)?.catch(() => {});
       },
@@ -214,6 +214,26 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     const unsubAudio = bridge.onTtsAudioFrame((frame) => {
       host.handleFrame(frame);
     });
+    const applyNativeNowPlayingAvailability = (available: boolean) => {
+      if (active) {
+        host.setMediaSessionFallbackEnabled(!available);
+      }
+    };
+    if (typeof bridge.getState === "function") {
+      void bridge
+        .getState()
+        .then((state) => {
+          if (typeof state?.nativeNowPlayingAvailable === "boolean") {
+            applyNativeNowPlayingAvailability(state.nativeNowPlayingAvailable);
+          }
+        })
+        .catch(() => {});
+    }
+    const unsubState = bridge.onStateChanged?.((state) => {
+      if (typeof state?.nativeNowPlayingAvailable === "boolean") {
+        applyNativeNowPlayingAvailability(state.nativeNowPlayingAvailable);
+      }
+    });
     const unsubPlaybackConfig = bridge.onTtsPlaybackConfigChanged?.((config) => {
       if (active && config) {
         playbackConfigRevision += 1;
@@ -235,6 +255,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     return () => {
       active = false;
       unsubAudio();
+      unsubState?.();
       unsubPlaybackConfig?.();
       host.dispose();
       if (audioHostRef.current === host) {

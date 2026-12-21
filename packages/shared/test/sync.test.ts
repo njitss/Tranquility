@@ -968,6 +968,7 @@ describe("Sync state, folder, and storage settings contracts", () => {
       "permission",
       "offline",
       "timeout",
+      "corrupt",
       "error",
     ] as const) {
       expect(RemoteBooksResultSchema.parse({ status: "error", reason })).toEqual({

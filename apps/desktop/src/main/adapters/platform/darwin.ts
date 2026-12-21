@@ -956,6 +956,8 @@ export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
   private onRemoteCommand: ((command: ReadAloudNowPlayingRemoteCommand) => void) | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private readyTimer: NodeJS.Timeout | null = null;
+  private readonly availabilityListeners = new Set<(available: boolean) => void>();
+  private lastNotifiedAvailability = false;
 
   constructor(options: DarwinNowPlayingAdapterOptions) {
     this.helperPath = options.helperPath;
@@ -975,6 +977,28 @@ export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
 
   isAvailable(): boolean {
     return !this.disposed && this.child !== null && this.ready;
+  }
+
+  subscribeAvailability(listener: (available: boolean) => void): () => void {
+    this.availabilityListeners.add(listener);
+    return () => {
+      this.availabilityListeners.delete(listener);
+    };
+  }
+
+  private notifyAvailabilityChanged(): void {
+    const available = this.isAvailable();
+    if (available === this.lastNotifiedAvailability) {
+      return;
+    }
+    this.lastNotifiedAvailability = available;
+    for (const listener of [...this.availabilityListeners]) {
+      try {
+        listener(available);
+      } catch {
+        // Availability observers are best-effort and must not affect helper state.
+      }
+    }
   }
 
   update(presentation: ReadAloudNowPlayingPresentation): void {
@@ -1048,6 +1072,7 @@ export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
     this.ready = false;
     this.buffer = "";
     this.clearReadyTimer();
+    this.notifyAvailabilityChanged();
   }
 
   private handleChildExit(child: ChildProcess): void {
@@ -1118,6 +1143,7 @@ export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
         }
         this.ready = true;
         this.clearReadyTimer();
+        this.notifyAvailabilityChanged();
         if (this.desiredPresentation) {
           this.writeCommand({
             type: "update",
@@ -1177,6 +1203,8 @@ export class DarwinNowPlayingAdapter implements ReadAloudNowPlayingAdapter {
     this.buffer = "";
     this.desiredPresentation = null;
     this.onRemoteCommand = null;
+    this.notifyAvailabilityChanged();
+    this.availabilityListeners.clear();
     if (!child) {
       this.disposePromise = Promise.resolve();
       return this.disposePromise;

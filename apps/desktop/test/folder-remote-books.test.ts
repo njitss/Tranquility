@@ -324,7 +324,7 @@ describe("FolderRemoteBooksLister", () => {
     fs.assertReadOnly();
   });
 
-  it("returns a calm empty list when the root, Tranquility, or devices folders are missing", async () => {
+  it("reports the connected root folder as unavailable and returns a calm empty list when only Tranquility or devices is missing", async () => {
     const missingRoot = new FakeFolderFs();
     const missingRootLister = new FolderRemoteBooksLister({
       folderPath: ROOT,
@@ -332,8 +332,8 @@ describe("FolderRemoteBooksLister", () => {
       isConnected: () => true,
     });
     await expect(missingRootLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+      status: "error",
+      reason: "offline",
     });
     missingRoot.assertReadOnly();
 
@@ -566,9 +566,30 @@ describe("FolderRemoteBooksLister", () => {
       isConnected: () => true,
     });
     await expect(onlyCorruptLister.listBooks()).resolves.toEqual({
-      status: "listed",
-      books: [],
+      status: "error",
+      reason: "corrupt",
     });
     onlyCorrupt.assertReadOnly();
+
+    const noReadableSnapshots = new FakeFolderFs();
+    noReadableSnapshots.seedRoot();
+    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-a.json"), "{not valid json");
+    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-empty.json"), "{}");
+    const wrongWriter = JSON.parse(snapshotText("device-other", [])) as { records: SyncRecords };
+    wrongWriter.records.books = [makeBook("book-wrong", "Wrong Device", "No One")];
+    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-b.json"), JSON.stringify(wrongWriter));
+    const future = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
+    future.formatVersion = 99;
+    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-future.json"), JSON.stringify(future));
+    const noReadableSnapshotsLister = new FolderRemoteBooksLister({
+      folderPath: ROOT,
+      fs: noReadableSnapshots,
+      isConnected: () => true,
+    });
+    await expect(noReadableSnapshotsLister.listBooks()).resolves.toEqual({
+      status: "error",
+      reason: "corrupt",
+    });
+    noReadableSnapshots.assertReadOnly();
   });
 });

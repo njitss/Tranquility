@@ -1,15 +1,7 @@
-import {
-  BookOpen,
-  Button,
-  ChevronDown,
-  ChevronRight,
-  Icon,
-  Input,
-  LoaderCircle,
-  cn,
-} from "@tranquility/design-system";
+import { BookOpen, Button, Icon, Input, LoaderCircle, cn } from "@tranquility/design-system";
 import type { RemoteBook, RemoteBooksErrorReason } from "@tranquility/shared";
 import { useEffect, useState } from "react";
+import { SettingsSubsectionHeader } from "./SettingsSubsectionHeader.js";
 import { REMOTE_BOOKS_LOADING_COPY } from "./storageCopy.js";
 
 export type RemoteBooksState =
@@ -66,27 +58,18 @@ export function RemoteBooksPanel({
   const filteredBooks = filterRemoteBooks(listedBooks, query);
 
   return (
-    <div
+    <section
+      aria-label="Remote Books"
       data-testid="remote-books"
       className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2"
     >
-      <Button
-        size="unstyled"
-        variant="utility"
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={onToggle}
-        className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center justify-start gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
-      >
-        <Icon icon={BookOpen} size="xs" className="text-on-surface-variant" />
-        <span className="font-label text-label-md text-on-surface">{triggerLabel}</span>
-        <Icon
-          icon={open ? ChevronDown : ChevronRight}
-          size="xs"
-          className="text-on-surface-variant"
-        />
-      </Button>
+      <SettingsSubsectionHeader
+        title={triggerLabel}
+        icon={BookOpen}
+        expanded={open}
+        panelId={panelId}
+        onToggle={onToggle}
+      />
       <div
         id={panelId}
         data-testid="remote-books-panel"
@@ -164,6 +147,6 @@ export function RemoteBooksPanel({
           </div>
         ) : null}
       </div>
-    </div>
+    </section>
   );
 }

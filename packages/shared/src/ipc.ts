@@ -146,6 +146,7 @@ export const DesktopAppStateSchema = z.object({
   readAloudTimer: ReadAloudSleepTimerSnapshotSchema.default(
     DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   ),
+  nativeNowPlayingAvailable: z.boolean().optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 
@@ -157,7 +158,12 @@ export interface TTSAudioStreamFrame {
 
 export interface TranquilityBridge {
   platform?: string;
-  /** Native macOS Now Playing bridge is authoritative over navigator.mediaSession when true. */
+  /**
+   * Initial native macOS Now Playing hint. The renderer defers to the live
+   * `DesktopAppState.nativeNowPlayingAvailable` value and keeps the
+   * navigator.mediaSession fallback enabled whenever the native bridge is absent
+   * or unavailable.
+   */
   readonly usesNativeNowPlaying?: boolean;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: PartialAppSettings): Promise<AppSettings>;

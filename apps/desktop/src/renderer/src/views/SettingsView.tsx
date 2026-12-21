@@ -511,6 +511,7 @@ export function SettingsView({
   const [pendingNavFocus, setPendingNavFocus] = useState<number | null>(null);
   const [syncState, setSyncState] = useState<SyncStateSnapshot>(NOT_CONNECTED_SYNC_STATE);
   const [syncCandidates, setSyncCandidates] = useState<SyncFolderCandidate[]>([]);
+  const syncCandidatesRequestSeq = useRef(0);
   const [syncConnecting, setSyncConnecting] = useState(false);
   const [syncConnectError, setSyncConnectError] = useState<SyncConnectErrorReason | null>(null);
   const wasOpenRef = useRef(false);
@@ -523,13 +524,17 @@ export function SettingsView({
     if (!bridge || typeof bridge.detectSyncFolders !== "function") {
       return [];
     }
+    const requestSeq = syncCandidatesRequestSeq.current + 1;
+    syncCandidatesRequestSeq.current = requestSeq;
     try {
       const nextCandidates = await bridge.detectSyncFolders();
-      if (Array.isArray(nextCandidates)) {
-        setSyncCandidates(nextCandidates);
-        return nextCandidates;
+      if (!Array.isArray(nextCandidates)) {
+        return [];
       }
-      return [];
+      if (requestSeq === syncCandidatesRequestSeq.current) {
+        setSyncCandidates(nextCandidates);
+      }
+      return nextCandidates;
     } catch {
       return [];
     }
@@ -741,19 +746,11 @@ export function SettingsView({
     if (!bridge || typeof bridge.detectSyncFolders !== "function") {
       return;
     }
-    let active = true;
-    void bridge
-      .detectSyncFolders()
-      .then((candidates) => {
-        if (active && candidates) {
-          setSyncCandidates(candidates);
-        }
-      })
-      .catch(() => {});
+    void refreshSyncCandidates();
     return () => {
-      active = false;
+      syncCandidatesRequestSeq.current += 1;
     };
-  }, [bridge]);
+  }, [bridge, refreshSyncCandidates]);
 
   useEffect(() => {
     if (!open || !bridge || typeof bridge.detectSyncFolders !== "function") {

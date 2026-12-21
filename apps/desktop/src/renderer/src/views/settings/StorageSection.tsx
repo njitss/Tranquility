@@ -24,6 +24,7 @@ import type {
   LibraryBackupPreview,
   LibraryBackupRestoreConfirmResult,
   LibraryBackupRestorePrepareResult,
+  RemoteBooksErrorReason,
   RemoteBooksResult,
   SyncConnectErrorReason,
   SyncConnectResult,
@@ -32,7 +33,7 @@ import type {
   SyncStateSnapshot,
 } from "@tranquility/shared";
 import { isICloudDriveFolderPath } from "@tranquility/shared";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { ConnectedSyncPanel } from "./ConnectedSyncPanel.js";
 import { LibraryBackupCard } from "./LibraryBackupCard.js";
@@ -113,6 +114,26 @@ interface StatusPresentation {
   busy: boolean;
 }
 
+type RemoteBooksProvider = "google-drive" | "icloud-drive" | "another-folder";
+
+const REMOTE_BOOKS_COPY: Record<
+  RemoteBooksProvider,
+  { emptyCopy: string; errorCopy: Record<RemoteBooksErrorReason, string> }
+> = {
+  "google-drive": {
+    emptyCopy: GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+    errorCopy: GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+  },
+  "icloud-drive": {
+    emptyCopy: ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+    errorCopy: ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+  },
+  "another-folder": {
+    emptyCopy: FOLDER_REMOTE_BOOKS_EMPTY_COPY,
+    errorCopy: FOLDER_REMOTE_BOOKS_ERROR_COPY,
+  },
+};
+
 function resolveStatus(
   syncState: SyncStateSnapshot,
   connecting: boolean,
@@ -186,7 +207,6 @@ export function StorageSection({
   const [connectingPath, setConnectingPath] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const connectInFlightRef = useRef(false);
-  const connectPathRef = useRef<((path: string) => Promise<void>) | null>(null);
   const checkingICloudRef = useRef(false);
   const [iCloudGuidanceOpen, setICloudGuidanceOpen] = useState(false);
   const [checkingICloud, setCheckingICloud] = useState(false);
@@ -243,7 +263,7 @@ export function StorageSection({
   const iCloudConnecting =
     effectiveConnecting &&
     (connectingPath === iCloudCandidate?.path || isICloudDriveFolderPath(connectingPath));
-  const remoteBooksProvider = !isConnected
+  const remoteBooksProvider: RemoteBooksProvider | null = !isConnected
     ? null
     : googleDriveConnected
       ? "google-drive"
@@ -255,18 +275,7 @@ export function StorageSection({
     : googleDriveConnected
       ? "google-drive"
       : `local-folder:${syncState.connectedFolderPath ?? ""}`;
-  const remoteBooksEmptyCopy =
-    remoteBooksProvider === "google-drive"
-      ? GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY
-      : remoteBooksProvider === "icloud-drive"
-        ? ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY
-        : FOLDER_REMOTE_BOOKS_EMPTY_COPY;
-  const remoteBooksErrorCopy =
-    remoteBooksProvider === "google-drive"
-      ? GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY
-      : remoteBooksProvider === "icloud-drive"
-        ? ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY
-        : FOLDER_REMOTE_BOOKS_ERROR_COPY;
+  const remoteBooksCopy = REMOTE_BOOKS_COPY[remoteBooksProvider ?? "another-folder"];
   const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
   const statusBadgeIcon = status.busy
     ? LoaderCircle
@@ -397,36 +406,38 @@ export function StorageSection({
     }
   };
 
-  const clearConnectError = () => {
+  const clearConnectError = useCallback(() => {
     setLocalConnectError(null);
     setGoogleDriveOutcome(null);
     onClearConnectError?.();
-  };
+  }, [onClearConnectError]);
 
-  const connectPath = async (path: string) => {
-    if (connectInFlightRef.current || connecting || googleDriveConnecting || isConnected) {
-      return;
-    }
-    connectInFlightRef.current = true;
-    setSubmitting(true);
-    setConnectingPath(path);
-    clearConnectError();
-    try {
-      const result = await onConnectFolder(path);
-      if (result.status === "connected") {
-        setLocalConnectError(null);
-      } else {
-        setLocalConnectError(result.reason);
+  const connectPath = useCallback(
+    async (path: string) => {
+      if (connectInFlightRef.current || connecting || googleDriveConnecting || isConnected) {
+        return;
       }
-    } catch {
-      setLocalConnectError("folder-unavailable");
-    } finally {
-      connectInFlightRef.current = false;
-      setSubmitting(false);
-      setConnectingPath(null);
-    }
-  };
-  connectPathRef.current = connectPath;
+      connectInFlightRef.current = true;
+      setSubmitting(true);
+      setConnectingPath(path);
+      clearConnectError();
+      try {
+        const result = await onConnectFolder(path);
+        if (result.status === "connected") {
+          setLocalConnectError(null);
+        } else {
+          setLocalConnectError(result.reason);
+        }
+      } catch {
+        setLocalConnectError("folder-unavailable");
+      } finally {
+        connectInFlightRef.current = false;
+        setSubmitting(false);
+        setConnectingPath(null);
+      }
+    },
+    [clearConnectError, connecting, googleDriveConnecting, isConnected, onConnectFolder],
+  );
 
   const handleConnectIcloudDrive = () => {
     if (connectFlowBusy || isConnected) {
@@ -478,8 +489,8 @@ export function StorageSection({
       return;
     }
     setICloudGuidanceOpen(false);
-    void connectPathRef.current?.(iCloudCandidate.path);
-  }, [iCloudGuidanceOpen, iCloudCandidate, isConnected, connectFlowBusy]);
+    void connectPath(iCloudCandidate.path);
+  }, [iCloudGuidanceOpen, iCloudCandidate, isConnected, connectFlowBusy, connectPath]);
 
   const handleConnectGoogleDrive = async () => {
     if (connectFlowBusy || isConnected) {
@@ -880,8 +891,8 @@ export function StorageSection({
                   remoteBooksOpen={remoteBooksOpen}
                   remoteBooksPanelId={remoteBooksPanelId}
                   remoteBooksState={remoteBooksState}
-                  remoteBooksEmptyCopy={remoteBooksEmptyCopy}
-                  remoteBooksErrorCopy={remoteBooksErrorCopy}
+                  remoteBooksEmptyCopy={remoteBooksCopy.emptyCopy}
+                  remoteBooksErrorCopy={remoteBooksCopy.errorCopy}
                   onToggleRemoteBooks={handleToggleRemoteBooks}
                   onRetryRemoteBooks={() => void loadRemoteBooks()}
                   onOpenICloudSettings={handleOpenICloudSettings}

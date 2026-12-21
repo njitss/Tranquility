@@ -193,6 +193,27 @@ describe("GoogleDriveRemoteBooksLister", () => {
     expect(client.count("createFolder")).toBe(0);
     expect(client.count("upload")).toBe(0);
     expect(client.count("update")).toBe(0);
+
+    const onlyCorrupt = new FakeGoogleDriveClient();
+    onlyCorrupt.seedFile(DEVICES_PATH, "device-bad.json", "{not-valid-json");
+    onlyCorrupt.seedFile(DEVICES_PATH, "device-empty.json", "{}");
+    const onlyCorruptFuture = JSON.parse(snapshotText("device-future", [])) as Record<
+      string,
+      unknown
+    >;
+    onlyCorruptFuture.formatVersion = 99;
+    onlyCorrupt.seedFile(DEVICES_PATH, "device-future.json", JSON.stringify(onlyCorruptFuture));
+    const onlyCorruptLister = new GoogleDriveRemoteBooksLister({
+      client: onlyCorrupt,
+      isConnected: () => true,
+    });
+    await expect(onlyCorruptLister.listBooks()).resolves.toEqual({
+      status: "error",
+      reason: "corrupt",
+    });
+    expect(onlyCorrupt.count("createFolder")).toBe(0);
+    expect(onlyCorrupt.count("upload")).toBe(0);
+    expect(onlyCorrupt.count("update")).toBe(0);
   });
 
   it("returns a calm empty list when Tranquility or devices folders are missing", async () => {

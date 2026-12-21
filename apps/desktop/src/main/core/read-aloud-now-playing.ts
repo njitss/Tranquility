@@ -1,12 +1,13 @@
-import type { ReadAloudCommand } from "@tranquility/shared";
+import {
+  READ_ALOUD_NOW_PLAYING_ARTIST,
+  READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+  type ReadAloudCommand,
+} from "@tranquility/shared";
 import type {
   ReadAloudNowPlayingAdapter,
   ReadAloudNowPlayingPresentation,
   ReadAloudNowPlayingRemoteCommand,
 } from "../adapters/interfaces.js";
-
-const FALLBACK_TITLE = "Tranquility Read-Aloud";
-const ARTIST = "Tranquility";
 
 export interface ReadAloudNowPlayingControllerOptions {
   bridge?: ReadAloudNowPlayingAdapter | null;
@@ -123,8 +124,8 @@ export class ReadAloudNowPlayingController {
     const artist = input.artist.trim();
     return {
       state: input.state,
-      title: title.length > 0 ? title : FALLBACK_TITLE,
-      artist: artist.length > 0 ? artist : ARTIST,
+      title: title.length > 0 ? title : READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+      artist: artist.length > 0 ? artist : READ_ALOUD_NOW_PLAYING_ARTIST,
       ownerBookId: input.ownerBookId,
     };
   }

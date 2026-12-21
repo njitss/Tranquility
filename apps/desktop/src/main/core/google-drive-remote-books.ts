@@ -12,7 +12,7 @@ import {
   GOOGLE_DRIVE_DEVICES_FOLDER_NAME,
   GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
 } from "./google-drive-transport.js";
-import { activeRemoteBooks } from "./remote-books.js";
+import { activeRemoteBooks, compareStrings } from "./remote-books.js";
 import type { SyncMergeRecordSet } from "./sync-merge.js";
 import { parseSyncSnapshotText } from "./sync-snapshot.js";
 
@@ -20,10 +20,6 @@ export interface GoogleDriveRemoteBooksListerOptions {
   client: GoogleDriveClient;
   isConnected?: () => boolean;
   signal?: AbortSignal;
-}
-
-function compareStrings(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function compareDriveFiles(a: GoogleDriveFile, b: GoogleDriveFile): number {
@@ -126,6 +122,8 @@ export class GoogleDriveRemoteBooksLister {
         .filter((file) => parseSnapshotFilename(file.name) !== null);
       const seenSnapshots = new Set<string>();
       const recordSets: SyncMergeRecordSet[] = [];
+      let readableSnapshots = 0;
+      let corruptSnapshots = 0;
       for (const snapshot of snapshots) {
         if (seenSnapshots.has(snapshot.name)) {
           continue;
@@ -146,8 +144,10 @@ export class GoogleDriveRemoteBooksLister {
           expectedWriterDeviceId: deviceId,
         });
         if (parsed.status !== "valid") {
+          corruptSnapshots += 1;
           continue;
         }
+        readableSnapshots += 1;
         recordSets.push(parsed.snapshot.records);
       }
       if (signal?.aborted) {
@@ -155,6 +155,9 @@ export class GoogleDriveRemoteBooksLister {
       }
       if (this.isConnected && !this.isConnected()) {
         return { status: "error", reason: "disconnected" };
+      }
+      if (readableSnapshots === 0 && corruptSnapshots > 0) {
+        return { status: "error", reason: "corrupt" };
       }
       return { status: "listed", books: activeRemoteBooks(recordSets) };
     } catch (error) {

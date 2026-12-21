@@ -4235,6 +4235,65 @@ describe("AppShell", () => {
     }
   });
 
+  it("enables renderer mediaSession fallback while native Now Playing is unavailable and disables it once native is ready", async () => {
+    const repository = createTestLibraryRepository();
+    const originalMediaSession = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    const mediaSession = {
+      metadata: null,
+      playbackState: "none",
+      setActionHandler: vi.fn(),
+    };
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: mediaSession,
+    });
+    let stateListener: ((state: DesktopAppState) => void) | null = null;
+    const getState = vi.fn(
+      async () => ({ nativeNowPlayingAvailable: false }) as unknown as DesktopAppState,
+    );
+    const onStateChanged = vi.fn((listener: (state: DesktopAppState) => void) => {
+      stateListener = listener;
+      return () => {
+        stateListener = null;
+      };
+    });
+    const { restore } = installBridgeMock({
+      usesNativeNowPlaying: true,
+      getState,
+      onStateChanged,
+      onTtsAudioFrame: vi.fn(() => () => {}),
+    });
+
+    try {
+      renderLibraryShell(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      await vi.waitFor(() => {
+        expect(mediaSession.setActionHandler).toHaveBeenCalledWith("play", expect.any(Function));
+      });
+      expect(mediaSession.setActionHandler).toHaveBeenCalledWith("stop", expect.any(Function));
+      expect(mediaSession.playbackState).toBe("none");
+      mediaSession.setActionHandler.mockClear();
+
+      act(() => {
+        stateListener?.({
+          nativeNowPlayingAvailable: true,
+        } as unknown as DesktopAppState);
+      });
+
+      expect(mediaSession.setActionHandler).toHaveBeenCalledWith("play", null);
+      expect(mediaSession.setActionHandler).toHaveBeenCalledWith("stop", null);
+      expect(mediaSession.playbackState).toBe("none");
+      expect(mediaSession.metadata).toBeNull();
+    } finally {
+      if (originalMediaSession) {
+        Object.defineProperty(navigator, "mediaSession", originalMediaSession);
+      } else {
+        Reflect.deleteProperty(navigator, "mediaSession");
+      }
+      restore();
+    }
+  });
+
   it("keeps native macOS Now Playing authoritative by not registering renderer mediaSession handlers", async () => {
     const repository = createTestLibraryRepository();
     let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;

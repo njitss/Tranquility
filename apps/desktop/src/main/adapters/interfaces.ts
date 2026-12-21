@@ -101,6 +101,8 @@ export interface ReadAloudNowPlayingAdapter {
   update(presentation: ReadAloudNowPlayingPresentation): void;
   clear(): void;
   dispose(): void | Promise<void>;
+  isAvailable?(): boolean;
+  subscribeAvailability?(listener: (available: boolean) => void): () => void;
 }
 
 export interface PlatformAdapterSet {

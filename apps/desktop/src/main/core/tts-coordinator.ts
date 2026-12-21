@@ -8,6 +8,8 @@ import {
   PronunciationDraftSchema,
   type PronunciationEntry,
   type ProviderDescriptor,
+  READ_ALOUD_NOW_PLAYING_ARTIST,
+  READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
   type ReadAloudCommand,
   type TTSAudioStreamFrame,
   type TTSControlRequest,
@@ -517,8 +519,8 @@ export class TTSQueueCoordinator {
     }
     observer({
       state: this.isPaused ? "paused" : "playing",
-      title: this.lastSubtitle ?? "Tranquility Read-Aloud",
-      artist: "Tranquility",
+      title: this.lastSubtitle ?? READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+      artist: READ_ALOUD_NOW_PLAYING_ARTIST,
       ownerBookId: this.activeOwnerBookId,
     });
   }

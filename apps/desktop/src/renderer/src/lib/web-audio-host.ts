@@ -1,9 +1,11 @@
-import type {
-  TTSAudioStreamFrame,
-  TTSControlRequest,
-  TTSPlaybackConfig,
-  TTSPlaybackProgress,
-  TTSStreamAck,
+import {
+  READ_ALOUD_NOW_PLAYING_ARTIST,
+  READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+  type TTSAudioStreamFrame,
+  type TTSControlRequest,
+  type TTSPlaybackConfig,
+  type TTSPlaybackProgress,
+  type TTSStreamAck,
 } from "@tranquility/shared";
 
 export interface AudioBufferLike {
@@ -61,6 +63,7 @@ export interface WebAudioHostOptions {
   onStop?: (expectedSessionId?: string) => void;
   onSentenceStart?: (progress: TTSPlaybackProgress) => void;
   mediaSession?: MediaSessionLike | null;
+  mediaSessionFallbackEnabled?: boolean;
   createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 }
 
@@ -294,7 +297,8 @@ export class WebAudioPlaybackHost {
   private readonly onControl: (request: TTSControlRequest) => void;
   private readonly onStop?: (expectedSessionId?: string) => void;
   private readonly onSentenceStart?: (progress: TTSPlaybackProgress) => void;
-  private readonly mediaSession: MediaSessionLike | null;
+  private mediaSession: MediaSessionLike | null;
+  private readonly allowDefaultMediaSession: boolean;
   private readonly createMediaMetadata?: (init: MediaMetadataInit) => MediaMetadata;
 
   private audioContext: AudioContextLike | null = null;
@@ -326,8 +330,13 @@ export class WebAudioPlaybackHost {
     this.onControl = options.onControl;
     this.onStop = options.onStop;
     this.onSentenceStart = options.onSentenceStart;
+    this.allowDefaultMediaSession = options.mediaSession === undefined;
     this.mediaSession =
-      options.mediaSession !== undefined ? options.mediaSession : defaultMediaSession();
+      options.mediaSession !== undefined
+        ? options.mediaSession
+        : options.mediaSessionFallbackEnabled === false
+          ? null
+          : defaultMediaSession();
     this.createMediaMetadata =
       options.createMediaMetadata ??
       (typeof MediaMetadata !== "undefined" ? (init) => new MediaMetadata(init) : undefined);
@@ -337,6 +346,31 @@ export class WebAudioPlaybackHost {
 
   getPlaybackState(): "idle" | "playing" | "paused" {
     return this.playbackState;
+  }
+
+  setMediaSessionFallbackEnabled(enabled: boolean): void {
+    if (!this.allowDefaultMediaSession || this.disposed) {
+      return;
+    }
+    const next = enabled ? defaultMediaSession() : null;
+    if (next === this.mediaSession) {
+      return;
+    }
+    this.unregisterMediaSessionHandlers();
+    this.mediaSession = next;
+    if (!next) {
+      return;
+    }
+    this.registerMediaSessionHandlers();
+    next.playbackState =
+      this.playbackState === "playing"
+        ? "playing"
+        : this.playbackState === "paused"
+          ? "paused"
+          : "none";
+    if (this.currentSentence) {
+      this.syncMediaSessionMetadata();
+    }
   }
 
   setPlaybackConfig(next: WebAudioPlaybackConfig): void {
@@ -732,8 +766,8 @@ export class WebAudioPlaybackHost {
       return;
     }
     this.mediaSession.metadata = this.createMediaMetadata({
-      title: this.currentSentence?.text || "Tranquility Read-Aloud",
-      artist: "Tranquility",
+      title: this.currentSentence?.text || READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+      artist: READ_ALOUD_NOW_PLAYING_ARTIST,
     });
   }
 
@@ -799,5 +833,6 @@ export class WebAudioPlaybackHost {
       this.mediaSession.setActionHandler(action, null);
     }
     this.mediaSession.playbackState = "none";
+    this.mediaSession.metadata = null;
   }
 }

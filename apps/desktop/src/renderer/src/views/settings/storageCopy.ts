@@ -49,6 +49,8 @@ export const GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason
     "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
   offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
   timeout: "Google Drive took too long to respond. Try again.",
+  corrupt:
+    "Books stored in Google Drive couldn’t be read because the remote files may be damaged. Try again.",
   error: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
 };
 
@@ -64,6 +66,8 @@ export const ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason
   offline:
     "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on, then try again.",
   timeout: "iCloud Drive took too long to respond. Try again.",
+  corrupt:
+    "Books stored in iCloud Drive couldn’t be read because the remote files may be damaged. Try again.",
   error: "Couldn’t load books stored in the cloud from iCloud Drive. Try again.",
 };
 
@@ -78,6 +82,8 @@ export const FOLDER_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, stri
   offline:
     "This folder isn’t available right now. Check that the sync folder is available, then try again.",
   timeout: "Reading this folder took too long. Try again.",
+  corrupt:
+    "Books stored in this folder couldn’t be read because the remote files may be damaged. Try again.",
   error: "Couldn’t load books stored in the cloud from this folder. Try again.",
 };
 
