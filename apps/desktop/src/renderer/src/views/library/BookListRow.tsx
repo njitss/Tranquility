@@ -1,5 +1,6 @@
 import {
   Book as BookIcon,
+  Button,
   Check,
   Icon,
   LoaderCircle,
@@ -79,12 +80,14 @@ export function BookListRow({
       onDragStart={(event) => onDragStart?.(book, event)}
       onDragEnd={onDragEnd}
       className={cn(
-        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
-        pending && "bg-surface-container-low/40 dark:bg-surface-container/40",
+        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low transition-colors duration-state-change ease-state-change",
+        pending && "bg-surface-container-low/40",
         selected && "bg-primary/10 ring-1 ring-inset ring-primary",
       )}
     >
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         type="button"
         onClick={(event) => {
           if (event.shiftKey) {
@@ -107,7 +110,7 @@ export function BookListRow({
             className={cn(
               "h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border",
               pending
-                ? "border-outline-variant/60 bg-surface-container-low/75 dark:bg-surface-container/60 text-primary"
+                ? "border-outline-variant/60 bg-surface-container-low/75 text-primary"
                 : "border-outline-variant/40",
             )}
             style={
@@ -138,7 +141,7 @@ export function BookListRow({
               aria-label={annotationLabel}
               className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
             >
-              <Icon icon={PenLine} size={13} />
+              <Icon icon={PenLine} size="xs" />
               <span>{book.annotationCount}</span>
             </span>
           ) : null}
@@ -157,7 +160,7 @@ export function BookListRow({
             </span>
           ) : null}
         </div>
-      </button>
+      </Button>
 
       <BookOptionsMenu
         book={book}

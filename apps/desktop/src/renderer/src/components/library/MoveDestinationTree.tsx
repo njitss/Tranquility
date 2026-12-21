@@ -1,4 +1,4 @@
-import { Check, Folder, Icon, cn } from "@tranquility/design-system";
+import { Check, Folder, Icon, Input, cn } from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
 import {
   type CollectionTreeNode,
@@ -45,6 +45,7 @@ export function MoveDestinationTree({
         return (
           <li key={collection.id} className="min-w-0">
             <label
+              htmlFor={`move-destination-${collection.id}`}
               title={
                 destinationAllowed
                   ? undefined
@@ -58,7 +59,8 @@ export function MoveDestinationTree({
                   : "hover:bg-surface-container cursor-pointer",
               )}
             >
-              <input
+              <Input
+                id={`move-destination-${collection.id}`}
                 type="radio"
                 name={moveDestinationGroupName}
                 value={collection.id}

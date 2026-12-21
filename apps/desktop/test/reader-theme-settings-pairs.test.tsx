@@ -578,7 +578,7 @@ describe("reader theme settings pairs", () => {
       "page background",
       "muted text",
       "text selection",
-      "Match macOS",
+      "System",
       "Paper",
       "Warm",
       "Obsidian",

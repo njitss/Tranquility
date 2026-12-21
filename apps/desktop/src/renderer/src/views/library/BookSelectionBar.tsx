@@ -5,6 +5,7 @@ import {
   Folder,
   FolderOpen,
   Icon,
+  IconButton,
   Input,
   Minus,
   Plus,
@@ -12,7 +13,6 @@ import {
   Text,
   Trash2,
   X,
-  buttonVariants,
   cn,
   tokens,
 } from "@tranquility/design-system";
@@ -201,12 +201,14 @@ export function BookSelectionBar({
         return (
           <li key={collection.id} className="min-w-0">
             <label
+              htmlFor={`book-selection-collection-${collection.id}`}
               className={cn(
                 "w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-within:outline-2 focus-within:outline-primary",
                 collectionBusy && "opacity-55 cursor-not-allowed",
               )}
             >
-              <input
+              <Input
+                id={`book-selection-collection-${collection.id}`}
                 type="checkbox"
                 checked={membership === "all"}
                 aria-checked={checked}
@@ -240,8 +242,8 @@ export function BookSelectionBar({
                     : "border-primary bg-primary text-on-primary",
                 )}
               >
-                {membership === "all" ? <Icon icon={Check} size={12} /> : null}
-                {membership === "some" ? <Icon icon={Minus} size={12} /> : null}
+                {membership === "all" ? <Icon icon={Check} size="xs" /> : null}
+                {membership === "some" ? <Icon icon={Minus} size="xs" /> : null}
               </span>
             </label>
             {children.length > 0 ? renderCollectionOptions(children, depth + 1) : null}
@@ -261,18 +263,19 @@ export function BookSelectionBar({
       <span className="font-label text-label-md text-on-surface">{selectedCount} selected</span>
       <div className="flex items-center gap-gutter-sm">
         <div className="relative">
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             ref={collectionMenuAnchorRef}
             type="button"
             aria-label={`Add to Collection for ${selectedBookLabel}`}
             aria-haspopup="dialog"
             aria-expanded={collectionMenuOpen}
             onClick={() => setCollectionMenuOpen(true)}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
             <Icon icon={Folder} size="sm" />
             <span>Add to Collection</span>
-          </button>
+          </Button>
 
           <Popover
             open={collectionMenuOpen}
@@ -293,7 +296,9 @@ export function BookSelectionBar({
               <Text as="p" variant="label-sm" tone="muted">
                 Add to Collection
               </Text>
-              <button
+              <IconButton
+                variant="ghost"
+                size="xs"
                 type="button"
                 aria-label="Close Add to Collection menu"
                 title="Close Add to Collection menu"
@@ -301,10 +306,10 @@ export function BookSelectionBar({
                   resetMenu();
                   collectionMenuAnchorRef.current?.focus();
                 }}
-                className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <Icon icon={X} size="xs" />
-              </button>
+              </IconButton>
             </div>
 
             {collections.length === 0 ? (
@@ -366,7 +371,9 @@ export function BookSelectionBar({
                   </div>
                 </form>
               ) : (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   ref={newCollectionButtonRef}
                   type="button"
                   aria-label="New Collection for selected books"
@@ -381,33 +388,33 @@ export function BookSelectionBar({
                 >
                   <Icon icon={Plus} size="xs" />
                   <span>New Collection</span>
-                </button>
+                </Button>
               )}
             </div>
           </Popover>
         </div>
 
-        <button
+        <Button
+          variant="utility"
+          size="sm"
           type="button"
           aria-label={`${deleteLabel} for ${selectedBookLabel}`}
           onClick={onDeleteBooks}
-          className={cn(
-            buttonVariants({ variant: "utility", size: "sm" }),
-            "text-error hover:bg-error-container/40",
-          )}
+          className="text-error hover:bg-error-container/40"
         >
           <Icon icon={Trash2} size="sm" />
           <span>{deleteLabel}</span>
-        </button>
+        </Button>
 
-        <button
+        <Button
+          variant="utility"
+          size="sm"
           type="button"
           aria-label={`Clear selection of ${selectedBookLabel}`}
           onClick={onClear}
-          className={buttonVariants({ variant: "utility", size: "sm" })}
         >
           Clear
-        </button>
+        </Button>
       </div>
 
       {newCollectionIconPickerOpen && creatingCollection ? (

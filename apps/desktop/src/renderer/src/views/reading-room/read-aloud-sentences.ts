@@ -66,8 +66,8 @@ const SKIP_SEMANTIC_TOKENS = new Set([
   "doc-pagelist",
 ]);
 
-const SUP_MARKER_REGEX = /^[\[\(\s]*(?:\d{1,4}|[*†‡§¶a-z])[\]\)\s]*$/i;
-const NUMERIC_MARKER_REGEX = /^[\[\(\s]*\d{1,4}[\]\)\s]*$/;
+const SUP_MARKER_REGEX = /^[[(\s]*(?:\d{1,4}|[*†‡§¶a-z])[\])\s]*$/i;
+const NUMERIC_MARKER_REGEX = /^[[(\s]*\d{1,4}[\])\s]*$/;
 const MARKER_TAGS = new Set([
   "SUP",
   "SPAN",

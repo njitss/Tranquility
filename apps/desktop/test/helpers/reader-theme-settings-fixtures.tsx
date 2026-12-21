@@ -3,7 +3,6 @@ import { fireEvent, screen } from "@testing-library/react";
 import {
   DEFAULT_READER_FORMATTING,
   type LibraryRpcRequest,
-  type PartialReaderFormatting,
   type ReaderFormatting,
   ReaderFormattingSchema,
 } from "@tranquility/shared";
