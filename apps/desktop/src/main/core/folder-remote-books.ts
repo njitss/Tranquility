@@ -5,11 +5,11 @@ import {
   TRANQUILITY_DIRECTORY_NAME,
   classifyProviderReadError,
   parseSnapshotFilename,
+  withTimeout,
 } from "./connected-folder-transport.js";
 import {
   type ProviderFileStats,
   type ProviderFileSystem,
-  ProviderFsError,
   getProviderErrorCode,
 } from "./provider-file-system.js";
 import { activeRemoteBooks } from "./remote-books.js";
@@ -25,44 +25,6 @@ export interface FolderRemoteBooksListerOptions {
 }
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 5000;
-
-function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolvePromise, rejectPromise) => {
-    let settled = false;
-    const timer = setTimeout(
-      () => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        rejectPromise(
-          new ProviderFsError("ETIMEDOUT", `Provider operation timed out after ${timeoutMs}ms.`),
-        );
-      },
-      Math.max(1, timeoutMs),
-    );
-    Promise.resolve()
-      .then(operation)
-      .then(
-        (value) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          resolvePromise(value);
-        },
-        (error) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          rejectPromise(error);
-        },
-      );
-  });
-}
 
 function isMissingError(error: unknown): boolean {
   return getProviderErrorCode(error).toUpperCase() === "ENOENT";
@@ -138,7 +100,7 @@ export class FolderRemoteBooksLister {
         rootStats = await this.call(() => this.fs.lstat(root));
       } catch (error) {
         if (isMissingError(error)) {
-          return { status: "listed", books: [] };
+          return { status: "error", reason: "offline" };
         }
         throw error;
       }
@@ -162,6 +124,8 @@ export class FolderRemoteBooksLister {
       }
 
       const recordSets: SyncMergeRecordSet[] = [];
+      let readableSnapshots = 0;
+      let corruptSnapshots = 0;
       for (const filename of [...entries].sort()) {
         const deviceId = parseSnapshotFilename(filename);
         if (!deviceId) {
@@ -201,13 +165,18 @@ export class FolderRemoteBooksLister {
           expectedWriterDeviceId: deviceId,
         });
         if (parsed.status !== "valid") {
+          corruptSnapshots += 1;
           continue;
         }
+        readableSnapshots += 1;
         recordSets.push(parsed.snapshot.records);
       }
       const beforeResult = this.connectionClosed(signal);
       if (beforeResult) {
         return beforeResult;
+      }
+      if (readableSnapshots === 0 && corruptSnapshots > 0) {
+        return { status: "error", reason: "corrupt" };
       }
       return { status: "listed", books: activeRemoteBooks(recordSets) };
     } catch (error) {

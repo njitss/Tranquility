@@ -649,6 +649,7 @@ export const RemoteBooksErrorReasonSchema = z.enum([
   "permission",
   "offline",
   "timeout",
+  "corrupt",
   "error",
 ]);
 export type RemoteBooksErrorReason = z.infer<typeof RemoteBooksErrorReasonSchema>;

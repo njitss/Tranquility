@@ -401,7 +401,7 @@ function isPackageLikePath(path: string): boolean {
   });
 }
 
-function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
+export function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolvePromise, rejectPromise) => {
     let settled = false;
     const timer = setTimeout(
