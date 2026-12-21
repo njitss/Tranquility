@@ -46,6 +46,10 @@ export interface CustomVoiceStoreCreateOptions {
   createdWith?: CustomVoiceProvenance | null;
 }
 
+export interface CustomVoiceReconcileResult {
+  readonly tombstonedVoiceIds: string[];
+}
+
 function readFourCC(bytes: Uint8Array, offset: number): string {
   return String.fromCharCode(
     bytes[offset] ?? 0,
@@ -283,28 +287,49 @@ export class CustomVoiceStore {
     }
   }
 
-  private reconcileActiveProjections(): void {
-    for (const stored of this.repository.listActiveStoredCustomVoices()) {
-      try {
-        if (this.projectionMatches(stored)) {
-          continue;
-        }
-        this.materializeProjection(
-          stored.voice,
-          this.repository.readCustomVoiceAudio(stored.voice.id),
-        );
-      } catch {
-        // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+  private reconcileActiveProjection(stored: StoredCustomVoice): void {
+    try {
+      if (this.projectionMatches(stored)) {
+        return;
       }
+      this.materializeProjection(
+        stored.voice,
+        this.repository.readCustomVoiceAudio(stored.voice.id),
+      );
+    } catch {
+      // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+    }
+  }
+
+  private reconcileTombstonedVoice(stored: StoredCustomVoice): void {
+    try {
+      this.removeProjection(stored.voice.id);
+    } catch {
+      // Projection cleanup is best-effort; sync must keep the merged Library data.
+    }
+    try {
+      this.repository.deleteUnreferencedCustomVoiceAudio(stored.audioSha256);
+    } catch {
+      // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
     }
   }
 
   /**
    * Materializes or updates derived worker bundles for active Custom Voices
-   * whose metadata or audio arrived through sync. Missing audio stays pending.
+   * whose metadata or audio arrived through sync, and removes projections and
+   * unreferenced local audio for synced tombstones. Missing audio stays pending.
    */
-  reconcileProjections(): void {
-    this.reconcileActiveProjections();
+  reconcileProjections(): CustomVoiceReconcileResult {
+    const tombstonedVoiceIds: string[] = [];
+    for (const stored of this.repository.listStoredCustomVoices()) {
+      if (stored.deletedAt === null) {
+        this.reconcileActiveProjection(stored);
+        continue;
+      }
+      tombstonedVoiceIds.push(stored.voice.id);
+      this.reconcileTombstonedVoice(stored);
+    }
+    return { tombstonedVoiceIds };
   }
 
   private backfillLegacyBundles(): void {
@@ -351,7 +376,7 @@ export class CustomVoiceStore {
         // Skip malformed or unreadable legacy bundles, matching the legacy list() behavior.
       }
     }
-    this.reconcileActiveProjections();
+    this.reconcileProjections();
   }
 
   list(): CustomVoice[] {
