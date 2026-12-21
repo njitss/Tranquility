@@ -563,6 +563,9 @@ export class AppController {
         delete nextDownloads[key];
       }
       this.setState({ modelDownloads: nextDownloads });
+      if (event.state === "ready") {
+        void this.refreshWorker();
+      }
       return;
     }
 

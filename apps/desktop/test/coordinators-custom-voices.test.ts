@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   cleanupControllerHarnessDirs,
@@ -32,12 +32,46 @@ function buildCustomVoiceWav(durationSec = 3.5): Uint8Array {
 afterEach(cleanupControllerHarnessDirs);
 
 describe("Custom Voices coordination", () => {
+  it("refreshes worker health when a Voice Design model download progress event completes", async () => {
+    const { controller, workerClient } = await createControllerHarness({
+      configureWorker: (worker) => {
+        worker.mockMode = false;
+      },
+    });
+    const downloadKey = "qwen3-tts-voice-design:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
+    expect(controller.getState().workerHealth?.mock_mode).toBe(false);
+    expect(controller.getState().workerHealth?.voice_design_model_installed).toBe(false);
+    const healthCallsBefore = workerClient.healthCalls;
+    const listProvidersBefore = workerClient.listProvidersCalls;
+
+    workerClient.voiceDesignModelInstalled = true;
+    workerClient.emitModelEvent({
+      type: "model_download_progress",
+      provider_id: "qwen3-tts-voice-design",
+      model_id: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      downloaded_bytes: 100,
+      total_bytes: 100,
+      percent: 100,
+      state: "ready",
+    });
+
+    await vi.waitFor(() => {
+      expect(controller.getState().workerHealth?.voice_design_model_installed).toBe(true);
+    });
+    expect(controller.getState().modelDownloads?.[downloadKey]).toBeUndefined();
+    expect(workerClient.healthCalls).toBe(healthCallsBefore + 1);
+    expect(workerClient.listProvidersCalls).toBe(listProvidersBefore + 1);
+    await controller.dispose();
+  });
+
   it("records Custom Voice provenance from the active Speech Engine and keeps it immutable on update", async () => {
     const { controller, workerClient } = await createControllerHarness({
       configureWorker: (worker) => {
+        worker.mockMode = false;
         worker.voiceDesignModelInstalled = true;
       },
     });
+    expect(controller.getState().workerHealth?.mock_mode).toBe(false);
     expect(controller.getState().workerHealth?.voice_design_model_installed).toBe(true);
     workerClient.voiceDesignModelInstalled = false;
     await controller.refreshWorker();

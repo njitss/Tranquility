@@ -220,6 +220,11 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     act(() => {
       emitState(state);
     });
+    expect(
+      within(screen.getByRole("button", { name: /Designed Voice/i })).queryByText(
+        "Model not installed",
+      ),
+    ).toBeNull();
 
     const installedCard = screen.getByRole("button", { name: /Cloned Installed/i });
     expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();

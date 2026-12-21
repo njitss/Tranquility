@@ -8,6 +8,7 @@ import {
   type CustomVoice,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
+  DesktopAppStateSchema,
   type HealthResponse,
   type ModelDescriptor,
   type ProviderDescriptor,
@@ -121,7 +122,7 @@ function createDefaultTtsProviders(): ProviderDescriptor[] {
 }
 
 export function createTestDesktopState(overrides: Partial<DesktopAppState> = {}): DesktopAppState {
-  return {
+  const base = DesktopAppStateSchema.parse({
     workerConnected: true,
     workerHealth: createTestWorkerHealth(),
     providers: {
@@ -150,8 +151,8 @@ export function createTestDesktopState(overrides: Partial<DesktopAppState> = {})
       optionFnReason: null,
     },
     modelDownloads: {},
-    ...overrides,
-  };
+  });
+  return { ...base, ...overrides };
 }
 
 export function createTestCustomVoice(overrides: Partial<CustomVoice> = {}): CustomVoice {
