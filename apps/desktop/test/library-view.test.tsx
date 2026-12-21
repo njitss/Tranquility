@@ -30,7 +30,7 @@ function testCollection(
   parentId: string | null,
   createdAt: string,
 ): Collection {
-  return { id, name, parentId, createdAt };
+  return { id, name, parentId, icon: null, createdAt };
 }
 
 function makeTestBook(
@@ -68,8 +68,8 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
   const unassignBooksFromCollection = vi.fn((bookIds: readonly string[], collectionId: string) =>
     inner.unassignBooksFromCollection(bookIds, collectionId),
   );
-  const renameCollection = vi.fn((collectionId: string, input: { name: string }) =>
-    inner.renameCollection(collectionId, input),
+  const updateCollection = vi.fn((collectionId: string, input: { name: string }) =>
+    inner.updateCollection(collectionId, input),
   );
   const deleteCollection = vi.fn((collectionId: string) => inner.deleteCollection(collectionId));
   const createCollection = vi.fn((input: CreateCollectionInput) => inner.createCollection(input));
@@ -77,6 +77,8 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
     inner.updateBook(bookId, patch),
   );
   const removeBook = vi.fn((bookId: string) => inner.removeBook(bookId));
+  const removeBooks = vi.fn((bookIds: readonly string[]) => inner.removeBooks(bookIds));
+  const undoLastBookRemoval = vi.fn(() => inner.undoLastBookRemoval());
   const importEpub = vi.fn((filePath?: string) => inner.importEpub(filePath));
   const importEpubs = vi.fn((filePaths?: string[]) => inner.importEpubs(filePaths));
 
@@ -85,7 +87,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
     getBook: (bookId) => inner.getBook(bookId),
     listCollections,
     createCollection,
-    renameCollection,
+    updateCollection,
     deleteCollection,
     assignBookToCollection,
     assignBooksToCollection,
@@ -93,6 +95,8 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
     unassignBooksFromCollection,
     updateBook,
     removeBook,
+    removeBooks,
+    undoLastBookRemoval,
     updateReadingProgress: (bookId, progress) => inner.updateReadingProgress(bookId, progress),
     getReaderFormatting: () => inner.getReaderFormatting(),
     updateReaderFormatting: (patch) => inner.updateReaderFormatting(patch),
@@ -122,7 +126,7 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
       listBooks,
       listCollections,
       createCollection,
-      renameCollection,
+      updateCollection,
       deleteCollection,
       assignBookToCollection,
       assignBooksToCollection,
@@ -130,6 +134,8 @@ function createFakeRepository(overrides?: Partial<LibrarySeedData>) {
       unassignBooksFromCollection,
       updateBook,
       removeBook,
+      removeBooks,
+      undoLastBookRemoval,
       importEpub,
       importEpubs,
     },
@@ -1408,6 +1414,85 @@ describe("LibraryView", () => {
     expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
     expect((await repository.getBook("book-sample-1"))?.collectionIds).toContain(created?.id);
+  });
+
+  it("stages an icon in the Add to Collection New Collection form and assigns the created Collection", async () => {
+    const { repository, spies } = createFakeRepository();
+
+    render(
+      <LibraryView
+        repository={repository}
+        primaryColor="#123456"
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+    fireEvent.click(within(collectionMenu).getByRole("button", { name: "New Collection" }));
+
+    const input = within(collectionMenu).getByLabelText("New Collection name");
+    const form = input.closest("form") as HTMLFormElement;
+    const iconButton = within(form).getByRole("button", { name: "Choose Collection icon" });
+    expect(iconButton.querySelector("svg.lucide-folder-open")).not.toBeNull();
+
+    fireEvent.click(iconButton);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change Collection icon New Collection",
+    });
+    expect(within(dialog).getByRole("textbox", { name: "Lucide icon hex color" })).toHaveValue(
+      "#123456",
+    );
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Change Collection icon New Collection" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(iconButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+    expect(screen.getByRole("dialog", { name: "Add to Collection" })).toBe(collectionMenu);
+    expect(screen.getByRole("dialog", { name: "Book options" })).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "  Poetry  " } });
+    fireEvent.click(iconButton);
+    const cancelDialog = await screen.findByRole("dialog", {
+      name: "Change Collection icon Poetry",
+    });
+    fireEvent.click(await within(cancelDialog).findByRole("button", { name: "Select emoji 🎨" }));
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Change Collection icon Poetry" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(iconButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+
+    fireEvent.submit(form);
+    await vi.waitFor(() => {
+      expect(spies.createCollection).toHaveBeenCalledWith({
+        name: "Poetry",
+        icon: { kind: "emoji", emoji: "📚" },
+      });
+    });
+    await vi.waitFor(() => {
+      expect(spies.assignBookToCollection).toHaveBeenCalledWith(
+        "book-sample-1",
+        expect.stringMatching(/^col-/),
+      );
+    });
+    const created = (await repository.listCollections()).find(
+      (collection) => collection.name === "Poetry",
+    );
+    expect(created?.icon).toEqual({ kind: "emoji", emoji: "📚" });
+    await vi.waitFor(() => {
+      const removeButton = within(collectionMenu).getByRole("button", {
+        name: "Remove from Poetry",
+      });
+      expect(removeButton.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
+    });
   });
 
   it("guards New Collection while post-create assignment is pending and restores focus afterward", async () => {
@@ -2716,6 +2801,457 @@ describe("LibraryView", () => {
     expect(within(secondRow).queryByRole("img", { name: "Selected" })).not.toBeInTheDocument();
   });
 
+  it("confirms single-book deletion from Backspace, restores focus on Escape, and undoes the removal", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const bookButton = within(card).getByRole("button", {
+      name: /Lanterns at Dusk by Clara Vance/,
+    });
+    fireEvent.click(bookButton, { metaKey: true });
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    const deleteBooksButton = within(bar).getByRole("button", {
+      name: "Delete Books for 1 selected book",
+    });
+    expect(deleteBooksButton).toHaveTextContent("Delete Books");
+
+    bookButton.focus();
+    fireEvent.keyDown(document, { key: "Backspace" });
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete “Lanterns at Dusk”?",
+    });
+    expect(dialog).toHaveTextContent(
+      "This removes the book and its annotations from your Library. You can re-import the EPUB file later.",
+    );
+    const cancelButton = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancelButton).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+    expect(bookButton).toHaveFocus();
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "1 selected",
+    );
+    expect(spies.removeBooks).not.toHaveBeenCalled();
+
+    deleteBooksButton.focus();
+    fireEvent.click(deleteBooksButton);
+    const confirmDialog = await screen.findByRole("alertdialog", {
+      name: "Delete “Lanterns at Dusk”?",
+    });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+
+    await vi.waitFor(() => {
+      expect(spies.removeBooks).toHaveBeenCalledWith(["book-sample-1"]);
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+    const undoButton = within(undoBanner).getByRole("button", { name: "Undo" });
+    expect(undoButton).toBeEnabled();
+
+    fireEvent.click(undoButton);
+    await vi.waitFor(() => {
+      expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("confirms multi-book deletion with count, guards keyboard shortcuts, and undoes via Cmd/Ctrl+Z", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Add to Collection/i }));
+    const collectionMenu = await screen.findByRole("dialog", {
+      name: "Add to Collection for 2 selected books",
+    });
+    fireEvent.keyDown(document, { key: "Delete" });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(collectionMenu).getByRole("button", { name: "Close Add to Collection menu" }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Add to Collection for 2 selected books" }),
+      ).not.toBeInTheDocument();
+    });
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      fireEvent.keyDown(input, { key: "Delete" });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(spies.removeBooks).not.toHaveBeenCalled();
+    } finally {
+      input.remove();
+    }
+
+    fireEvent.keyDown(document, { key: "Delete" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete 2 books?" });
+    expect(dialog).toHaveTextContent(
+      "This removes 2 books and their annotations from your Library. You can re-import the EPUB files later.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    await vi.waitFor(() => {
+      expect(spies.removeBooks).toHaveBeenCalledWith(["book-sample-1", "book-sample-4"]);
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 2 books.");
+
+    const undoInput = document.createElement("input");
+    document.body.appendChild(undoInput);
+    try {
+      undoInput.focus();
+      fireEvent.keyDown(undoInput, { key: "z", metaKey: true });
+      expect(spies.undoLastBookRemoval).not.toHaveBeenCalled();
+    } finally {
+      undoInput.remove();
+    }
+
+    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    await vi.waitFor(() => {
+      expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("disables confirmation actions and dismissal while a batch delete is in flight", async () => {
+    const { repository, spies } = createFakeRepository();
+    let resolveRemove: (() => void) | undefined;
+    spies.removeBooks.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRemove = resolve;
+        }),
+    );
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(within(card).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
+    fireEvent.click(within(bar).getByRole("button", { name: /Delete Books for/ }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete “Lanterns at Dusk”?",
+    });
+    const cancelButton = within(dialog).getByRole("button", { name: "Cancel" });
+    const confirmButton = within(dialog).getByRole("button", { name: "Delete" });
+    fireEvent.click(confirmButton);
+
+    await vi.waitFor(() => {
+      expect(spies.removeBooks).toHaveBeenCalledTimes(1);
+    });
+    expect(cancelButton).toBeDisabled();
+    expect(confirmButton).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    {
+      const backdrop = dialog.parentElement;
+      if (!backdrop) {
+        throw new Error("Expected modal backdrop");
+      }
+      fireEvent.mouseDown(backdrop);
+      fireEvent.click(backdrop);
+    }
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    fireEvent.click(cancelButton);
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+
+    await act(async () => {
+      resolveRemove?.();
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Deleted 1 book.");
+    expect(spies.removeBooks).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps selection retryable after a failed batch delete and keeps undo available after a failed undo", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const getBar = () => screen.getByRole("toolbar", { name: "Book selection actions" });
+    spies.removeBooks.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.click(within(getBar()).getByRole("button", { name: /Delete Books for/ }));
+    let dialog = await screen.findByRole("alertdialog", { name: "Delete 2 books?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to delete selected books/i);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(getBar()).toHaveTextContent("2 selected");
+    expect(screen.getByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    fireEvent.click(within(getBar()).getByRole("button", { name: /Delete Books for/ }));
+    dialog = await screen.findByRole("alertdialog", { name: "Delete 2 books?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    let undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 2 books.");
+
+    spies.undoLastBookRemoval.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Unable to undo book removal/i);
+    expect(screen.getByRole("status")).toHaveTextContent("Deleted 2 books.");
+    expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+    undoBanner = screen.getByRole("status");
+    const retryUndo = within(undoBanner).getByRole("button", { name: "Undo" });
+    expect(retryUndo).toBeEnabled();
+
+    fireEvent.click(retryUndo);
+    await vi.waitFor(() => {
+      expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("supersedes the previous undo banner when another batch is deleted", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const paperCard = await screen.findByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(
+      within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
+        name: /Delete Books for/,
+      }),
+    );
+    let dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Deleted 1 book.");
+
+    const lanternsCard = screen.getByRole("article", { name: "Lanterns at Dusk" });
+    const harborCard = screen.getByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(harborCard).getByRole("button", { name: /Harbor Sketches by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(
+      within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
+        name: /Delete Books for/,
+      }),
+    );
+    dialog = await screen.findByRole("alertdialog", { name: "Delete 2 books?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
+    });
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 2 books.");
+    fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => {
+      expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Harbor Sketches" })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+  });
+
+  it("keeps delete and undo success feedback when the refresh callback rejects", async () => {
+    const { repository } = createFakeRepository();
+    const onLibraryMutated = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Refresh failed"))
+      .mockRejectedValueOnce(new Error("Refresh failed"));
+    render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+        onLibraryMutated={onLibraryMutated}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(
+      within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
+        name: /Delete Books for/,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+    expect(onLibraryMutated).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(onLibraryMutated).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("clears a stale undo banner when an import restores a removed book", async () => {
+    const { repository, spies } = createFakeRepository();
+    const restoredBook = await repository.getBook("book-sample-4");
+    if (!restoredBook) {
+      throw new Error("Expected fixture book");
+    }
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(
+      within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
+        name: /Delete Books for/,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+
+    spies.importEpubs.mockResolvedValueOnce({
+      status: "completed",
+      results: [
+        {
+          status: "restored",
+          book: restoredBook,
+          filePath: "/tmp/paper-and-ink.epub",
+          message: 'Restored "Paper and Ink" to your Library.',
+        },
+      ],
+      message: "Processed 1 file.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Import EPUB/i }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    });
+    const statusBanner = screen.getByRole("status");
+    expect(statusBanner).toHaveTextContent("Restored");
+    expect(within(statusBanner).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(spies.undoLastBookRemoval).not.toHaveBeenCalled();
+  });
+
+  it("clears a stale undo banner without error when undo finds nothing to restore", async () => {
+    const { repository, spies } = createFakeRepository();
+    spies.undoLastBookRemoval.mockResolvedValueOnce([]);
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(
+      within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
+        name: /Delete Books for/,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+
+    fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+    expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+  });
+
+  it("keeps single Remove Book success when the refresh callback rejects", async () => {
+    const { repository } = createFakeRepository();
+    const onLibraryMutated = vi.fn().mockRejectedValueOnce(new Error("Refresh failed"));
+    render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId={null}
+        onOpenBook={vi.fn()}
+        onLibraryMutated={onLibraryMutated}
+      />,
+    );
+
+    const card = await screen.findByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Remove Book/i }));
+    const dialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Remove$/i }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onLibraryMutated).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the selection bar above the Library content only while books are selected and clears it via Clear", async () => {
     const { repository } = createFakeRepository();
     const onOpenBook = vi.fn();
@@ -3605,10 +4141,17 @@ describe("LibraryView", () => {
     const clearButton = within(bar).getByRole("button", {
       name: "Clear selection of 2 selected books",
     });
+    const deleteBooksButton = within(bar).getByRole("button", {
+      name: "Delete Books for 2 selected books",
+    });
     addButton.focus();
     expect(addButton).toHaveFocus();
     await user.tab();
+    expect(deleteBooksButton).toHaveFocus();
+    await user.tab();
     expect(clearButton).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(deleteBooksButton).toHaveFocus();
     await user.tab({ shift: true });
     expect(addButton).toHaveFocus();
 
@@ -3687,5 +4230,202 @@ describe("LibraryView", () => {
       ).not.toBeInTheDocument();
     });
     expect(screen.getByRole("region", { name: "Library" })).toHaveFocus();
+  });
+  it("renders custom Collection icons on the parent heading, breadcrumbs, and child section pills with display-only interactions", async () => {
+    const collections: Collection[] = [
+      {
+        ...testCollection("col-field", "Field Notes", null, "2026-11-01T10:00:00.000Z"),
+        icon: { kind: "lucide", name: "book-open", color: null },
+      },
+      testCollection("col-plain-parent", "Plain Parent", null, "2026-11-01T11:00:00.000Z"),
+      {
+        ...testCollection("col-arch", "Architecture", "col-field", "2026-11-02T10:00:00.000Z"),
+        icon: { kind: "lucide", name: "book-open", color: null },
+      },
+      {
+        ...testCollection("col-colored", "Colored", "col-field", "2026-11-03T10:00:00.000Z"),
+        icon: { kind: "lucide", name: "star", color: "#3a7d44" },
+      },
+      {
+        ...testCollection("col-emoji", "Emoji", "col-field", "2026-11-04T10:00:00.000Z"),
+        icon: { kind: "emoji", emoji: "📚" },
+      },
+      testCollection("col-plain", "Plain", "col-field", "2026-11-05T10:00:00.000Z"),
+    ];
+    const { repository } = createFakeRepository({ collections, books: [] });
+    const onSelectCollection = vi.fn();
+    const { rerender } = render(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-field"
+        collections={collections}
+        onOpenBook={vi.fn()}
+        onSelectCollection={onSelectCollection}
+      />,
+    );
+
+    const heading = await screen.findByRole("heading", { name: "Field Notes" });
+    await vi.waitFor(() => {
+      const icon = heading.querySelector("svg.lucide-book-open");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("text-primary");
+    });
+
+    const architecturePill = screen.getByRole("button", { name: "Architecture" });
+    await vi.waitFor(() => {
+      const icon = architecturePill.querySelector("svg.lucide-book-open");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("text-primary");
+    });
+    const coloredPill = screen.getByRole("button", { name: "Colored" });
+    await vi.waitFor(() => {
+      const icon = coloredPill.querySelector("svg.lucide-star");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveAttribute("stroke", "#3a7d44");
+      expect(icon).not.toHaveClass("text-primary");
+    });
+    const emojiPill = screen.getByRole("button", { name: "Emoji" });
+    const emojiIcon = emojiPill.querySelector('[data-collection-icon="emoji"]');
+    expect(emojiIcon).toHaveTextContent("📚");
+    expect(emojiIcon).not.toHaveClass("text-primary");
+    const plainPill = screen.getByRole("button", { name: "Plain" });
+    expect(plainPill.querySelector("svg")).toBeNull();
+    expect(plainPill.querySelector("[data-collection-icon]")).toBeNull();
+
+    fireEvent.click(coloredPill);
+    expect(onSelectCollection).toHaveBeenCalledWith("col-colored");
+    expect(
+      screen.queryByRole("dialog", { name: /Change Collection icon/ }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-arch"
+        collections={collections}
+        onOpenBook={vi.fn()}
+        onSelectCollection={onSelectCollection}
+      />,
+    );
+    const architectureHeading = await screen.findByRole("heading", { name: "Architecture" });
+    await vi.waitFor(() => {
+      const icon = architectureHeading.querySelector("svg.lucide-book-open");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("text-primary");
+    });
+    const breadcrumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(
+      within(breadcrumb)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(["Field Notes", "Architecture"]);
+    const ancestorButton = within(breadcrumb).getByRole("button", { name: "Field Notes" });
+    await vi.waitFor(() => {
+      const icon = ancestorButton.querySelector("svg.lucide-book-open");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("text-primary");
+    });
+    const currentCrumb = within(breadcrumb).getByText("Architecture");
+    expect(currentCrumb.querySelector("svg.lucide-book-open")).not.toBeNull();
+    fireEvent.click(ancestorButton);
+    expect(onSelectCollection).toHaveBeenLastCalledWith("col-field");
+    expect(
+      screen.queryByRole("dialog", { name: /Change Collection icon/ }),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-emoji"
+        collections={collections}
+        onOpenBook={vi.fn()}
+        onSelectCollection={onSelectCollection}
+      />,
+    );
+    const emojiHeading = await screen.findByRole("heading", { name: "Emoji" });
+    const headingEmoji = emojiHeading.querySelector('[data-collection-icon="emoji"]');
+    expect(headingEmoji).toHaveTextContent("📚");
+    expect(headingEmoji).not.toHaveClass("text-primary");
+    const emojiBreadcrumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    const emojiCrumb = within(emojiBreadcrumb).getByText("Emoji");
+    const crumbEmoji = emojiCrumb.querySelector('[data-collection-icon="emoji"]');
+    expect(crumbEmoji).toHaveTextContent("📚");
+    expect(crumbEmoji).not.toHaveClass("text-primary");
+
+    rerender(
+      <LibraryView
+        repository={repository}
+        activeCollectionId="col-plain-parent"
+        collections={collections}
+        onOpenBook={vi.fn()}
+        onSelectCollection={onSelectCollection}
+      />,
+    );
+    const plainHeading = await screen.findByRole("heading", { name: "Plain Parent" });
+    expect(plainHeading.querySelector("svg")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
+  });
+
+  it("renders custom Collection icons in the Add to Collection submenu while preserving hierarchy and assignment interactions", async () => {
+    const collections: Collection[] = [
+      {
+        ...testCollection("col-field", "Field Notes", null, "2026-11-01T10:00:00.000Z"),
+        icon: { kind: "lucide", name: "star", color: "#3a7d44" },
+      },
+      {
+        ...testCollection("col-ceramics", "Ceramics", "col-field", "2026-11-02T10:00:00.000Z"),
+        icon: { kind: "emoji", emoji: "🏺" },
+      },
+      {
+        ...testCollection("col-glaze", "Glaze", "col-ceramics", "2026-11-03T10:00:00.000Z"),
+        icon: { kind: "lucide", name: "flame", color: null },
+      },
+      testCollection("col-unset-child", "Unset Child", "col-field", "2026-11-04T10:00:00.000Z"),
+    ];
+    const books = [makeTestBook("book-add-icon", "Icon Book", ["col-field"])];
+    const { repository, spies } = createFakeRepository({ collections, books });
+
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Icon Book" });
+    const { collectionMenu } = await openBookCollectionMenu(card);
+
+    const fieldButton = within(collectionMenu).getByRole("button", {
+      name: "Remove from Field Notes",
+    });
+    await vi.waitFor(() => {
+      const icon = fieldButton.querySelector("svg.lucide-star");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveAttribute("stroke", "#3a7d44");
+      expect(icon).not.toHaveClass("text-primary");
+    });
+
+    const ceramicsButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Ceramics",
+    });
+    const ceramicsIcon = ceramicsButton.querySelector('[data-collection-icon="emoji"]');
+    expect(ceramicsIcon).toHaveTextContent("🏺");
+    expect(ceramicsButton.querySelector("svg.lucide-arrow-right")).toBeNull();
+
+    const glazeButton = within(collectionMenu).getByRole("button", { name: "Add to Glaze" });
+    await vi.waitFor(() => {
+      const icon = glazeButton.querySelector("svg.lucide-flame");
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass("text-primary");
+    });
+    expect(glazeButton.querySelector("svg.lucide-arrow-right")).toBeNull();
+
+    const unsetButton = within(collectionMenu).getByRole("button", {
+      name: "Add to Unset Child",
+    });
+    expect(unsetButton.querySelector("svg.lucide-arrow-right")).toHaveClass(
+      "text-on-surface-variant",
+    );
+
+    fireEvent.click(ceramicsIcon as HTMLElement);
+    expect(spies.assignBookToCollection).toHaveBeenCalledWith("book-add-icon", "col-ceramics");
+    expect(
+      screen.queryByRole("dialog", { name: /Change Collection icon/ }),
+    ).not.toBeInTheDocument();
   });
 });

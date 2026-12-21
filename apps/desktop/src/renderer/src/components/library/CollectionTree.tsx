@@ -2,20 +2,21 @@ import {
   Button,
   ChevronDown,
   ChevronRight,
-  FolderOpen,
   Icon,
   IconButton,
   Input,
   Plus,
   cn,
 } from "@tranquility/design-system";
-import type { AppRoute, Collection } from "@tranquility/shared";
+import type { AppRoute, Collection, CollectionIcon } from "@tranquility/shared";
 import type { DragEvent, FormEvent, RefObject } from "react";
 import {
   type CollectionTreeNode,
   MAX_COLLECTION_DEPTH,
   MAX_COLLECTION_INDENT_STEPS,
 } from "../../lib/collection-tree.js";
+import { CollectionIcon as CollectionIconRenderer } from "../CollectionIcon.js";
+import { CollectionIconFormButton } from "../CollectionIconFormButton.js";
 import { CollectionOptionsMenu } from "./CollectionOptionsMenu.js";
 import { InlineCollectionComposer } from "./InlineCollectionComposer.js";
 
@@ -32,13 +33,16 @@ export interface CollectionTreeProps {
   activeCollectionId: string | null;
   renamingCollectionId: string | null;
   renameName: string;
+  renameIcon: CollectionIcon | null;
   renaming: boolean;
+  createIcon: CollectionIcon | null;
   creatingCollection: boolean;
   creatingParentId: string | null;
   collectionName: string;
   submitting: boolean;
   collapsedCollectionIds: ReadonlySet<string>;
   draggingCollectionId: string | null;
+  draggingBooksActive: boolean;
   dragTarget: CollectionTreeDropTarget | null;
   movingCollection: Collection | null;
   moving: boolean;
@@ -49,6 +53,9 @@ export interface CollectionTreeProps {
   onRenameNameChange: (value: string) => void;
   onRenameSubmit: (event: FormEvent<HTMLFormElement>, collectionId: string) => Promise<void> | void;
   onCloseRenameForm: () => void;
+  onOpenIconPicker: (collectionId: string) => void;
+  onOpenCreateIconPicker: () => void;
+  onOpenRenameIconPicker: () => void;
   onOpenRenameForm: (collection: Collection) => void;
   onOpenCreationForm: (parentId: string | null) => void;
   onCloseCreationForm: () => void;
@@ -76,13 +83,16 @@ export function CollectionTree({
   activeCollectionId,
   renamingCollectionId,
   renameName,
+  renameIcon,
   renaming,
+  createIcon,
   creatingCollection,
   creatingParentId,
   collectionName,
   submitting,
   collapsedCollectionIds,
   draggingCollectionId,
+  draggingBooksActive,
   dragTarget,
   movingCollection,
   moving,
@@ -93,6 +103,9 @@ export function CollectionTree({
   onRenameNameChange,
   onRenameSubmit,
   onCloseRenameForm,
+  onOpenIconPicker,
+  onOpenCreateIconPicker,
+  onOpenRenameIconPicker,
   onOpenRenameForm,
   onOpenCreationForm,
   onCloseCreationForm,
@@ -119,7 +132,7 @@ export function CollectionTree({
         const expanded = !collapsedCollectionIds.has(collection.id);
         const isDragging = draggingCollectionId === collection.id;
         const dropState =
-          draggingCollectionId !== null &&
+          (draggingCollectionId !== null || draggingBooksActive) &&
           dragTarget?.kind === "collection" &&
           dragTarget.collectionId === collection.id
             ? dragTarget.valid
@@ -150,19 +163,28 @@ export function CollectionTree({
                     dropState === "invalid" && "ring-2 ring-error/60 bg-error-container/40",
                   )}
                 >
-                  <Input
-                    aria-label="Collection name"
-                    placeholder="Collection name"
-                    value={renameName}
-                    onChange={(event) => onRenameNameChange(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        onCloseRenameForm();
-                      }
-                    }}
-                    autoFocus
-                    disabled={renaming}
-                  />
+                  <div className="flex items-center gap-gutter-xs">
+                    <div className="min-w-0 flex-1">
+                      <Input
+                        aria-label="Collection name"
+                        placeholder="Collection name"
+                        value={renameName}
+                        onChange={(event) => onRenameNameChange(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            onCloseRenameForm();
+                          }
+                        }}
+                        autoFocus
+                        disabled={renaming}
+                      />
+                    </div>
+                    <CollectionIconFormButton
+                      icon={renameIcon}
+                      disabled={renaming}
+                      onClick={onOpenRenameIconPicker}
+                    />
+                  </div>
                   <div className="flex items-center justify-end gap-gutter-xs">
                     <Button
                       type="button"
@@ -207,30 +229,48 @@ export function CollectionTree({
                   ) : (
                     <span aria-hidden="true" className="w-5 h-6 shrink-0" />
                   )}
-                  <Button
-                    size="unstyled"
-                    variant="utility"
-                    type="button"
-                    onClick={() => onSelectCollection(collection.id)}
-                    aria-current={isActive ? "page" : undefined}
+                  <div
                     className={cn(
-                      "flex-1 min-w-0 px-gutter-sm py-1.5 rounded-sm flex items-center gap-gutter-sm transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
+                      "flex-1 min-w-0 rounded-sm flex items-center transition-colors duration-state-change",
                       isActive
                         ? "bg-surface-container text-on-surface"
                         : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
                     )}
                   >
-                    <Icon
-                      icon={FolderOpen}
-                      size="sm"
-                      className={isActive ? "text-primary" : undefined}
-                    />
-                    <span className="font-ui text-ui-md truncate">{collection.name}</span>
-                  </Button>
+                    <Button
+                      size="unstyled"
+                      variant="utility"
+                      type="button"
+                      aria-label={`Change icon for Collection ${collection.name}`}
+                      aria-haspopup="dialog"
+                      title="Change icon"
+                      onClick={() => onOpenIconPicker(collection.id)}
+                      className="pl-gutter-sm pr-1 py-1.5 rounded-l-sm inline-flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <CollectionIconRenderer
+                        icon={collection.icon}
+                        size="sm"
+                        className={
+                          isActive && collection.icon === null ? "text-primary" : undefined
+                        }
+                      />
+                    </Button>
+                    <Button
+                      size="unstyled"
+                      variant="utility"
+                      type="button"
+                      onClick={() => onSelectCollection(collection.id)}
+                      aria-current={isActive ? "page" : undefined}
+                      className="flex-1 min-w-0 pl-1 pr-gutter-sm py-1.5 rounded-r-sm inline-flex items-center text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                    >
+                      <span className="font-ui text-ui-md truncate">{collection.name}</span>
+                    </Button>
+                  </div>
                   <CollectionOptionsMenu
                     collection={collection}
                     canCreateInside={canCreateInside}
                     onRename={onOpenRenameForm}
+                    onChangeIcon={(target) => onOpenIconPicker(target.id)}
                     onCreateInside={(target) => onOpenCreationForm(target.id)}
                     onMove={onOpenMoveModal}
                     onDelete={onDeleteCollection}
@@ -266,13 +306,16 @@ export function CollectionTree({
                   activeCollectionId={activeCollectionId}
                   renamingCollectionId={renamingCollectionId}
                   renameName={renameName}
+                  renameIcon={renameIcon}
                   renaming={renaming}
+                  createIcon={createIcon}
                   creatingCollection={creatingCollection}
                   creatingParentId={creatingParentId}
                   collectionName={collectionName}
                   submitting={submitting}
                   collapsedCollectionIds={collapsedCollectionIds}
                   draggingCollectionId={draggingCollectionId}
+                  draggingBooksActive={draggingBooksActive}
                   dragTarget={dragTarget}
                   movingCollection={movingCollection}
                   moving={moving}
@@ -283,6 +326,9 @@ export function CollectionTree({
                   onRenameNameChange={onRenameNameChange}
                   onRenameSubmit={onRenameSubmit}
                   onCloseRenameForm={onCloseRenameForm}
+                  onOpenIconPicker={onOpenIconPicker}
+                  onOpenCreateIconPicker={onOpenCreateIconPicker}
+                  onOpenRenameIconPicker={onOpenRenameIconPicker}
                   onOpenRenameForm={onOpenRenameForm}
                   onOpenCreationForm={onOpenCreationForm}
                   onCloseCreationForm={onCloseCreationForm}
@@ -304,6 +350,8 @@ export function CollectionTree({
                 variant="nested"
                 value={collectionName}
                 submitting={submitting}
+                icon={createIcon}
+                onChooseIcon={onOpenCreateIconPicker}
                 inputRef={creationInputRef}
                 className={
                   depth < MAX_COLLECTION_INDENT_STEPS ? "pl-gutter-md pr-gutter-xs" : "px-gutter-xs"

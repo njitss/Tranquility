@@ -6,6 +6,7 @@ import {
   MAX_COLLECTION_INDENT_STEPS,
   canMoveCollectionToParent,
 } from "../../lib/collection-tree.js";
+import { CollectionIcon as CollectionIconRenderer } from "../CollectionIcon.js";
 
 export interface MoveDestinationTreeProps {
   nodes: readonly CollectionTreeNode[];
@@ -73,7 +74,11 @@ export function MoveDestinationTree({
                 className="sr-only"
               />
               <span className="flex items-center gap-gutter-sm min-w-0">
-                <Icon icon={Folder} size="sm" className={selected ? "text-primary" : undefined} />
+                {collection.icon ? (
+                  <CollectionIconRenderer icon={collection.icon} size="sm" />
+                ) : (
+                  <Icon icon={Folder} size="sm" className={selected ? "text-primary" : undefined} />
+                )}
                 <span className="font-ui text-ui-md truncate">{collection.name}</span>
               </span>
               {selected ? <Icon icon={Check} size="xs" className="text-primary shrink-0" /> : null}

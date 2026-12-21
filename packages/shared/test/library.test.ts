@@ -336,16 +336,117 @@ describe("Library domain schemas", () => {
     ).toThrow();
   });
 
+  it("validates Collection icon variants and creates, updates, preserves, and clears icons", async () => {
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toBeNull();
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
+    expect(
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }).icon,
+    ).toEqual({ kind: "emoji", emoji: "📚" });
+
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "  ", color: null },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "lucide", name: "book-open", color: "green" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚📖" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      CollectionSchema.parse({
+        id: "col-icon",
+        name: "Icons",
+        parentId: null,
+        icon: { kind: "emoji", emoji: "📚", color: "#3a7d44" },
+        createdAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() => UpdateCollectionInputSchema.parse({})).toThrow();
+
+    const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const lucideCollection = await repo.createCollection({
+      name: "Lucide Icon",
+      icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+    });
+    expect(lucideCollection.icon).toEqual({
+      kind: "lucide",
+      name: "book-open",
+      color: "#3a7d44",
+    });
+
+    const emojiCollection = await repo.createCollection({
+      name: "Emoji Icon",
+      icon: { kind: "emoji", emoji: "📚" },
+    });
+    expect(emojiCollection.icon).toEqual({ kind: "emoji", emoji: "📚" });
+
+    const renamed = await repo.updateCollection(lucideCollection.id, { name: "Renamed Icon" });
+    expect(renamed.icon).toEqual(lucideCollection.icon);
+    expect(renamed.name).toBe("Renamed Icon");
+
+    const iconUpdated = await repo.updateCollection(lucideCollection.id, {
+      icon: { kind: "lucide", name: "star", color: null },
+    });
+    expect(iconUpdated.icon).toEqual({ kind: "lucide", name: "star", color: null });
+
+    const cleared = await repo.updateCollection(emojiCollection.id, { icon: null });
+    expect(cleared.icon).toBeNull();
+    expect((await repo.listCollections()).find((c) => c.id === lucideCollection.id)?.icon).toEqual({
+      kind: "lucide",
+      name: "star",
+      color: null,
+    });
+  });
+
   it("renames, deletes, and unassigns Collections while preserving books and Annotations", async () => {
     const repo: LibraryRepository = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
 
-    const renamed = await repo.renameCollection("col-beta", { name: "  Studio Craft  " });
+    const renamed = await repo.updateCollection("col-beta", { name: "  Studio Craft  " });
     expect(renamed).toMatchObject({ id: "col-beta", name: "Studio Craft" });
     expect((await repo.listCollections()).find((c) => c.id === "col-beta")?.name).toBe(
       "Studio Craft",
     );
-    await expect(repo.renameCollection("col-beta", { name: "   " })).rejects.toThrow();
-    await expect(repo.renameCollection("missing-col", { name: "Nope" })).rejects.toThrow(
+    await expect(repo.updateCollection("col-beta", { name: "   " })).rejects.toThrow();
+    await expect(repo.updateCollection("missing-col", { name: "Nope" })).rejects.toThrow(
       /Collection not found/i,
     );
 
@@ -395,6 +496,7 @@ describe("Library domain schemas", () => {
       id: "col-1",
       name: "Field Notes",
       parentId: null,
+      icon: null,
       createdAt: "2026-12-10T10:00:00.000Z",
     });
     expect(
@@ -1097,14 +1199,36 @@ describe("Library domain schemas", () => {
 
     expect(
       LibraryRpcRequestSchema.parse({
-        method: "renameCollection",
+        method: "updateCollection",
         collectionId: "col-1",
         input: { name: "  Renamed  " },
       }),
     ).toEqual({
-      method: "renameCollection",
+      method: "updateCollection",
       collectionId: "col-1",
       input: { name: "Renamed" },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateCollection",
+        collectionId: "col-1",
+        input: { icon: { kind: "lucide", name: "book-open", color: null } },
+      }),
+    ).toEqual({
+      method: "updateCollection",
+      collectionId: "col-1",
+      input: { icon: { kind: "lucide", name: "book-open", color: null } },
+    });
+    expect(
+      LibraryRpcRequestSchema.parse({
+        method: "updateCollection",
+        collectionId: "col-1",
+        input: { icon: null },
+      }),
+    ).toEqual({
+      method: "updateCollection",
+      collectionId: "col-1",
+      input: { icon: null },
     });
     expect(
       LibraryRpcRequestSchema.parse({ method: "deleteCollection", collectionId: "col-1" }),
@@ -1124,7 +1248,7 @@ describe("Library domain schemas", () => {
     expect(() => LibraryRpcRequestSchema.parse({ method: "unknownMethod" })).toThrow();
     expect(() =>
       LibraryRpcRequestSchema.parse({
-        method: "renameCollection",
+        method: "updateCollection",
         collectionId: "col-1",
         input: { name: " " },
       }),
@@ -1301,6 +1425,116 @@ describe("Library domain schemas", () => {
       bookId: "book-1",
     });
     expect(() => LibraryRpcRequestSchema.parse({ method: "removeBook", bookId: "" })).toThrow();
+    expect(
+      LibraryRpcRequestSchema.parse({ method: "removeBooks", bookIds: ["book-1", "book-2"] }),
+    ).toEqual({
+      method: "removeBooks",
+      bookIds: ["book-1", "book-2"],
+    });
+    expect(() => LibraryRpcRequestSchema.parse({ method: "removeBooks", bookIds: [] })).toThrow();
+    expect(() =>
+      LibraryRpcRequestSchema.parse({ method: "removeBooks", bookIds: ["book-1", ""] }),
+    ).toThrow();
+    expect(LibraryRpcRequestSchema.parse({ method: "undoLastBookRemoval" })).toEqual({
+      method: "undoLastBookRemoval",
+    });
+  });
+
+  it("batch-removes books with active dependent records and restores the latest removal in one undo step", async () => {
+    const repo = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    const first = "book-sample-1";
+    const second = "book-sample-2";
+    const untouched = "book-sample-4";
+    await repo.updateNarrationSettings(first, { voiceId: "custom-voice", speed: 1.25 });
+    await repo.saveSpokenPlace(first, {
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      quote: "A quiet desk by a north window.",
+      sectionIndex: 2,
+    });
+    await repo.createPronunciationEntry({
+      bookId: first,
+      phrase: "Tranquility",
+      respelling: "tran-KWIL-ih-tee",
+    });
+    const annotationsBefore = await repo.listAnnotations(first);
+    const highlightBefore = annotationsBefore.find((item) => item.type === "highlight");
+    const pronunciationBefore = await repo.listPronunciationEntries(first);
+
+    await repo.removeBooks([first, second]);
+
+    expect(await repo.getBook(first)).toBeNull();
+    expect(await repo.getBook(second)).toBeNull();
+    expect(await repo.getBook(untouched)).not.toBeNull();
+    expect((await repo.listBooks()).some((book) => book.id === untouched)).toBe(true);
+    await expect(repo.listAnnotations(first)).rejects.toThrow(/Book not found/i);
+    expect(await repo.listPronunciationEntries(first)).toEqual([]);
+    expect(await repo.getNarrationSettings(first)).toBeNull();
+    expect(await repo.getSpokenPlace(first)).toBeNull();
+
+    const restored = await repo.undoLastBookRemoval();
+    expect(restored.map((book) => book.id).sort()).toEqual([first, second].sort());
+    expect(await repo.undoLastBookRemoval()).toEqual([]);
+    expect((await repo.getBook(first))?.collectionIds).toEqual(["col-alpha"]);
+    expect((await repo.getBook(second))?.collectionIds).toEqual(["col-beta"]);
+    const restoredAnnotations = await repo.listAnnotations(first);
+    expect(restoredAnnotations.map((item) => item.id).sort()).toEqual(
+      annotationsBefore.map((item) => item.id).sort(),
+    );
+    const restoredHighlight = restoredAnnotations.find((item) => item.id === highlightBefore?.id);
+    expect(restoredHighlight?.type).toBe("highlight");
+    if (restoredHighlight?.type === "highlight" && highlightBefore?.type === "highlight") {
+      expect(Date.parse(restoredHighlight.updatedAt)).toBeGreaterThan(
+        Date.parse(highlightBefore.updatedAt),
+      );
+    }
+    expect(await repo.listPronunciationEntries(first)).toEqual([
+      expect.objectContaining({
+        id: pronunciationBefore[0]?.id,
+        phrase: "Tranquility",
+        respelling: pronunciationBefore[0]?.respelling,
+      }),
+    ]);
+    expect(await repo.getNarrationSettings(first)).toMatchObject({
+      voiceId: "custom-voice",
+      speed: 1.25,
+    });
+    expect(await repo.getSpokenPlace(first)).toMatchObject({
+      quote: "A quiet desk by a north window.",
+      sectionIndex: 2,
+    });
+  });
+
+  it("keeps batch removal atomic and supersedes undo on later removals", async () => {
+    const first = "book-sample-1";
+    const second = "book-sample-2";
+    const third = "book-sample-4";
+
+    const atomicRepo = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    await atomicRepo.removeBooks([first, second]);
+    await expect(atomicRepo.removeBooks([third, "missing-book"])).rejects.toThrow(
+      /Book not found/i,
+    );
+    expect(await atomicRepo.getBook(third)).not.toBeNull();
+    expect((await atomicRepo.undoLastBookRemoval()).map((book) => book.id).sort()).toEqual(
+      [first, second].sort(),
+    );
+
+    const supersededBatchRepo = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    await supersededBatchRepo.removeBooks([first, second]);
+    await supersededBatchRepo.removeBooks([third]);
+    expect((await supersededBatchRepo.undoLastBookRemoval()).map((book) => book.id)).toEqual([
+      third,
+    ]);
+    expect(await supersededBatchRepo.getBook(first)).toBeNull();
+    expect(await supersededBatchRepo.getBook(second)).toBeNull();
+    expect(await supersededBatchRepo.undoLastBookRemoval()).toEqual([]);
+
+    const supersededSingleRepo = new InMemoryLibraryRepository(TEST_LIBRARY_SEED);
+    await supersededSingleRepo.removeBooks([first]);
+    await supersededSingleRepo.removeBook(second);
+    expect(await supersededSingleRepo.undoLastBookRemoval()).toEqual([]);
+    expect(await supersededSingleRepo.getBook(first)).toBeNull();
+    expect(await supersededSingleRepo.getBook(second)).toBeNull();
   });
 
   it("cycles BookCoverTone deterministically via nextCoverTone without repeating the previous tone", () => {

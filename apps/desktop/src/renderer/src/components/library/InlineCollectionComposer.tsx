@@ -1,12 +1,16 @@
 import { Button, Check, Icon, IconButton, Input, X, cn } from "@tranquility/design-system";
+import type { CollectionIcon } from "@tranquility/shared";
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
+import { CollectionIconFormButton } from "../CollectionIconFormButton.js";
 
 export interface InlineCollectionComposerProps {
   variant: "top-level" | "nested";
   value: string;
   submitting: boolean;
+  icon: CollectionIcon | null;
   inputRef?: RefObject<HTMLInputElement>;
   className?: string;
+  onChooseIcon: () => void;
   onChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void> | void;
   onCancel: () => void;
@@ -16,8 +20,10 @@ export function InlineCollectionComposer({
   variant,
   value,
   submitting,
+  icon,
   inputRef,
   className,
+  onChooseIcon,
   onChange,
   onSubmit,
   onCancel,
@@ -34,15 +40,20 @@ export function InlineCollectionComposer({
         onSubmit={(event) => void onSubmit(event)}
         className="flex flex-col gap-gutter-xs pt-gutter-xs px-gutter-xs"
       >
-        <Input
-          aria-label="Collection name"
-          placeholder="Collection name"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          autoFocus
-          disabled={submitting}
-        />
+        <div className="flex items-center gap-gutter-xs">
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label="Collection name"
+              placeholder="Collection name"
+              value={value}
+              onChange={(event) => onChange(event.target.value)}
+              onKeyDown={handleKeyDown}
+              autoFocus
+              disabled={submitting}
+            />
+          </div>
+          <CollectionIconFormButton icon={icon} disabled={submitting} onClick={onChooseIcon} />
+        </div>
         <div className="flex items-center justify-end gap-gutter-xs">
           <Button variant="tertiary" size="sm" onClick={onCancel} disabled={submitting}>
             Cancel
@@ -70,6 +81,7 @@ export function InlineCollectionComposer({
         disabled={submitting}
         className="min-w-0 flex-1 rounded-sm border border-outline-variant bg-surface-container-low px-2 py-0.5 font-ui text-ui-md text-on-surface placeholder:text-outline transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed"
       />
+      <CollectionIconFormButton icon={icon} disabled={submitting} onClick={onChooseIcon} />
       <IconButton
         variant="ghost"
         size="sm"

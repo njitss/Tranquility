@@ -9,8 +9,9 @@ import {
   Text,
   X,
 } from "@tranquility/design-system";
-import type { Collection } from "@tranquility/shared";
+import type { Collection, CollectionIcon } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
+import { CollectionIconFormButton } from "../../components/CollectionIconFormButton.js";
 import type { CollectionTreeNode } from "../../lib/collection-tree.js";
 import { CollectionAssignmentTree } from "./CollectionAssignmentTree.js";
 
@@ -28,6 +29,9 @@ export interface AddToCollectionSubmenuProps {
   submittingCollection: boolean;
   creatingCollection: boolean;
   newCollectionName: string;
+  newCollectionIcon: CollectionIcon | null;
+  collectionIconPickerOpen: boolean;
+  onOpenNewCollectionIconPicker: () => void;
   newCollectionButtonRef: RefObject<HTMLButtonElement>;
   newCollectionInputRef: RefObject<HTMLInputElement>;
   onNewCollectionNameChange: (value: string) => void;
@@ -52,6 +56,9 @@ export function AddToCollectionSubmenu({
   submittingCollection,
   creatingCollection,
   newCollectionName,
+  newCollectionIcon,
+  collectionIconPickerOpen,
+  onOpenNewCollectionIconPicker,
   newCollectionButtonRef,
   newCollectionInputRef,
   onNewCollectionNameChange,
@@ -67,6 +74,8 @@ export function AddToCollectionSubmenu({
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Add to Collection"
+      closeOnEscape={!collectionIconPickerOpen}
+      closeOnOutsideClick={!collectionIconPickerOpen}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       className="absolute left-full top-0 ml-2 z-40 w-64 p-gutter-sm flex flex-col gap-gutter-xs"
@@ -114,15 +123,24 @@ export function AddToCollectionSubmenu({
               }}
               className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
             >
-              <Input
-                ref={newCollectionInputRef}
-                aria-label="New Collection name"
-                placeholder="Collection name"
-                value={newCollectionName}
-                onChange={(event) => onNewCollectionNameChange(event.target.value)}
-                autoFocus
-                disabled={submittingCollection}
-              />
+              <div className="flex items-center gap-gutter-xs">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    ref={newCollectionInputRef}
+                    aria-label="New Collection name"
+                    placeholder="Collection name"
+                    value={newCollectionName}
+                    onChange={(event) => onNewCollectionNameChange(event.target.value)}
+                    autoFocus
+                    disabled={submittingCollection}
+                  />
+                </div>
+                <CollectionIconFormButton
+                  icon={newCollectionIcon}
+                  disabled={submittingCollection}
+                  onClick={onOpenNewCollectionIconPicker}
+                />
+              </div>
               <div className="flex items-center justify-end gap-gutter-xs">
                 <Button
                   type="button"

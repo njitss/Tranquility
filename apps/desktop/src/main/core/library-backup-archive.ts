@@ -27,6 +27,7 @@ import {
   LibraryBackupRecordsV1Schema,
   LibraryBackupRecordsV2Schema,
   LibraryBackupRecordsV3Schema,
+  LibraryBackupRecordsV4Schema,
   type SyncRecords,
   createLegacyHighlightPaletteArchiveRecords,
 } from "@tranquility/shared";
@@ -871,7 +872,10 @@ function parseManifestBuffer(buffer: Buffer):
   return { kind: "valid", manifest: parsed.data };
 }
 
-function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3 | 4): LibraryBackupRecords {
+function parseRecordsBuffer(
+  buffer: Buffer,
+  formatVersion: 1 | 2 | 3 | 4 | 5,
+): LibraryBackupRecords {
   const text = decodeUtf8(buffer, "invalid-records", "The backup records are not valid UTF-8.");
   let raw: unknown;
   try {
@@ -911,7 +915,8 @@ function parseRecordsBuffer(buffer: Buffer, formatVersion: 1 | 2 | 3 | 4): Libra
       highlightPalette: createLegacyHighlightPaletteArchiveRecords(),
     };
   } else {
-    const parsed = LibraryBackupRecordsSchema.safeParse(raw);
+    const schema = formatVersion === 4 ? LibraryBackupRecordsV4Schema : LibraryBackupRecordsSchema;
+    const parsed = schema.safeParse(raw);
     if (!parsed.success) {
       throw new BackupValidationFailure("invalid-records", "The backup records are invalid.");
     }

@@ -1,5 +1,6 @@
 import { ArrowRight, Button, Check, FolderOpen, Icon, cn } from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
+import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
 import { type CollectionTreeNode, MAX_COLLECTION_INDENT_STEPS } from "../../lib/collection-tree.js";
 
 export interface CollectionAssignmentTreeProps {
@@ -41,11 +42,15 @@ export function CollectionAssignmentTree({
               className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
             >
               <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                <Icon
-                  icon={depth === 0 ? FolderOpen : ArrowRight}
-                  size="xs"
-                  className={depth === 0 ? undefined : "text-on-surface-variant"}
-                />
+                {collection.icon ? (
+                  <CollectionIconRenderer icon={collection.icon} size="xs" />
+                ) : (
+                  <Icon
+                    icon={depth === 0 ? FolderOpen : ArrowRight}
+                    size="xs"
+                    className={depth === 0 ? undefined : "text-on-surface-variant"}
+                  />
+                )}
                 <span className="truncate">{collection.name}</span>
               </span>
               {assigned ? (

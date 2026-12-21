@@ -15,6 +15,13 @@ export {
   buttonVariants,
 } from "./components/Button.js";
 export {
+  CatalogIcon,
+  type CatalogIconProps,
+  isLucideCatalogIconName,
+  lucideCatalogIconNames,
+  searchLucideCatalogIconNames,
+} from "./components/CatalogIcon.js";
+export {
   Card,
   CardContent,
   CardDescription,

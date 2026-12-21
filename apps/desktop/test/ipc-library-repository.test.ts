@@ -33,9 +33,13 @@ describe("createIpcLibraryRepository", () => {
     const firstBookId = books[0]?.id ?? "book-sample-1";
     expect((await repo.getBook(firstBookId))?.id).toBe(firstBookId);
 
-    const collection = await repo.createCollection({ name: "Architecture" });
+    const collection = await repo.createCollection({
+      name: "Architecture",
+      icon: { kind: "lucide", name: "building-2", color: "#3A7D44" },
+    });
     expect(collection.name).toBe("Architecture");
     expect(collection.parentId).toBeNull();
+    expect(collection.icon).toEqual({ kind: "lucide", name: "building-2", color: "#3a7d44" });
     expect((await repo.listCollections()).some((c) => c.id === collection.id)).toBe(true);
 
     const childCollection = await repo.createCollection({
@@ -49,8 +53,14 @@ describe("createIpcLibraryRepository", () => {
     const assigned = await repo.assignBookToCollection(firstBookId, collection.id);
     expect(assigned.collectionIds).toContain(collection.id);
 
-    const renamed = await repo.renameCollection(collection.id, { name: "Architecture & Space" });
+    const renamed = await repo.updateCollection(collection.id, {
+      name: "Architecture & Space",
+      icon: { kind: "emoji", emoji: "🏛️" },
+    });
     expect(renamed.name).toBe("Architecture & Space");
+    expect(renamed.icon).toEqual({ kind: "emoji", emoji: "🏛️" });
+    const iconCleared = await repo.updateCollection(collection.id, { icon: null });
+    expect(iconCleared.icon).toBeNull();
     const unassigned = await repo.unassignBookFromCollection(firstBookId, collection.id);
     expect(unassigned.collectionIds).not.toContain(collection.id);
 
@@ -130,8 +140,8 @@ describe("createIpcLibraryRepository", () => {
     await repo.removeBook(firstBookId);
     expect(await repo.getBook(firstBookId)).toBeNull();
 
-    expect(libraryCall).toHaveBeenCalledTimes(32);
-    expect(emittedEvents.length).toBe(21);
+    expect(libraryCall).toHaveBeenCalledTimes(33);
+    expect(emittedEvents.length).toBe(22);
   });
 
   it("assigns and unassigns book batches atomically over IPC with one Library change event each", async () => {
@@ -170,6 +180,43 @@ describe("createIpcLibraryRepository", () => {
     const unassigned = await repo.unassignBooksFromCollection([first.id, second.id], collection.id);
     expect(unassigned.map((book) => book.id)).toEqual([first.id, second.id]);
     expect(unassigned.every((book) => !book.collectionIds.includes(collection.id))).toBe(true);
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+  });
+
+  it("batch-removes and undoes books over IPC with one serializable Library change event per mutation", async () => {
+    const hostRepo = createTestLibraryRepository();
+    const books = await hostRepo.listBooks();
+    const first = books[0];
+    const second = books[1];
+    if (!first || !second) {
+      throw new Error("Expected at least two seeded books");
+    }
+    const emittedEvents: unknown[] = [];
+    const libraryCall = vi.fn((request: LibraryRpcRequest) =>
+      dispatchLibraryRpc(hostRepo, request, (event) => {
+        emittedEvents.push(event);
+      }),
+    );
+    const repo = createIpcLibraryRepository({ libraryCall });
+
+    await repo.removeBooks([first.id, second.id]);
+    expect(libraryCall).toHaveBeenLastCalledWith({
+      method: "removeBooks",
+      bookIds: [first.id, second.id],
+    });
+    expect(await repo.getBook(first.id)).toBeNull();
+    expect(await repo.getBook(second.id)).toBeNull();
+    expect(emittedEvents).toEqual([{ kind: "library" }]);
+
+    const restored = await repo.undoLastBookRemoval();
+    expect(restored.map((book) => book.id).sort()).toEqual([first.id, second.id].sort());
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+    expect(libraryCall).toHaveBeenLastCalledWith({ method: "undoLastBookRemoval" });
+    expect(await repo.undoLastBookRemoval()).toEqual([]);
+    expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
+
+    await expect(repo.removeBooks([first.id, "missing-book"])).rejects.toThrow(/Book not found/i);
+    expect(await repo.getBook(first.id)).not.toBeNull();
     expect(emittedEvents).toEqual([{ kind: "library" }, { kind: "library" }]);
   });
 

@@ -11,11 +11,13 @@ import {
   type AppThemeLibrary,
   type Book,
   type Collection,
+  type CollectionIcon,
   InMemoryLibraryRepository,
   type LibraryRepository,
   type PartialAppSettings,
   type SettingsSection,
   type TTSPlaybackConfig,
+  type UpdateCollectionInput,
   type UpdateStateSnapshot,
   resolveActiveThemeSelection,
 } from "@tranquility/shared";
@@ -25,11 +27,26 @@ import { LibrarySidebar, type MoveCollectionOptions } from "./components/Library
 import { WindowTitlebar } from "./components/WindowTitlebar.js";
 import { createIpcLibraryRepository } from "./lib/ipc-library-repository.js";
 import { WebAudioPlaybackHost } from "./lib/web-audio-host.js";
-import { LibraryView } from "./views/LibraryView.js";
+import { type LibraryUndoNotice, LibraryView } from "./views/LibraryView.js";
 import { SettingsView } from "./views/SettingsView.js";
 import { VoiceDesignView } from "./views/VoiceDesignView.js";
 
 const THEME_CYCLE: readonly AppTheme[] = ["system", "light", "dark"];
+
+function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target.closest("input, textarea, select")) {
+    return true;
+  }
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
+
+function hasOpenOverlayDialog(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+}
 
 function clearActiveCustomThemeSelection(library: AppThemeLibrary): AppThemeLibrary {
   const cleared: AppThemeLibrary = { ...library, activeCustomThemeId: null };
@@ -56,6 +73,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     [],
   );
   const activeRepository = repository ?? defaultRepository;
+  const usesLibraryChangeBroadcast =
+    repository === undefined &&
+    typeof window.tranquility?.libraryCall === "function" &&
+    typeof window.tranquility?.onLibraryChanged === "function";
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [books, setBooks] = useState<Book[]>([]);
@@ -64,6 +85,10 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [libraryFeedback, setLibraryFeedback] = useState<LibraryNotice | null>(null);
+  const [draggedBookIds, setDraggedBookIds] = useState<readonly string[] | null>(null);
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const [bookUndoNotice, setBookUndoNotice] = useState<LibraryUndoNotice | null>(null);
+  const undoShortcutInFlightRef = useRef(false);
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusRequest, setSettingsFocusRequest] = useState<{
@@ -333,12 +358,17 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   }, []);
 
-  const handleCreateCollection = async (name: string, parentId?: string | null) => {
+  const handleCreateCollection = async (
+    name: string,
+    parentId?: string | null,
+    icon?: CollectionIcon | null,
+  ) => {
     setLibraryFeedback(null);
     try {
       const created = await activeRepository.createCollection({
         name,
         ...(parentId ? { parentId } : {}),
+        ...(icon ? { icon } : {}),
       });
       setCollections((prev) => [...prev, created]);
     } catch (error) {
@@ -351,22 +381,38 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleRenameCollection = async (collectionId: string, name: string) => {
+  const updateCollection = async (
+    collectionId: string,
+    patch: UpdateCollectionInput,
+    failureMessage: string,
+  ) => {
     setLibraryFeedback(null);
     try {
-      const renamed = await activeRepository.renameCollection(collectionId, { name });
+      const updated = await activeRepository.updateCollection(collectionId, patch);
       setCollections((prev) =>
-        prev.map((collection) => (collection.id === renamed.id ? renamed : collection)),
+        prev.map((collection) => (collection.id === updated.id ? updated : collection)),
       );
     } catch (error) {
       setLibraryFeedback({
         tone: "error",
         badge: "Error",
-        message: "Unable to rename Collection.",
+        message: failureMessage,
       });
       throw error;
     }
   };
+
+  const handleRenameCollection = (
+    collectionId: string,
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => {
+    const patch: UpdateCollectionInput = icon === undefined ? { name } : { name, icon };
+    return updateCollection(collectionId, patch, "Unable to rename Collection.");
+  };
+
+  const handleUpdateCollectionIcon = (collectionId: string, icon: CollectionIcon | null) =>
+    updateCollection(collectionId, { icon }, "Unable to update Collection icon.");
 
   const handleMoveCollection = async (
     collectionId: string,
@@ -418,6 +464,47 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
+  const handleBookDragStart = useCallback((bookIds: readonly string[]) => {
+    setDraggedBookIds(bookIds);
+  }, []);
+
+  const handleBookDragEnd = useCallback(() => {
+    setDraggedBookIds(null);
+  }, []);
+
+  const handleDropBooksOnCollection = useCallback(
+    async (collectionId: string, bookIds: readonly string[]) => {
+      setDraggedBookIds(null);
+      const booksById = new Map(books.map((book) => [book.id, book]));
+      const targetBookIds = bookIds.filter((bookId) => {
+        const book = booksById.get(bookId);
+        return !book || !book.collectionIds.includes(collectionId);
+      });
+      if (targetBookIds.length === 0) {
+        return;
+      }
+      setLibraryFeedback(null);
+      try {
+        const updatedBooks = await activeRepository.assignBooksToCollection(
+          targetBookIds,
+          collectionId,
+        );
+        const updatedById = new Map(updatedBooks.map((book) => [book.id, book]));
+        setBooks((previous) => previous.map((book) => updatedById.get(book.id) ?? book));
+        if (!usesLibraryChangeBroadcast) {
+          setLibraryRevision((previous) => previous + 1);
+        }
+      } catch {
+        setLibraryFeedback({
+          tone: "error",
+          badge: "Error",
+          message: "Unable to add book to Collection.",
+        });
+      }
+    },
+    [activeRepository, books, usesLibraryChangeBroadcast],
+  );
+
   const handleOpenBook = (bookId: string) => {
     if (onOpenBook) {
       onOpenBook(bookId);
@@ -432,6 +519,58 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     setRoute("library");
   };
 
+  useEffect(() => {
+    if (route === "library" || !bookUndoNotice) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) {
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== "z") {
+        return;
+      }
+      if (
+        isEditableShortcutTarget(event.target) ||
+        isEditableShortcutTarget(document.activeElement) ||
+        hasOpenOverlayDialog()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (undoShortcutInFlightRef.current || bookUndoNotice.busy) {
+        return;
+      }
+      undoShortcutInFlightRef.current = true;
+      setBookUndoNotice((current) => (current ? { ...current, busy: true } : current));
+      setLibraryFeedback(null);
+      void activeRepository
+        .undoLastBookRemoval()
+        .then((restored) => {
+          setBookUndoNotice(null);
+          return restored.length > 0 ? refreshLibrary() : undefined;
+        })
+        .catch(() => {
+          setBookUndoNotice((current) => (current ? { ...current, busy: false } : current));
+          setLibraryFeedback({
+            tone: "error",
+            badge: "Error",
+            message: "Unable to undo book removal.",
+          });
+        })
+        .finally(() => {
+          undoShortcutInFlightRef.current = false;
+        });
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [route, bookUndoNotice, activeRepository, refreshLibrary]);
+
   return (
     <div className="relative h-screen overflow-hidden flex bg-background text-on-surface">
       <WindowTitlebar />
@@ -442,6 +581,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         settingsOpen={settingsOpen}
         activeCollectionId={activeCollectionId}
         theme={currentTheme}
+        primaryColor={resolvedAppTheme.colors.accent}
         customThemeActive={customAppThemeActive}
         collapsed={sidebarCollapsed}
         hasUpdateAvailable={updateState?.phase === "update-available"}
@@ -449,8 +589,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
         onSelectCollection={handleSelectCollection}
         onCreateCollection={handleCreateCollection}
         onRenameCollection={handleRenameCollection}
+        onUpdateCollectionIcon={handleUpdateCollectionIcon}
         onMoveCollection={handleMoveCollection}
         onDeleteCollection={handleDeleteCollection}
+        draggingBookIds={draggedBookIds}
+        onCancelBookDrag={handleBookDragEnd}
+        onDropBooksOnCollection={handleDropBooksOnCollection}
         onOpenVoiceDesign={() => {
           setLibraryFeedback(null);
           setRoute("voice-design");
@@ -487,6 +631,12 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             onSelectCollection={handleSelectCollection}
             collections={collections}
             onLibraryMutated={refreshLibrary}
+            libraryRevision={libraryRevision}
+            onBookDragStart={handleBookDragStart}
+            onBookDragEnd={handleBookDragEnd}
+            undoNotice={bookUndoNotice}
+            onUndoNoticeChange={setBookUndoNotice}
+            primaryColor={resolvedAppTheme.colors.accent}
           />
         )}
       </main>

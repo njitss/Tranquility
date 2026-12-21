@@ -1,4 +1,5 @@
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent } from "react";
 import { BookGridCard } from "./BookGridCard.js";
 import { BookListRow } from "./BookListRow.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
@@ -12,9 +13,15 @@ export interface BookCollectionProps {
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
   onRemoveBook: (bookId: string) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
+  primaryColor?: string;
 }
 
 export function BookCollection({
@@ -29,6 +36,9 @@ export function BookCollection({
   onCreateCollection,
   onUpdateBook,
   onRemoveBook,
+  onDragStart,
+  onDragEnd,
+  primaryColor,
 }: BookCollectionProps) {
   return viewMode === "grid" ? (
     <section
@@ -48,6 +58,9 @@ export function BookCollection({
           onCreateCollection={onCreateCollection}
           onUpdateBook={onUpdateBook}
           onRemoveBook={onRemoveBook}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+          primaryColor={primaryColor}
         />
       ))}
     </section>
@@ -73,6 +86,9 @@ export function BookCollection({
             onCreateCollection={onCreateCollection}
             onUpdateBook={onUpdateBook}
             onRemoveBook={onRemoveBook}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            primaryColor={primaryColor}
           />
         ))}
       </ul>

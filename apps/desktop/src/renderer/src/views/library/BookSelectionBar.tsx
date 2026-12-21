@@ -11,12 +11,16 @@ import {
   Plus,
   Popover,
   Text,
+  Trash2,
   X,
-  buttonVariants,
   cn,
+  tokens,
 } from "@tranquility/design-system";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon } from "@tranquility/shared";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
+import { CollectionIconFormButton } from "../../components/CollectionIconFormButton.js";
+import { CollectionIconPickerModal } from "../../components/CollectionIconPickerModal.js";
 import {
   type CollectionTreeNode,
   MAX_COLLECTION_INDENT_STEPS,
@@ -27,9 +31,14 @@ export interface BookSelectionBarProps {
   selectedBooks: readonly Book[];
   collections: readonly Collection[];
   onClear: () => void;
+  onDeleteBooks: () => void;
   onAssignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
-  onCreateCollection: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
+  primaryColor?: string;
 }
 
 type MembershipState = "all" | "some" | "none";
@@ -41,13 +50,17 @@ export function BookSelectionBar({
   selectedBooks,
   collections,
   onClear,
+  onDeleteBooks,
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
+  primaryColor = tokens.light.primary,
 }: BookSelectionBarProps) {
   const [collectionMenuOpen, setCollectionMenuOpen] = useState(false);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
+  const [newCollectionIcon, setNewCollectionIcon] = useState<CollectionIcon | null>(null);
+  const [newCollectionIconPickerOpen, setNewCollectionIconPickerOpen] = useState(false);
   const [submittingCollection, setSubmittingCollection] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
   const collectionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -77,12 +90,16 @@ export function BookSelectionBar({
     setCollectionMenuOpen(false);
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const closeCollectionCreation = () => {
     restoreNewCollectionFocusRef.current = true;
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const cancelCollectionCreation = () => {
@@ -143,7 +160,7 @@ export function BookSelectionBar({
     setSubmittingCollection(true);
     let collectionCreated = false;
     try {
-      const created = await onCreateCollection(trimmed);
+      const created = await onCreateCollection(trimmed, newCollectionIcon);
       collectionCreated = true;
       closeCollectionCreation();
       await onAssignCollection(bookIds, created.id);
@@ -204,11 +221,15 @@ export function BookSelectionBar({
                 className="sr-only"
               />
               <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                <Icon
-                  icon={depth === 0 ? FolderOpen : ArrowRight}
-                  size="xs"
-                  className={depth === 0 ? undefined : "text-on-surface-variant"}
-                />
+                {collection.icon ? (
+                  <CollectionIconRenderer icon={collection.icon} size="xs" />
+                ) : (
+                  <Icon
+                    icon={depth === 0 ? FolderOpen : ArrowRight}
+                    size="xs"
+                    className={depth === 0 ? undefined : "text-on-surface-variant"}
+                  />
+                )}
                 <span className="truncate">{collection.name}</span>
               </span>
               <span
@@ -242,15 +263,14 @@ export function BookSelectionBar({
       <div className="flex items-center gap-gutter-sm">
         <div className="relative">
           <Button
-            size="unstyled"
-            variant="utility"
+            variant="secondary"
+            size="sm"
             ref={collectionMenuAnchorRef}
             type="button"
             aria-label={`Add to Collection for ${selectedBookLabel}`}
             aria-haspopup="dialog"
             aria-expanded={collectionMenuOpen}
             onClick={() => setCollectionMenuOpen(true)}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
             <Icon icon={Folder} size="sm" />
             <span>Add to Collection</span>
@@ -267,6 +287,8 @@ export function BookSelectionBar({
             }}
             anchorRef={collectionMenuAnchorRef}
             aria-label={`Add to Collection for ${selectedBookLabel}`}
+            closeOnEscape={!newCollectionIconPickerOpen}
+            closeOnOutsideClick={!newCollectionIconPickerOpen}
             className="absolute right-0 top-full mt-2 z-30 w-64 p-gutter-sm flex flex-col gap-gutter-xs"
           >
             <div className="px-gutter-sm py-0.5 flex items-center justify-between gap-gutter-xs">
@@ -309,15 +331,24 @@ export function BookSelectionBar({
                   }}
                   className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
                 >
-                  <Input
-                    ref={newCollectionInputRef}
-                    aria-label="New Collection name"
-                    placeholder="Collection name"
-                    value={newCollectionName}
-                    onChange={(event) => setNewCollectionName(event.target.value)}
-                    autoFocus
-                    disabled={submittingCollection}
-                  />
+                  <div className="flex items-center gap-gutter-xs">
+                    <div className="min-w-0 flex-1">
+                      <Input
+                        ref={newCollectionInputRef}
+                        aria-label="New Collection name"
+                        placeholder="Collection name"
+                        value={newCollectionName}
+                        onChange={(event) => setNewCollectionName(event.target.value)}
+                        autoFocus
+                        disabled={submittingCollection}
+                      />
+                    </div>
+                    <CollectionIconFormButton
+                      icon={newCollectionIcon}
+                      disabled={submittingCollection}
+                      onClick={() => setNewCollectionIconPickerOpen(true)}
+                    />
+                  </div>
                   <div className="flex items-center justify-end gap-gutter-xs">
                     <Button
                       type="button"
@@ -363,16 +394,37 @@ export function BookSelectionBar({
         </div>
 
         <Button
-          size="unstyled"
           variant="utility"
+          size="sm"
+          type="button"
+          aria-label={`Delete Books for ${selectedBookLabel}`}
+          onClick={onDeleteBooks}
+          className="text-error hover:bg-error-container/40"
+        >
+          <Icon icon={Trash2} size="sm" />
+          <span>Delete Books</span>
+        </Button>
+
+        <Button
+          variant="utility"
+          size="sm"
           type="button"
           aria-label={`Clear selection of ${selectedBookLabel}`}
           onClick={onClear}
-          className={buttonVariants({ variant: "utility", size: "sm" })}
         >
           Clear
         </Button>
       </div>
+
+      {newCollectionIconPickerOpen && creatingCollection ? (
+        <CollectionIconPickerModal
+          collectionName={newCollectionName.trim() || "New Collection"}
+          icon={newCollectionIcon}
+          primaryColor={primaryColor}
+          onApply={setNewCollectionIcon}
+          onClose={() => setNewCollectionIconPickerOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

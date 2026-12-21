@@ -4,6 +4,7 @@ import {
   IconButton,
   MenuItem,
   MoreHorizontal,
+  Palette,
   PenLine,
   Plus,
   Popover,
@@ -17,6 +18,7 @@ export interface CollectionOptionsMenuProps {
   collection: Collection;
   canCreateInside: boolean;
   onRename: (collection: Collection) => void;
+  onChangeIcon: (collection: Collection) => void;
   onCreateInside: (collection: Collection) => void;
   onMove: (collection: Collection) => void;
   onDelete: (collection: Collection) => void;
@@ -27,6 +29,7 @@ export function CollectionOptionsMenu({
   collection,
   canCreateInside,
   onRename,
+  onChangeIcon,
   onCreateInside,
   onMove,
   onDelete,
@@ -71,6 +74,16 @@ export function CollectionOptionsMenu({
           }}
         >
           Rename Collection
+        </MenuItem>
+        <MenuItem
+          icon={Palette}
+          aria-label={`Change Icon ${collection.name}`}
+          onClick={() => {
+            setOpen(false);
+            onChangeIcon(collection);
+          }}
+        >
+          Change Icon…
         </MenuItem>
         {canCreateInside ? (
           <MenuItem
