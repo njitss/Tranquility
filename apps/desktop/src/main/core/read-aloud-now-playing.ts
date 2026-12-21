@@ -86,16 +86,19 @@ export class ReadAloudNowPlayingController {
     if (this.disposePromise) {
       return this.disposePromise;
     }
+    const hadPresentation = this.current !== null;
     this.current = null;
     const bridge = this.bridge;
     const finish = async (): Promise<void> => {
       if (!bridge) {
         return;
       }
-      try {
-        bridge.clear();
-      } catch {
-        // Best-effort release of Now Playing during teardown.
+      if (hadPresentation) {
+        try {
+          bridge.clear();
+        } catch {
+          // Best-effort release of Now Playing during teardown.
+        }
       }
       try {
         await bridge.dispose();
@@ -105,6 +108,10 @@ export class ReadAloudNowPlayingController {
     };
     this.disposePromise = finish();
     return this.disposePromise;
+  }
+
+  hasNativeBridge(): boolean {
+    return this.bridge !== null;
   }
 
   private normalize(input: ReadAloudNowPlayingPresentation): ReadAloudNowPlayingPresentation {

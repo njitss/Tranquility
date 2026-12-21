@@ -101,6 +101,7 @@ function renderLibraryShell(ui: Parameters<typeof render>[0]) {
 }
 
 function installBridgeMock(overrides?: {
+  usesNativeNowPlaying?: boolean;
   getSettings?: () => Promise<AppSettings>;
   updateSettings?: (patch: unknown) => Promise<AppSettings>;
   getState?: () => Promise<DesktopAppState>;
@@ -125,6 +126,9 @@ function installBridgeMock(overrides?: {
 }) {
   const original = window.tranquility;
   const mockBridge = {
+    ...(overrides?.usesNativeNowPlaying !== undefined
+      ? { usesNativeNowPlaying: overrides.usesNativeNowPlaying }
+      : {}),
     getSettings: overrides?.getSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     updateSettings: overrides?.updateSettings ?? vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
     ...(overrides?.getState ? { getState: overrides.getState } : {}),
@@ -4217,6 +4221,107 @@ describe("AppShell", () => {
 
       expect(stopReadAloud).toHaveBeenCalledWith({ expectedSessionId: "sess-media" });
       expect(controlSpeech).not.toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        value: originalAudioContext,
+      });
+      if (originalMediaSession) {
+        Object.defineProperty(navigator, "mediaSession", originalMediaSession);
+      } else {
+        Reflect.deleteProperty(navigator, "mediaSession");
+      }
+      restore();
+    }
+  });
+
+  it("keeps native macOS Now Playing authoritative by not registering renderer mediaSession handlers", async () => {
+    const repository = createTestLibraryRepository();
+    let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
+
+    const originalAudioContext = window.AudioContext;
+    class MockAudioContext {
+      currentTime = 0;
+      state = "running";
+      destination = {};
+      onstatechange: (() => void) | null = null;
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { length: len, sampleRate: sr, duration: len / sr, copyToChannel: vi.fn() };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          playbackRate: { value: 1 },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+      }
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: MockAudioContext,
+    });
+    const originalMediaSession = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    const mediaSession = {
+      metadata: null,
+      playbackState: "none",
+      setActionHandler: vi.fn(),
+    };
+    Object.defineProperty(navigator, "mediaSession", {
+      configurable: true,
+      value: mediaSession,
+    });
+
+    const controlSpeech = vi.fn().mockResolvedValue({
+      session_id: "sess-native",
+      status: "paused",
+      sentence_index: 0,
+    });
+    const { restore } = installBridgeMock({
+      usesNativeNowPlaying: true,
+      controlSpeech,
+      onTtsAudioFrame: vi.fn().mockImplementation((listener) => {
+        audioListener = listener;
+        return () => {
+          audioListener = null;
+        };
+      }),
+    });
+
+    try {
+      renderLibraryShell(<AppShell repository={repository} />);
+      await screen.findByText("Lanterns at Dusk");
+      const pcm = new Uint8Array(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer);
+      act(() => {
+        audioListener?.({
+          event: {
+            type: "sentence",
+            session_id: "sess-native",
+            sentence_index: 0,
+            total_sentences: 1,
+            text: "Native Now Playing sentence.",
+            sample_rate: 24000,
+            channels: 1,
+            sample_format: "f32le",
+            byte_length: pcm.byteLength,
+            timestamp_ms: 100,
+          },
+          pcmBytes: pcm,
+        });
+      });
+
+      expect(mediaSession.setActionHandler).not.toHaveBeenCalled();
+      expect(mediaSession.playbackState).toBe("none");
+      expect(mediaSession.metadata).toBeNull();
+      expect(controlSpeech).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, "AudioContext", {
         configurable: true,

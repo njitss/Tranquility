@@ -183,6 +183,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
 
     const host = new WebAudioPlaybackHost({
+      mediaSession: bridge.usesNativeNowPlaying ? null : undefined,
       onAck: (ack) => {
         void bridge.ackTtsSentence?.(ack)?.catch(() => {});
       },
