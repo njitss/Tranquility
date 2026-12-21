@@ -1,4 +1,4 @@
-import { Popover, Text, cn } from "@tranquility/design-system";
+import { Button, Popover, Text, cn } from "@tranquility/design-system";
 import type { Chapter } from "@tranquility/shared";
 import { type RefObject, useMemo } from "react";
 
@@ -123,7 +123,8 @@ export function TocPopover({
               pageNumber === null ? "…" : String(hasLiveMap ? Math.floor(pageNumber) : pageNumber);
             return (
               <li key={chapter.id}>
-                <button
+                <Button
+                  variant="utility"
                   type="button"
                   data-toc-level={level}
                   aria-current={isActive ? "location" : undefined}
@@ -162,7 +163,7 @@ export function TocPopover({
                   >
                     {pageText}
                   </span>
-                </button>
+                </Button>
               </li>
             );
           })}

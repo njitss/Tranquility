@@ -1,4 +1,4 @@
-import { Button, Modal, Text, cn } from "@tranquility/design-system";
+import { Button, Input, Modal, Text, cn } from "@tranquility/design-system";
 import type { HighlightPaletteEntry } from "@tranquility/shared";
 import type { RefObject } from "react";
 
@@ -78,13 +78,15 @@ export function DeleteHighlightColorDialog({
               return (
                 <label
                   key={entry.id}
+                  htmlFor={`reassign-highlight-color-${entry.id}`}
                   className={cn(
-                    "px-2.5 py-1.5 rounded bg-surface-container-low border flex items-center gap-2 cursor-pointer",
+                    "px-2.5 py-1.5 rounded-default bg-surface-container-low border flex items-center gap-2 cursor-pointer",
                     selected ? "border-primary/60" : "border-outline-variant",
                     deleteBusy && "cursor-not-allowed opacity-70",
                   )}
                 >
-                  <input
+                  <Input
+                    id={`reassign-highlight-color-${entry.id}`}
                     type="radio"
                     name={reassignGroupName}
                     value={entry.id}
@@ -112,7 +114,8 @@ export function DeleteHighlightColorDialog({
             </p>
           ) : null}
           <div className="flex items-center justify-end gap-2 pt-1">
-            <button
+            <Button
+              variant="secondary"
               ref={deleteCancelRef}
               type="button"
               disabled={deleteBusy}
@@ -120,7 +123,7 @@ export function DeleteHighlightColorDialog({
               className="inline-flex items-center justify-center rounded-full border border-outline-variant bg-surface-container-high px-3 py-1.5 font-label text-label-md text-on-surface hover:bg-surface-container-highest disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               Cancel
-            </button>
+            </Button>
             <Button variant="danger" size="sm" disabled={deleteBusy} onClick={onConfirm}>
               {deleteBusy ? "Reassigning…" : "Reassign and Delete"}
             </Button>

@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   Pause,
   RefreshCw,
+  SectionHeader,
   cn,
 } from "@tranquility/design-system";
 import type {
@@ -530,18 +531,17 @@ export function StorageSection({
   return (
     <Card variant="shell" data-testid="storage-section">
       <div className="flex flex-col gap-gutter-sm">
-        <div className="flex items-center justify-between gap-2 px-1.5 py-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon icon={CloudSync} size="sm" className="shrink-0 text-on-surface-variant" />
-            <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-              Storage
-            </h2>
+        <SectionHeader
+          title="Storage"
+          icon={CloudSync}
+          className="px-1.5 py-1"
+          trailing={
             <Badge
               data-testid="storage-status-badge"
               aria-hidden="true"
               variant="status"
               tone="neutral"
-              className="gap-1 px-2 py-0.5 font-mono text-[11px] leading-tight text-on-surface"
+              className="gap-1 px-2 py-0.5 font-mono text-mono-sm leading-tight text-on-surface"
             >
               <Icon
                 icon={statusBadgeIcon}
@@ -550,20 +550,21 @@ export function StorageSection({
               />
               <span>{status.label}</span>
             </Badge>
-          </div>
-        </div>
+          }
+        />
 
         <div className="flex flex-col gap-gutter-sm">
           <div data-testid="sync-backup-card" className="flex flex-col gap-2.5 px-2 py-1.5">
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 min-w-0">
-                  <button
+                  <Button
+                    variant="utility"
                     type="button"
                     aria-expanded={syncBackupExpanded}
                     aria-controls={syncBackupPanelId}
                     onClick={() => setSyncBackupOpen((current) => !current)}
-                    className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+                    className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     <Icon icon={RefreshCw} size="xs" className="text-on-surface-variant" />
                     <h3 className="truncate font-label text-label-md text-on-surface">
@@ -574,13 +575,13 @@ export function StorageSection({
                       size="xs"
                       className="text-on-surface-variant"
                     />
-                  </button>
+                  </Button>
                   <InfoTooltip label="About Sync and Backup">
                     <span>{STORAGE_SYNC_TOOLTIP_COPY}</span>
                   </InfoTooltip>
                 </div>
               </div>
-              <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+              <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
                 {SYNC_BACKUP_SUMMARY}
               </p>
             </div>

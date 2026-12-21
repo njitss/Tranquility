@@ -1,4 +1,4 @@
-import { Card, Text } from "@tranquility/design-system";
+import { Button, Card, Text } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCollection } from "./BookCollection.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
@@ -49,13 +49,14 @@ export function ChildCollectionSection({
           variant="label-md"
           className="flex flex-wrap items-center gap-gutter-sm"
         >
-          <button
+          <Button
+            variant="utility"
             type="button"
             onClick={() => onSelectCollection?.(child.id)}
             className="px-2.5 py-0.5 rounded-full bg-transparent border border-outline-variant/60 hover:bg-surface-container font-label text-label-md font-normal text-on-surface-variant hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
           >
             {child.name}
-          </button>{" "}
+          </Button>{" "}
           <span className="font-label text-label-md font-normal text-on-surface-variant">
             {formatDirectBookCount(books.length)}
           </span>

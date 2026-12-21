@@ -3,6 +3,8 @@ import {
   ChevronRight,
   Folder,
   Icon,
+  IconButton,
+  MenuItem,
   MoreHorizontal,
   PenLine,
   Popover,
@@ -193,17 +195,17 @@ export function BookOptionsMenu({
 
   return (
     <div className="relative">
-      <button
+      <IconButton
+        variant="ghost"
+        size="sm"
         ref={anchorRef}
-        type="button"
         aria-label="Book options"
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => handleMainOpenChange(!open)}
-        className="inline-flex items-center justify-center h-6 w-6 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon={MoreHorizontal} size="md" />
-      </button>
+      </IconButton>
 
       <Popover
         open={open}
@@ -212,67 +214,58 @@ export function BookOptionsMenu({
         aria-label="Book options"
         className="absolute right-0 bottom-10 z-30 w-60 p-gutter-sm flex flex-col gap-gutter-xs"
       >
-        <button
-          type="button"
+        <MenuItem
+          icon={BookOpen}
           onClick={() => {
             setOpen(false);
             resetSubmenu();
             onOpenBook(book.id);
           }}
-          className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
         >
-          <Icon icon={BookOpen} size="xs" />
-          <span>Open in Reading Room</span>
-        </button>
+          Open in Reading Room
+        </MenuItem>
 
         {onUpdateBook ? (
-          <button
-            type="button"
+          <MenuItem
+            icon={PenLine}
             onClick={() => {
               setOpen(false);
               resetSubmenu();
               setEditDetailsOpen(true);
             }}
-            className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
           >
-            <Icon icon={PenLine} size="xs" />
-            <span>Edit Book Details</span>
-          </button>
+            Edit Book Details
+          </MenuItem>
         ) : null}
 
         <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
-          <button
+          <MenuItem
             ref={collectionMenuAnchorRef}
-            type="button"
+            icon={Folder}
+            trailing={<Icon icon={ChevronRight} size="xs" className="text-on-surface-variant" />}
             aria-haspopup="dialog"
             aria-expanded={collectionMenuOpen}
             onMouseEnter={openCollectionSubmenu}
             onMouseLeave={scheduleCollectionSubmenuClose}
             onClick={openCollectionSubmenu}
-            className="w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
           >
-            <span className="inline-flex items-center gap-gutter-sm min-w-0">
-              <Icon icon={Folder} size="xs" />
-              <span>Add to Collection</span>
-            </span>
-            <Icon icon={ChevronRight} size="xs" className="text-on-surface-variant" />
-          </button>
+            Add to Collection
+          </MenuItem>
         </div>
 
         {onRemoveBook ? (
           <div className="border-t border-outline-variant pt-gutter-xs mt-0.5">
-            <button
-              type="button"
+            <MenuItem
+              icon={Trash2}
+              tone="danger"
               onClick={() => {
                 setOpen(false);
                 resetSubmenu();
                 setConfirmingRemove(true);
               }}
-              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-error hover:bg-surface-container cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
             >
-              <Icon icon={Trash2} size="xs" />
-              <span>Remove Book</span>
-            </button>
+              Remove Book
+            </MenuItem>
           </div>
         ) : null}
 

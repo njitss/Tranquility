@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   Icon,
+  IconButton,
   type LucideIcon,
   RefreshCw,
   Sparkles,
@@ -130,8 +131,8 @@ export function UpdatesRow({
             updateStatus.busy && "animate-spin",
           )}
         />
-        <span className="font-ui text-[13px] leading-snug text-on-surface">Updates</span>
-        <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant">
+        <span className="font-ui text-ui-sm leading-snug text-on-surface">Updates</span>
+        <span className="font-mono text-mono-sm leading-none tabular-nums text-on-surface-variant">
           v{updateState.currentVersion}
         </span>
         {updateStatus.label ? (
@@ -140,7 +141,7 @@ export function UpdatesRow({
               aria-live="polite"
               aria-busy={updateStatus.busy ? true : undefined}
               data-testid="updates-status"
-              className="font-ui text-[12px] leading-snug text-primary"
+              className="font-ui text-ui-sm leading-snug text-primary"
             >
               {updateStatus.label}
             </output>
@@ -148,7 +149,7 @@ export function UpdatesRow({
             <span
               data-testid="updates-status"
               className={cn(
-                "font-ui text-[12px] leading-snug",
+                "font-ui text-ui-sm leading-snug",
                 updateStatus.tone === "primary" ? "text-primary" : "text-on-surface-variant",
               )}
             >
@@ -160,29 +161,35 @@ export function UpdatesRow({
       <div className="flex items-center gap-0.5 shrink-0">
         {updateRelease ? (
           <>
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               data-testid="updates-download"
               aria-label={`Download update v${updateRelease.version}`}
               title={`Download update v${updateRelease.version}`}
               onClick={() => void onOpenUpdateRelease?.()}
-              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-primary hover:bg-surface-container shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-primary hover:bg-surface-container shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={Download} size="sm" />
-            </button>
-            <button
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               data-testid="updates-release-notes"
               aria-label="View release notes"
               title={`View v${updateRelease.version} release notes on GitHub`}
               onClick={() => void onOpenUpdateRelease?.()}
-              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={ExternalLink} size="sm" />
-            </button>
+            </IconButton>
           </>
         ) : null}
-        <button
+        <IconButton
+          variant="ghost"
+          size="md"
           type="button"
           data-testid="updates-check"
           aria-label="Check for updates"
@@ -190,14 +197,14 @@ export function UpdatesRow({
           aria-busy={updateStatus.busy ? true : undefined}
           disabled={updateStatus.checkDisabled}
           onClick={() => void onCheckForUpdates?.()}
-          className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon
             icon={RefreshCw}
             size="sm"
             className={updateStatus.busy ? "animate-spin" : undefined}
           />
-        </button>
+        </IconButton>
       </div>
     </div>
   );

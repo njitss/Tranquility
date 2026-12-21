@@ -291,7 +291,7 @@ function BookDetailsModalDialog({ book, onOpenChange, onSave }: BookDetailsModal
                 </Button>
               ) : null}
             </div>
-            <input
+            <Input
               ref={fileInputRef}
               type="file"
               accept=".jpg,.jpeg,.png,.webp,.gif,.svg,.avif,image/jpeg,image/png,image/webp,image/gif,image/svg+xml,image/avif"

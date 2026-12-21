@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Folder,
   Icon,
+  IconButton,
   Library,
   Mic,
   Moon,
@@ -595,11 +596,14 @@ export function LibrarySidebar({
     <aside
       aria-label="Library sidebar"
       className={cn(
-        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-10 transition-all duration-state-change ease-state-change",
+        "relative z-20 h-full shrink-0 border-r border-outline-variant bg-surface-low flex flex-col justify-between overflow-hidden pt-(--tq-layout-window-titlebar-height) transition-all duration-state-change ease-state-change",
         collapsed ? "w-16" : "w-64",
       )}
     >
-      <div aria-hidden="true" className="absolute inset-x-0 top-0 h-10 [-webkit-app-region:drag]" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-(--tq-layout-window-titlebar-height) [-webkit-app-region:drag]"
+      />
       <div
         className={cn(
           "shrink-0 border-b border-outline-variant/80 flex items-center gap-gutter-sm [-webkit-app-region:drag]",
@@ -623,16 +627,18 @@ export function LibrarySidebar({
             </div>
           )}
         </div>
-        <button
+        <IconButton
+          variant="ghost"
+          size="md"
           type="button"
           onClick={onToggleCollapsed}
           aria-expanded={!collapsed}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="w-7 h-7 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary [-webkit-app-region:no-drag]"
+          className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface shrink-0 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary [-webkit-app-region:no-drag]"
         >
           <Icon icon={collapsed ? ChevronRight : ChevronLeft} size="sm" />
-        </button>
+        </IconButton>
       </div>
 
       <nav
@@ -644,7 +650,8 @@ export function LibrarySidebar({
       >
         {!collapsed ? (
           <div className="flex flex-col gap-gutter-xs">
-            <button
+            <Button
+              variant="utility"
               type="button"
               onClick={() => setLibraryOpen((prev) => !prev)}
               aria-expanded={libraryOpen}
@@ -660,11 +667,12 @@ export function LibrarySidebar({
                 <span className="font-label text-label-lg truncate">Library</span>
               </span>
               <Icon icon={libraryOpen ? ChevronDown : ChevronRight} size="md" />
-            </button>
+            </Button>
 
             {libraryOpen ? (
               <div className="pl-gutter-md pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
-                <button
+                <Button
+                  variant="utility"
                   type="button"
                   onClick={() => onSelectCollection(null)}
                   aria-current={
@@ -692,21 +700,23 @@ export function LibrarySidebar({
                   <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
                     {books.length}
                   </span>
-                </button>
+                </Button>
 
                 <div className="pt-gutter-xs flex flex-col gap-0.5">
                   <div className="px-gutter-sm py-1 flex items-center justify-between gap-gutter-xs">
                     <span className="font-label text-label-sm uppercase text-on-surface-variant">
                       Collections
                     </span>
-                    <button
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
                       type="button"
                       aria-label="New collection"
                       onClick={() => openCreationForm(null)}
-                      className="w-6 h-6 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <Icon icon={Plus} size="sm" />
-                    </button>
+                    </IconButton>
                   </div>
 
                   {collections.length === 0 && !creatingCollection ? (
@@ -714,13 +724,14 @@ export function LibrarySidebar({
                       <span className="font-label text-label-md text-on-surface-variant">
                         No collections yet
                       </span>
-                      <button
+                      <Button
+                        variant="utility"
                         type="button"
                         onClick={() => openCreationForm(null)}
                         className="font-label text-label-md text-primary hover:underline cursor-pointer"
                       >
                         Add
-                      </button>
+                      </Button>
                     </div>
                   ) : null}
 
@@ -807,7 +818,8 @@ export function LibrarySidebar({
                 </div>
               </div>
             ) : null}
-            <button
+            <Button
+              variant="utility"
               type="button"
               onClick={onOpenVoiceDesign}
               aria-current={activeRoute === "voice-design" ? "page" : undefined}
@@ -820,7 +832,7 @@ export function LibrarySidebar({
             >
               <Icon icon={Mic} size="md" />
               <span className="truncate">Voice Design</span>
-            </button>
+            </Button>
           </div>
         ) : (
           <div className="flex flex-col items-center gap-gutter-xs">
@@ -854,7 +866,8 @@ export function LibrarySidebar({
           collapsed && "items-center",
         )}
       >
-        <button
+        <Button
+          variant="utility"
           type="button"
           onClick={onCycleTheme}
           aria-label={
@@ -874,9 +887,10 @@ export function LibrarySidebar({
           {!collapsed && (
             <Badge variant="status">{customThemeActive ? "Custom" : THEME_LABELS[theme]}</Badge>
           )}
-        </button>
+        </Button>
 
-        <button
+        <Button
+          variant="utility"
           type="button"
           onClick={onOpenSettings}
           aria-label={hasUpdateAvailable ? "Settings — update available" : "Settings"}
@@ -901,7 +915,7 @@ export function LibrarySidebar({
             ) : null}
           </span>
           {!collapsed && <span className="truncate">Settings</span>}
-        </button>
+        </Button>
       </div>
 
       <MoveCollectionDialog

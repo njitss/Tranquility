@@ -386,7 +386,7 @@ describe("ReadingRoomView", () => {
     const canvas = screen.getByTestId("reader-canvas");
     expect(canvas).toHaveAttribute("data-reader-margins", "wide");
     expect(canvas.style.filter).toBe("brightness(0.8)");
-    expect(canvas.style.paddingInline).toBe("max(3.5rem, 16vw)");
+    expect(canvas.style.paddingInline).toBe("var(--tq-layout-reader-margin-wide)");
     expect(canvas).toHaveClass("overflow-hidden");
     expect(canvas).not.toHaveClass("justify-center", "overflow-y-auto");
 

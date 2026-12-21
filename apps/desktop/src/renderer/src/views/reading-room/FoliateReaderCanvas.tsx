@@ -872,7 +872,10 @@ export const FoliateReaderCanvas = forwardRef<FoliateReaderHandle, FoliateReader
           view.style.display = "block";
           view.style.width = "100%";
           view.style.height = "100%";
-          view.style.setProperty("--overlayer-highlight-opacity", "0.38");
+          view.style.setProperty(
+            "--overlayer-highlight-opacity",
+            String(tokens.layout.reader["foliate-overlayer-highlight-opacity"]),
+          );
           host.replaceChildren(view);
           mountedView = view;
           viewRef.current = view;

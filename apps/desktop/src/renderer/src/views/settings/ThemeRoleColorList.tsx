@@ -1,5 +1,4 @@
-import { AlertCircle, Icon } from "@tranquility/design-system";
-import { themeHexInputClass } from "./themeEditorClasses.js";
+import { AlertCircle, Icon, Input } from "@tranquility/design-system";
 
 export interface ThemeRoleRow<Role extends string> {
   key: Role;
@@ -65,20 +64,22 @@ export function ThemeRoleColorList<Role extends string>({
                 ) : null}
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <input
+                <Input
                   type="text"
                   value={hexDrafts[role.key]}
                   aria-label={`${role.label} hex color`}
                   aria-invalid={hexError ? true : undefined}
                   aria-describedby={hexError ? `${descriptionId} ${errorId}` : descriptionId}
                   onChange={(event) => onRoleColorChange(role.key, event.target.value)}
-                  className={themeHexInputClass}
+                  className="w-16 border-0 bg-transparent p-0 text-right font-mono text-mono-sm uppercase text-on-surface-variant focus:text-on-surface"
                 />
                 <label
-                  className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                  htmlFor={`${prefix}-theme-color-picker-${role.key}`}
+                  className="relative w-5 h-5 rounded-full border border-outline-variant/80 shadow-control cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
                   style={{ backgroundColor: resolvedColors[role.key] }}
                 >
-                  <input
+                  <Input
+                    id={`${prefix}-theme-color-picker-${role.key}`}
                     type="color"
                     value={resolvedColors[role.key].toLowerCase()}
                     aria-label={`${role.label} color picker`}

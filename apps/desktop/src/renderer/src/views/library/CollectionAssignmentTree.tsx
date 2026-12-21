@@ -1,4 +1,4 @@
-import { ArrowRight, Check, FolderOpen, Icon, cn } from "@tranquility/design-system";
+import { ArrowRight, Button, Check, FolderOpen, Icon, cn } from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
 import { type CollectionTreeNode, MAX_COLLECTION_INDENT_STEPS } from "../../lib/collection-tree.js";
 
@@ -31,7 +31,8 @@ export function CollectionAssignmentTree({
         const assigned = bookCollectionIds.includes(collection.id);
         return (
           <li key={collection.id} className="min-w-0">
-            <button
+            <Button
+              variant="utility"
               type="button"
               aria-disabled={pendingCollectionId !== null || submittingCollection}
               aria-label={`${assigned ? "Remove from" : "Add to"} ${collection.name}`}
@@ -54,7 +55,7 @@ export function CollectionAssignmentTree({
                   </span>
                 </span>
               ) : null}
-            </button>
+            </Button>
             {children.length > 0 ? (
               <CollectionAssignmentTree
                 nodes={children}

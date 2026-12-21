@@ -1,4 +1,4 @@
-import { Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
+import { Button, Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
@@ -48,9 +48,10 @@ export function BookGridCard({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
-      className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
+      className="w-full max-w-(--tq-layout-library-cover-card-max-width) mx-auto flex flex-col gap-gutter-xs group"
     >
-      <button
+      <Button
+        variant="utility"
         type="button"
         onClick={(event) => {
           if (event.shiftKey) {
@@ -74,12 +75,10 @@ export function BookGridCard({
           "relative aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
           selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
           pending
-            ? "p-gutter-md bg-surface-container-low/75 dark:bg-surface-container/60 border-dashed border-outline-variant"
+            ? "p-gutter-md bg-surface-container-low/75 border-dashed border-outline-variant"
             : [
                 coverUrl ? "p-0" : "p-gutter-md",
-                tone.isLight
-                  ? "border-outline-variant/60 dark:border-outline-variant/40"
-                  : "border-outline-variant/40",
+                tone.isLight ? "border-outline-variant/60" : "border-outline-variant/40",
                 BOOK_SPINE_SHADOW_CLASS,
               ],
           "group-hover:-translate-y-0.5 transition-transform duration-state-change ease-state-change",
@@ -126,12 +125,12 @@ export function BookGridCard({
           <span
             role="img"
             aria-label="Selected"
-            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm"
+            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary shadow-control"
           >
             <Icon icon={Check} size="xs" />
           </span>
         ) : null}
-      </button>
+      </Button>
 
       <div className="flex items-center justify-between px-0.5">
         <div className="flex items-center gap-gutter-sm">

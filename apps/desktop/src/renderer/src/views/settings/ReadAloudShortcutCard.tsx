@@ -171,7 +171,7 @@ export function ReadAloudShortcutCard({
           ) : null}
         </div>
         {permissionError?.key === "inputMonitoring" ? (
-          <p role="alert" className="m-0 py-2 font-ui text-[11px] leading-snug text-status-err">
+          <p role="alert" className="m-0 py-2 font-ui text-ui-sm leading-snug text-status-err">
             {permissionError.message}
           </p>
         ) : null}

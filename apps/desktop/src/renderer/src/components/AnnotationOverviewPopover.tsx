@@ -25,6 +25,7 @@ import {
   type HighlightPaletteEntry,
   type Note,
   createDefaultHighlightPaletteEntries,
+  pickContrastingTextColor,
   resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
 import { type RefObject, useEffect, useMemo, useState } from "react";
@@ -365,7 +366,8 @@ export function AnnotationOverviewPopover({
                     .join(" ");
                   return (
                     <li key={item.id}>
-                      <button
+                      <Button
+                        variant="utility"
                         type="button"
                         aria-label={accessibleRowLabel}
                         title={meta.label}
@@ -416,13 +418,14 @@ export function AnnotationOverviewPopover({
                             {item.note.body}
                           </Text>
                         ) : null}
-                      </button>
+                      </Button>
                     </li>
                   );
                 }
                 return (
                   <li key={item.id}>
-                    <button
+                    <Button
+                      variant="utility"
                       type="button"
                       onClick={() => {
                         onSelectLocation({
@@ -452,7 +455,7 @@ export function AnnotationOverviewPopover({
                         {item.bookmark.label ??
                           `${item.chapterTitle} · p. ${formatDisplayPageLabel(item.pageNumber)}`}
                       </Text>
-                    </button>
+                    </Button>
                   </li>
                 );
               })}
@@ -469,7 +472,7 @@ export function AnnotationOverviewPopover({
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Annotations"
-      className="absolute right-0 top-full mt-2 z-30 w-96 max-w-[calc(100vw-2rem)] max-h-[32rem] overflow-y-auto flex flex-col gap-gutter-sm"
+      className="absolute right-0 top-full mt-2 z-30 w-96 max-w-(--tq-layout-popover-max-width-viewport) max-h-(--tq-layout-popover-max-height-md) overflow-y-auto flex flex-col gap-gutter-sm"
     >
       <div className="flex items-center justify-between gap-gutter-sm pb-gutter-xs border-b border-outline-variant">
         <div>
@@ -534,23 +537,27 @@ export function AnnotationOverviewPopover({
             const meta = resolveHighlightPaletteEntry(activePalette, entry.id);
             const isSelected = activeSelectedColor === entry.id;
             return (
-              <button
+              <Button
+                variant="utility"
                 key={entry.id}
                 type="button"
                 aria-label={`${meta.label} color filter`}
                 aria-pressed={isSelected}
                 title={meta.label}
                 onClick={() => setSelectedColor((prev) => (prev === entry.id ? null : entry.id))}
-                style={{ backgroundColor: meta.swatchColor }}
+                style={{
+                  backgroundColor: meta.swatchColor,
+                  color: pickContrastingTextColor(meta.swatchColor),
+                }}
                 className={cn(
-                  "h-5 w-5 rounded-full inline-flex items-center justify-center text-white cursor-pointer",
+                  "h-5 w-5 rounded-full inline-flex items-center justify-center cursor-pointer",
                   "transition-transform duration-state-change ease-state-change hover:scale-110",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   isSelected ? "ring-2 ring-offset-2 ring-primary ring-offset-surface" : "",
                 )}
               >
                 {isSelected ? <Check size={12} strokeWidth={3} aria-hidden="true" /> : null}
-              </button>
+              </Button>
             );
           })}
         </fieldset>

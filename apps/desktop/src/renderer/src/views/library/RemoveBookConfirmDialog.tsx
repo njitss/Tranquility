@@ -25,7 +25,7 @@ export function RemoveBookConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         aria-label="Remove Book"
-        className="w-full max-w-sm rounded-lg bg-surface-container-lowest dark:bg-surface-container-low border border-outline-variant p-panel-padding shadow-lg flex flex-col gap-gutter-md"
+        className="w-full max-w-sm rounded-lg bg-surface-container-low border border-outline-variant p-panel-padding shadow-card flex flex-col gap-gutter-md"
       >
         <div className="flex flex-col gap-gutter-xs">
           <Text as="h3" variant="title-md">

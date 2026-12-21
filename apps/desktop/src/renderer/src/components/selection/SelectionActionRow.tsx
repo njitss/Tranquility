@@ -1,8 +1,10 @@
 import {
   BookOpen,
+  Button,
   Copy,
   FilePen,
   Icon,
+  IconButton,
   PenLine,
   Trash2,
   Volume2,
@@ -59,7 +61,8 @@ export function SelectionActionRow({
 }: SelectionActionRowProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1">
-      <button
+      <Button
+        variant="tertiary"
         ref={annotateButtonRef}
         type="button"
         aria-label={`Annotate with ${displayedColorLabel} highlight`}
@@ -79,60 +82,70 @@ export function SelectionActionRow({
           aria-hidden="true"
           data-testid="annotate-latest-color"
           data-color={targetColor ?? "unavailable"}
-          className="h-2.5 w-2.5 rounded-full border border-white/70 shrink-0"
+          className="h-2.5 w-2.5 rounded-full border border-outline-variant shrink-0"
           style={{ backgroundColor: swatchColor }}
         />
-      </button>
-      <button
+      </Button>
+      <IconButton
+        variant="ghost"
+        size="lg"
         type="button"
         aria-label="Note"
         aria-expanded={noteComposerOpen}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         {...tooltipHandlers("Note")}
         onClick={onToggleNoteComposer}
       >
         <Icon icon={FilePen} size="sm" />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
+        variant="ghost"
+        size="lg"
         type="button"
         aria-label="Define"
         disabled={definitionLoading}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none"
+        className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none"
         {...tooltipHandlers("Define")}
         onClick={onLookupDefinition}
       >
         <Icon icon={BookOpen} size="sm" />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
+        variant="ghost"
+        size="lg"
         type="button"
         aria-label="Copy passage"
-        className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         {...tooltipHandlers("Copy")}
         onClick={onCopyPassage}
       >
         <Icon icon={Copy} size="sm" />
-      </button>
+      </IconButton>
       {onReadAloudFromHere ? (
-        <button
+        <IconButton
+          variant="ghost"
+          size="lg"
           type="button"
           aria-label="Start dictation from here"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-primary hover:bg-surface-container hover:text-primary cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           {...tooltipHandlers("Start dictation from here")}
           onClick={onReadAloudFromHere}
         >
           <Icon icon={Volume2} size="sm" />
-        </button>
+        </IconButton>
       ) : null}
       {highlightPresent ? (
-        <button
+        <IconButton
+          variant="danger"
+          size="lg"
           type="button"
           aria-label="Remove highlight"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent p-0 text-error hover:bg-error-container/40 cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-error hover:bg-error-container/40 cursor-pointer transition-colors duration-state-change ease-state-change focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           {...tooltipHandlers("Remove")}
           onClick={onRemoveHighlight}
         >
           <Icon icon={Trash2} size="sm" />
-        </button>
+        </IconButton>
       ) : null}
     </div>
   );

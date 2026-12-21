@@ -9,6 +9,14 @@ export const iconSizes = {
   xl: 24,
 } as const;
 
+const iconSizeVars: Record<IconSize, string> = {
+  xs: "var(--tq-layout-icon-xs)",
+  sm: "var(--tq-layout-icon-sm)",
+  md: "var(--tq-layout-icon-md)",
+  lg: "var(--tq-layout-icon-lg)",
+  xl: "var(--tq-layout-icon-xl)",
+};
+
 export type IconSize = keyof typeof iconSizes;
 
 export interface IconProps extends Omit<LucideProps, "size"> {
@@ -24,14 +32,20 @@ export function Icon({
   size = "md",
   strokeWidth = 1.75,
   className,
+  style,
   "aria-label": ariaLabel,
   "aria-hidden": ariaHidden,
   ...props
 }: IconProps) {
   const resolvedSize = typeof size === "number" ? size : iconSizes[size];
+  const tokenStyle =
+    typeof size === "number"
+      ? { width: size, height: size, ...style }
+      : { width: iconSizeVars[size], height: iconSizeVars[size], ...style };
   return (
     <LucideComponent
       size={resolvedSize}
+      style={tokenStyle}
       strokeWidth={strokeWidth}
       aria-label={ariaLabel}
       aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}
@@ -107,6 +121,8 @@ export {
   Plus,
   Power,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Save,
   Search,
   Settings,

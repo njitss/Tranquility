@@ -1,4 +1,4 @@
-import { Icon, Input, type LucideIcon, Search, Text, cn } from "@tranquility/design-system";
+import { Button, Icon, Input, type LucideIcon, Search, Text, cn } from "@tranquility/design-system";
 import type { SettingsSection } from "@tranquility/shared";
 import type { RefObject } from "react";
 
@@ -59,7 +59,7 @@ export function SettingsSidebar({
           <span
             data-testid="settings-search-keycap"
             aria-hidden="true"
-            className="pointer-events-none absolute right-1.5 top-1/2 inline-flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1 font-mono text-[11px] leading-none text-on-surface-variant"
+            className="pointer-events-none absolute right-1.5 top-1/2 inline-flex h-5 min-w-5 -translate-y-1/2 select-none items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1 font-mono text-mono-sm leading-none text-on-surface-variant"
           >
             /
           </span>
@@ -70,7 +70,8 @@ export function SettingsSidebar({
           const active = entry.section === activeSection;
           const NavIcon = entry.icon;
           return (
-            <button
+            <Button
+              variant="utility"
               key={entry.section}
               id={`settings-nav-${entry.section}`}
               ref={(node) => {
@@ -80,7 +81,7 @@ export function SettingsSidebar({
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectSection(entry.section)}
               className={cn(
-                "flex w-full cursor-pointer items-center gap-2 rounded-default px-2.5 py-2 text-left font-label text-[13px] leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
+                "flex w-full cursor-pointer items-center gap-2 rounded-default px-2.5 py-2 text-left font-label text-label-lg leading-snug transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary",
                 active
                   ? "bg-surface-container font-medium text-on-surface"
                   : "text-on-surface-variant hover:bg-surface-container/70 hover:text-on-surface",
@@ -92,7 +93,7 @@ export function SettingsSidebar({
                 className={cn("shrink-0", active ? "text-primary" : "text-on-surface-variant")}
               />
               <span className="truncate">{entry.label}</span>
-            </button>
+            </Button>
           );
         })}
       </nav>

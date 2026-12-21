@@ -1,4 +1,4 @@
-import { ChevronRight, Icon, type LucideIcon, cn } from "@tranquility/design-system";
+import { Button, ChevronRight, Icon, type LucideIcon, Text, cn } from "@tranquility/design-system";
 import type { ReactNode } from "react";
 
 export interface SettingsSubsectionHeaderProps {
@@ -33,7 +33,8 @@ export function SettingsSubsectionHeader({
   return (
     <div className="flex flex-col gap-0.5">
       <div className={rowClassName}>
-        <button
+        <Button
+          variant="utility"
           type="button"
           data-testid={buttonTestId}
           aria-expanded={expanded}
@@ -50,9 +51,9 @@ export function SettingsSubsectionHeader({
             size="xs"
             className="shrink-0 text-on-surface-variant transition-colors duration-state-change group-hover:text-primary"
           />
-          <h3 className="m-0 truncate font-label text-[12px] font-semibold leading-tight text-on-surface">
+          <Text as="h3" variant="label-md" className="truncate text-on-surface">
             {title}
-          </h3>
+          </Text>
           {leading}
           <Icon
             icon={ChevronRight}
@@ -62,10 +63,12 @@ export function SettingsSubsectionHeader({
               expanded && "rotate-90",
             )}
           />
-        </button>
+        </Button>
         {info}
       </div>
-      <p className="m-0 font-ui text-[11px] text-on-surface-variant">{description}</p>
+      <Text variant="ui-sm" tone="muted">
+        {description}
+      </Text>
     </div>
   );
 }

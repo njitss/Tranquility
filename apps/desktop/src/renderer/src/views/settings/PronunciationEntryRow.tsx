@@ -1,4 +1,12 @@
-import { Icon, PenLine, Play, Square, Trash2 } from "@tranquility/design-system";
+import {
+  Button,
+  Icon,
+  IconButton,
+  PenLine,
+  Play,
+  Square,
+  Trash2,
+} from "@tranquility/design-system";
 import type { PronunciationEntry } from "@tranquility/shared";
 import type { RefObject } from "react";
 import {
@@ -86,7 +94,9 @@ export function PronunciationEntryRow({
         </td>
         <td className="px-2.5 py-1.5 align-middle">
           <div className="flex items-center justify-end gap-0.5">
-            <button
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               aria-label={isPreviewing ? `Stop “${entry.phrase}”` : `Preview “${entry.phrase}”`}
               title={isPreviewing ? `Stop “${entry.phrase}”` : `Preview “${entry.phrase}”`}
@@ -95,31 +105,35 @@ export function PronunciationEntryRow({
                 disabled || busy || previewBusy || deleteInFlight || (saving && !isPreviewing)
               }
               onClick={() => onPreviewEntry(entry)}
-              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={isPreviewing ? Square : Play} size="xs" />
-            </button>
-            <button
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="md"
               type="button"
               aria-label={`Edit “${entry.phrase}”`}
               title={`Edit “${entry.phrase}”`}
               disabled={disabled || busy || deleteInFlight}
               onClick={() => onOpenEdit(entry)}
-              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={PenLine} size="xs" />
-            </button>
-            <button
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="md"
               ref={(node) => registerDeleteButton(entry.id, node)}
               type="button"
               aria-label={`Delete “${entry.phrase}”`}
               title={`Delete “${entry.phrase}”`}
               disabled={disabled || busy || deleteInFlight || formOpen}
               onClick={() => onStartDelete(entry)}
-              className="w-7 h-7 rounded-default inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-status-err hover:bg-surface-container disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer transition-colors duration-state-change focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={Trash2} size="xs" />
-            </button>
+            </IconButton>
           </div>
         </td>
       </tr>
@@ -137,7 +151,8 @@ export function PronunciationEntryRow({
                 </p>
               ) : null}
               <div className="flex items-center gap-1.5">
-                <button
+                <Button
+                  variant="utility"
                   ref={cancelRef}
                   type="button"
                   disabled={busy || isDeleting}
@@ -145,8 +160,9 @@ export function PronunciationEntryRow({
                   className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="utility"
                   type="button"
                   aria-busy={isDeleting || undefined}
                   disabled={busy || isDeleting}
@@ -154,7 +170,7 @@ export function PronunciationEntryRow({
                   className="inline-flex items-center justify-center rounded-full px-2.5 py-1 font-label text-label-md text-status-err hover:bg-surface-container disabled:opacity-55 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   {isDeleting ? "Removing…" : "Remove"}
-                </button>
+                </Button>
               </div>
             </fieldset>
           </td>

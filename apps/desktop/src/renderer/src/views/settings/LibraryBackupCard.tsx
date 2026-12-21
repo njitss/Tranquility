@@ -1,4 +1,11 @@
-import { ChevronDown, ChevronRight, Download, History, Icon } from "@tranquility/design-system";
+import {
+  Button,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  History,
+  Icon,
+} from "@tranquility/design-system";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { LIBRARY_BACKUP_DESCRIPTION } from "./storageCopy.js";
 
@@ -34,12 +41,13 @@ export function LibraryBackupCard({
       <div className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex min-w-0 items-center gap-1.5">
-            <button
+            <Button
+              variant="utility"
               type="button"
               aria-expanded={expanded}
               aria-controls={panelId}
               onClick={onToggle}
-              className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
+              className="-ml-1.5 inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-default px-1.5 py-1 text-left hover:bg-surface-container focus-visible:outline-2 focus-visible:outline-primary"
             >
               <Icon icon={Download} size="xs" className="text-on-surface-variant" />
               <h3 className="truncate font-label text-label-md text-on-surface">Library Backup</h3>
@@ -48,13 +56,13 @@ export function LibraryBackupCard({
                 size="xs"
                 className="text-on-surface-variant"
               />
-            </button>
+            </Button>
             <InfoTooltip label="About Library Backup">
               <span>{LIBRARY_BACKUP_DESCRIPTION}</span>
             </InfoTooltip>
           </div>
         </div>
-        <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+        <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
           {LIBRARY_BACKUP_DESCRIPTION}
         </p>
       </div>
@@ -73,7 +81,8 @@ export function LibraryBackupCard({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
-          <button
+          <Button
+            variant="utility"
             type="button"
             disabled={backupBusy}
             aria-busy={exportingBackup ? true : undefined}
@@ -82,8 +91,9 @@ export function LibraryBackupCard({
           >
             <Icon icon={Download} size="xs" />
             <span>{exportingBackup ? "Backing up…" : "Back Up Now…"}</span>
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="utility"
             type="button"
             disabled={backupBusy}
             aria-busy={restoringBackup ? true : undefined}
@@ -92,7 +102,7 @@ export function LibraryBackupCard({
           >
             <Icon icon={History} size="xs" />
             <span>{restoringBackup ? "Restoring…" : "Restore…"}</span>
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -8,13 +8,12 @@ import {
   Columns2,
   Contrast,
   Icon,
+  Input,
   Maximize2,
   Minimize2,
   Popover,
   SegmentedControl,
   Slider,
-  SunDim,
-  SunMedium,
   Switch,
   Text,
   cn,
@@ -157,47 +156,41 @@ export function ReaderFormattingPopover({
     onClearCustomReaderTheme?.();
   };
 
-  const brightnessPct = `${Math.min(100, Math.max(0, ((formatting.brightness - 40) / 60) * 100))}%`;
-
   return (
     <Popover
       open={open}
       onOpenChange={onOpenChange}
       anchorRef={anchorRef}
       aria-label="Themes and Settings"
-      className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-[min(32rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain flex flex-col gap-3"
+      className="tq-glass absolute right-0 top-full mt-2 z-30 w-80 max-h-(--tq-layout-popover-max-height-md) overflow-y-auto overscroll-contain flex flex-col gap-3"
     >
-      <div className="flex items-center gap-2.5 px-1">
-        <Icon icon={SunDim} size="xs" className="text-on-surface-variant" />
-        <input
-          type="range"
-          min={40}
-          max={100}
-          step={5}
-          value={formatting.brightness}
-          aria-label="Page Brightness"
-          style={{ "--pct": brightnessPct } as CSSProperties}
-          onChange={(event) => onUpdateFormatting({ brightness: Number(event.target.value) })}
-          className="tq-slider flex-1 cursor-pointer rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        />
-        <Icon icon={SunMedium} size="sm" className="text-on-surface-variant" />
-      </div>
+      <Slider
+        label="Page Brightness"
+        aria-label="Page Brightness"
+        min={40}
+        max={100}
+        step={5}
+        value={formatting.brightness}
+        displayValue={`${formatting.brightness}%`}
+        onChange={(event) => onUpdateFormatting({ brightness: Number(event.target.value) })}
+      />
 
       {hasCustomTheme ? (
         <div
           data-testid="custom-reader-theme-banner"
-          className="px-2.5 py-1.5 rounded bg-primary/10 border border-primary/30 flex items-center justify-between gap-2"
+          className="px-2.5 py-1.5 rounded-default bg-primary/10 border border-primary/30 flex items-center justify-between gap-2"
         >
-          <span className="font-label text-[11px] font-medium text-on-surface truncate">
+          <span className="font-label text-label-md font-medium text-on-surface truncate">
             {`Custom Reader Theme: ${customReaderThemeName}`}
           </span>
-          <button
+          <Button
+            variant="utility"
             type="button"
             onClick={clearCustomReaderTheme}
-            className="font-label text-[11px] font-semibold text-primary hover:underline shrink-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="font-label text-label-md font-semibold text-primary hover:underline shrink-0 cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             Clear
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -212,16 +205,18 @@ export function ReaderFormattingPopover({
             return (
               <label
                 key={option.value}
+                htmlFor={`reader-surface-theme-${option.value}`}
                 style={option.cardStyle}
                 className={cn(
-                  "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded border transition-colors duration-state-change cursor-pointer",
+                  "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border transition-colors duration-state-change cursor-pointer",
                   "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
                   isSelected
                     ? "border-2 border-primary"
                     : "border border-outline-variant hover:border-primary/60",
                 )}
               >
-                <input
+                <Input
+                  id={`reader-surface-theme-${option.value}`}
                   type="radio"
                   name={themeGroupName}
                   value={option.value}
@@ -234,20 +229,22 @@ export function ReaderFormattingPopover({
                 <span aria-hidden="true" className="font-body text-ui-md leading-none">
                   Aa
                 </span>
-                <span className="font-label text-[10px] font-medium">{option.label}</span>
+                <span className="font-label text-label-md font-medium">{option.label}</span>
               </label>
             );
           })}
           <label
+            htmlFor="reader-surface-theme-match-system"
             className={cn(
-              "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded border bg-surface-container-low transition-colors duration-state-change cursor-pointer",
+              "relative flex flex-col items-center gap-0.5 py-2 px-1 rounded-default border bg-surface-container-low transition-colors duration-state-change cursor-pointer",
               "focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary",
               !hasCustomTheme && formatting.matchSystemTheme
                 ? "border-2 border-primary"
                 : "border border-outline-variant hover:border-primary/60",
             )}
           >
-            <input
+            <Input
+              id="reader-surface-theme-match-system"
               type="radio"
               name={themeGroupName}
               value="match-system"
@@ -257,7 +254,7 @@ export function ReaderFormattingPopover({
               className="sr-only"
             />
             <Icon icon={Contrast} size="xs" aria-hidden="true" className="leading-none" />
-            <span className="font-label text-[10px] font-medium whitespace-nowrap">
+            <span className="font-label text-label-md font-medium whitespace-nowrap">
               Match macOS
             </span>
           </label>
@@ -293,7 +290,7 @@ export function ReaderFormattingPopover({
             <span className="font-mono text-mono-sm tabular-nums text-primary">
               {formatting.fontSizePx} px
             </span>
-            <div className="grid grid-cols-2 p-0.5 rounded bg-surface-container">
+            <div className="grid grid-cols-2 p-0.5 rounded-default bg-surface-container">
               <Button
                 variant="utility"
                 size="sm"
@@ -321,7 +318,10 @@ export function ReaderFormattingPopover({
         </div>
 
         <div className="px-3 py-2 flex justify-end">
-          <div className="max-w-[144px] w-full min-w-0">
+          <div
+            data-testid="line-spacing-slider-row"
+            className="max-w-(--tq-layout-popover-formatting-slider-width) w-full min-w-0"
+          >
             <Slider
               label="Line Spacing"
               min={1.35}

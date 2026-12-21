@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "rule": "raw-hex-color",
+      "path": "apps/desktop/src/renderer/src/views/voice-design/VoiceUiHelpers.tsx",
+      "count": 30,
+      "reason": "Language flag emblems are fixed brand artwork, not theme-driven chrome."
+    },
+    {
+      "rule": "raw-hex-color",
+      "path": "packages/design-system/src/components/BrandIcons.tsx",
+      "count": 3,
+      "reason": "Apple iCloud and Google Drive provider marks preserve official brand colors."
+    }
+  ]
+}

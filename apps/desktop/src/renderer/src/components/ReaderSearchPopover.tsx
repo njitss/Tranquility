@@ -1,4 +1,15 @@
-import { ChevronDown, ChevronUp, Icon, Popover, Search, X, cn } from "@tranquility/design-system";
+import {
+  Button,
+  ChevronDown,
+  ChevronUp,
+  Icon,
+  IconButton,
+  Input,
+  Popover,
+  Search,
+  X,
+  cn,
+} from "@tranquility/design-system";
 import {
   type ChangeEvent,
   type CompositionEvent as ReactCompositionEvent,
@@ -216,12 +227,12 @@ export function ReaderSearchPopover({
     return (
       <>
         {messages.map((message) => (
-          <p key={message} className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
+          <p key={message} className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">
             {message}
           </p>
         ))}
         {warning ? (
-          <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">{warning}</p>
+          <p className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">{warning}</p>
         ) : null}
       </>
     );
@@ -235,12 +246,12 @@ export function ReaderSearchPopover({
       anchorRef={anchorRef}
       id="search-popover"
       aria-label="Search in book"
-      className="reader-search-popdown is-open fixed top-16 right-8 z-30 w-80 max-w-[calc(100vw-2rem)]"
+      className="reader-search-popdown is-open fixed top-16 right-8 z-30 w-80 max-w-(--tq-layout-popover-max-width-viewport)"
     >
       <div className="reader-search-inner flex flex-col gap-2">
         <div className="tq-glass flex items-center gap-2 px-3.5 py-2 rounded-full border border-outline-variant/80">
           <Icon icon={Search} size="sm" className="text-on-surface-variant shrink-0" />
-          <input
+          <Input
             ref={inputRef}
             id="reader-search-input"
             type="search"
@@ -251,20 +262,22 @@ export function ReaderSearchPopover({
             onCompositionStart={handleCompositionStart}
             onCompositionEnd={handleCompositionEnd}
             onKeyDown={handleInputKeyDown}
-            className="flex-1 min-w-0 bg-transparent border-0 p-0 focus:ring-0 focus:outline-none font-ui text-[13px] text-on-surface placeholder:text-on-surface-variant/70"
+            className="flex-1 min-w-0 bg-transparent border-0 p-0 focus:ring-0 focus:outline-none font-ui text-ui-sm text-on-surface placeholder:text-on-surface-variant/70"
           />
           <span
             id="search-match-count"
             aria-hidden={!showCounter}
             className={cn(
-              "font-mono text-[11px] tabular-nums text-on-surface-variant shrink-0",
+              "font-mono text-mono-sm tabular-nums text-on-surface-variant shrink-0",
               showCounter ? "inline" : "hidden",
             )}
           >
             {activeNumber}/{matches.length}
           </span>
           {hasQuery ? (
-            <button
+            <IconButton
+              variant="ghost"
+              size="xs"
               id="search-clear-btn"
               type="button"
               aria-label="Clear search"
@@ -272,29 +285,33 @@ export function ReaderSearchPopover({
                 onClearSearch();
                 inputRef.current?.focus();
               }}
-              className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+              className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
             >
               <Icon icon={X} size="xs" />
-            </button>
+            </IconButton>
           ) : null}
           {hasMatches ? (
             <div className="flex items-center gap-0.5 pl-1 border-l border-outline-variant/60">
-              <button
+              <IconButton
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-label="Previous match"
                 onClick={() => onStepMatch(-1)}
-                className="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                className="flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
               >
                 <Icon icon={ChevronUp} size="sm" />
-              </button>
-              <button
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-label="Next match"
                 onClick={() => onStepMatch(1)}
-                className="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                className="flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
               >
                 <Icon icon={ChevronDown} size="sm" />
-              </button>
+              </IconButton>
             </div>
           ) : null}
         </div>
@@ -316,40 +333,40 @@ export function ReaderSearchPopover({
           </div>
           <div
             aria-busy={isSearching ? "true" : undefined}
-            className="overflow-y-auto overscroll-contain flex flex-col divide-y divide-outline-variant/50 max-h-[min(28rem,calc(100vh-6rem))]"
+            className="overflow-y-auto overscroll-contain flex flex-col divide-y divide-outline-variant/50 max-h-(--tq-layout-popover-max-height-search)"
           >
             {searchState.status === "idle" ? (
-              <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
+              <p className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">
                 Search the whole book for words or phrases.
               </p>
             ) : null}
 
             {isSearching ? (
-              <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
+              <p className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">
                 {`Searching ${searchState.searchedSections} of ${searchState.totalSections} sections…`}
               </p>
             ) : null}
 
             {isSearching && searchState.failedSections.length > 0 ? (
-              <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
+              <p className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">
                 {`Couldn’t search ${searchState.failedSections.length} sections. Results may be incomplete.`}
               </p>
             ) : null}
 
             {catastrophic ? (
-              <p role="alert" className="px-2.5 py-2 font-ui text-[12px] text-error">
+              <p role="alert" className="px-2.5 py-2 font-ui text-ui-sm text-error">
                 Couldn’t search this book. Try again.
               </p>
             ) : null}
 
             {searchState.truncated && !catastrophic ? (
-              <p className="px-2.5 py-2 font-ui text-[12px] text-on-surface-variant">
+              <p className="px-2.5 py-2 font-ui text-ui-sm text-on-surface-variant">
                 Showing the first 200 matches. Refine your search to see more.
               </p>
             ) : null}
 
             {jumpErrorMessage ? (
-              <p role="alert" className="px-2.5 py-1.5 font-ui text-[12px] text-error">
+              <p role="alert" className="px-2.5 py-1.5 font-ui text-ui-sm text-error">
                 {jumpErrorMessage}
               </p>
             ) : null}
@@ -362,7 +379,7 @@ export function ReaderSearchPopover({
                     aria-label={group.title}
                     className="flex flex-col divide-y divide-outline-variant/50"
                   >
-                    <div className="px-2.5 pt-2 pb-1 font-label text-[11px] font-medium uppercase tracking-wider text-on-surface-variant">
+                    <div className="px-2.5 pt-2 pb-1 font-label text-label-md font-medium uppercase tracking-wider text-on-surface-variant">
                       {group.title}
                     </div>
                     <div className="flex flex-col divide-y divide-outline-variant/50">
@@ -370,20 +387,21 @@ export function ReaderSearchPopover({
                         const isActive = match.id === activeMatchId;
                         const pageNumber = resolvePageNumber(pageNumbersByCfi, match.cfi);
                         return (
-                          <button
+                          <Button
+                            variant="utility"
                             key={match.id}
                             type="button"
                             aria-current={isActive ? "true" : undefined}
                             onClick={() => onSelectMatch(match)}
                             className={cn(
                               "w-full text-left px-2.5 py-2 flex items-start justify-between gap-2 transition-colors duration-state-change cursor-pointer",
-                              "focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary",
+                              "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary",
                               isActive
                                 ? "bg-surface-container/80"
                                 : "hover:bg-surface-container/70",
                             )}
                           >
-                            <span className="font-body text-[12px] leading-snug text-on-surface-variant line-clamp-2">
+                            <span className="font-body text-ui-sm leading-snug text-on-surface-variant line-clamp-2">
                               {match.context.clippedBefore ? "…" : ""}
                               {match.context.before}
                               <span className="font-medium text-on-surface underline decoration-primary/60 underline-offset-2">
@@ -393,11 +411,11 @@ export function ReaderSearchPopover({
                               {match.context.clippedAfter ? "…" : ""}
                             </span>
                             {pageNumber !== null ? (
-                              <span className="font-mono text-[10px] tabular-nums text-on-surface-variant shrink-0 pt-0.5">
+                              <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant shrink-0 pt-0.5">
                                 p. {pageNumber}
                               </span>
                             ) : null}
-                          </button>
+                          </Button>
                         );
                       })}
                     </div>

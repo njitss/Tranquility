@@ -1,0 +1,278 @@
+{
+  "$description": "Tranquility responsive layout, geometry, icon, control, overlay, and Reading Room tokens.",
+  "layout": {
+    "$type": "dimension",
+    "window": {
+      "titlebar-height": {
+        "$value": "38px"
+      }
+    },
+    "reader": {
+      "margin-tight": {
+        "$value": "max(2.5rem, 4vw)"
+      },
+      "margin-standard": {
+        "$value": "max(3rem, 9vw)"
+      },
+      "margin-wide": {
+        "$value": "max(3.5rem, 16vw)"
+      },
+      "margin-min-tight": {
+        "$value": "2.5rem"
+      },
+      "margin-min-standard": {
+        "$value": "3rem"
+      },
+      "margin-min-wide": {
+        "$value": "3.5rem"
+      },
+      "margin-ratio-tight": {
+        "$type": "number",
+        "$value": 0.04
+      },
+      "margin-ratio-standard": {
+        "$type": "number",
+        "$value": 0.09
+      },
+      "margin-ratio-wide": {
+        "$type": "number",
+        "$value": 0.16
+      },
+      "breakpoint-single-column": {
+        "$value": "60rem"
+      },
+      "breakpoint-single-height": {
+        "$value": "36.25rem"
+      },
+      "canvas-vertical-clearance": {
+        "$value": "3.5rem"
+      },
+      "pagination-viewport-offset": {
+        "$value": "7.25rem"
+      },
+      "min-content-width": {
+        "$value": "15rem"
+      },
+      "min-column-width": {
+        "$value": "12.5rem"
+      },
+      "min-available-height": {
+        "$value": "10rem"
+      },
+      "char-width-ratio-serif": {
+        "$type": "number",
+        "$value": 0.45
+      },
+      "char-width-ratio-mono": {
+        "$type": "number",
+        "$value": 0.6
+      },
+      "header-zone-height": {
+        "$value": "3.5rem"
+      },
+      "header-zone-width": {
+        "$value": "16rem"
+      },
+      "measure": {
+        "$value": "66ch"
+      },
+      "foliate-margin-tight": {
+        "$value": "2rem"
+      },
+      "foliate-margin-standard": {
+        "$value": "3rem"
+      },
+      "foliate-margin-wide": {
+        "$value": "4rem"
+      },
+      "foliate-max-inline-size-tight": {
+        "$value": "47.5rem"
+      },
+      "foliate-max-inline-size-standard": {
+        "$value": "42.5rem"
+      },
+      "foliate-max-inline-size-wide": {
+        "$value": "33.75rem"
+      },
+      "foliate-single-column-breakpoint": {
+        "$value": "47.5rem"
+      },
+      "foliate-gap-default-percent": {
+        "$type": "number",
+        "$value": 5
+      },
+      "foliate-overlayer-highlight-opacity": {
+        "$type": "number",
+        "$value": 0.38
+      }
+    },
+    "popover": {
+      "compact-width": {
+        "$value": "20rem"
+      },
+      "medium-width": {
+        "$value": "24rem"
+      },
+      "narration-width": {
+        "$value": "min(38.75rem, calc(100vw - 2.5rem))"
+      },
+      "max-height-sm": {
+        "$value": "24rem"
+      },
+      "max-height-md": {
+        "$value": "32rem"
+      },
+      "max-height-search": {
+        "$value": "28rem"
+      },
+      "viewport-gutter": {
+        "$value": "2rem"
+      },
+      "viewport-gutter-lg": {
+        "$value": "2.5rem"
+      },
+      "top-offset": {
+        "$value": "5rem"
+      },
+      "search-top-offset": {
+        "$value": "6rem"
+      },
+      "max-width-viewport": {
+        "$value": "calc(100vw - 2rem)"
+      },
+      "max-width-viewport-lg": {
+        "$value": "calc(100vw - 2.5rem)"
+      },
+      "info-width": {
+        "$value": "18rem"
+      },
+      "selection-width": {
+        "$value": "16rem"
+      },
+      "selection-tooltip-max-width": {
+        "$value": "12rem"
+      },
+      "formatting-slider-width": {
+        "$value": "9rem"
+      }
+    },
+    "control": {
+      "icon-xs": {
+        "$value": "1.25rem"
+      },
+      "icon-sm": {
+        "$value": "1.5rem"
+      },
+      "icon-md": {
+        "$value": "1.75rem"
+      },
+      "icon-lg": {
+        "$value": "2rem"
+      },
+      "icon-xl": {
+        "$value": "2.25rem"
+      },
+      "switch-width": {
+        "$value": "2rem"
+      },
+      "switch-height": {
+        "$value": "1.125rem"
+      },
+      "switch-knob": {
+        "$value": "0.875rem"
+      },
+      "switch-offset-off": {
+        "$value": "0.125rem"
+      },
+      "switch-offset-on": {
+        "$value": "1rem"
+      },
+      "slider-track-height": {
+        "$value": "0.25rem"
+      },
+      "slider-thumb-size": {
+        "$value": "0.8125rem"
+      }
+    },
+    "overlay": {
+      "pill-max-width": {
+        "$value": "23rem"
+      },
+      "pill-min-height": {
+        "$value": "3.375rem"
+      },
+      "control-size": {
+        "$value": "2rem"
+      }
+    },
+    "settings": {
+      "shell-max-width": {
+        "$value": "61.25rem"
+      },
+      "shell-height": {
+        "$value": "min(47.5rem, calc(100vh - 2rem))"
+      },
+      "theme-preview-sidebar-width": {
+        "$value": "7rem"
+      }
+    },
+    "library": {
+      "max-width": {
+        "$value": "62.5rem"
+      },
+      "cover-card-max-width": {
+        "$value": "9.5rem"
+      }
+    },
+    "voice-design": {
+      "max-width": {
+        "$value": "41.25rem"
+      },
+      "error-toast-max-width": {
+        "$value": "22.5rem"
+      },
+      "modal-max-width": {
+        "$value": "22.5rem"
+      }
+    },
+    "dialog": {
+      "restore-max-width": {
+        "$value": "27.5rem"
+      },
+      "theme-name-min-width": {
+        "$value": "10rem"
+      },
+      "theme-create-name-min-width": {
+        "$value": "8.75rem"
+      },
+      "highlight-color-name-min-width": {
+        "$value": "7.5rem"
+      }
+    },
+    "highlight-palette": {
+      "swatch-size": {
+        "$value": "1.75rem"
+      },
+      "max-height": {
+        "$value": "min(10rem, 30vh)"
+      }
+    },
+    "icon": {
+      "xs": {
+        "$value": "0.875rem"
+      },
+      "sm": {
+        "$value": "1rem"
+      },
+      "md": {
+        "$value": "1.125rem"
+      },
+      "lg": {
+        "$value": "1.25rem"
+      },
+      "xl": {
+        "$value": "1.5rem"
+      }
+    }
+  }
+}

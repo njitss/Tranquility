@@ -14,12 +14,15 @@ import {
   FabPill,
   GoogleDriveIcon,
   Icon,
+  IconButton,
   LoaderCircle,
+  MenuItem,
   Modal,
   PilcrowLeft,
   PilcrowRight,
   Popover,
   ProgressBar,
+  SectionHeader,
   SegmentedControl,
   Sparkles,
   Stepper,
@@ -172,13 +175,18 @@ describe("@tranquility/design-system primitives", () => {
     const spreadSwitch = screen.getByRole("switch", { name: "Two-page spread" });
     expect(spreadSwitch).toHaveAttribute("aria-checked", "false");
     expect(spreadSwitch).toHaveAttribute("data-checked", "false");
-    expect(spreadSwitch).toHaveClass("tq-switch", "w-[32px]", "h-[18px]", "bg-switch-off");
+    expect(spreadSwitch).toHaveClass(
+      "tq-switch",
+      "w-(--tq-layout-control-switch-width)",
+      "h-(--tq-layout-control-switch-height)",
+      "bg-switch-off",
+    );
     expect(spreadSwitch.firstElementChild).toHaveClass(
       "tq-switch-knob",
-      "w-[14px]",
-      "h-[14px]",
-      "bg-white",
-      "translate-x-[2px]",
+      "w-(--tq-layout-control-switch-knob)",
+      "h-(--tq-layout-control-switch-knob)",
+      "bg-switch-knob",
+      "translate-x-(--tq-layout-control-switch-offset-off)",
     );
     expect(spreadSwitch).toHaveAccessibleDescription("Show facing pages in wide windows");
 
@@ -189,7 +197,9 @@ describe("@tranquility/design-system primitives", () => {
     expect(lockedSwitch).toHaveAttribute("aria-checked", "true");
     expect(lockedSwitch).toHaveAttribute("data-checked", "true");
     expect(lockedSwitch).toHaveClass("bg-primary");
-    expect(lockedSwitch.firstElementChild).toHaveClass("translate-x-[16px]");
+    expect(lockedSwitch.firstElementChild).toHaveClass(
+      "translate-x-(--tq-layout-control-switch-offset-on)",
+    );
     expect(lockedSwitch).toBeDisabled();
     fireEvent.click(lockedSwitch);
     expect(onCheckedChange).toHaveBeenCalledTimes(1);
@@ -197,6 +207,33 @@ describe("@tranquility/design-system primitives", () => {
     const utilitiesCss = readFileSync(resolve(__dirname, "../src/styles/utilities.css"), "utf-8");
     expect(utilitiesCss).not.toMatch(/\.tq-switch\b/);
     expect(utilitiesCss).not.toMatch(/\.tq-switch-knob\b/);
+  });
+
+  it("renders IconButton, MenuItem, and SectionHeader primitives with tokenized styling", () => {
+    const onMenu = vi.fn();
+    render(
+      <div>
+        <IconButton aria-label="More actions" variant="danger" size="sm">
+          <Icon icon={Brush} size="xs" />
+        </IconButton>
+        <MenuItem icon={BookOpen} tone="danger" onClick={onMenu}>
+          Remove Book
+        </MenuItem>
+        <SectionHeader title="Settings Section" icon={Brush} description="Helper copy" />
+      </div>,
+    );
+
+    const iconButton = screen.getByRole("button", { name: "More actions" });
+    expect(iconButton).toHaveAttribute("type", "button");
+    expect(iconButton).toHaveClass("text-error", "w-(--tq-layout-control-icon-sm)");
+
+    const menuItem = screen.getByRole("button", { name: "Remove Book" });
+    expect(menuItem).toHaveClass("text-error");
+    fireEvent.click(menuItem);
+    expect(onMenu).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("heading", { name: "Settings Section" })).toHaveClass("text-label-lg");
+    expect(screen.getByText("Helper copy")).toHaveClass("text-ui-sm");
   });
 
   it("renders Stepper with decrease/increase buttons, formatted readout, and min/max/step clamping", () => {
@@ -727,7 +764,7 @@ describe("@tranquility/design-system primitives", () => {
     expect(utilitiesCss).toContain("var(--tq-fab-rest-size)");
     expect(utilitiesCss).toContain("var(--tq-fab-open-width)");
     expect(utilitiesCss).toContain("var(--tq-fab-open-height)");
-    expect(utilitiesCss).toContain("cubic-bezier(0.16, 1, 0.3, 1)");
+    expect(utilitiesCss).toContain("var(--tq-ease-surface-enter)");
 
     // Token-backed wider pill variants stay viewport-clamped instead of using inline magic widths.
     cleanup();

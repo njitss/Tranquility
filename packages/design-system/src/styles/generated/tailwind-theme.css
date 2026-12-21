@@ -55,6 +55,8 @@
   --color-reader-warm-on-surface: var(--tq-reader-warm-on-surface);
   --color-reader-warm-on-surface-variant: var(--tq-reader-warm-on-surface-variant);
   --color-reader-warm-border: var(--tq-reader-warm-border);
+  --color-scrim-overlay: var(--tq-scrim-overlay);
+  --color-switch-knob: var(--tq-switch-knob);
 
   /* Named Tranquility Palette Colors */
   --color-tq-sage-green: var(--tq-palette-greens-sage-green);
@@ -89,6 +91,7 @@
   --shadow-ambient: var(--tq-shadow-ambient);
   --shadow-glass: var(--tq-glass-shadow);
   --shadow-card: var(--tq-card-shadow);
+  --shadow-control: var(--tq-control-shadow);
 
   /* Font Families */
   --font-display: var(--tq-font-serif);
@@ -157,6 +160,10 @@
   --text-mono-sm--line-height: var(--tq-text-mono-sm-line-height);
   --text-mono-sm--letter-spacing: var(--tq-text-mono-sm-tracking);
   --text-mono-sm--font-weight: var(--tq-text-mono-sm-weight);
+  --text-ui-sm: var(--tq-text-ui-sm-size);
+  --text-ui-sm--line-height: var(--tq-text-ui-sm-line-height);
+  --text-ui-sm--letter-spacing: var(--tq-text-ui-sm-tracking);
+  --text-ui-sm--font-weight: var(--tq-text-ui-sm-weight);
 
   /* Spacing Scale */
   --spacing-gutter-xs: var(--tq-space-gutter-xs);
@@ -166,6 +173,89 @@
   --spacing-gutter-xl: var(--tq-space-gutter-xl);
   --spacing-panel-padding: var(--tq-space-panel-padding);
   --spacing-section: var(--tq-space-section);
+
+  /* Responsive Layout & Geometry Utilities */
+  --spacing-layout-window-titlebar-height: var(--tq-layout-window-titlebar-height);
+  --spacing-layout-reader-margin-tight: var(--tq-layout-reader-margin-tight);
+  --spacing-layout-reader-margin-standard: var(--tq-layout-reader-margin-standard);
+  --spacing-layout-reader-margin-wide: var(--tq-layout-reader-margin-wide);
+  --spacing-layout-reader-margin-min-tight: var(--tq-layout-reader-margin-min-tight);
+  --spacing-layout-reader-margin-min-standard: var(--tq-layout-reader-margin-min-standard);
+  --spacing-layout-reader-margin-min-wide: var(--tq-layout-reader-margin-min-wide);
+  --spacing-layout-reader-margin-ratio-tight: var(--tq-layout-reader-margin-ratio-tight);
+  --spacing-layout-reader-margin-ratio-standard: var(--tq-layout-reader-margin-ratio-standard);
+  --spacing-layout-reader-margin-ratio-wide: var(--tq-layout-reader-margin-ratio-wide);
+  --spacing-layout-reader-breakpoint-single-column: var(--tq-layout-reader-breakpoint-single-column);
+  --spacing-layout-reader-breakpoint-single-height: var(--tq-layout-reader-breakpoint-single-height);
+  --spacing-layout-reader-canvas-vertical-clearance: var(--tq-layout-reader-canvas-vertical-clearance);
+  --spacing-layout-reader-pagination-viewport-offset: var(--tq-layout-reader-pagination-viewport-offset);
+  --spacing-layout-reader-min-content-width: var(--tq-layout-reader-min-content-width);
+  --spacing-layout-reader-min-column-width: var(--tq-layout-reader-min-column-width);
+  --spacing-layout-reader-min-available-height: var(--tq-layout-reader-min-available-height);
+  --spacing-layout-reader-char-width-ratio-serif: var(--tq-layout-reader-char-width-ratio-serif);
+  --spacing-layout-reader-char-width-ratio-mono: var(--tq-layout-reader-char-width-ratio-mono);
+  --spacing-layout-reader-header-zone-height: var(--tq-layout-reader-header-zone-height);
+  --spacing-layout-reader-header-zone-width: var(--tq-layout-reader-header-zone-width);
+  --spacing-layout-reader-measure: var(--tq-layout-reader-measure);
+  --spacing-layout-reader-foliate-margin-tight: var(--tq-layout-reader-foliate-margin-tight);
+  --spacing-layout-reader-foliate-margin-standard: var(--tq-layout-reader-foliate-margin-standard);
+  --spacing-layout-reader-foliate-margin-wide: var(--tq-layout-reader-foliate-margin-wide);
+  --spacing-layout-reader-foliate-max-inline-size-tight: var(--tq-layout-reader-foliate-max-inline-size-tight);
+  --spacing-layout-reader-foliate-max-inline-size-standard: var(--tq-layout-reader-foliate-max-inline-size-standard);
+  --spacing-layout-reader-foliate-max-inline-size-wide: var(--tq-layout-reader-foliate-max-inline-size-wide);
+  --spacing-layout-reader-foliate-single-column-breakpoint: var(--tq-layout-reader-foliate-single-column-breakpoint);
+  --spacing-layout-reader-foliate-gap-default-percent: var(--tq-layout-reader-foliate-gap-default-percent);
+  --spacing-layout-reader-foliate-overlayer-highlight-opacity: var(--tq-layout-reader-foliate-overlayer-highlight-opacity);
+  --spacing-layout-popover-compact-width: var(--tq-layout-popover-compact-width);
+  --spacing-layout-popover-medium-width: var(--tq-layout-popover-medium-width);
+  --spacing-layout-popover-narration-width: var(--tq-layout-popover-narration-width);
+  --spacing-layout-popover-max-height-sm: var(--tq-layout-popover-max-height-sm);
+  --spacing-layout-popover-max-height-md: var(--tq-layout-popover-max-height-md);
+  --spacing-layout-popover-max-height-search: var(--tq-layout-popover-max-height-search);
+  --spacing-layout-popover-viewport-gutter: var(--tq-layout-popover-viewport-gutter);
+  --spacing-layout-popover-viewport-gutter-lg: var(--tq-layout-popover-viewport-gutter-lg);
+  --spacing-layout-popover-top-offset: var(--tq-layout-popover-top-offset);
+  --spacing-layout-popover-search-top-offset: var(--tq-layout-popover-search-top-offset);
+  --spacing-layout-popover-max-width-viewport: var(--tq-layout-popover-max-width-viewport);
+  --spacing-layout-popover-max-width-viewport-lg: var(--tq-layout-popover-max-width-viewport-lg);
+  --spacing-layout-popover-info-width: var(--tq-layout-popover-info-width);
+  --spacing-layout-popover-selection-width: var(--tq-layout-popover-selection-width);
+  --spacing-layout-popover-selection-tooltip-max-width: var(--tq-layout-popover-selection-tooltip-max-width);
+  --spacing-layout-popover-formatting-slider-width: var(--tq-layout-popover-formatting-slider-width);
+  --spacing-layout-control-icon-xs: var(--tq-layout-control-icon-xs);
+  --spacing-layout-control-icon-sm: var(--tq-layout-control-icon-sm);
+  --spacing-layout-control-icon-md: var(--tq-layout-control-icon-md);
+  --spacing-layout-control-icon-lg: var(--tq-layout-control-icon-lg);
+  --spacing-layout-control-icon-xl: var(--tq-layout-control-icon-xl);
+  --spacing-layout-control-switch-width: var(--tq-layout-control-switch-width);
+  --spacing-layout-control-switch-height: var(--tq-layout-control-switch-height);
+  --spacing-layout-control-switch-knob: var(--tq-layout-control-switch-knob);
+  --spacing-layout-control-switch-offset-off: var(--tq-layout-control-switch-offset-off);
+  --spacing-layout-control-switch-offset-on: var(--tq-layout-control-switch-offset-on);
+  --spacing-layout-control-slider-track-height: var(--tq-layout-control-slider-track-height);
+  --spacing-layout-control-slider-thumb-size: var(--tq-layout-control-slider-thumb-size);
+  --spacing-layout-overlay-pill-max-width: var(--tq-layout-overlay-pill-max-width);
+  --spacing-layout-overlay-pill-min-height: var(--tq-layout-overlay-pill-min-height);
+  --spacing-layout-overlay-control-size: var(--tq-layout-overlay-control-size);
+  --spacing-layout-settings-shell-max-width: var(--tq-layout-settings-shell-max-width);
+  --spacing-layout-settings-shell-height: var(--tq-layout-settings-shell-height);
+  --spacing-layout-settings-theme-preview-sidebar-width: var(--tq-layout-settings-theme-preview-sidebar-width);
+  --spacing-layout-library-max-width: var(--tq-layout-library-max-width);
+  --spacing-layout-library-cover-card-max-width: var(--tq-layout-library-cover-card-max-width);
+  --spacing-layout-voice-design-max-width: var(--tq-layout-voice-design-max-width);
+  --spacing-layout-voice-design-error-toast-max-width: var(--tq-layout-voice-design-error-toast-max-width);
+  --spacing-layout-voice-design-modal-max-width: var(--tq-layout-voice-design-modal-max-width);
+  --spacing-layout-dialog-restore-max-width: var(--tq-layout-dialog-restore-max-width);
+  --spacing-layout-dialog-theme-name-min-width: var(--tq-layout-dialog-theme-name-min-width);
+  --spacing-layout-dialog-theme-create-name-min-width: var(--tq-layout-dialog-theme-create-name-min-width);
+  --spacing-layout-dialog-highlight-color-name-min-width: var(--tq-layout-dialog-highlight-color-name-min-width);
+  --spacing-layout-highlight-palette-swatch-size: var(--tq-layout-highlight-palette-swatch-size);
+  --spacing-layout-highlight-palette-max-height: var(--tq-layout-highlight-palette-max-height);
+  --spacing-layout-icon-xs: var(--tq-layout-icon-xs);
+  --spacing-layout-icon-sm: var(--tq-layout-icon-sm);
+  --spacing-layout-icon-md: var(--tq-layout-icon-md);
+  --spacing-layout-icon-lg: var(--tq-layout-icon-lg);
+  --spacing-layout-icon-xl: var(--tq-layout-icon-xl);
 
   /* Squircle & Pill Radii */
   --radius-sm: var(--tq-radius-sm);
@@ -184,4 +274,5 @@
   --ease-surface-enter: var(--tq-ease-surface-enter);
   --ease-surface-exit: var(--tq-ease-surface-exit);
   --ease-theme-crossfade: var(--tq-ease-theme-crossfade);
+  --ease-stagger: var(--tq-ease-stagger);
 }

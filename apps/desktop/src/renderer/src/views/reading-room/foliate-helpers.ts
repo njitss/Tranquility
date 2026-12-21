@@ -1,6 +1,7 @@
 import {
   type ResolvedReaderRoleColors,
   resolveReaderTheme,
+  resolveTokenLength,
   tokens,
 } from "@tranquility/design-system";
 import {
@@ -169,19 +170,37 @@ export function buildFoliatePaginatorAttributes(
   formatting: ReaderFormatting,
   viewportWidth: number,
 ): FoliatePaginatorAttributes {
-  const isSingleColumn = viewportWidth > 0 && viewportWidth < 760;
-  const marginPx = formatting.margins === "tight" ? 32 : formatting.margins === "wide" ? 64 : 48;
-  const maxInlineSize =
-    formatting.margins === "tight" ? "760px" : formatting.margins === "wide" ? "540px" : "680px";
+  const context = { rootFontSize: resolveTokenLength("1rem"), viewportWidth };
+  const singleColumnBreakpoint = resolveTokenLength(
+    tokens.layout.reader["foliate-single-column-breakpoint"],
+    context,
+  );
+  const isSingleColumn = viewportWidth > 0 && viewportWidth < singleColumnBreakpoint;
+  const marginPx = resolveTokenLength(
+    formatting.margins === "tight"
+      ? tokens.layout.reader["foliate-margin-tight"]
+      : formatting.margins === "wide"
+        ? tokens.layout.reader["foliate-margin-wide"]
+        : tokens.layout.reader["foliate-margin-standard"],
+    context,
+  );
+  const maxInlineSize = resolveTokenLength(
+    formatting.margins === "tight"
+      ? tokens.layout.reader["foliate-max-inline-size-tight"]
+      : formatting.margins === "wide"
+        ? tokens.layout.reader["foliate-max-inline-size-wide"]
+        : tokens.layout.reader["foliate-max-inline-size-standard"],
+    context,
+  );
   const gapPercent =
     viewportWidth > 0
       ? Math.min(12, Math.max(2, Math.round((formatting.columnGapPx / viewportWidth) * 100)))
-      : 5;
+      : tokens.layout.reader["foliate-gap-default-percent"];
 
   return {
     gap: `${gapPercent}%`,
     margin: `${marginPx}px`,
-    maxInlineSize,
+    maxInlineSize: `${maxInlineSize}px`,
     maxColumnCount: isSingleColumn ? "1" : "2",
   };
 }

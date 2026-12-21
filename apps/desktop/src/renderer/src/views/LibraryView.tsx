@@ -618,7 +618,7 @@ export function LibraryView({
       ref={librarySectionRef}
       aria-label="Library"
       tabIndex={-1}
-      className="w-full max-w-[1000px] mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
+      className="w-full max-w-(--tq-layout-library-max-width) mx-auto flex flex-col gap-gutter-lg focus-visible:outline-2 focus-visible:outline-primary"
     >
       <header className="flex flex-col gap-2">
         <CollectionBreadcrumb breadcrumb={breadcrumb} onSelectCollection={onSelectCollection} />

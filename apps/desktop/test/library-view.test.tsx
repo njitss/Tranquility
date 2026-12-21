@@ -256,7 +256,7 @@ describe("LibraryView", () => {
     );
 
     const sample1Card = await screen.findByRole("article", { name: "Lanterns at Dusk" });
-    expect(sample1Card).toHaveClass("max-w-[152px]");
+    expect(sample1Card).toHaveClass("max-w-(--tq-layout-library-cover-card-max-width)");
     expect(within(sample1Card).getByText("Essays")).toBeInTheDocument();
     expect(within(sample1Card).getByText("Clara Vance")).toBeInTheDocument();
     expect(within(sample1Card).getByText("20%")).toBeInTheDocument();

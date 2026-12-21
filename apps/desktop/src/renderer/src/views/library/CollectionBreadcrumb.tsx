@@ -1,4 +1,4 @@
-import { ChevronRight, Icon } from "@tranquility/design-system";
+import { Button, ChevronRight, Icon } from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
 
 export interface CollectionBreadcrumbProps {
@@ -26,13 +26,14 @@ export function CollectionBreadcrumb({
                 </span>
               ) : (
                 <>
-                  <button
+                  <Button
+                    variant="utility"
                     type="button"
                     onClick={() => onSelectCollection?.(collection.id)}
                     className="min-w-0 truncate rounded-sm hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     {collection.name}
-                  </button>
+                  </Button>
                   <Icon icon={ChevronRight} size="xs" />
                 </>
               )}

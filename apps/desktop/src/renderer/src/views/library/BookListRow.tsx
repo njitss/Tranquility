@@ -1,5 +1,6 @@
 import {
   Book as BookIcon,
+  Button,
   Check,
   Icon,
   LoaderCircle,
@@ -51,12 +52,13 @@ export function BookListRow({
       aria-busy={pending || undefined}
       data-book-item="true"
       className={cn(
-        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
-        pending && "bg-surface-container-low/40 dark:bg-surface-container/40",
+        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low transition-colors duration-state-change ease-state-change",
+        pending && "bg-surface-container-low/40",
         selected && "bg-primary/10 ring-1 ring-inset ring-primary",
       )}
     >
-      <button
+      <Button
+        variant="utility"
         type="button"
         onClick={(event) => {
           if (event.shiftKey) {
@@ -79,7 +81,7 @@ export function BookListRow({
             className={cn(
               "h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border",
               pending
-                ? "border-outline-variant/60 bg-surface-container-low/75 dark:bg-surface-container/60 text-primary"
+                ? "border-outline-variant/60 bg-surface-container-low/75 text-primary"
                 : "border-outline-variant/40",
             )}
             style={
@@ -129,7 +131,7 @@ export function BookListRow({
             </span>
           ) : null}
         </div>
-      </button>
+      </Button>
 
       <BookOptionsMenu
         book={book}

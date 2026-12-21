@@ -30,7 +30,7 @@ describe("ReaderFormattingPopover", () => {
     expect(dialog).toHaveClass("tq-glass");
     expect(dialog).toHaveClass("overflow-y-auto");
     expect(dialog).toHaveClass("overscroll-contain");
-    expect(dialog).toHaveClass("max-h-[min(32rem,calc(100vh-5rem))]");
+    expect(dialog).toHaveClass("max-h-(--tq-layout-popover-max-height-md)");
     const nestedCard = dialog.querySelector(".tq-nested-card");
     expect(nestedCard).toBeInTheDocument();
     expect(nestedCard).toHaveClass("shrink-0");
@@ -498,7 +498,7 @@ describe("ReaderFormattingPopover", () => {
     expect(lineSpacingSlider).toHaveAttribute("max", "2.1");
     expect(lineSpacingSlider).toHaveAttribute("step", "0.05");
     expect(within(dialog).getByText("1.65")).toBeInTheDocument();
-    expect(lineSpacingSlider.closest(".max-w-\\[144px\\]")).not.toBeNull();
+    expect(lineSpacingSlider.closest('[data-testid="line-spacing-slider-row"]')).not.toBeNull();
 
     fireEvent.change(lineSpacingSlider, { target: { value: "1.9" } });
     expect(within(dialog).getByText("1.90")).toBeInTheDocument();

@@ -1,4 +1,14 @@
-import { Button, Icon, Input, Plus, Popover, Text, X } from "@tranquility/design-system";
+import {
+  Button,
+  Icon,
+  IconButton,
+  Input,
+  MenuItem,
+  Plus,
+  Popover,
+  Text,
+  X,
+} from "@tranquility/design-system";
 import type { Collection } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
 import type { CollectionTreeNode } from "../../lib/collection-tree.js";
@@ -65,15 +75,17 @@ export function AddToCollectionSubmenu({
         <Text as="p" variant="label-sm" tone="muted">
           Add to Collection
         </Text>
-        <button
+        <IconButton
+          variant="ghost"
+          size="xs"
           type="button"
           aria-label="Close menu"
           title="Close menu"
           onClick={onCloseMenu}
-          className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon icon={X} size="xs" />
-        </button>
+        </IconButton>
       </div>
       {collections.length === 0 ? (
         <Text variant="ui-md" tone="muted" className="px-gutter-sm py-1">
@@ -132,17 +144,17 @@ export function AddToCollectionSubmenu({
               </div>
             </form>
           ) : (
-            <button
+            <MenuItem
               ref={newCollectionButtonRef}
-              type="button"
+              icon={Plus}
+              tone="primary"
               aria-label="New Collection"
               aria-disabled={submittingCollection}
               onClick={onStartCollectionCreation}
-              className="w-full flex items-center gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-primary hover:bg-surface-container cursor-pointer aria-disabled:opacity-55 aria-disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+              className="aria-disabled:opacity-55 aria-disabled:cursor-not-allowed"
             >
-              <Icon icon={Plus} size="xs" />
-              <span>New Collection</span>
-            </button>
+              New Collection
+            </MenuItem>
           )}
         </div>
       ) : null}

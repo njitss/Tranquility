@@ -163,7 +163,7 @@ export function Tab({ value, disabled = false, className, children, onClick, ...
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
         "disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer",
         isSelected
-          ? "bg-surface-bright text-on-surface shadow-sm"
+          ? "bg-surface-bright text-on-surface shadow-control"
           : "text-on-surface-variant hover:text-on-surface",
         className,
       )}

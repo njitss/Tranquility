@@ -1,4 +1,5 @@
 import {
+  Button,
   Card,
   ChevronRight,
   Icon,
@@ -8,6 +9,7 @@ import {
   TabList,
   TabPanel,
   Tabs,
+  Text,
   cn,
 } from "@tranquility/design-system";
 import {
@@ -567,7 +569,8 @@ export function PronunciationLexiconCard({
       <div className="flex flex-col gap-gutter-sm">
         <div className="flex flex-col gap-0.5 px-1.5 py-1">
           <div className="flex items-center gap-1.5 min-w-0 self-start">
-            <button
+            <Button
+              variant="utility"
               type="button"
               aria-expanded={isOpen}
               aria-controls={panelId}
@@ -575,9 +578,9 @@ export function PronunciationLexiconCard({
               className="self-start rounded-default px-1.5 py-1 -ml-1.5 flex items-center gap-1.5 text-left hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary min-w-0"
             >
               <Icon icon={Languages} size="xs" className="shrink-0 text-on-surface-variant" />
-              <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
+              <Text as="h2" variant="label-lg" className="truncate text-on-surface">
                 Pronunciation Lexicon
-              </h2>
+              </Text>
               <Icon
                 icon={ChevronRight}
                 size="xs"
@@ -586,14 +589,14 @@ export function PronunciationLexiconCard({
                   isOpen && "rotate-90",
                 )}
               />
-            </button>
+            </Button>
             <InfoTooltip label="About pronunciation respellings">
               <span>{PRONUNCIATION_LEXICON_INFO_COPY}</span>
             </InfoTooltip>
           </div>
-          <p className="m-0 font-ui text-[11px] text-on-surface-variant">
+          <Text variant="ui-sm" tone="muted">
             {PRONUNCIATION_LEXICON_DESCRIPTION}
-          </p>
+          </Text>
         </div>
 
         <section
