@@ -75,8 +75,16 @@ export class ReadAloudNowPlayingController {
     if (command === "pause" && this.current.state !== "playing") {
       return;
     }
+    const dispatch: ReadAloudCommand =
+      command === "next"
+        ? "next_sentence"
+        : command === "previous"
+          ? "previous_sentence"
+          : command === "stop"
+            ? "stop"
+            : "toggle_play_pause";
     try {
-      void Promise.resolve(this.dispatchCommand("toggle_play_pause")).catch(() => {});
+      void Promise.resolve(this.dispatchCommand(dispatch)).catch(() => {});
     } catch {
       // Remote command dispatch failures stay contained; playback state remains authoritative.
     }

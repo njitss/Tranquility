@@ -144,6 +144,29 @@ describe("ReadAloudNowPlayingController", () => {
     ]);
   });
 
+  it("maps next, previous, and stop remote commands through the owner-aware dispatch seam while playing or paused", () => {
+    const { bridge, dispatched, controller } = createHarness();
+
+    bridge.emitRemote("next");
+    controller.update(PLAYING);
+    bridge.emitRemote("next");
+    bridge.emitRemote("previous");
+    bridge.emitRemote("stop");
+    controller.update({ ...PLAYING, state: "paused" });
+    bridge.emitRemote("next");
+    bridge.emitRemote("previous");
+    bridge.emitRemote("stop");
+
+    expect(dispatched).toEqual([
+      "next_sentence",
+      "previous_sentence",
+      "stop",
+      "next_sentence",
+      "previous_sentence",
+      "stop",
+    ]);
+  });
+
   it("ignores remote commands while idle and clears ownership on dispose", async () => {
     const { bridge, dispatched, controller } = createHarness();
 
