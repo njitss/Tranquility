@@ -562,7 +562,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         }}
         onUpdate={async (patch) => {
           if (!bridge?.updateCustomVoice) {
-            return;
+            throw new Error("Custom Voice update bridge is unavailable.");
           }
           const updated = await bridge.updateCustomVoice(patch);
           setSelectedVoice(updated);
@@ -570,7 +570,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
         }}
         onDelete={async (voiceId) => {
           if (!bridge?.deleteCustomVoice) {
-            return;
+            throw new Error("Custom Voice delete bridge is unavailable.");
           }
           await bridge.deleteCustomVoice(voiceId);
           setSelectedVoice(null);

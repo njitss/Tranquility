@@ -9,6 +9,12 @@ import {
   resampleChannelsTo24kMono,
   startMicRecording,
 } from "../src/renderer/src/lib/wav-encoder.js";
+import {
+  restoreAudioEnvironment,
+  stubAudioContext,
+  stubMediaDevices,
+  stubPlaybackAudio,
+} from "./helpers/audio-mocks.js";
 
 describe("renderer 24 kHz WAV encoder", () => {
   it("downmixes stereo 48 kHz samples to 24 kHz mono RIFF WAV passing store validation", () => {
@@ -28,7 +34,7 @@ describe("renderer 24 kHz WAV encoder", () => {
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    restoreAudioEnvironment();
     vi.restoreAllMocks();
   });
 
@@ -47,23 +53,8 @@ describe("renderer 24 kHz WAV encoder", () => {
   });
 
   it("revokes object URLs on playback end, stop, and play() rejection, and stops mic tracks on recording cancel", async () => {
-    const createObjectURL = vi.fn(() => "blob:mock-wav");
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
-
-    const fakeAudio = {
-      pause: vi.fn(),
-      onended: null as (() => void) | null,
-      onerror: null as (() => void) | null,
-      play: vi
-        .fn()
-        .mockRejectedValueOnce(new Error("autoplay blocked"))
-        .mockResolvedValue(undefined),
-    };
-    vi.stubGlobal(
-      "Audio",
-      vi.fn(() => fakeAudio),
-    );
+    const { fakeAudio, revokeObjectURL } = stubPlaybackAudio("blob:mock-wav");
+    fakeAudio.play.mockRejectedValueOnce(new Error("autoplay blocked"));
 
     await expect(playWavBytes(new Uint8Array([1, 2]))).rejects.toThrow("autoplay blocked");
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
@@ -73,27 +64,10 @@ describe("renderer 24 kHz WAV encoder", () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
 
     const stopTrack = vi.fn();
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] }),
-      },
+    stubMediaDevices({
+      getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] }),
     });
-    vi.stubGlobal(
-      "AudioContext",
-      vi.fn(() => ({
-        sampleRate: 48_000,
-        destination: {},
-        createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
-        createScriptProcessor: () => ({
-          connect: vi.fn(),
-          disconnect: vi.fn(),
-          onaudioprocess: null,
-        }),
-        createGain: () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }),
-        close: vi.fn().mockResolvedValue(undefined),
-      })),
-    );
+    stubAudioContext({ sampleRate: 48_000 });
 
     const session = await startMicRecording();
     session.cancel();
@@ -134,23 +108,20 @@ describe("renderer 24 kHz WAV encoder", () => {
       size: 3,
       arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
     };
-    vi.stubGlobal("AudioContext", undefined);
     Object.defineProperty(window, "AudioContext", { configurable: true, value: undefined });
     Object.defineProperty(window, "webkitAudioContext", { configurable: true, value: undefined });
     await expect(decodeAudioBlobTo24kMonoWav(blob)).rejects.toThrow(/Web Audio API is unavailable/);
 
-    const close = vi.fn().mockRejectedValue(new Error("close failed"));
     const decodeAudioData = vi.fn(async () => ({
       sampleRate: 16_000,
       numberOfChannels: 1,
       length: 16_000 * 5,
       getChannelData: () => new Float32Array(16_000 * 5).fill(0.25),
     }));
-    const AudioContextMock = vi.fn(() => ({
+    const { AudioContextMock } = stubAudioContext({
       decodeAudioData,
-      close,
-    }));
-    Object.defineProperty(window, "AudioContext", { configurable: true, value: AudioContextMock });
+      close: vi.fn().mockRejectedValue(new Error("close failed")),
+    });
     const result = await decodeAudioBlobTo24kMonoWav(blob);
     expect(result.durationSec).toBe(5);
     expect(AudioContextMock).toHaveBeenCalledTimes(1);
@@ -159,21 +130,7 @@ describe("renderer 24 kHz WAV encoder", () => {
   });
 
   it("routes playWavBytes ended/error callbacks through one cleanup and ignores duplicate stops", async () => {
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal("URL", {
-      createObjectURL: vi.fn(() => "blob:mock-wav"),
-      revokeObjectURL,
-    });
-    const fakeAudio = {
-      pause: vi.fn(),
-      onended: null as (() => void) | null,
-      onerror: null as (() => void) | null,
-      play: vi.fn().mockResolvedValue(undefined),
-    };
-    vi.stubGlobal(
-      "Audio",
-      vi.fn(() => fakeAudio),
-    );
+    const { fakeAudio, revokeObjectURL } = stubPlaybackAudio("blob:mock-wav");
 
     const onEnded = vi.fn();
     const stop = await playWavBytes(new Uint8Array([1, 2]), onEnded);
@@ -188,32 +145,18 @@ describe("renderer 24 kHz WAV encoder", () => {
   });
 
   it("reports microphone and audio-context failures and stops tracks during recording teardown", async () => {
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: undefined,
-    });
+    stubMediaDevices(undefined);
     await expect(startMicRecording()).rejects.toThrow(/Microphone capture is unavailable/);
 
     const stopTrack = vi.fn();
     const stream = { getTracks: () => [{ stop: stopTrack }] };
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
-    });
+    stubMediaDevices({ getUserMedia: vi.fn().mockResolvedValue(stream) });
     Object.defineProperty(window, "AudioContext", { configurable: true, value: undefined });
     Object.defineProperty(window, "webkitAudioContext", { configurable: true, value: undefined });
     await expect(startMicRecording()).rejects.toThrow(/Web Audio API is unavailable/);
     expect(stopTrack).toHaveBeenCalledTimes(1);
 
-    const close = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(window, "AudioContext", {
-      configurable: true,
-      value: vi.fn(() => ({
-        state: "suspended",
-        resume: vi.fn().mockRejectedValue(new Error("resume failed")),
-        close,
-      })),
-    });
+    const { close } = stubAudioContext({ resumeError: new Error("resume failed") });
     await expect(startMicRecording()).rejects.toThrow(/resume failed/);
     expect(stopTrack).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(1);
@@ -222,36 +165,11 @@ describe("renderer 24 kHz WAV encoder", () => {
   it("captures microphone chunks and encodes merged audio on stop, with idempotent teardown", async () => {
     const stopTrack = vi.fn();
     const stream = { getTracks: () => [{ stop: stopTrack }] };
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
-    });
-    let processor: {
-      onaudioprocess:
-        | ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void)
-        | null;
-      connect: ReturnType<typeof vi.fn>;
-      disconnect: ReturnType<typeof vi.fn>;
-    } | null = null;
-    const close = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(window, "AudioContext", {
-      configurable: true,
-      value: vi.fn(() => ({
-        state: "suspended",
-        sampleRate: 24_000,
-        destination: {},
-        resume: vi.fn().mockResolvedValue(undefined),
-        close,
-        createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
-        createScriptProcessor: () => {
-          processor = { onaudioprocess: null, connect: vi.fn(), disconnect: vi.fn() };
-          return processor;
-        },
-        createGain: () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }),
-      })),
-    });
+    stubMediaDevices({ getUserMedia: vi.fn().mockResolvedValue(stream) });
+    const audioContext = stubAudioContext();
 
     const session = await startMicRecording();
+    const processor = audioContext.getProcessor();
     if (!processor) {
       throw new Error("Expected processor");
     }
@@ -261,7 +179,7 @@ describe("renderer 24 kHz WAV encoder", () => {
     expect(result.durationSec).toBe(3);
     expect(validateCustomVoiceWav(result.wavBytes)).toEqual({ durationSec: 3 });
     expect(stopTrack).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(audioContext.close).toHaveBeenCalledTimes(1);
     session.cancel();
     await Promise.resolve();
     expect(stopTrack).toHaveBeenCalledTimes(1);

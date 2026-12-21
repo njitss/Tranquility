@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Mic } from "@tranquility/design-system";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LanguageFlag,
   VoiceCollapsibleCard,
@@ -12,6 +12,10 @@ import {
 } from "../src/renderer/src/views/voice-design/VoiceUiHelpers.js";
 
 describe("Voice UI helpers", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   it("normalizes language labels and durations across regions, fallback codes, and edge values", () => {
     expect(getLanguageLabel("en-US")).toBe("English");
     expect(getLanguageLabel(" DE ")).toBe("German");
@@ -23,17 +27,23 @@ describe("Voice UI helpers", () => {
     expect(formatDurationClock(3661)).toBe("61:01");
   });
 
-  it("renders a decorative flag for every supported language and a globe fallback for unknown languages", () => {
+  it("renders a distinct decorative flag for every supported language and a globe fallback for unknown languages", () => {
+    const flagMarkup = new Set<string>();
     for (const language of ["en", "de", "fr", "es", "it", "pt", "zh", "ja", "ko", "ru"]) {
       const { container, unmount } = render(<LanguageFlag language={language} />);
       const svg = container.querySelector("svg");
       expect(svg).not.toBeNull();
       expect(svg).toHaveAttribute("aria-hidden", "true");
+      expect(svg?.querySelector("rect, path, circle")).not.toBeNull();
+      flagMarkup.add(container.innerHTML);
       unmount();
     }
+    expect(flagMarkup.size).toBe(10);
+
     const { container } = render(<LanguageFlag language="xx" />);
     const fallback = container.querySelector("[aria-hidden='true']");
     expect(fallback).not.toBeNull();
+    expect(flagMarkup.has(container.innerHTML)).toBe(false);
   });
 
   it("renders decorative waveform variants with the requested bar count and state", () => {
@@ -41,8 +51,17 @@ describe("Voice UI helpers", () => {
     const strip = container.firstElementChild;
     expect(strip).toHaveAttribute("aria-hidden", "true");
     expect(strip?.querySelectorAll("span")).toHaveLength(9);
+
     rerender(<WaveformBars count={12} playing={false} muted={false} />);
-    expect(container.firstElementChild?.querySelectorAll("span")).toHaveLength(12);
+    const idleStrip = container.firstElementChild;
+    expect(idleStrip?.querySelectorAll("span")).toHaveLength(12);
+    const idleClass = idleStrip?.getAttribute("class");
+
+    rerender(<WaveformBars count={12} playing muted={false} />);
+    expect(container.firstElementChild?.getAttribute("class")).not.toBe(idleClass);
+
+    rerender(<WaveformBars count={12} playing={false} muted />);
+    expect(container.firstElementChild?.getAttribute("class")).not.toBe(idleClass);
   });
 
   it("toggles a disclosure card and hides its panel when closed", () => {
