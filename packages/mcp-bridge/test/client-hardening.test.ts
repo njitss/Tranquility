@@ -224,9 +224,9 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
     const wss = new WebSocketServer({ server, path: "/v1/tts/stream" });
     wss.on("connection", (socket) => {
       if (mode === "ws-close") {
-        setTimeout(() => socket.close(), 15);
+        socket.close();
       } else if (mode === "ws-malformed") {
-        setTimeout(() => socket.send("{not-json"), 15);
+        socket.send("{not-json");
       }
     });
 

@@ -7,7 +7,7 @@ Custom `tranquility/*` rules run at `error` under `oxlint --max-warnings 0`. Eve
 | Rule | Reason | Scope | Description |
 | --- | --- | --- | --- |
 | [`tranquility/focus-visible`](#tranquilityfocus-visible) | consistency | desktop-renderer, design-system | Use focus-visible: instead of focus: for visual ring and outline utilities in production renderer and design-system class strings, while allowing focus:outline-none and focus:ring-0 resets. |
-| [`tranquility/no-clickable-div`](#tranquilityno-clickable-div) | bug | desktop-renderer, design-system | Forbid click and pointer handlers on non-interactive div, span, and li elements without an interactive ARIA role; a pure stopPropagation guard is allowed. |
+| [`tranquility/no-clickable-div`](#tranquilityno-clickable-div) | bug | desktop-renderer, design-system | Forbid click and pointer handlers on non-interactive div, span, and li elements unless they are keyboard-operable interactive roles with tabIndex and a keyboard handler; a pure stopPropagation guard is allowed. |
 | [`tranquility/no-dynamic-tailwind-class`](#tranquilityno-dynamic-tailwind-class) | bug | desktop-renderer, design-system | Require complete statically visible Tailwind class strings in JSX className/class attributes inside production renderer and design-system code. |
 | [`tranquility/no-electron-outside-desktop-shell`](#tranquilityno-electron-outside-desktop-shell) | architecture | desktop-main, desktop-preload, desktop-renderer, design-system, shared, mcp-bridge | Allow `electron` imports only in the desktop main entry/bootstrap/IPC registration/window modules and the preload bridge; forbid them everywhere else in production source. |
 | [`tranquility/no-node-builtins-in-sandboxed-code`](#tranquilityno-node-builtins-in-sandboxed-code) | architecture | desktop-renderer, desktop-preload, shared | Forbid Node built-in module imports in production desktop renderer, preload, and shared package source files. |
@@ -41,16 +41,17 @@ export const controlClass = "focus-visible:outline-2 focus-visible:outline-prima
 
 ### tranquility/no-clickable-div
 
-Forbid click and pointer handlers on non-interactive div, span, and li elements without an interactive ARIA role; a pure stopPropagation guard is allowed.
+Forbid click and pointer handlers on non-interactive div, span, and li elements unless they are keyboard-operable interactive roles with tabIndex and a keyboard handler; a pure stopPropagation guard is allowed.
 
 - Reason: bug
 - Why: Click and pointer handlers on plain div, span, or li elements are not keyboard-operable and are not announced as controls. Use a semantic button, link, or interactive component (or an appropriate interactive role with keyboard handling) instead.
 - Scope: desktop-renderer, design-system
-- Cases: 10 (1 bypass checks)
+- Cases: 12 (1 bypass checks)
 
 Messages:
 
 - `clickableDiv`: <{{element}}> has {{handlers}} but is not an interactive element. Use a semantic <button>, <a>, or another interactive component; only a pure stopPropagation guard is allowed on a non-interactive element. Good example: export const button = <button type="button" onClick={() => {}}>Save</button>;
+- `inaccessibleRole`: <{{element}}> has role "{{role}}" with {{handlers}} but is not keyboard-operable. Add tabIndex and a keyboard handler, or use a semantic <button> instead. Good example: export const button = <button type="button" onClick={() => {}}>Save</button>;
 
 Good example:
 
@@ -238,7 +239,7 @@ Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component 
 - Reason: bug
 - Why: A dialog without an accessible title is announced as an unnamed dialog by screen readers and fails the ARIA dialog pattern. Every dialog, alertdialog role, and Modal/Dialog component needs a non-empty aria-label or aria-labelledby.
 - Scope: desktop-renderer, design-system
-- Cases: 12 (2 bypass checks)
+- Cases: 12 (3 bypass checks)
 
 Messages:
 
@@ -257,13 +258,13 @@ Require custom lint rules under scripts/oxlint to be created with defineRule fro
 - Reason: consistency
 - Why: Every custom Tranquility lint rule must go through the local defineRule factory so its contract cases, bypasses, scoped file kinds, and good example stay type-checked and self-testing.
 - Scope: oxlint-rule
-- Cases: 9 (1 bypass checks)
+- Cases: 11 (1 bypass checks)
 
 Messages:
 
 - `byHand`: Write custom lint rules with defineRule from the local scripts/oxlint factory instead of plain { meta, create } objects or raw @oxlint/plugins defineRule calls. Good example: import { defineRule } from "../define-rule.ts";
 export const cleanRule = defineRule({ name: "clean" });
-- `mjs`: Write defineRule modules as TypeScript (.ts) under scripts/oxlint instead of .mjs so contracts stay type-checked. Good example: import { defineRule } from "../define-rule.ts";
+- `javascriptModule`: Write defineRule modules as TypeScript (.ts) under scripts/oxlint instead of JavaScript (.js/.mjs) so contracts stay type-checked. Good example: import { defineRule } from "../define-rule.ts";
 export const cleanRule = defineRule({ name: "clean" });
 
 Good example:
@@ -280,7 +281,7 @@ Forbid fixed sleeps (promise-wrapped setTimeout delays and Playwright waitForTim
 - Reason: bug
 - Why: Tests should wait for an observable condition or advance explicit fake timers, not race a fixed number of milliseconds against the wall clock. Fixed sleeps slow CI and become flaky under load; unconfigured wall-clock reads depend on the day and time the test runs.
 - Scope: test
-- Cases: 12 (2 bypass checks)
+- Cases: 13 (2 bypass checks)
 
 Messages:
 
@@ -313,7 +314,7 @@ Require every lint-disable comment to name a specific rule and include `-- <reas
 - Reason: consistency
 - Why: Every suppression hides a lint or type check and should explain itself to the next reader. Requiring a specific rule and a reason makes exceptions searchable and reviewable, and bans the type-checker directives that silently hide production errors.
 - Scope: all non-generated files
-- Cases: 8 (1 bypass checks)
+- Cases: 9 (1 bypass checks)
 
 Messages:
 

@@ -1,6 +1,6 @@
 import type { ESTree } from "@oxlint/plugins";
 import { defineRule } from "../define-rule.ts";
-import { TS_DIRECTIVE, parseSuppression } from "../suppression.ts";
+import { TS_DIRECTIVE, commentBody, parseSuppression } from "../suppression.ts";
 
 const isTestPath = (path: string): boolean =>
   /(?:^|\/)(?:test|tests|e2e|fixtures)\//u.test(path) ||
@@ -35,6 +35,10 @@ export const typedSuppressionRule = defineRule({
         name: "production ts-expect-error",
         code: "// @ts-expect-error -- temporary workaround\nexport const x: number = 1;",
         message: "Do not use @ts-ignore",
+      },
+      {
+        name: "multiline block disable without reason",
+        code: "/*\n * oxlint-disable-next-line tranquility/no-electron-outside-desktop-shell\n */\nexport const x = 1;",
       },
     ],
     passes: [
@@ -78,7 +82,7 @@ export const typedSuppressionRule = defineRule({
         const comments = program.comments ?? [];
 
         for (const comment of comments) {
-          const body = comment.value.trim();
+          const body = commentBody(comment.value);
           const tsDirective = TS_DIRECTIVE.test(body);
           const parsed = parseSuppression(body);
 

@@ -176,6 +176,11 @@ export const requiredDialogTitleRule = defineRule({
         code: "export const shell = <div role={role} aria-modal={modal} />;",
         status: "gap",
       },
+      {
+        name: "undefined aria-label expression is not statically proven empty",
+        code: "export const dialog = <Modal open onOpenChange={() => {}} aria-label={undefined} />;",
+        status: "gap",
+      },
     ],
   },
   meta: {

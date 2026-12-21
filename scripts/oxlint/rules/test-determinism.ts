@@ -57,13 +57,24 @@ const isMemberCall = (
   );
 };
 
+const isDateObject = (node: ESTree.Node): boolean => {
+  if (node.type === "Identifier") return node.name === "Date";
+  if (node.type !== "MemberExpression" || node.computed) return false;
+
+  return (
+    node.object.type === "Identifier" &&
+    (node.object.name === "globalThis" || node.object.name === "window") &&
+    node.property.type === "Identifier" &&
+    node.property.name === "Date"
+  );
+};
+
 const isWallClockRead = (node: ESTree.Node): string | undefined => {
   if (node.type === "CallExpression") {
     if (
       node.callee.type === "MemberExpression" &&
       !node.callee.computed &&
-      node.callee.object.type === "Identifier" &&
-      node.callee.object.name === "Date" &&
+      isDateObject(node.callee.object) &&
       node.callee.property.type === "Identifier" &&
       node.callee.property.name === "now"
     ) {
@@ -72,12 +83,7 @@ const isWallClockRead = (node: ESTree.Node): string | undefined => {
     return undefined;
   }
 
-  if (
-    node.type === "NewExpression" &&
-    node.callee.type === "Identifier" &&
-    node.callee.name === "Date" &&
-    node.arguments.length === 0
-  ) {
+  if (node.type === "NewExpression" && isDateObject(node.callee) && node.arguments.length === 0) {
     return "new Date()";
   }
 
@@ -123,6 +129,10 @@ export const testDeterminismRule = defineRule({
       {
         name: "wall-clock new Date without argument",
         code: "export const now = () => new Date();",
+      },
+      {
+        name: "wall-clock globalThis.Date.now",
+        code: "export const stamp = () => globalThis.Date.now();",
       },
     ],
     passes: [
@@ -176,16 +186,14 @@ export const testDeterminismRule = defineRule({
     },
   },
   create(context) {
+    // File-level syntax heuristic: any vi.useFakeTimers/setSystemTime call in the file exempts
+    // wall-clock reads; AST-only rules cannot prove call ordering, reachability, or runtime binding.
     let clockConfigured = false;
     const wallClockNodes: { readonly node: ESTree.Node; readonly what: string }[] = [];
 
     return {
       NewExpression(node: ESTree.NewExpression) {
-        if (
-          node.callee.type === "Identifier" &&
-          node.callee.name === "Date" &&
-          node.arguments.length === 0
-        ) {
+        if (isDateObject(node.callee) && node.arguments.length === 0) {
           wallClockNodes.push({ node, what: "new Date()" });
           return;
         }

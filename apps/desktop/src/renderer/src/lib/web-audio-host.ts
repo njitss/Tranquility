@@ -183,8 +183,20 @@ export function timeStretchMonoPcm(
   return output;
 }
 
+const NATIVE_AUDIO_NODES = new WeakMap<object, AudioNode>();
+
+function unwrapAudioNode(destination: unknown): AudioNode {
+  if (typeof destination === "object" && destination !== null) {
+    const native = NATIVE_AUDIO_NODES.get(destination);
+
+    if (native !== undefined) return native;
+  }
+
+  return destination as AudioNode;
+}
+
 function wrapNativeBufferSource(node: AudioBufferSourceNode): AudioBufferSourceNodeLike {
-  return {
+  const wrapper: AudioBufferSourceNodeLike = {
     get buffer() {
       return node.buffer;
     },
@@ -202,7 +214,7 @@ function wrapNativeBufferSource(node: AudioBufferSourceNode): AudioBufferSourceN
       node.onended = handler === null ? null : () => handler();
     },
     connect: (destination) => {
-      node.connect(destination as AudioNode);
+      node.connect(unwrapAudioNode(destination));
     },
     disconnect: () => {
       node.disconnect();
@@ -214,20 +226,26 @@ function wrapNativeBufferSource(node: AudioBufferSourceNode): AudioBufferSourceN
       node.stop();
     },
   };
+
+  NATIVE_AUDIO_NODES.set(wrapper, node);
+  return wrapper;
 }
 
 function wrapNativeGainNode(node: GainNode): GainNodeLike {
-  return {
+  const wrapper: GainNodeLike = {
     get gain() {
       return node.gain;
     },
     connect: (destination) => {
-      node.connect(destination as AudioNode);
+      node.connect(unwrapAudioNode(destination));
     },
     disconnect: () => {
       node.disconnect();
     },
   };
+
+  NATIVE_AUDIO_NODES.set(wrapper, node);
+  return wrapper;
 }
 
 function defaultCreateAudioContext(): AudioContextLike {

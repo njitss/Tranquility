@@ -28,6 +28,11 @@ export const ruleViaFactoryRule = defineRule({
         code: "const helperRule = { meta: { messages: {} }, create: () => ({}) };\nexport const rules = { helperRule };\n",
       },
       {
+        name: "raw rule object without optional meta",
+        code: "export const bareRule = { create() { return {}; } };\n",
+        message: "Write custom lint rules with defineRule",
+      },
+      {
         name: "direct @oxlint/plugins defineRule call",
         code: 'import { defineRule as definePluginRule } from "@oxlint/plugins";\nexport const raw = definePluginRule({ meta: {}, create: () => ({}) });\n',
       },
@@ -36,6 +41,11 @@ export const ruleViaFactoryRule = defineRule({
         code: "export const value = 1;\n",
         file: "scripts/oxlint/legacy-rule.mjs",
         message: "Write defineRule modules as TypeScript",
+      },
+      {
+        name: "js rule module",
+        code: "export const value = 1;\n",
+        file: "scripts/oxlint/legacy-rule.js",
       },
     ],
     passes: [
@@ -77,7 +87,8 @@ export const ruleViaFactoryRule = defineRule({
     messages: {
       byHand:
         "Write custom lint rules with defineRule from the local scripts/oxlint factory instead of plain { meta, create } objects or raw @oxlint/plugins defineRule calls.",
-      mjs: "Write defineRule modules as TypeScript (.ts) under scripts/oxlint instead of .mjs so contracts stay type-checked.",
+      javascriptModule:
+        "Write defineRule modules as TypeScript (.ts) under scripts/oxlint instead of JavaScript (.js/.mjs) so contracts stay type-checked.",
     },
   },
   create(context, file) {
@@ -86,7 +97,7 @@ export const ruleViaFactoryRule = defineRule({
     const rawDefineNames = new Set<string>();
     const factoryNames = new Set<string>();
     const pluginNamespaces = new Set<string>();
-    const isMjs = file.path.endsWith(".mjs");
+    const isJavaScriptModule = /\.(?:js|jsx|mjs|cjs)$/u.test(file.path);
 
     const importNames = (node: ESTree.ImportDeclaration) => {
       const source = node.source.value;
@@ -118,7 +129,7 @@ export const ruleViaFactoryRule = defineRule({
 
     return {
       Program(node: ESTree.Program) {
-        if (isMjs) context.report({ node, messageId: "mjs" });
+        if (isJavaScriptModule) context.report({ node, messageId: "javascriptModule" });
       },
       ImportDeclaration(node: ESTree.ImportDeclaration) {
         importNames(node);
@@ -141,7 +152,7 @@ export const ruleViaFactoryRule = defineRule({
         }
       },
       ObjectExpression(node: ESTree.ObjectExpression) {
-        if (!objectHasKeys(node, ["meta", "create"])) return;
+        if (!objectHasKeys(node, ["create"])) return;
 
         const parent = node.parent;
 

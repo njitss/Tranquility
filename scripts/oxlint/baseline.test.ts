@@ -213,4 +213,25 @@ describe("shrink-only baseline tooling", () => {
       undefined,
     );
   });
+
+  it("fails check mode for findings from a rule absent from the baseline", () => {
+    const root = makeWorkspace();
+    const config = writeConfig(root);
+    const baseline = join(root, "scripts/oxlint/baselines.json");
+
+    write(root, "scripts/oxlint/baselines.json", '{"version":1,"rules":{}}\n');
+    write(
+      root,
+      "apps/desktop/src/renderer/src/example.ts",
+      'import { ipcRenderer } from "electron";\nexport const bridge = ipcRenderer;\n',
+    );
+
+    const checked = runBaseline("--check", root, config, baseline);
+
+    assert.equal(checked.status, 1);
+    assert.match(
+      checked.stderr,
+      /not in baseline: tranquility\/no-electron-outside-desktop-shell/u,
+    );
+  });
 });

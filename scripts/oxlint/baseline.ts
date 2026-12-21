@@ -167,6 +167,16 @@ const checkBaseline = (
     }
   }
 
+  for (const [ruleId, files] of Object.entries(counts)) {
+    if (baseline.rules[ruleId] !== undefined) continue;
+
+    for (const [file, found] of Object.entries(files)) {
+      if (found > 0) {
+        errors.push(`not in baseline: ${ruleId} ${file} found ${found}`);
+      }
+    }
+  }
+
   if (errors.length === 0) {
     console.log(
       `baseline: ${entries} ${entries === 1 ? "entry matches" : "entries match"} (${baselinePath})`,

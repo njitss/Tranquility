@@ -17,18 +17,16 @@ export const TS_DIRECTIVE = /^@(?:ts-ignore|ts-expect-error|ts-nocheck)\b/u;
 
 export const commentBody = (raw: string): string => {
   const trimmed = raw.trim();
+  let inner = trimmed;
 
-  if (trimmed.startsWith("//")) return trimmed.slice(2).trim();
-  if (trimmed.startsWith("/*") && trimmed.endsWith("*/")) {
-    return trimmed
-      .slice(2, -2)
-      .split("\n")
-      .map((line) => line.replace(/^\s*\*\s?/u, ""))
-      .join("\n")
-      .trim();
-  }
+  if (trimmed.startsWith("//")) inner = trimmed.slice(2);
+  else if (trimmed.startsWith("/*") && trimmed.endsWith("*/")) inner = trimmed.slice(2, -2);
 
-  return trimmed.replace(/^\*/u, "").trim();
+  return inner
+    .split("\n")
+    .map((line) => line.replace(/^\s*\*\s?/u, "").trim())
+    .join("\n")
+    .trim();
 };
 
 export type ParsedSuppression =

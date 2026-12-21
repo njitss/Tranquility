@@ -246,7 +246,7 @@ parentPort.on("message", (request) => {
     let spawned = 0;
     const client = makeClient({
       maxConcurrency: 1,
-      timeoutMs: 250,
+      timeoutMs: 1000,
       workerFactory: () => {
         spawned += 1;
         return new Worker(pathToFileURL(scriptPath)) as unknown as ProviderFsWorker;

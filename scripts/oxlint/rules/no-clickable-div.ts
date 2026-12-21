@@ -3,6 +3,7 @@ import { defineRule } from "../define-rule.ts";
 
 const CLICKABLE_ELEMENTS = new Set(["div", "span", "li"]);
 const CLICK_HANDLERS = new Set(["onClick", "onMouseDown", "onPointerDown"]);
+const KEYBOARD_HANDLERS = new Set(["onKeyDown", "onKeyUp", "onKeyPress"]);
 const INTERACTIVE_ROLES = new Set([
   "button",
   "link",
@@ -70,17 +71,21 @@ const isStopPropagationGuard = (value: HandlerInfo["value"]): boolean => {
   );
 };
 
-const interactiveRole = (role: AttributeInfo | undefined): boolean => {
-  if (role === undefined) return false;
+const literalRoleName = (role: AttributeInfo | undefined): string | undefined => {
+  if (role === undefined) return undefined;
 
   const value = role.attribute.value;
 
-  if (value?.type === "Literal") return INTERACTIVE_ROLES.has(String(value.value));
-  if (value?.type === "JSXExpressionContainer" && value.expression.type === "Literal") {
-    return INTERACTIVE_ROLES.has(String(value.expression.value));
+  if (value?.type === "Literal" && typeof value.value === "string") return value.value;
+  if (
+    value?.type === "JSXExpressionContainer" &&
+    value.expression.type === "Literal" &&
+    typeof value.expression.value === "string"
+  ) {
+    return value.expression.value;
   }
 
-  return false;
+  return undefined;
 };
 
 export const noClickableDivRule = defineRule({
@@ -88,7 +93,7 @@ export const noClickableDivRule = defineRule({
   reason: "bug",
   why: "Click and pointer handlers on plain div, span, or li elements are not keyboard-operable and are not announced as controls. Use a semantic button, link, or interactive component (or an appropriate interactive role with keyboard handling) instead.",
   description:
-    "Forbid click and pointer handlers on non-interactive div, span, and li elements without an interactive ARIA role; a pure stopPropagation guard is allowed.",
+    "Forbid click and pointer handlers on non-interactive div, span, and li elements unless they are keyboard-operable interactive roles with tabIndex and a keyboard handler; a pure stopPropagation guard is allowed.",
   file: "packages/design-system/src/components/Chip.tsx",
   fileKinds: ["desktop-renderer", "design-system"],
   goodExample: {
@@ -117,6 +122,15 @@ export const noClickableDivRule = defineRule({
         name: "pointer handler on non-interactive role",
         code: 'export const clickable = <div role="presentation" onClick={() => {}} />;',
       },
+      {
+        name: "interactive role without keyboard support",
+        code: 'export const clickable = <div role="button" onClick={() => {}} />;',
+        message: "not keyboard-operable",
+      },
+      {
+        name: "interactive role without tabIndex",
+        code: 'export const clickable = <div role="button" onClick={() => {}} onKeyDown={() => {}} />;',
+      },
     ],
     passes: [
       {
@@ -124,8 +138,8 @@ export const noClickableDivRule = defineRule({
         code: 'export const action = <button type="button" onClick={() => {}}>Save</button>;',
       },
       {
-        name: "interactive role",
-        code: 'export const action = <div role="button" tabIndex={0} onClick={() => {}} />;',
+        name: "keyboard-operable interactive role",
+        code: 'export const action = <div role="button" tabIndex={0} onClick={() => {}} onKeyDown={() => {}} />;',
       },
       {
         name: "pure stopPropagation guard",
@@ -153,6 +167,8 @@ export const noClickableDivRule = defineRule({
     messages: {
       clickableDiv:
         "<{{element}}> has {{handlers}} but is not an interactive element. Use a semantic <button>, <a>, or another interactive component; only a pure stopPropagation guard is allowed on a non-interactive element.",
+      inaccessibleRole:
+        '<{{element}}> has role "{{role}}" with {{handlers}} but is not keyboard-operable. Add tabIndex and a keyboard handler, or use a semantic <button> instead.',
     },
   },
   create(context) {
@@ -171,17 +187,31 @@ export const noClickableDivRule = defineRule({
         if (handlers.length === 0) return;
 
         const role = attributes.find((attribute) => attribute.name === "role");
+        const roleName = literalRoleName(role);
+        const handlerNames = handlers.map((handler) => handler.name).join(", ");
 
-        if (interactiveRole(role)) return;
+        if (roleName !== undefined && INTERACTIVE_ROLES.has(roleName)) {
+          const hasTabIndex = attributes.some((attribute) => attribute.name === "tabIndex");
+          const hasKeyboardHandler = attributes.some((attribute) =>
+            KEYBOARD_HANDLERS.has(attribute.name),
+          );
+
+          if (hasTabIndex && hasKeyboardHandler) return;
+
+          context.report({
+            node,
+            messageId: "inaccessibleRole",
+            data: { element: name, role: roleName, handlers: handlerNames },
+          });
+          return;
+        }
+
         if (handlers.every((handler) => isStopPropagationGuard(handler.attribute.value))) return;
 
         context.report({
           node,
           messageId: "clickableDiv",
-          data: {
-            element: name,
-            handlers: handlers.map((handler) => handler.name).join(", "),
-          },
+          data: { element: name, handlers: handlerNames },
         });
       },
     };

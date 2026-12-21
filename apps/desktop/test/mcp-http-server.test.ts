@@ -606,8 +606,20 @@ describe("McpHttpServerController", () => {
     await controller.start();
     const discoveryPath = join(dir, "mcp-server.json");
     expect(existsSync(discoveryPath)).toBe(true);
-    const outcome = await controller.stop();
-    expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
+    vi.useFakeTimers();
+    try {
+      const stopPromise = controller.stop();
+      let outcome: Awaited<ReturnType<typeof controller.stop>> | undefined;
+      void stopPromise.then((status) => {
+        outcome = status;
+      });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(outcome).toBeDefined();
+      expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
+      await stopPromise;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(existsSync(discoveryPath)).toBe(false);
     expect(hangingPort.cancelOwnedSessions).toHaveBeenCalledTimes(1);
 

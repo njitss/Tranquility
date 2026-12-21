@@ -49,6 +49,8 @@ export interface ChipProps extends HTMLAttributes<HTMLElement>, ChipVariantProps
 
 /**
  * Compact pill chip for status telemetry, filter toggles, input tokens, and floating pills.
+ * Passing onClick without onDismiss renders a semantic button; dismissible and non-button
+ * variants remain non-interactive and rely on the dismiss button for interaction.
  */
 export function Chip({
   as,
@@ -62,7 +64,12 @@ export function Chip({
   onClick,
   ...props
 }: ChipProps) {
-  const isButton = as === "button" || (!as && (variant === "action" || variant === "filter"));
+  const isButton =
+    as === "button" ||
+    (!as &&
+      (variant === "action" ||
+        variant === "filter" ||
+        (onClick !== undefined && onDismiss === undefined)));
   const classes = cn(
     chipVariants({
       variant,
