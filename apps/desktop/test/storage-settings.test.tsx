@@ -1626,6 +1626,7 @@ describe("StorageSection", () => {
         { reason: "permission", role: "alert" },
         { reason: "offline", role: "alert" },
         { reason: "timeout", role: "alert" },
+        { reason: "corrupt", role: "alert" },
         { reason: "error", role: "alert" },
         { reason: "auth", role: "alert" },
         { reason: "cancelled", role: "status" },
@@ -1693,6 +1694,7 @@ describe("StorageSection", () => {
     expect(within(card).getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Disconnect" })).toBeEnabled();
 
+    expect(within(card).getByRole("region", { name: "Remote Books" })).toBeVisible();
     const trigger = within(card).getByRole("button", {
       name: "See books stored in the cloud",
     });
@@ -1803,6 +1805,7 @@ describe("StorageSection", () => {
         | "permission"
         | "offline"
         | "timeout"
+        | "corrupt"
         | "error";
       copy: string;
       role: "status" | "alert";
@@ -1829,6 +1832,12 @@ describe("StorageSection", () => {
       {
         reason: "timeout",
         copy: "Google Drive took too long to respond. Try again.",
+        role: "alert",
+        retry: true,
+      },
+      {
+        reason: "corrupt",
+        copy: "Books stored in Google Drive couldn’t be read because the remote files may be damaged. Try again.",
         role: "alert",
         retry: true,
       },
