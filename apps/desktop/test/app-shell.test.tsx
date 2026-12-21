@@ -2144,26 +2144,33 @@ describe("AppShell", () => {
       fireEvent.click(within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }));
       const dataTransfer = createDragDataTransfer();
 
-      fireEvent.dragStart(sourceRow, { dataTransfer });
-      expect(within(nav).getByRole("group", { name: "Top level drop target" })).toBeInTheDocument();
-      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
-      expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
+      vi.useFakeTimers();
+      try {
+        fireEvent.dragStart(sourceRow, { dataTransfer });
+        expect(
+          within(nav).getByRole("group", { name: "Top level drop target" }),
+        ).toBeInTheDocument();
+        expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+        expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
 
-      fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
-      expect(philosophyRow).not.toHaveAttribute("data-drop-target");
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      });
-      expect(
-        within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
-      ).toHaveAttribute("aria-expanded", "false");
-      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+        fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
+        expect(philosophyRow).not.toHaveAttribute("data-drop-target");
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650);
+        });
+        expect(
+          within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
 
-      fireEvent.dragEnd(sourceRow, { dataTransfer });
-      expect(
-        within(nav).queryByRole("group", { name: "Top level drop target" }),
-      ).not.toBeInTheDocument();
-      expect(sourceRow.firstElementChild).not.toHaveClass("opacity-50");
+        fireEvent.dragEnd(sourceRow, { dataTransfer });
+        expect(
+          within(nav).queryByRole("group", { name: "Top level drop target" }),
+        ).not.toBeInTheDocument();
+        expect(sourceRow.firstElementChild).not.toHaveClass("opacity-50");
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
       restore();
     }

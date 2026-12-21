@@ -1754,9 +1754,10 @@ describe("SyncEngine export hold", () => {
     expect(harness.settings.get().storage.syncPaused).toBe(false);
 
     gate.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(taskStarted).toBe(true);
-    expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    await vi.waitFor(() => {
+      expect(taskStarted).toBe(true);
+      expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    });
     const bindingsDuringHold = harness.world.bindings.length;
     await harness.engine.syncNow();
     harness.engine.notifyLibraryChanged();

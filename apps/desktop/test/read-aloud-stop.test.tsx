@@ -429,6 +429,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
 
   it("resets the owning Reading Room, cancels the worker, clears overlay/highlight, and never auto-advances", async () => {
     const harness = await createStopHarness();
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -465,10 +466,11 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       });
 
       // The resulting shared idle overlay must not be treated as section completion.
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
@@ -531,7 +533,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         releaseSpeak();
         await playPromise;
         await flushPromises();
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await harness.flushDeliveries();
 
         expect(harness.controller.getSnapshot().status).toBe("idle");
         expect(harness.reader.highlighted.at(-1)).toBeNull();
@@ -672,6 +674,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
     "cancels chapter auto-advance on %s Stop after natural completion while forwarding shared idle overlays",
     async (_surface) => {
       const harness = await createStopHarness({ chapterPauseMs: 250 });
+      vi.useFakeTimers();
       try {
         await harness.controller.play();
         await flushPromises();
@@ -701,10 +704,11 @@ describe("owner-aware Read-Aloud manual stop path", () => {
           errorMessage: null,
         });
         expect(harness.reader.highlighted.at(-1)).toBeNull();
-        await new Promise((resolve) => setTimeout(resolve, 320));
+        await vi.advanceTimersByTimeAsync(320);
         expect(harness.controller.getSnapshot().status).toBe("idle");
         expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
       } finally {
+        vi.useRealTimers();
         await harness.cleanup();
       }
     },
@@ -713,6 +717,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
   it("cancels pending auto-advance preparation on a stale expected-session Stop while loading", async () => {
     const harness = await createStopHarness({ chapterPauseMs: 10 });
     let resolveSecondSpeak!: (response: TTSSpeakResponse) => void;
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -727,19 +732,20 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         total_sentences: 1,
         timestamp_ms: 90,
       });
-      await vi.waitFor(() => {
-        expect(harness.workerClient.speakCalls).toHaveLength(2);
-        expect(harness.controller.getSnapshot().status).toBe("loading");
-        expect(harness.controller.getActiveSessionId()).toBeNull();
-      });
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(10);
+      await flushPromises();
+      expect(harness.workerClient.speakCalls).toHaveLength(2);
+      expect(harness.controller.getSnapshot().status).toBe("loading");
+      expect(harness.controller.getActiveSessionId()).toBeNull();
 
       await harness.invokeStop({ expectedSessionId: "sess-1" });
       expect(harness.controller.getSnapshot().status).toBe("loading");
 
       resolveSecondSpeak({ session_id: "sess-2", sentence_count: 1, status: "started" });
-      await vi.waitFor(() => expect(harness.controller.getSnapshot().status).toBe("idle"));
       await flushPromises();
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(harness.controller.getSnapshot().status).toBe("idle");
+      await vi.advanceTimersByTimeAsync(40);
 
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.coordinator.getActivePlayback()).toEqual({
@@ -749,6 +755,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       expect(harness.workerClient.speakCalls).toHaveLength(2);
       expect(harness.overlays.at(-1)).toMatchObject({ phase: "idle", sessionId: null });
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
@@ -860,6 +867,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
 
   it("FAB Stop resets the stale owning controller locally before a late idle overlay can auto-advance", async () => {
     const harness = await createStopHarness();
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -888,15 +896,17 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       harness.controller.handleOverlayState(harness.overlays.at(-1) as OverlayViewState);
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.reader.highlighted.at(-1)).toBeNull();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
 
   it("routes a late main-process Stop to the last owning Reading Room after main goes idle", async () => {
     const harness = await createStopHarness();
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -930,10 +940,11 @@ describe("owner-aware Read-Aloud manual stop path", () => {
 
       harness.setForwardOverlays(true);
       harness.controller.handleOverlayState(harness.overlays.at(-1) as OverlayViewState);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.controller.getSnapshot().status).toBe("idle");
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeStop);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });
@@ -1048,6 +1059,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
 
   it("ignores stale or non-owner stops and keeps FAB/tray Stop behavior intact", async () => {
     const harness = await createStopHarness();
+    vi.useFakeTimers();
     try {
       await harness.controller.play();
       await flushPromises();
@@ -1086,7 +1098,7 @@ describe("owner-aware Read-Aloud manual stop path", () => {
         sessionId: null,
         ownerBookId: null,
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeFabStop);
 
       // Tray Stop routes through the dispatcher without expectedSessionId.
@@ -1108,9 +1120,10 @@ describe("owner-aware Read-Aloud manual stop path", () => {
       expect(harness.workerClient.controlCalls).toEqual([
         { action: "cancel", session_id: "sess-2" },
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30);
       expect(harness.workerClient.speakCalls).toHaveLength(speakCountBeforeFabStop + 1);
     } finally {
+      vi.useRealTimers();
       await harness.cleanup();
     }
   });

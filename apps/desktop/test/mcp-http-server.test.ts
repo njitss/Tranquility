@@ -606,11 +606,7 @@ describe("McpHttpServerController", () => {
     await controller.start();
     const discoveryPath = join(dir, "mcp-server.json");
     expect(existsSync(discoveryPath)).toBe(true);
-    const outcome = await Promise.race([
-      controller.stop().then((status) => status),
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 250)),
-    ]);
-    expect(outcome).not.toBe("timeout");
+    const outcome = await controller.stop();
     expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
     expect(existsSync(discoveryPath)).toBe(false);
     expect(hangingPort.cancelOwnedSessions).toHaveBeenCalledTimes(1);

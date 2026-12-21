@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import {
   type ProviderFsWorker,
@@ -127,13 +127,11 @@ describe("WorkerProviderFileSystem", () => {
 
     worker.respond(worker.posted[0] as WorkerRequest, { ...STATS, size: 0 });
     worker.respond(worker.posted[1] as WorkerRequest, { ...STATS, size: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(worker.posted).toHaveLength(4);
+    await vi.waitFor(() => expect(worker.posted).toHaveLength(4));
 
     worker.respond(worker.posted[2] as WorkerRequest, { ...STATS, size: 2 });
     worker.respond(worker.posted[3] as WorkerRequest, { ...STATS, size: 3 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(worker.posted).toHaveLength(5);
+    await vi.waitFor(() => expect(worker.posted).toHaveLength(5));
 
     worker.respond(worker.posted[4] as WorkerRequest, { ...STATS, size: 4 });
     const results = await Promise.all(pending);
