@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   type Book,
@@ -8,18 +8,35 @@ import {
   type LibraryChangeEvent,
   type LibraryRpcRequest,
 } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
-import { installBridgeMock, testBook, testCollection } from "./helpers/app-shell-fixtures.js";
+import {
+  installBridgeMock,
+  renderLibraryShell,
+  testBook,
+  testCollection,
+} from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — routing actions", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("keeps session undo banner and action available after leaving and returning to Library", async () => {
     const repository = createTestLibraryRepository();
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
 
       const card = await screen.findByRole("article", { name: "Paper and Ink" });
       fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
@@ -61,7 +78,7 @@ describe("AppShell — routing actions", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
 
       const card = await screen.findByRole("article", { name: "Paper and Ink" });
       fireEvent.click(within(card).getByRole("button", { name: /Paper and Ink by / }), {
@@ -117,7 +134,7 @@ describe("AppShell — routing actions", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
 
       const bookButton = await screen.findByRole("button", { name: /^Lanterns at Dusk/i });
       fireEvent.click(bookButton);
@@ -151,7 +168,7 @@ describe("AppShell — routing actions", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const craftButton = await within(nav).findByRole("button", { name: /^Craft & Design/ });
       fireEvent.click(craftButton);
@@ -194,7 +211,7 @@ describe("AppShell — routing actions", () => {
     const { mockBridge, restore } = installBridgeMock({ libraryCall });
 
     try {
-      render(<AppShell onOpenBook={onOpenBook} />);
+      renderLibraryShell(<AppShell onOpenBook={onOpenBook} />);
 
       const bookButton = await screen.findByRole("button", { name: /^Lanterns at Dusk/i });
       expect(libraryCall).toHaveBeenCalledWith({ method: "listBooks" });
@@ -238,7 +255,7 @@ describe("AppShell — routing actions", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
 
       fireEvent.click(screen.getByRole("button", { name: /Collapse sidebar/i }));
@@ -318,7 +335,7 @@ describe("AppShell — routing actions", () => {
     };
 
     try {
-      render(<AppShell repository={repository} onOpenBook={onOpenBook} />);
+      renderLibraryShell(<AppShell repository={repository} onOpenBook={onOpenBook} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       fireEvent.click(await within(nav).findByRole("button", { name: /^Philosophy$/ }));
       const main = screen.getByRole("main");

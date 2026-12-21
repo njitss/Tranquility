@@ -406,7 +406,7 @@ describe("ConnectedFolderTransport", () => {
 
     const delayedHydration = new InterceptingProviderFs(baseFs, async (method, args, proceed) => {
       if (method === "readFile" && String(args[0]).includes(".tranquility-probe-")) {
-        await new Promise((resolve) => setTimeout(resolve, 15));
+        await Promise.resolve();
       }
       return proceed();
     });

@@ -6,6 +6,7 @@ import { createZipBuffer } from "../helpers/zip-test-helper.js";
 import {
   closeAndVerifyWorkerShutdown,
   launchTranquilityApp,
+  openLibrary,
   waitForLiveWorkerPid,
   waitForWindowByUrl,
 } from "./harness.js";
@@ -45,7 +46,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     activeApp = firstSession.electronApp;
     const { mainPage, overlayPage } = firstSession;
 
-    // Verify main window native title is "Tranquility" and Library is the default view.
+    // Verify main window native title is "Tranquility" and Home is the default view.
     const mainWindowTitle = await activeApp.evaluate(({ BrowserWindow }) => {
       const mainWin = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().endsWith("index.html"),
@@ -54,8 +55,20 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     });
     expect(mainWindowTitle).toBe("Tranquility");
 
+    await expect(mainPage.getByRole("heading", { level: 1, name: "Tranquility" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(mainPage.getByText("Select a space to begin")).toBeVisible();
     const sidebarNav = mainPage.getByRole("navigation", { name: "Library navigation" });
-    await expect(sidebarNav).toBeVisible({ timeout: 15_000 });
+    await expect(sidebarNav).toBeVisible();
+    await expect(sidebarNav.getByRole("button", { name: "Home" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(mainPage.getByRole("button", { name: /Expand sidebar/i })).toBeVisible();
+    await captureScreenshotIfEnabled(mainPage, "home.png");
+
+    await openLibrary(mainPage);
     await expect(sidebarNav.getByRole("button", { name: /All Books/i })).toHaveAttribute(
       "aria-current",
       "page",
@@ -260,6 +273,7 @@ test("Tranquility Electron E2E smoke test in mock mode", async () => {
     await expect(
       relaunchedPage.getByRole("navigation", { name: "Library navigation" }),
     ).toBeVisible({ timeout: 15_000 });
+    await openLibrary(relaunchedPage);
     const relaunchedContinue = relaunchedPage.getByRole("region", { name: "Continue Reading" });
     await expect(relaunchedContinue).toBeVisible({ timeout: 15_000 });
     await expect(relaunchedContinue.getByText(/p\. 2 of 3/)).toBeVisible();
@@ -334,9 +348,7 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
     activeApp = first.electronApp;
     const { mainPage } = first;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
 
     const importRes = await mainPage.evaluate(
       (path) => window.tranquility.libraryCall({ method: "importEpub", filePath: path }),

@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { TTSAudioStreamFrame, TTSPlaybackConfig } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
-import { installBridgeMock } from "./helpers/app-shell-fixtures.js";
+import { installBridgeMock, renderLibraryShell } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — read aloud audio", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("routes media-session Stop through the owner-aware stopReadAloud bridge contract", async () => {
     const repository = createTestLibraryRepository();
     let audioListener: ((frame: TTSAudioStreamFrame) => void) | null = null;
@@ -72,7 +84,7 @@ describe("AppShell — read aloud audio", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       const pcm = new Uint8Array(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer);
       act(() => {
@@ -190,7 +202,7 @@ describe("AppShell — read aloud audio", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
 
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
@@ -309,7 +321,7 @@ describe("AppShell — read aloud audio", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => expect(getTtsPlaybackConfig).toHaveBeenCalledTimes(1));
       await act(async () => {
@@ -453,7 +465,7 @@ describe("AppShell — read aloud audio", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => expect(getTtsPlaybackConfig).toHaveBeenCalledTimes(1));
       await vi.waitFor(() => expect(configListener).not.toBeNull());

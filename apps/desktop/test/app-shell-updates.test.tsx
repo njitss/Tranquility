@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type {
   Book,
   Collection,
@@ -7,18 +7,31 @@ import type {
   LibraryRpcRequest,
   UpdateStateSnapshot,
 } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   createDragDataTransfer,
   dispatchDragOver,
   installBridgeMock,
+  renderLibraryShell,
   testBook,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — updates", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("owns a single update-state subscription, shows and clears the sidebar Settings dot, and routes Updates actions through the bridge", async () => {
     const repository = createTestLibraryRepository();
     const idleState: UpdateStateSnapshot = {
@@ -78,7 +91,7 @@ describe("AppShell — updates", () => {
     });
 
     try {
-      const { unmount } = render(<AppShell repository={repository} />);
+      const { unmount } = renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => expect(getUpdateState).toHaveBeenCalledTimes(1));
       expect(onUpdateStateChanged).toHaveBeenCalledTimes(1);
@@ -156,7 +169,7 @@ describe("AppShell — updates", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => expect(getUpdateState).toHaveBeenCalledTimes(1));
       expect(onUpdateStateChanged).toHaveBeenCalledTimes(1);
@@ -211,7 +224,7 @@ describe("AppShell — updates", () => {
     });
 
     try {
-      render(<AppShell />);
+      renderLibraryShell(<AppShell />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       fireEvent.click(await within(nav).findByRole("button", { name: /^Philosophy$/ }));

@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { Book, Collection, LibraryChangeEvent } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   createDragDataTransfer,
   dispatchDragOver,
   installBridgeMock,
+  renderLibraryShell,
   testBook,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — collection drag", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("reparents a Collection by dragging its sidebar row onto another Collection row", async () => {
     const repository = createTestLibraryRepository({
       collections: [
@@ -27,7 +40,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
@@ -83,7 +96,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const dataTransfer = createDragDataTransfer();
@@ -96,6 +109,7 @@ describe("AppShell — collection drag", () => {
         name: "Top level drop target",
       });
       expect(topLevelTarget).toHaveTextContent("Top level");
+      expect(topLevelTarget).toHaveClass("absolute");
       const rootList = within(nav).getByRole("list", { name: "Collections" });
       expect(
         topLevelTarget.compareDocumentPosition(rootList) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -146,7 +160,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       fireEvent.click(await within(nav).findByRole("button", { name: /^Ceramics$/ }));
       expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();
@@ -221,7 +235,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const currentParentRow = within(nav).getByRole("group", {
@@ -271,7 +285,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
@@ -329,7 +343,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       fireEvent.click(await within(nav).findByRole("button", { name: /^Phenomenology$/ }));
@@ -420,32 +434,39 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const philosophyRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
       fireEvent.click(within(philosophyRow).getByRole("button", { name: "Collapse Philosophy" }));
       const dataTransfer = createDragDataTransfer();
 
-      fireEvent.dragStart(sourceRow, { dataTransfer });
-      expect(within(nav).getByRole("group", { name: "Top level drop target" })).toBeInTheDocument();
-      expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
-      expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
+      vi.useFakeTimers();
+      try {
+        fireEvent.dragStart(sourceRow, { dataTransfer });
+        expect(
+          within(nav).getByRole("group", { name: "Top level drop target" }),
+        ).toBeInTheDocument();
+        expect(dispatchDragOver(philosophyRow, dataTransfer).defaultPrevented).toBe(true);
+        expect(philosophyRow).toHaveAttribute("data-drop-target", "valid");
 
-      fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
-      expect(philosophyRow).not.toHaveAttribute("data-drop-target");
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      });
-      expect(
-        within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
-      ).toHaveAttribute("aria-expanded", "false");
-      expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
+        fireEvent.dragLeave(philosophyRow, { relatedTarget: nav });
+        expect(philosophyRow).not.toHaveAttribute("data-drop-target");
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(650);
+        });
+        expect(
+          within(philosophyRow).getByRole("button", { name: "Expand Philosophy" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
 
-      fireEvent.dragEnd(sourceRow, { dataTransfer });
-      expect(
-        within(nav).queryByRole("group", { name: "Top level drop target" }),
-      ).not.toBeInTheDocument();
+        fireEvent.dragEnd(sourceRow, { dataTransfer });
+        expect(
+          within(nav).queryByRole("group", { name: "Top level drop target" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
       restore();
     }
@@ -472,7 +493,7 @@ describe("AppShell — collection drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const sourceRow = await within(nav).findByRole("group", { name: "Collection Ceramics" });
       const targetRow = within(nav).getByRole("group", { name: "Collection Field Notes" });
@@ -529,7 +550,7 @@ describe("AppShell — collection drag", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const studioButton = await within(nav).findByRole("button", { name: /^Studio$/ });
       fireEvent.click(studioButton);
@@ -584,7 +605,7 @@ describe("AppShell — collection drag", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       fireEvent.click(await within(nav).findByRole("button", { name: /^Ceramics$/ }));
       expect(await screen.findByRole("heading", { name: "Ceramics" })).toBeInTheDocument();

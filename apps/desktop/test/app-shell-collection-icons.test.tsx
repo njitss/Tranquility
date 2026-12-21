@@ -1,16 +1,29 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { type Collection, DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   installBridgeMock,
   openCollectionOptions,
+  renderLibraryShell,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — collection icons", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("sets and removes a Lucide Collection icon from the sidebar icon picker and persists it", async () => {
     const repository = createTestLibraryRepository({
       collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
@@ -19,7 +32,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
       const rowElement = row as HTMLElement;
@@ -96,7 +109,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
       const nameButton = within(row).getByRole("button", { name: "Field Notes" });
@@ -107,12 +120,39 @@ describe("AppShell — collection icons", () => {
       const dialog = await screen.findByRole("dialog", {
         name: "Change Collection icon Field Notes",
       });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Next icon page" }));
-      expect(within(dialog).getByText(/Page 2 of/)).toBeInTheDocument();
+      const lucideGrid = within(dialog).getByRole("group", { name: "Lucide icons" });
+      expect(
+        within(dialog).queryByRole("button", { name: "Next icon page" }),
+      ).not.toBeInTheDocument();
+      expect(within(lucideGrid).getAllByRole("button").length).toBeLessThan(100);
+      expect(
+        within(lucideGrid).queryByRole("button", { name: "Select Lucide icon zap" }),
+      ).not.toBeInTheDocument();
+      fireEvent.scroll(lucideGrid, { target: { scrollTop: 1_000_000 } });
+      expect(
+        await within(lucideGrid).findByRole("button", { name: "Select Lucide icon zap" }),
+      ).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Lucide" }));
+      expect(
+        within(dialog).getByRole("button", { name: "Select Lucide icon a-arrow-down" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select Lucide icon zap" }),
+      ).not.toBeInTheDocument();
+      const remountedLucideGrid = within(dialog).getByRole("group", { name: "Lucide icons" });
+      remountedLucideGrid.focus();
+      fireEvent.keyDown(remountedLucideGrid, { key: "End" });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select Lucide icon zap" }),
+      ).toBeInTheDocument();
+      fireEvent.keyDown(remountedLucideGrid, { key: "Home" });
+      expect(
+        within(dialog).getByRole("button", { name: "Select Lucide icon a-arrow-down" }),
+      ).toBeInTheDocument();
       fireEvent.change(within(dialog).getByRole("textbox", { name: "Search Lucide icons" }), {
         target: { value: "star" },
       });
-      expect(within(dialog).getByText(/Page 1 of 1/)).toBeInTheDocument();
       fireEvent.click(
         await within(dialog).findByRole("button", { name: "Select Lucide icon star" }),
       );
@@ -174,7 +214,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const coloredRow = await within(nav).findByRole("group", { name: "Collection Colored" });
       await vi.waitFor(() => {
@@ -221,7 +261,7 @@ describe("AppShell — collection icons", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await vi.waitFor(() => {
         expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
       });
@@ -346,7 +386,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
       const rowElement = row as HTMLElement;
@@ -377,6 +417,31 @@ describe("AppShell — collection icons", () => {
         within(dialog).queryByRole("textbox", { name: "Lucide icon hex color" }),
       ).not.toBeInTheDocument();
       expect(within(dialog).queryByLabelText("Lucide icon color picker")).not.toBeInTheDocument();
+      const emojiSearch = within(dialog).getByRole("textbox", { name: "Search emoji" });
+      fireEvent.change(emojiSearch, { target: { value: "coffee" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji ☕" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Nature" }));
+      fireEvent.change(emojiSearch, { target: { value: "books" } });
+      expect(within(dialog).getByText(/No emoji match/)).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "herb" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🌿" }),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "All" }));
+      fireEvent.change(emojiSearch, { target: { value: "books" } });
       fireEvent.click(await within(dialog).findByRole("button", { name: "Select emoji 📚" }));
       expect(within(dialog).getByRole("textbox", { name: "Custom emoji" })).toHaveValue("📚");
       expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("📚");
@@ -451,7 +516,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
       fireEvent.click(
@@ -464,17 +529,27 @@ describe("AppShell — collection icons", () => {
       const emojiInput = within(dialog).getByRole("textbox", { name: "Custom emoji" });
       const preview = within(dialog).getByRole("img", { name: "Collection icon preview" });
 
-      fireEvent.change(emojiInput, { target: { value: "abc" } });
+      fireEvent.change(emojiInput, { target: { value: "a" } });
+      expect(emojiInput).toHaveValue("");
       expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+      fireEvent.change(emojiInput, { target: { value: "abc" } });
+      expect(emojiInput).toHaveValue("");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       fireEvent.change(emojiInput, { target: { value: "📚📖" } });
+      expect(emojiInput).toHaveValue("");
       expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
       expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
       expect((await repository.listCollections())[0]?.icon).toBeNull();
 
       fireEvent.change(emojiInput, { target: { value: "🦊" } });
+      expect(emojiInput).toHaveValue("🦊");
       expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
       expect(preview.querySelector('[data-collection-icon="emoji"]')).toHaveTextContent("🦊");
+      fireEvent.change(emojiInput, { target: { value: "🦊x" } });
+      expect(emojiInput).toHaveValue("🦊");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a single emoji.");
+      expect(within(dialog).getByRole("button", { name: "Apply" })).toBeEnabled();
       fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
       await vi.waitFor(() => {
         expect(
@@ -499,7 +574,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       fireEvent.click(within(nav).getByRole("button", { name: "New collection" }));
       const input = within(nav).getByLabelText("Collection name");
@@ -632,7 +707,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const parentRow = await within(nav).findByRole("group", {
         name: "Collection Craft & Design",
@@ -712,7 +787,7 @@ describe("AppShell — collection icons", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
       const openRename = async (name: string) => {
@@ -886,6 +961,77 @@ describe("AppShell — collection icons", () => {
         const row = within(nav).getByRole("group", { name: "Collection Field Notes Kept Icon" });
         expect(row.querySelector("[data-collection-icon]")).toBeNull();
       });
+    } finally {
+      restore();
+    }
+  });
+
+  it("searches and virtualizes the full Unicode emoji catalog", async () => {
+    const repository = createTestLibraryRepository({
+      collections: [testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z")],
+    });
+    const { restore } = installBridgeMock();
+
+    try {
+      renderLibraryShell(<AppShell repository={repository} />);
+      const nav = await screen.findByRole("navigation", { name: /library/i });
+      const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
+      fireEvent.click(
+        within(row).getByRole("button", { name: "Change icon for Collection Field Notes" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change Collection icon Field Notes",
+      });
+      fireEvent.click(within(dialog).getByRole("tab", { name: "Emoji" }));
+      const emojiGrid = within(dialog).getByRole("group", { name: "Emoji icons" });
+      expect(within(emojiGrid).getAllByRole("button").length).toBeLessThan(200);
+      const emojiSearch = within(dialog).getByRole("textbox", { name: "Search emoji" });
+
+      emojiGrid.focus();
+      fireEvent.keyDown(emojiGrid, { key: "End" });
+      expect(
+        await within(emojiGrid).findByRole("button", {
+          name: "Select emoji 🏴󠁧󠁢󠁷󠁬󠁳󠁿",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 📚" }),
+      ).not.toBeInTheDocument();
+      fireEvent.keyDown(emojiGrid, { key: "Home" });
+      expect(
+        await within(emojiGrid).findByRole("button", { name: "Select emoji 📚" }),
+      ).toBeInTheDocument();
+      fireEvent.scroll(emojiGrid, { target: { scrollTop: 1_000_000 } });
+      expect(
+        await within(emojiGrid).findByRole("button", {
+          name: "Select emoji 🏴󠁧󠁢󠁷󠁬󠁳󠁿",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 😀" }),
+      ).not.toBeInTheDocument();
+      expect(within(emojiGrid).getAllByRole("button").length).toBeLessThan(200);
+
+      fireEvent.change(emojiSearch, { target: { value: "fox" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🦊" }),
+      ).toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "coffee" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji ☕" }),
+      ).toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Flags" }));
+      expect(
+        await within(emojiGrid).findByRole("button", { name: "Select emoji 🏁" }),
+      ).toBeInTheDocument();
+      expect(
+        within(emojiGrid).queryByRole("button", { name: "Select emoji 😀" }),
+      ).not.toBeInTheDocument();
+      fireEvent.change(emojiSearch, { target: { value: "Japan" } });
+      expect(
+        await within(dialog).findByRole("button", { name: "Select emoji 🇯🇵" }),
+      ).toBeInTheDocument();
     } finally {
       restore();
     }

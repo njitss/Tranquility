@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { Book, Collection } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   createDragDataTransfer,
   dispatchDragOver,
   installBridgeMock,
+  renderLibraryShell,
   testBook,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — book drag", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("adds a dragged single book to root and nested Collection rows without removing existing memberships", async () => {
     const collections: Collection[] = [
       testCollection("col-alpha", "Field Notes", null, "2026-11-15T10:00:00.000Z"),
@@ -28,7 +41,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const lanternsCard = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -88,7 +101,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const firstCard = await within(main).findByRole("article", { name: "Chosen One" });
@@ -157,7 +170,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const firstCard = await within(main).findByRole("article", { name: "Selected One" });
@@ -176,10 +189,12 @@ describe("AppShell — book drag", () => {
       const targetRow = within(nav).getByRole("group", { name: "Collection Craft & Design" });
       const dataTransfer = createDragDataTransfer();
       fireEvent.dragStart(unselectedCard, { dataTransfer });
-      expect(
-        screen.queryByRole("toolbar", { name: "Book selection actions" }),
-      ).not.toBeInTheDocument();
       expect(screen.getByRole("status", { name: "Dragging 1 book" })).toHaveTextContent("1 book");
+      await vi.waitFor(() => {
+        expect(
+          screen.queryByRole("toolbar", { name: "Book selection actions" }),
+        ).not.toBeInTheDocument();
+      });
       expect(dispatchDragOver(targetRow, dataTransfer).defaultPrevented).toBe(true);
       fireEvent.drop(targetRow, { dataTransfer });
       fireEvent.dragEnd(unselectedCard, { dataTransfer });
@@ -208,7 +223,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -259,7 +274,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -292,7 +307,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -332,7 +347,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -371,7 +386,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       fireEvent.click(await within(nav).findByRole("button", { name: /^Philosophy$/ }));
@@ -423,7 +438,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const firstCard = await within(main).findByRole("article", { name: "Selected One" });
@@ -477,7 +492,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
@@ -521,13 +536,14 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });
       const rootRow = within(nav).getByRole("group", { name: "Collection Philosophy" });
       fireEvent.click(within(rootRow).getByRole("button", { name: "Collapse Philosophy" }));
       const dataTransfer = createDragDataTransfer();
+      vi.useFakeTimers();
 
       fireEvent.dragStart(card, { dataTransfer });
       expect(screen.getByRole("status", { name: "Dragging 1 book" })).toBeInTheDocument();
@@ -538,7 +554,7 @@ describe("AppShell — book drag", () => {
       expect(screen.queryByRole("status", { name: /Dragging/ })).not.toBeInTheDocument();
       expect(rootRow).not.toHaveAttribute("data-drop-target");
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
+        await vi.advanceTimersByTimeAsync(650);
       });
       expect(within(rootRow).getByRole("button", { name: "Expand Philosophy" })).toHaveAttribute(
         "aria-expanded",
@@ -547,6 +563,7 @@ describe("AppShell — book drag", () => {
       expect(within(nav).queryByRole("button", { name: /^Aesthetics$/ })).not.toBeInTheDocument();
       expect(assignSpy).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
       restore();
     }
   });
@@ -563,7 +580,7 @@ describe("AppShell — book drag", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
       const card = await within(main).findByRole("article", { name: "Lanterns at Dusk" });

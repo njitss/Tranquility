@@ -1,23 +1,35 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Collection, LibraryRepository } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   installBridgeMock,
   openCollectionOptions,
+  renderLibraryShell,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
-import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
+import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — navigation", () => {
-  it("renders Library route by default and filters books by Collection and All Books", async () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
+  it("renders Library after choosing it and filters books by Collection and All Books", async () => {
     const repository = createTestLibraryRepository();
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
-
+      renderLibraryShell(<AppShell repository={repository} />);
       const titlebar = screen.getByTestId("window-titlebar");
       expect(within(titlebar).queryByText("Tranquility")).not.toBeInTheDocument();
 
@@ -69,7 +81,7 @@ describe("AppShell — navigation", () => {
     const { restore } = installBridgeMock();
 
     try {
-      const { unmount } = render(<AppShell repository={repository} />);
+      const { unmount } = renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
       const fieldRow = await within(nav).findByRole("group", { name: "Collection Field Notes" });
@@ -155,7 +167,7 @@ describe("AppShell — navigation", () => {
 
       fireEvent.click(within(craftRow).getByRole("button", { name: "Collapse Craft & Design" }));
       unmount();
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const remountedNav = await screen.findByRole("navigation", { name: /library/i });
       const remountedCraftRow = await within(remountedNav).findByRole("group", {
         name: "Collection Craft & Design",
@@ -188,7 +200,7 @@ describe("AppShell — navigation", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const fictionRow = await within(nav).findByRole("group", { name: "Collection Fiction" });
       const harryRow = within(nav).getByRole("group", { name: "Collection Harry Potter" });
@@ -232,7 +244,9 @@ describe("AppShell — navigation", () => {
         expect(iconAndName).toContainElement(
           within(row).getByRole("button", { name: "Change icon for Collection test" }),
         );
-        expect(iconAndName).toContainElement(within(row).getByRole("button", { name: /^test$/ }));
+        const nameButton = within(row).getByRole("button", { name: /^test$/ });
+        expect(iconAndName).toContainElement(nameButton);
+        expect(nameButton).toHaveClass("justify-start");
       }
 
       fireEvent.click(
@@ -260,7 +274,7 @@ describe("AppShell — navigation", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
       const levelButtons = Array.from({ length: 6 }, (_, index) =>
@@ -289,7 +303,7 @@ describe("AppShell — navigation", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
 
       const collapseBtn = screen.getByRole("button", { name: /Collapse sidebar/i });
@@ -308,6 +322,8 @@ describe("AppShell — navigation", () => {
         "true",
       );
       expect(screen.getByRole("button", { name: /All Books/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Voice Design/i })).toHaveClass("justify-start");
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toHaveClass("justify-start");
     } finally {
       restore();
     }
@@ -335,7 +351,7 @@ describe("AppShell — navigation", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={emptyRepo} />);
+      renderLibraryShell(<AppShell repository={emptyRepo} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
       expect(await within(nav).findByText("No collections yet")).toBeInTheDocument();
@@ -360,6 +376,88 @@ describe("AppShell — navigation", () => {
       fireEvent.submit(nextInput.closest("form") as HTMLFormElement);
 
       expect(await within(nav).findByRole("button", { name: /^Poetry/ })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("opens on Home with a collapsed sidebar, resumes the recent book, and navigates Home, Library, and Voice Design", async () => {
+    const repository = createTestLibraryRepository();
+    const onOpenBook = vi.fn();
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} onOpenBook={onOpenBook} />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Tranquility" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Select a space to begin")).toBeInTheDocument();
+
+      const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
+      expect(sidebar).toHaveClass("w-16");
+      const homeButton = within(sidebar).getByRole("button", { name: "Home" });
+      expect(homeButton).toHaveAttribute("aria-current", "page");
+      expect(within(sidebar).getByRole("button", { name: /Expand sidebar/i })).toBeInTheDocument();
+
+      const continueCard = await screen.findByRole("button", {
+        name: "Continue reading Lanterns at Dusk by Clara Vance, 20% complete",
+      });
+      fireEvent.click(continueCard);
+      expect(onOpenBook).toHaveBeenCalledWith("book-sample-1");
+
+      const main = screen.getByRole("main");
+      fireEvent.click(within(main).getByRole("button", { name: "Voice Design" }));
+      expect(await screen.findByTestId("saved-voices-section")).toBeInTheDocument();
+      expect(within(sidebar).getByRole("button", { name: "Home" })).not.toHaveAttribute(
+        "aria-current",
+      );
+
+      fireEvent.click(within(sidebar).getByRole("button", { name: "Home" }));
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Tranquility" }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(within(main).getByRole("button", { name: "Library" }));
+      expect(await within(main).findByRole("heading", { name: "All Books" })).toBeInTheDocument();
+      expect(within(sidebar).getByRole("button", { name: "Home" })).not.toHaveAttribute(
+        "aria-current",
+      );
+
+      fireEvent.click(within(sidebar).getByRole("button", { name: "Home" }));
+      fireEvent.click(within(sidebar).getByRole("button", { name: /Expand sidebar/i }));
+      expect(within(sidebar).getByRole("button", { name: /^Home$/ })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not render the Continue Reading hover card when no book has been opened", async () => {
+    const unreadBooks = TEST_BOOKS.map((book) => ({
+      ...book,
+      progressPercent: 0,
+      lastOpenedAt: null,
+    }));
+    const repository = createTestLibraryRepository({ books: unreadBooks });
+    const { restore } = installBridgeMock();
+
+    try {
+      render(<AppShell repository={repository} />);
+      await screen.findByRole("heading", { level: 1, name: "Tranquility" });
+      const sidebar = await screen.findByRole("complementary", { name: /library sidebar/i });
+      fireEvent.click(within(sidebar).getByRole("button", { name: /Expand sidebar/i }));
+      await within(sidebar).findByRole("button", { name: /^All Books\s+4$/ });
+
+      const libraryButton = within(screen.getByRole("main")).getByRole("button", {
+        name: "Library",
+      });
+      fireEvent.focus(libraryButton);
+      fireEvent.mouseEnter(libraryButton);
+      expect(screen.queryByTestId("home-continue-reading-popover")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Continue reading/i })).not.toBeInTheDocument();
     } finally {
       restore();
     }

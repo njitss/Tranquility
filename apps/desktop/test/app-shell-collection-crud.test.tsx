@@ -1,17 +1,30 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { Book, Collection } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
 import {
   installBridgeMock,
   openCollectionOptions,
+  renderLibraryShell,
   testBook,
   testCollection,
 } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — collection crud", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("creates a child Collection inside a collapsed parent with inline form focus, failure retry, pending state, and Escape cancel", async () => {
     const repository = createTestLibraryRepository({
       collections: [
@@ -24,7 +37,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const craftRow = await within(nav).findByRole("group", {
         name: "Collection Craft & Design",
@@ -135,7 +148,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
 
       const grandchildRow = await within(nav).findByRole("group", {
@@ -206,7 +219,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const craftRow = await within(nav).findByRole("group", {
         name: "Collection Craft & Design",
@@ -256,10 +269,10 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Craft & Design" });
-      const { menu, trigger } = await openCollectionOptions(row, "Craft & Design");
+      const { menu } = await openCollectionOptions(row, "Craft & Design");
       fireEvent.click(
         within(menu).getByRole("button", { name: "Rename Collection Craft & Design" }),
       );
@@ -321,7 +334,7 @@ describe("AppShell — collection crud", () => {
       vi.spyOn(repository, "updateCollection").mockRejectedValueOnce(
         new Error("Disk write failed"),
       );
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Field Notes" });
       const { menu } = await openCollectionOptions(row, "Field Notes");
@@ -344,7 +357,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const craftButton = await within(nav).findByRole("button", { name: /^Craft & Design/ });
       fireEvent.click(craftButton);
@@ -441,7 +454,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       fireEvent.click(await within(nav).findByRole("button", { name: /^Phenomenology$/ }));
       expect(await screen.findByRole("heading", { name: "Phenomenology" })).toBeInTheDocument();
@@ -500,7 +513,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const row = await within(nav).findByRole("group", { name: "Collection Philosophy" });
       const { menu } = await openCollectionOptions(row, "Philosophy");
@@ -561,7 +574,7 @@ describe("AppShell — collection crud", () => {
     const { restore } = installBridgeMock();
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       const nav = await screen.findByRole("navigation", { name: /library/i });
       const main = screen.getByRole("main");
 

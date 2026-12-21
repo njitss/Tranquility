@@ -1,7 +1,6 @@
-import { SegmentedControl } from "@tranquility/design-system";
+import { Input, SegmentedControl } from "@tranquility/design-system";
 import type { ThemeBaseMode } from "@tranquility/shared";
 import type { RefObject } from "react";
-import { themeNameInputClass } from "./themeEditorClasses.js";
 
 const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
   { value: "standard", label: "Standard" },
@@ -35,7 +34,7 @@ export function ThemeNameBaseEditor({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <input
+        <Input
           ref={editNameRef}
           type="text"
           value={nameDraft}
@@ -51,7 +50,7 @@ export function ThemeNameBaseEditor({
               onNameEnter();
             }
           }}
-          className={themeNameInputClass}
+          className="flex-1 min-w-(--tq-layout-dialog-theme-name-min-width) py-1.5 font-ui text-ui-md"
         />
         <SegmentedControl
           aria-label="Base"

@@ -1,17 +1,29 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import {
   type AppRoute,
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type SettingsSection,
 } from "@tranquility/shared";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/renderer/src/AppShell.js";
-import { installBridgeMock } from "./helpers/app-shell-fixtures.js";
+import { installBridgeMock, renderLibraryShell } from "./helpers/app-shell-fixtures.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("AppShell — settings theme", () => {
+  let canvasContextSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    canvasContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null as unknown as ReturnType<HTMLCanvasElement["getContext"]>);
+  });
+
+  afterEach(() => {
+    canvasContextSpy.mockRestore();
+  });
+
   it("cycles Appearance theme via bridge and respects onSettingsChanged ordering", async () => {
     const repository = createTestLibraryRepository();
     const initial = structuredClone(DEFAULT_APP_SETTINGS);
@@ -33,7 +45,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       expect(document.documentElement.dataset.theme).toBe("system");
 
@@ -69,7 +81,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
 
@@ -131,7 +143,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      const { unmount } = render(<AppShell repository={repository} />);
+      const { unmount } = renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => {
         expect(document.documentElement.dataset.theme).toBe("light");
@@ -220,7 +232,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      const { unmount } = render(<AppShell repository={repository} />);
+      const { unmount } = renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => {
         expect(document.documentElement.dataset.theme).toBe("light");
@@ -313,7 +325,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      const { unmount } = render(<AppShell repository={repository} />);
+      const { unmount } = renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       await vi.waitFor(() => {
         expect(document.documentElement.dataset.theme).toBe("light");
@@ -379,7 +391,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
 
@@ -437,7 +449,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
       fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
       await screen.findByTestId("general-section");
@@ -507,7 +519,7 @@ describe("AppShell — settings theme", () => {
     });
 
     try {
-      render(<AppShell repository={repository} />);
+      renderLibraryShell(<AppShell repository={repository} />);
       await screen.findByText("Lanterns at Dusk");
 
       const settingsButton = screen.getByRole("button", { name: /^Settings$/ });

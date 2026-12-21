@@ -1,4 +1,4 @@
-import { createEvent, fireEvent, screen, within } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Book, Collection, TranquilityBridge } from "@tranquility/shared";
 import { vi } from "vitest";
 import { createTestBridge, installTestBridge } from "./bridge-factory.js";
@@ -47,6 +47,13 @@ export function dispatchDragOver(element: Element, dataTransfer: DataTransfer): 
   const event = createEvent.dragOver(element, { dataTransfer });
   fireEvent(element, event);
   return event;
+}
+
+export function renderLibraryShell(ui: Parameters<typeof render>[0]) {
+  const result = render(ui);
+  fireEvent.click(screen.getByRole("button", { name: /Expand sidebar/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^All Books/ }));
+  return result;
 }
 
 export function testBook(
