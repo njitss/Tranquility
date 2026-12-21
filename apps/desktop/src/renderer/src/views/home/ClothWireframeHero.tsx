@@ -209,17 +209,24 @@ function renderClothFrame(
   context.globalAlpha = 1;
 }
 
+export interface ClothWireframeHeroProps {
+  active?: boolean;
+}
+
 /**
  * Lightweight 2D-canvas perspective projection of three layered wave-interference cloth fields.
  * Coordinates live in a fixed 680x510 intrinsic space scaled to the responsive 4:3 hero frame.
  */
-export function ClothWireframeHero() {
+export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timeRef = useRef(0);
   const { resolvedAppTheme } = useAppTheme();
   const inkColor = resolvedAppTheme.colors.primaryText;
 
   useEffect(() => {
+    if (!active) {
+      return;
+    }
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) {
@@ -329,7 +336,7 @@ export function ClothWireframeHero() {
       intersectionObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
     };
-  }, [inkColor]);
+  }, [active, inkColor]);
 
   return (
     <canvas

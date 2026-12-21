@@ -428,6 +428,9 @@ export const tokens = {
     "home": {
       "center-max-width": "48.75rem",
       "hero-max-width": "37.5rem",
+      "hero-aurelius-width": "19.6875rem",
+      "hero-aurelius-height": "22.96875rem",
+      "hero-voice-bars-max-width": "11rem",
       "hero-line-width": "0.75",
       "hero-line-opacity": "0.35",
       "dot-field-height": "29.6875rem",

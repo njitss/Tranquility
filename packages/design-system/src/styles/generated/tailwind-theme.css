@@ -242,6 +242,9 @@
   --spacing-layout-library-cover-card-max-width: var(--tq-layout-library-cover-card-max-width);
   --spacing-layout-home-center-max-width: var(--tq-layout-home-center-max-width);
   --spacing-layout-home-hero-max-width: var(--tq-layout-home-hero-max-width);
+  --spacing-layout-home-hero-aurelius-width: var(--tq-layout-home-hero-aurelius-width);
+  --spacing-layout-home-hero-aurelius-height: var(--tq-layout-home-hero-aurelius-height);
+  --spacing-layout-home-hero-voice-bars-max-width: var(--tq-layout-home-hero-voice-bars-max-width);
   --spacing-layout-home-hero-line-width: var(--tq-layout-home-hero-line-width);
   --spacing-layout-home-hero-line-opacity: var(--tq-layout-home-hero-line-opacity);
   --spacing-layout-home-dot-field-height: var(--tq-layout-home-dot-field-height);

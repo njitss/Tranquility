@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
+import { AureliusHero } from "../src/renderer/src/views/home/heroes/AureliusHero.js";
+import { VoiceBarsHero } from "../src/renderer/src/views/home/heroes/VoiceBarsHero.js";
+
+interface CanvasContextStub {
+  clearRect: ReturnType<typeof vi.fn>;
+  setTransform: ReturnType<typeof vi.fn>;
+  beginPath: ReturnType<typeof vi.fn>;
+  arc: ReturnType<typeof vi.fn>;
+  fill: ReturnType<typeof vi.fn>;
+  stroke: ReturnType<typeof vi.fn>;
+  moveTo: ReturnType<typeof vi.fn>;
+  lineTo: ReturnType<typeof vi.fn>;
+  closePath: ReturnType<typeof vi.fn>;
+  roundRect: ReturnType<typeof vi.fn>;
+  globalAlpha: number;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  strokeStyle: string;
+  fillStyle: string;
+}
+
+function createContextStub(): CanvasContextStub {
+  return {
+    clearRect: vi.fn(),
+    setTransform: vi.fn(),
+    beginPath: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    stroke: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    closePath: vi.fn(),
+    roundRect: vi.fn(),
+    globalAlpha: 1,
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    strokeStyle: "",
+    fillStyle: "",
+  };
+}
+
+function stubReducedMotion(reduced: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: reduced && query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
+function renderWithTheme(node: React.ReactNode) {
+  return render(<ThemeProvider settings={DEFAULT_APP_SETTINGS}>{() => node}</ThemeProvider>);
+}
+
+describe("Home hero artwork components", () => {
+  let context: CanvasContextStub;
+  let getContextSpy: ReturnType<typeof vi.spyOn>;
+  let requestAnimationFrameSpy: ReturnType<typeof vi.fn>;
+  let cancelAnimationFrameSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    context = createContextStub();
+    getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    requestAnimationFrameSpy = vi.fn(() => 7);
+    cancelAnimationFrameSpy = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", requestAnimationFrameSpy);
+    vi.stubGlobal("cancelAnimationFrame", cancelAnimationFrameSpy);
+    stubReducedMotion(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+    getContextSpy.mockRestore();
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.theme;
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("draws the Stitch Aurelius constellation while active and cancels its loop on unmount", () => {
+    const { unmount } = renderWithTheme(<AureliusHero active />);
+
+    const canvas = screen.getByTestId("aurelius-hero");
+    expect(canvas.tagName).toBe("CANVAS");
+    expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(context.arc).toHaveBeenCalled();
+    expect(context.stroke).toHaveBeenCalled();
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+  });
+
+  it("pauses the Aurelius constellation when inactive or when reduced motion is requested", () => {
+    const { rerender } = renderWithTheme(<AureliusHero active={false} />);
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+
+    stubReducedMotion(true);
+    rerender(
+      <ThemeProvider settings={DEFAULT_APP_SETTINGS}>
+        {() => <AureliusHero active />}
+      </ThemeProvider>,
+    );
+    expect(context.arc).toHaveBeenCalled();
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+  });
+
+  it("draws the five calm Voice Bars, loops while active, and pauses when inactive or reduced motion", () => {
+    const { unmount } = renderWithTheme(<VoiceBarsHero active />);
+
+    const canvas = screen.getByTestId("voice-bars-hero");
+    expect(canvas.tagName).toBe("CANVAS");
+    expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(context.roundRect).toHaveBeenCalledTimes(5);
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+
+    cleanup();
+    context = createContextStub();
+    getContextSpy.mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    requestAnimationFrameSpy.mockClear();
+
+    renderWithTheme(<VoiceBarsHero active={false} />);
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    stubReducedMotion(true);
+    renderWithTheme(<VoiceBarsHero active />);
+    expect(context.roundRect).toHaveBeenCalledTimes(5);
+    expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+  });
+});

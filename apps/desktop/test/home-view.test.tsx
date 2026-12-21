@@ -37,7 +37,7 @@ describe("HomeView", () => {
     document.documentElement.removeAttribute("style");
   });
 
-  it("renders the Home title, subtitle, navigation pills, and inert Placeholder pill", () => {
+  it("renders the Home title, subtitle, navigation pills, and disabled Aurelius AI pill", () => {
     const { props } = renderHomeView();
 
     expect(screen.getByRole("heading", { level: 1, name: "Tranquility" })).toBeInTheDocument();
@@ -45,11 +45,14 @@ describe("HomeView", () => {
 
     const library = screen.getByRole("button", { name: "Library" });
     const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
-    const placeholder = screen.getByRole("button", { name: "Placeholder" });
+    const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
 
-    expect(placeholder).toBeDisabled();
-    expect(placeholder).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(placeholder);
+    expect(screen.queryByRole("button", { name: "Placeholder" })).not.toBeInTheDocument();
+    expect(aureliusAi).toHaveAttribute("aria-disabled", "true");
+    expect(aureliusAi).not.toBeDisabled();
+    expect(aureliusAi).toHaveClass("cursor-not-allowed");
+    expect(aureliusAi).not.toHaveClass("border-dashed");
+    fireEvent.click(aureliusAi);
     expect(props.onOpenLibrary).not.toHaveBeenCalled();
     expect(props.onOpenVoiceDesign).not.toHaveBeenCalled();
 
@@ -61,16 +64,92 @@ describe("HomeView", () => {
     expect(screen.queryByRole("button", { name: /Continue Reading/i })).not.toBeInTheDocument();
   });
 
-  it("renders the ClothWireframeHero and InkConstellationField canvases as decorative layers", () => {
+  it("reveals the Coming soon tooltip for the Aurelius AI pill on hover, focus, and Escape", () => {
     renderHomeView();
 
-    const hero = screen.getByTestId("cloth-wireframe-hero");
-    expect(hero.tagName).toBe("CANVAS");
-    expect(hero).toHaveAttribute("aria-hidden", "true");
+    const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-    const constellation = screen.getByTestId("ink-constellation-field");
-    expect(constellation.tagName).toBe("CANVAS");
-    expect(constellation).toHaveAttribute("aria-hidden", "true");
+    fireEvent.mouseEnter(aureliusAi);
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Coming soon");
+    expect(aureliusAi).toHaveAttribute("aria-describedby", tooltip.id);
+
+    fireEvent.mouseLeave(aureliusAi);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    fireEvent.focus(aureliusAi);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Coming soon");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    fireEvent.blur(aureliusAi);
+  });
+
+  it("renders each Home hero animation as its own decorative canvas layer with Hankies active by default", () => {
+    renderHomeView();
+
+    const hero = screen.getByTestId("home-hero");
+    expect(hero).toHaveAttribute("data-active-hero", "hankies");
+
+    for (const [testId, layerTestId] of [
+      ["cloth-wireframe-hero", "home-hero-hankies"],
+      ["aurelius-hero", "home-hero-aurelius"],
+      ["voice-bars-hero", "home-hero-voice-design"],
+    ] as const) {
+      const canvas = screen.getByTestId(testId);
+      expect(canvas.tagName).toBe("CANVAS");
+      expect(canvas).toHaveAttribute("aria-hidden", "true");
+      expect(screen.getByTestId(layerTestId)).toBeInTheDocument();
+    }
+
+    expect(screen.getByTestId("home-hero-hankies")).toHaveAttribute("aria-hidden", "false");
+    expect(screen.getByTestId("home-hero-aurelius")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByTestId("home-hero-voice-design")).toHaveAttribute("aria-hidden", "true");
+
+    const inkConstellation = screen.getByTestId("ink-constellation-field");
+    expect(inkConstellation.tagName).toBe("CANVAS");
+    expect(inkConstellation).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("switches the hero to the last hovered or focused pill and resets to Hankies on remount", () => {
+    const { unmount } = renderHomeView();
+
+    const library = screen.getByRole("button", { name: "Library" });
+    const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
+    const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
+    const activeHero = () => screen.getByTestId("home-hero").getAttribute("data-active-hero");
+
+    expect(activeHero()).toBe("hankies");
+
+    fireEvent.mouseEnter(voiceDesign);
+    expect(activeHero()).toBe("voice-design");
+    fireEvent.mouseLeave(voiceDesign);
+    expect(activeHero()).toBe("voice-design");
+
+    fireEvent.mouseEnter(aureliusAi);
+    expect(activeHero()).toBe("aurelius-ai");
+    fireEvent.mouseLeave(aureliusAi);
+    expect(activeHero()).toBe("aurelius-ai");
+
+    fireEvent.mouseEnter(library);
+    expect(activeHero()).toBe("hankies");
+    fireEvent.mouseLeave(library);
+    expect(activeHero()).toBe("hankies");
+
+    fireEvent.focus(voiceDesign);
+    expect(activeHero()).toBe("voice-design");
+    fireEvent.blur(voiceDesign);
+    expect(activeHero()).toBe("voice-design");
+
+    fireEvent.focus(aureliusAi);
+    expect(activeHero()).toBe("aurelius-ai");
+    fireEvent.blur(aureliusAi);
+    expect(activeHero()).toBe("aurelius-ai");
+
+    unmount();
+    renderHomeView();
+    expect(activeHero()).toBe("hankies");
   });
 
   it("reveals the Continue Reading hover card for the recent book and resumes it from the card", () => {

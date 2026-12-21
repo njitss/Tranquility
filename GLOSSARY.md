@@ -4,6 +4,14 @@ Tranquility is a calm desktop workspace uniting a literary EPUB reading room wit
 
 ## Language
 
+**Home**:
+The default space-selection screen from which the user enters the **Library**, **Voice Design**, or the upcoming **Aurelius AI**.
+_Avoid_: Landing Page, dashboard
+
+**Aurelius AI**:
+The upcoming AI space represented on **Home**, not yet available. Distinct from **Aurelius**, the constellation artwork associated with it.
+_Avoid_: Using “Aurelius” alone for the space
+
 **Library**:
 The main catalog of books available to the user, organized across **Collections** and showing reading progress and **Annotation** counts.
 _Avoid_: Library Shelf, E-Books view, Dashboard
