@@ -7,8 +7,6 @@ import type {
   SyncCollectionRecord,
 } from "@tranquility/shared";
 
-import Database from "better-sqlite3";
-
 export const sha256 = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
 export const EPUB_BYTES = Buffer.from("local-restore-epub-bytes");

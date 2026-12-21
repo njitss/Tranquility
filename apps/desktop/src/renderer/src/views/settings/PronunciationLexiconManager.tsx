@@ -222,25 +222,25 @@ export function PronunciationLexiconManager({
                 <tr className="border-b border-outline-variant/70">
                   <th
                     scope="col"
-                    className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
+                    className="px-2.5 py-1.5 font-label text-label-md font-semibold text-on-surface-variant"
                   >
                     Phrase
                   </th>
                   <th
                     scope="col"
-                    className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
+                    className="px-2.5 py-1.5 font-label text-label-md font-semibold text-on-surface-variant"
                   >
                     Respelling
                   </th>
                   <th
                     scope="col"
-                    className="px-2.5 py-1.5 font-label text-[11px] font-semibold text-on-surface-variant"
+                    className="px-2.5 py-1.5 font-label text-label-md font-semibold text-on-surface-variant"
                   >
                     Scope
                   </th>
                   <th
                     scope="col"
-                    className="px-2.5 py-1.5 text-right font-label text-[11px] font-semibold text-on-surface-variant"
+                    className="px-2.5 py-1.5 text-right font-label text-label-md font-semibold text-on-surface-variant"
                   >
                     Actions
                   </th>
@@ -315,7 +315,9 @@ export function PronunciationLexiconManager({
 
       {!formOpen && supportsEntries ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <Button
+            size="unstyled"
+            variant="secondary"
             ref={addButtonRef}
             type="button"
             disabled={disabled || atLimit || busy || deleteInFlight}
@@ -324,7 +326,7 @@ export function PronunciationLexiconManager({
           >
             <Icon icon={Plus} size="xs" />
             <span>Add pronunciation</span>
-          </button>
+          </Button>
           {atLimit ? (
             <p className="font-ui text-ui-sm text-on-surface-variant m-0">
               {PRONUNCIATION_LEXICON_LIMIT_COPY}

@@ -1,6 +1,6 @@
 import type { SyncErrorReason } from "@tranquility/shared";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 
@@ -288,9 +288,10 @@ describe("sync engine errors holds", () => {
     expect(harness.settings.get().storage.syncPaused).toBe(false);
 
     gate.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(taskStarted).toBe(true);
-    expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    await vi.waitFor(() => {
+      expect(taskStarted).toBe(true);
+      expect(harness.engine.getSyncState()).toMatchObject({ phase: "synced" });
+    });
     const bindingsDuringHold = harness.world.bindings.length;
     await harness.engine.syncNow();
     harness.engine.notifyLibraryChanged();

@@ -5,6 +5,7 @@ import {
   Icon,
   LoaderCircle,
   Power,
+  SectionHeader,
   Text,
   Zap,
   cn,
@@ -288,13 +289,12 @@ export function ReadAloudSection({
       <Card variant="shell" data-testid="read-aloud-section">
         <div className="flex flex-col gap-gutter-sm">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1.5 py-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Icon icon={AudioLines} size="sm" className="shrink-0 text-on-surface-variant" />
-              <h2 className="m-0 truncate font-label text-[13px] font-semibold leading-snug text-on-surface">
-                Read-Aloud (TTS)
-              </h2>
-              <ReadAloudStatusBadge slotState={slotState} />
-            </div>
+            <SectionHeader
+              title="Read-Aloud (TTS)"
+              icon={AudioLines}
+              className="min-w-0 flex-1"
+              trailing={<ReadAloudStatusBadge slotState={slotState} />}
+            />
             <div className="flex shrink-0 items-center gap-1">
               {slotState === "ready" ? (
                 <Button

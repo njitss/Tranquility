@@ -467,7 +467,7 @@ describe("ReadAloudFab", () => {
       expect(button).toHaveClass("shrink-0");
     }
     const speedButton = screen.getByRole("button", { name: /Read-Aloud playback speed/i });
-    expect(speedButton).toHaveClass("px-2", "py-1", "text-[11px]");
+    expect(speedButton).toHaveClass("px-2", "py-1", "text-mono-sm");
     expect(screen.queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
     expect(
       Array.from(expandedBar?.querySelectorAll("button") ?? []).map(

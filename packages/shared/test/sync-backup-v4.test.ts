@@ -14,7 +14,6 @@ import {
   SyncSnapshotSchema,
 } from "../src/index.js";
 
-const SEED_DEVICE = "00000000-0000-0000-0000-000000000000";
 const CREATED_AT = "2026-12-20T05:00:00.000Z";
 
 const paletteRecord = (overrides: Record<string, unknown> = {}) => ({

@@ -1,7 +1,5 @@
 import type { Book, LibrarySeedData } from "@tranquility/shared";
 
-import Database from "better-sqlite3";
-
 export const REAL_SHA = "a".repeat(64);
 export const REMOTE_DEVICE = "device-remote";
 

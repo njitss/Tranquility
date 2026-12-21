@@ -68,7 +68,7 @@ export function ProgressBar({
       >
         <div
           className={cn(
-            "h-full rounded-full bg-primary transition-all duration-state-change ease-state-change",
+            "h-full rounded-full bg-primary transition-[width,background-color] duration-state-change ease-state-change",
             indeterminate && "w-1/3 animate-pulse",
           )}
           style={indeterminate ? undefined : { width: `${percent}%` }}
