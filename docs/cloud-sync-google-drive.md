@@ -2,6 +2,19 @@
 
 Tranquility's Storage → Sync & Backup card lists **iCloud Drive**, **Google Drive**, and **Another Folder** options inline. **Connect Google Drive…** signs in through OAuth and syncs only Tranquility's `appDataFolder` without requiring Google Drive for desktop; only one provider or folder can be connected at a time until the user disconnects it. Local-folder sync and the native folder picker (**Choose Another Folder…**) continue to work unchanged.
 
+## Guided iCloud Drive folder flow
+
+iCloud Drive uses the local macOS iCloud Drive folder (`~/Library/Mobile Documents/com~apple~CloudDocs`) as a folder sync destination rather than an account login, per [ADR 0006](adr/0006-icloud-drive-sync-uses-local-folder.md).
+
+- On macOS, the **iCloud Drive** row is always shown in Storage → Sync & Backup, even when the local iCloud Drive folder is missing; non-macOS platforms keep the previous candidate-only behavior.
+- When the folder exists, one **Connect** click connects to Tranquility's folder inside `com~apple~CloudDocs` through the existing folder sync transport and connecting state, keeping mutually exclusive provider rules.
+- When the folder is missing, **Connect** shows calm inline guidance: “iCloud Drive isn’t available on this Mac. Turn on iCloud Drive in System Settings → Apple Account → iCloud, then check again.” No in-app Apple ID/password form, Sign in with Apple button, or browser login appears.
+- **Open iCloud Settings** calls a safe main-process action that opens the constant `x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings?iCloud` deep link through `shell.openExternal`; the renderer never supplies an arbitrary URL.
+- **Check again** re-runs candidate detection and automatically proceeds to connect once the folder appears, guarded against double or in-flight connects; returning focus to Settings also re-checks availability.
+- A connected iCloud Drive folder stays recognized as iCloud (Apple icon and iCloud label) by its path under `com~apple~CloudDocs` even if candidate detection changes, without changing the persisted settings schema (`storage.syncFolderPath` continues to store the connected folder path).
+- When a connected iCloud Drive folder becomes unavailable, Storage shows iCloud-specific error copy (for example “iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.”) with **Open iCloud Settings** and **Sync now**/**Retry** recovery. Other error reasons remain honest and recoverable.
+- Google Drive connect outcomes, Another Folder, pause/resume/**Sync now**, disconnect, backup/restore, Settings search, and accessibility/focus behavior remain unchanged.
+
 ## OAuth flow
 
 - Authorization Code flow with PKCE (`S256`) in the system browser using a one-shot loopback listener on `http://127.0.0.1:<ephemeral-port>/oauth2callback`.

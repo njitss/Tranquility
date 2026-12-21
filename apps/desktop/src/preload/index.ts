@@ -45,6 +45,7 @@ function subscribeChannel<T>(channel: string, listener: (payload: T) => void): (
 }
 
 const bridge: TranquilityBridge = {
+  platform: process.platform,
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
   updateSettings: (patch: PartialAppSettings) =>
     ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch),
@@ -136,6 +137,7 @@ const bridge: TranquilityBridge = {
   detectSyncFolders: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DETECT_FOLDERS),
   pickSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_PICK_FOLDER),
   connectSyncFolder: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_CONNECT, path),
+  openICloudSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS),
   getGoogleDriveAvailability: (): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET),
   connectGoogleDrive: (): Promise<GoogleDriveConnectResult> =>

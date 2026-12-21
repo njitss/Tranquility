@@ -28,6 +28,8 @@ export const LIBRARY_RESTORED_COPY = "Library restored.";
 
 export const ICLOUD_DRIVE_OPTION_DESCRIPTION =
   "Sync with a folder in iCloud Drive. Tranquility creates the folder for you.";
+export const ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY =
+  "iCloud Drive isn’t available on this Mac. Turn on iCloud Drive in System Settings → Apple Account → iCloud, then check again.";
 
 export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
   "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";
@@ -97,6 +99,24 @@ export const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"
   "corrupt-remote":
     "Some files in the sync folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
   "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
+};
+
+export const ICLOUD_DRIVE_SYNC_ERROR_COPY: Record<
+  NonNullable<SyncStateSnapshot["errorReason"]>,
+  string
+> = {
+  "folder-unavailable":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "provider-timeout":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "permission-denied":
+    "Tranquility can’t access the iCloud Drive folder. Check Files and Folders permission in System Settings.",
+  "newer-format":
+    "This iCloud Drive sync folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in the iCloud Drive folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed":
+    "Couldn’t save changes to the iCloud Drive folder. Your Library is safe on this Mac.",
 };
 
 export const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<

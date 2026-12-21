@@ -570,6 +570,15 @@ export const SyncFolderCandidateSchema = z
   .strict();
 export type SyncFolderCandidate = z.infer<typeof SyncFolderCandidateSchema>;
 
+const ICLOUD_DRIVE_CONTAINER_NAME = "com~apple~CloudDocs";
+
+export function isICloudDriveFolderPath(path: string | null | undefined): boolean {
+  if (!path) {
+    return false;
+  }
+  return path.replaceAll("\\", "/").split("/").includes(ICLOUD_DRIVE_CONTAINER_NAME);
+}
+
 export const SyncFolderPickResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("picked"), path: z.string().min(1) }).strict(),
   z.object({ status: z.literal("cancelled") }).strict(),

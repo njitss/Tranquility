@@ -47,6 +47,7 @@ import {
   GoogleDriveTokenStore,
   createElectronSafeStorageCipher,
 } from "./core/google-drive-token-store.js";
+import { openICloudSettings } from "./core/icloud-drive.js";
 import { exportLibraryBackup } from "./core/library-backup-archive.js";
 import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
@@ -487,6 +488,7 @@ async function bootstrapApplication(): Promise<void> {
       }
       return result;
     },
+    openICloudSettings: () => openICloudSettings(shell),
     getGoogleDriveAvailability: () => true,
     connectGoogleDrive: () =>
       googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),
