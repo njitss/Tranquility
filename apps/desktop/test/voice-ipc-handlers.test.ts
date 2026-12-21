@@ -344,12 +344,34 @@ describe("Custom Voice IPC handlers", () => {
         },
       ],
     };
+    const sendsBeforeCopyImport = aliveWin.webContents.send.mock.calls.length;
     await invoke(IPC_CHANNELS.VOICES_IMPORT);
     expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
       kind: "library",
     });
+    expect(aliveWin.webContents.send).toHaveBeenCalledTimes(sendsBeforeCopyImport + 1);
     expect(onLibraryMutated).toHaveBeenCalledWith({ kind: "library" });
     expect(onLibraryMutated).toHaveBeenCalledTimes(callsBeforeImport + 1);
+
+    importResult = {
+      status: "completed",
+      outcomes: [
+        {
+          status: "imported",
+          fileName: "imported.zip",
+          voiceId: "imported-voice",
+          voiceName: "Imported Voice",
+        },
+      ],
+    };
+    const sendsBeforeImported = aliveWin.webContents.send.mock.calls.length;
+    await invoke(IPC_CHANNELS.VOICES_IMPORT);
+    expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
+      kind: "library",
+    });
+    expect(aliveWin.webContents.send).toHaveBeenCalledTimes(sendsBeforeImported + 1);
+    expect(onLibraryMutated).toHaveBeenLastCalledWith({ kind: "library" });
+    expect(onLibraryMutated).toHaveBeenCalledTimes(callsBeforeImport + 2);
     unregister();
   });
 });

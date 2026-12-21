@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import {
   MAX_CUSTOM_VOICE_ARCHIVE_BYTES,
@@ -49,6 +49,11 @@ describe("Custom Voice archive import validation", () => {
   const tempDirs: string[] = [];
   const { openRepository, cleanup } = createSqliteRepositoryHarness("tranquility-voice-import-");
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T12:00:00.000Z"));
+  });
+
   const createTempDir = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-voice-import-"));
     tempDirs.push(dir);
@@ -56,6 +61,7 @@ describe("Custom Voice archive import validation", () => {
   };
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
@@ -411,9 +417,51 @@ describe("Custom Voice archive import validation", () => {
       source: "designed",
       wavBytes: createTestVoiceWav({ durationSec: 4 }),
     });
-    expect(Date.parse(created.createdAt)).toBeLessThan(Date.parse("2100-01-01T00:00:00.000Z"));
-    expect(Date.parse(created.updatedAt)).toBeLessThan(Date.parse("2100-01-01T00:00:00.000Z"));
+    expect(created.createdAt).toBe("2026-12-21T12:00:00.001Z");
+    expect(created.updatedAt).toBe("2026-12-21T12:00:00.001Z");
     expect(() => repo.exportSyncRecords()).not.toThrow();
+  });
+
+  it("accepts timestamps up to 24 hours ahead, rejects one millisecond beyond, and advances the local clock for later edits", async () => {
+    const dir = createTempDir();
+    const { store } = await openStore();
+    const boundaryVoice = createTestCustomVoice({
+      id: "boundary-voice",
+      name: "Boundary Voice",
+      createdAt: "2026-12-22T12:00:00.000Z",
+      updatedAt: "2026-12-22T12:00:00.000Z",
+    });
+    const boundaryPath = writeArchive(
+      dir,
+      "boundary.zip",
+      voiceEntries({ formatVersion: 1, ...boundaryVoice }),
+    );
+
+    const outcome = await importSingle(store, boundaryPath);
+    expect(outcome).toMatchObject({
+      status: "imported",
+      voiceId: "boundary-voice",
+      voiceName: "Boundary Voice",
+    });
+    expect(store.get("boundary-voice")?.updatedAt).toBe("2026-12-22T12:00:00.000Z");
+
+    const edited = store.update({ id: "boundary-voice", name: "Edited Later" });
+    expect(edited.updatedAt).toBe("2026-12-22T12:00:00.001Z");
+    expect(Date.parse(edited.updatedAt)).toBeGreaterThan(Date.parse(boundaryVoice.updatedAt));
+
+    const tooFutureVoice = createTestCustomVoice({
+      id: "too-future-voice",
+      name: "Too Future Voice",
+      createdAt: "2026-12-22T12:00:00.001Z",
+      updatedAt: "2026-12-22T12:00:00.001Z",
+    });
+    const tooFuturePath = writeArchive(
+      dir,
+      "too-future.zip",
+      voiceEntries({ formatVersion: 1, ...tooFutureVoice }),
+    );
+    await expectRejected(store, tooFuturePath, /too far in the future/i);
+    expect(store.get("too-future-voice")).toBeNull();
   });
 
   it("normalizes Custom Voice duration from the validated reference audio", async () => {

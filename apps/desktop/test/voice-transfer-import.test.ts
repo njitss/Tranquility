@@ -7,7 +7,7 @@ import {
   CUSTOM_VOICE_BASE_PROVIDER_ID,
   CustomVoiceSchema,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import {
   importCustomVoiceArchivePaths,
@@ -21,6 +21,11 @@ describe("Custom Voice archive import", () => {
   const tempDirs: string[] = [];
   const { openRepository, cleanup } = createSqliteRepositoryHarness("tranquility-voice-import-");
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T12:00:00.000Z"));
+  });
+
   const createTempDir = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-voice-import-"));
     tempDirs.push(dir);
@@ -28,6 +33,7 @@ describe("Custom Voice archive import", () => {
   };
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
@@ -232,7 +238,8 @@ describe("Custom Voice archive import", () => {
       createdWith: null,
       playbackEngine: "qwen3-tts-base",
     });
-    expect(copy?.createdAt).toBe(copy?.updatedAt);
+    expect(copy?.createdAt).toBe("2026-12-21T12:00:00.001Z");
+    expect(copy?.updatedAt).toBe("2026-12-21T12:00:00.001Z");
     expect(Date.parse(copy?.createdAt ?? "")).toBeGreaterThan(Date.parse(original.updatedAt));
     expect(Date.parse(copy?.createdAt ?? "")).toBeGreaterThan(Date.parse(incoming.updatedAt));
     expect(copy?.createdAt).not.toBe(original.createdAt);
