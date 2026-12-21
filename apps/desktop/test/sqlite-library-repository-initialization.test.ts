@@ -28,6 +28,7 @@ describe("SQLite Library repository initialization and persistence", () => {
         "notes",
         "bookmarks",
         "highlight_palette",
+        "custom_voices",
         "reader_formatting",
       ]) {
         const cols = inspectDb.prepare(`PRAGMA table_info(${table})`).all() as Array<{

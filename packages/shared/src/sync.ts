@@ -34,6 +34,7 @@ export const SYNC_ENTITY_NAMES = [
   "pronunciationEntries",
   "narrationSettings",
   "spokenPlaces",
+  "voices",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;

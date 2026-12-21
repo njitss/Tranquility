@@ -25,7 +25,11 @@ import {
   runPendingMigrations,
   verifyPreMigrationBackup,
 } from "../src/main/core/sqlite-migrations.js";
-import { createLegacyLibraryDatabase, insertLegacyBook } from "./helpers/legacy-library-fixture.js";
+import {
+  createFrozenV7LibraryDatabase,
+  createLegacyLibraryDatabase,
+  insertLegacyBook,
+} from "./helpers/legacy-library-fixture.js";
 import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
 describe("Library database migrations and pre-migration backups", () => {
@@ -318,6 +322,97 @@ describe("Library database migrations and pre-migration backups", () => {
       expect(rows.slice(1).every((row) => row.deleted_at === null)).toBe(true);
     } finally {
       db.close();
+    }
+  });
+
+  it("appends the sync-ready custom_voices migration with verified backup for frozen v7 libraries and preserves data", async () => {
+    const userDataDir = createTempDir();
+    const blobStore = new BookBlobStore(userDataDir);
+    createFrozenV7LibraryDatabase({
+      userDataDir,
+      journalMode: "delete",
+      deviceId: "legacy-v7-device",
+      seeded: true,
+      populate: (db) => {
+        insertLegacyBook(db, { id: "legacy-book", title: "Legacy Book" });
+        db.prepare(`
+          INSERT INTO narration_settings (
+            id, book_id, provider_id, model_id, voice_id, speed, expressiveness,
+            created_at, updated_at, deleted_at, device_id
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)
+        `).run(
+          "legacy-book",
+          "legacy-book",
+          "qwen3-tts-base",
+          "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+          "legacy-voice-id",
+          1.0,
+          "2025-01-03T00:00:00.000Z",
+          "2025-01-04T00:00:00.000Z",
+          "legacy-v7-device",
+        );
+      },
+    });
+
+    const { repo } = await openRepository({ userDataDir, blobStore });
+    expect((await repo.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
+    expect(await repo.getNarrationSettings("legacy-book")).toMatchObject({
+      providerId: "qwen3-tts-base",
+      voiceId: "legacy-voice-id",
+    });
+
+    const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
+    try {
+      expect(inspectDb.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
+      expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(8);
+      const columns = inspectDb.prepare("PRAGMA table_info(custom_voices)").all() as Array<{
+        name: string;
+      }>;
+      expect(columns.map((column) => column.name)).toEqual([
+        "id",
+        "name",
+        "language",
+        "source",
+        "description",
+        "ref_text",
+        "orb_palette",
+        "orb_seed",
+        "duration_sec",
+        "created_with_provider_id",
+        "created_with_model_id",
+        "playback_engine",
+        "audio_sha256",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "device_id",
+      ]);
+      const row = inspectDb
+        .prepare("SELECT voice_id FROM narration_settings WHERE book_id = ?")
+        .get("legacy-book") as { voice_id: string } | undefined;
+      expect(row?.voice_id).toBe("legacy-voice-id");
+    } finally {
+      inspectDb.close();
+    }
+
+    const backups = listBackups(userDataDir);
+    expect(backups).toHaveLength(1);
+    expect(backups[0]).toMatch(
+      new RegExp(
+        `^library-pre-v7-to-v${CURRENT_SCHEMA_VERSION}-\\d{8}T\\d{9}Z(?:-[0-9a-f]+)?\\.db$`,
+      ),
+    );
+    const backupDb = new Database(join(userDataDir, "backups", backups[0] ?? ""), {
+      readonly: true,
+    });
+    try {
+      expect(backupDb.pragma("user_version", { simple: true })).toBe(7);
+      const voiceTable = backupDb
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
+        .get("custom_voices");
+      expect(voiceTable).toBeUndefined();
+    } finally {
+      backupDb.close();
     }
   });
 

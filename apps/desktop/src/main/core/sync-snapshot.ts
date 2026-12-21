@@ -727,7 +727,7 @@ function parseV2PlusSnapshotRecords(
 }
 
 function countRecords(records: SyncRecords): number {
-  return SYNC_ENTITY_NAMES.reduce((total, entity) => total + (records[entity]?.length ?? 0), 0);
+  return Object.values(records).reduce((total, entityRecords) => total + entityRecords.length, 0);
 }
 
 export function scanSyncSnapshots(

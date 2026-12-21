@@ -173,6 +173,7 @@ describe("sync storage clock seed", () => {
         createdAtColumn: "created_at",
       },
       { entity: "spokenPlaces", tableName: "spoken_places", createdAtColumn: "created_at" },
+      { entity: "voices", tableName: "custom_voices", createdAtColumn: "created_at" },
     ]);
     for (const registration of SYNC_ENTITY_REGISTRY) {
       expect(registration.requiredColumns).toEqual(
