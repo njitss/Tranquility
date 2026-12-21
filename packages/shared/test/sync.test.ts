@@ -30,6 +30,7 @@ import {
   SyncSpokenPlaceRecordSchema,
   SyncStateSnapshotSchema,
   SyncStorageProviderSchema,
+  isICloudDriveFolderPath,
   pronunciationEntryId,
 } from "../src/index.js";
 import { IPC_CHANNELS } from "../src/ipc-channels.js";
@@ -986,6 +987,21 @@ describe("Sync state, folder, and storage settings contracts", () => {
         files: [{ path: "Tranquility/devices/a.json", accessToken: "secret" }],
       }).success,
     ).toBe(false);
+  });
+
+  it("recognizes connected iCloud Drive folder paths by the CloudDocs container", () => {
+    expect(
+      isICloudDriveFolderPath("/Users/reader/Library/Mobile Documents/com~apple~CloudDocs"),
+    ).toBe(true);
+    expect(
+      isICloudDriveFolderPath(
+        "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs/Tranquility",
+      ),
+    ).toBe(true);
+    expect(isICloudDriveFolderPath("/Users/reader/Dropbox/Tranquility")).toBe(false);
+    expect(isICloudDriveFolderPath("/Users/reader/com~apple~CloudDocs-backup")).toBe(false);
+    expect(isICloudDriveFolderPath(null)).toBe(false);
+    expect(isICloudDriveFolderPath("")).toBe(false);
   });
 
   it("declares dedicated sync IPC channels", () => {
