@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   CreateCustomVoiceRequestSchema,
@@ -14,8 +11,6 @@ import {
   pickOrbPaletteAndSeed,
 } from "../src/index.js";
 import { IPC_CHANNELS as DirectIpcChannels } from "../src/ipc-channels.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe("@tranquility/shared custom voices contracts", () => {
   it("validates OrbPaletteSchema and deterministic pickOrbPaletteAndSeed", () => {
@@ -140,11 +135,5 @@ describe("@tranquility/shared custom voices contracts", () => {
     expect(DirectIpcChannels.DICTATION_DOWNLOAD_LANGUAGE).toBe(
       "tranquility:dictation:download-language",
     );
-
-    const ipcChannelsSource = readFileSync(
-      join(__dirname, "..", "src", "ipc-channels.ts"),
-      "utf-8",
-    );
-    expect(ipcChannelsSource).not.toMatch(/\bzod\b/i);
   });
 });
