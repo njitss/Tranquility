@@ -421,14 +421,14 @@ test("real EPUB import, foliate-js Reading Room, formatting, bookmark, and remov
       .toBeGreaterThan(1);
     await expect(readerFooter.getByText(/^\d+ of \d+$/)).toBeVisible();
 
-    // Open Formatting (Aa), switch to Obsidian surface, and toggle Bookmark
+    // Open Formatting (Aa), switch to the Dark mode card, and toggle Bookmark
     await readerPage.getByRole("button", { name: "Formatting (Aa)" }).click();
     const formattingDialog = readerPage.getByRole("dialog", { name: "Themes and Settings" });
     await expect(formattingDialog).toBeVisible();
-    const obsidianRadio = formattingDialog.getByRole("radio", { name: /Obsidian/i });
-    await expect(obsidianRadio).not.toBeChecked();
-    await formattingDialog.getByText("Obsidian", { exact: true }).click();
-    await expect(obsidianRadio).toBeChecked();
+    const darkRadio = formattingDialog.getByRole("radio", { name: /^Dark$/ });
+    await expect(darkRadio).not.toBeChecked();
+    await formattingDialog.getByText("Dark", { exact: true }).click();
+    await expect(darkRadio).toBeChecked();
     await expect(readerPage.getByRole("region", { name: "Reading Room" })).toHaveAttribute(
       "data-reader-surface",
       "obsidian",
