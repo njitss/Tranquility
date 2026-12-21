@@ -238,8 +238,6 @@ describe("page-measurer", () => {
       if (index === 0) {
         throw new Error("navigation failed");
       }
-      const contents = renderer.getContents?.() ?? [];
-      void contents;
     };
     renderer.scrollToAnchor = async () => {
       throw new Error("anchor failed");

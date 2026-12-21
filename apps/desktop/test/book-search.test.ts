@@ -340,18 +340,14 @@ describe("book-search", () => {
   });
 
   it("records metadata, CFI conversion, and unloaded-document failures while honoring pre-aborted searches", async () => {
-    const reasons: string[] = [];
     let loadCount = 0;
     const port: BookSearchReaderPort = {
       getSectionCount: () => 3,
       getSectionInfo: () => {
         throw new Error("metadata failed");
       },
-      loadSectionDocument: async (sectionIndex) => {
+      loadSectionDocument: async () => {
         loadCount += 1;
-        if (sectionIndex === 2) {
-          return { doc: makeDoc("<p>alpha</p>"), language: "en" };
-        }
         return { doc: makeDoc("<p>alpha</p>"), language: "en" };
       },
       getCfiForRange: (sectionIndex, range) => {
