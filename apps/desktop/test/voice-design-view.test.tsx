@@ -17,11 +17,10 @@ import {
   stubMediaDevices,
   stubPlaybackAudio,
 } from "./helpers/audio-mocks.js";
+import { createTestDesktopState } from "./helpers/bridge-factory.js";
 import {
   createTestCustomVoice,
-  createTestDesktopState,
-  createTestModelDescriptor,
-  createTestProviderDescriptor,
+  createTestQwen3BaseProvider,
   createTestVoiceDesignBridge,
   createTestWorkerHealth,
 } from "./helpers/voice-design-fixtures.js";
@@ -151,22 +150,7 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       workerHealth: createTestWorkerHealth({ voice_design_model_installed: true }),
       providers: {
         stt: [],
-        tts: [
-          createTestProviderDescriptor({
-            models: [
-              createTestModelDescriptor({
-                id: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
-                name: "Qwen3-TTS 1.7B Base (8-bit)",
-                installed: true,
-              }),
-              createTestModelDescriptor({
-                id: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
-                name: "Qwen3-TTS 0.6B Base (8-bit)",
-                installed: false,
-              }),
-            ],
-          }),
-        ],
+        tts: [createTestQwen3BaseProvider({ installed1_7B: true, installed0_6B: false })],
       },
     });
     const loadModel = vi.fn();
@@ -314,11 +298,17 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       ),
     ).toBeNull();
 
+    const providers = {
+      stt: [],
+      tts: [createTestQwen3BaseProvider()],
+    };
+
     // Older worker health without Voice Design availability suppresses that passive status.
     act(() => {
       emitState(
         createTestDesktopState({
           workerHealth: createTestWorkerHealth({ voice_design_model_installed: undefined }),
+          providers,
         }),
       );
     });
@@ -329,7 +319,12 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
     ).toBeNull();
 
     act(() => {
-      emitState(createTestDesktopState());
+      emitState(
+        createTestDesktopState({
+          workerHealth: createTestWorkerHealth({ voice_design_model_installed: false }),
+          providers,
+        }),
+      );
     });
     expect(
       within(screen.getByRole("button", { name: /Designed Voice/i })).getByText(

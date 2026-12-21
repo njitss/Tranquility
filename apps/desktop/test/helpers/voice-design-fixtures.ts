@@ -6,15 +6,14 @@ import {
   CUSTOM_VOICE_DESIGN_PROVIDER_ID,
   CUSTOM_VOICE_PLAYBACK_ENGINE,
   type CustomVoice,
-  DEFAULT_APP_SETTINGS,
   type DesktopAppState,
-  DesktopAppStateSchema,
   type HealthResponse,
   type ModelDescriptor,
   type ProviderDescriptor,
   type TranquilityBridge,
 } from "@tranquility/shared";
 import { vi } from "vitest";
+import { createTestBridge, createTestDesktopState } from "./bridge-factory.js";
 
 export function createTestWorkerHealth(overrides: Partial<HealthResponse> = {}): HealthResponse {
   return {
@@ -30,9 +29,7 @@ export function createTestWorkerHealth(overrides: Partial<HealthResponse> = {}):
   };
 }
 
-export function createTestModelDescriptor(
-  overrides: Partial<ModelDescriptor> = {},
-): ModelDescriptor {
+function createTestModelDescriptor(overrides: Partial<ModelDescriptor> = {}): ModelDescriptor {
   return {
     id: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
     name: "Qwen3-TTS 1.7B Base (8-bit)",
@@ -61,7 +58,7 @@ export function createTestModelDescriptor(
   };
 }
 
-export function createTestProviderDescriptor(
+function createTestProviderDescriptor(
   overrides: Partial<ProviderDescriptor> = {},
 ): ProviderDescriptor {
   return {
@@ -96,63 +93,36 @@ export function createTestProviderDescriptor(
   };
 }
 
-function createDefaultTtsProviders(): ProviderDescriptor[] {
-  return [
-    createTestProviderDescriptor({
-      models: [
-        createTestModelDescriptor({
-          id: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
-          name: "Qwen3-TTS 1.7B Base (8-bit)",
-        }),
-        createTestModelDescriptor({
-          id: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
-          name: "Qwen3-TTS 0.6B Base (8-bit)",
-          hardware: {
-            cpu: false,
-            cuda: false,
-            mps: true,
-            estimated_ram_mb: 3200,
-            compatible: true,
-            reason: null,
-          },
-        }),
-      ],
-    }),
-  ];
+export interface TestQwen3BaseProviderOptions {
+  installed1_7B?: boolean;
+  installed0_6B?: boolean;
 }
 
-export function createTestDesktopState(overrides: Partial<DesktopAppState> = {}): DesktopAppState {
-  const base = DesktopAppStateSchema.parse({
-    workerConnected: true,
-    workerHealth: createTestWorkerHealth(),
-    providers: {
-      stt: [],
-      tts: createDefaultTtsProviders(),
-    },
-    overlay: {
-      phase: "idle",
-      subtitle: null,
-      sessionId: null,
-      sentenceIndex: null,
-      totalSentences: null,
-      activeWord: null,
-      errorMessage: null,
-    },
-    permissions: {
-      microphone: "granted",
-      accessibility: "granted",
-      inputMonitoring: "granted",
-      postEvent: "granted",
-    },
-    readAloudShortcut: {
-      active: "Option+Fn",
-      optionFnAvailable: true,
-      fallbackAvailable: true,
-      optionFnReason: null,
-    },
-    modelDownloads: {},
+export function createTestQwen3BaseProvider(
+  options: TestQwen3BaseProviderOptions = {},
+): ProviderDescriptor {
+  return createTestProviderDescriptor({
+    models: [
+      createTestModelDescriptor({
+        id: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+        name: "Qwen3-TTS 1.7B Base (8-bit)",
+        installed: options.installed1_7B ?? false,
+      }),
+      createTestModelDescriptor({
+        id: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+        name: "Qwen3-TTS 0.6B Base (8-bit)",
+        installed: options.installed0_6B ?? false,
+        hardware: {
+          cpu: false,
+          cuda: false,
+          mps: true,
+          estimated_ram_mb: 3200,
+          compatible: true,
+          reason: null,
+        },
+      }),
+    ],
   });
-  return { ...base, ...overrides };
 }
 
 export function createTestCustomVoice(overrides: Partial<CustomVoice> = {}): CustomVoice {
@@ -188,27 +158,18 @@ export function createTestVoiceDesignBridge(options: TestVoiceDesignBridgeOption
 } {
   let stateListener: ((next: DesktopAppState) => void) | null = null;
   const initialState = options.state ?? createTestDesktopState();
-  const bridge: TranquilityBridge = {
-    getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
-    updateSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
-    getState: vi.fn().mockResolvedValue(structuredClone(initialState)),
-    refreshWorker: vi.fn().mockResolvedValue(structuredClone(initialState)),
-    listProviders: vi.fn().mockResolvedValue(structuredClone(initialState.providers)),
-    loadModel: vi.fn(),
-    unloadModel: vi.fn(),
-    speak: vi.fn(),
-    controlSpeech: vi.fn(),
-    toggleOverlay: vi.fn().mockResolvedValue(true),
-    onSettingsChanged: vi.fn().mockReturnValue(() => {}),
-    onStateChanged: vi.fn().mockImplementation((listener) => {
-      stateListener = listener;
-      return () => {
-        stateListener = null;
-      };
-    }),
-    onNavigate: vi.fn().mockReturnValue(() => {}),
-    ...options.overrides,
-  };
+  const bridge = createTestBridge(
+    {
+      onStateChanged: vi.fn().mockImplementation((listener) => {
+        stateListener = listener;
+        return () => {
+          stateListener = null;
+        };
+      }),
+      ...options.overrides,
+    },
+    initialState,
+  );
   return {
     bridge,
     emitState: (state) => {
