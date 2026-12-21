@@ -206,6 +206,60 @@ describe("Custom Voices coordination", () => {
     await controller.dispose();
   });
 
+  it("reconciles a synced Custom Voice tombstone through the shared cleanup and fallback path", async () => {
+    const { controller, voicesDir, blobStore, libraryRepository, workerClient } =
+      await createControllerHarness();
+    const wavBytes = buildCustomVoiceWav(4);
+    const created = await controller.createCustomVoice({
+      name: "Synced Delete",
+      language: "en",
+      source: "designed",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+        voiceId: created.id,
+      },
+    });
+    const records = libraryRepository.exportSyncRecords();
+    const voice = records.voices.find((record) => record.id === created.id);
+    if (!voice) {
+      throw new Error("Expected the created Custom Voice to be exported.");
+    }
+    const tombstoneAt = new Date(Date.parse(voice.updatedAt) + 1000).toISOString();
+    expect(
+      libraryRepository.writeSyncMerge({
+        ...records,
+        voices: [
+          {
+            ...voice,
+            updatedAt: tombstoneAt,
+            deletedAt: tombstoneAt,
+            deviceId: "remote-device",
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(existsSync(join(voicesDir, created.id, "voice.json"))).toBe(true);
+
+    const listCallsBefore = workerClient.listProvidersCalls;
+    await controller.handleSyncedCustomVoiceChanges();
+
+    expect(existsSync(join(voicesDir, created.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+    expect(controller.listCustomVoices()).toEqual([]);
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    expect(workerClient.listProvidersCalls).toBe(listCallsBefore + 1);
+    await controller.dispose();
+  });
+
   it("completes active-voice deletion and settings fallback when post-commit blob cleanup fails", async () => {
     const { controller, blobStore } = await createControllerHarness();
     const wavBytes = buildCustomVoiceWav(4);
