@@ -40,9 +40,9 @@ import {
 } from "./read-aloud-sleep-timer.js";
 import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from "./settings.js";
 import type {
+  CloudSummaryResult,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  RemoteBooksResult,
   SyncConnectResult,
   SyncFolderCandidate,
   SyncFolderPickResult,
@@ -233,7 +233,7 @@ export interface TranquilityBridge {
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
   onGoogleDriveConnectPhaseChanged?(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listRemoteBooks?(): Promise<RemoteBooksResult>;
+  getCloudSummary?(): Promise<CloudSummaryResult>;
   disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
   setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow?(): Promise<SyncStateSnapshot>;

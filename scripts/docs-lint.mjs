@@ -58,7 +58,7 @@ for (const heading of [
   }
 }
 
-for (const term of ["**Dictation Engine**:", "**Speech Engine**"]) {
+for (const term of ["**Dictation Engine**:", "**Speech Engine**", "**Cloud Summary**:"]) {
   if (!glossary.includes(term)) {
     errors.push(`GLOSSARY.md is missing canonical domain term: ${term}`);
   }
@@ -100,8 +100,9 @@ for (const token of [
   "PKCE",
   "appDataFolder",
   "safeStorage",
-  "Remote Books",
-  "Title — Author",
+  "Cloud Summary",
+  "books and voices stored in the cloud",
+  "unreferenced blobs",
   "iCloud Drive",
   "Another Folder",
   "manual verification gate",
@@ -111,8 +112,9 @@ for (const token of [
   }
 }
 for (const token of [
-  "Remote Books",
-  "Title — Author",
+  "Cloud Summary",
+  "books and voices stored in the cloud",
+  "unreferenced blobs",
   "iCloud Drive",
   "Another Folder",
   "manual verification gate",
@@ -130,7 +132,7 @@ for (const token of [
   }
 }
 if (!sharedCloudSyncDoc.toLowerCase().includes("read-only")) {
-  errors.push("docs/cloud-sync.md must document read-only Remote Books");
+  errors.push("docs/cloud-sync.md must document read-only Cloud Summary");
 }
 for (const token of ["docs/cloud-sync.md", "In production", "basic/brand verification"]) {
   if (!pipelineDoc.includes(token)) {
@@ -143,7 +145,12 @@ if (!readme.includes("docs/cloud-sync-google-drive.md")) {
 if (!readme.includes("docs/cloud-sync.md")) {
   errors.push("README.md must link docs/cloud-sync.md");
 }
-for (const token of ["Remote Books", "Title — Author", "iCloud Drive"]) {
+for (const token of [
+  "Cloud Summary",
+  "books and voices stored in the cloud",
+  "unreferenced blobs",
+  "iCloud Drive",
+]) {
   if (!readme.includes(token)) {
     errors.push(`README.md is missing required cloud sync topic: ${token}`);
   }

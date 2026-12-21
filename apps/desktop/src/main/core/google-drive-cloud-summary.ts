@@ -1,4 +1,5 @@
-import type { RemoteBooksResult } from "@tranquility/shared";
+import type { CloudSummaryResult } from "@tranquility/shared";
+import { summarizeRemoteRecords } from "./cloud-summary.js";
 import { parseSnapshotFilename } from "./connected-folder-transport.js";
 import {
   GOOGLE_DRIVE_FOLDER_MIME_TYPE,
@@ -12,14 +13,17 @@ import {
   GOOGLE_DRIVE_DEVICES_FOLDER_NAME,
   GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
 } from "./google-drive-transport.js";
-import { activeRemoteBooks, compareStrings } from "./remote-books.js";
 import type { SyncMergeRecordSet } from "./sync-merge.js";
 import { parseSyncSnapshotText } from "./sync-snapshot.js";
 
-export interface GoogleDriveRemoteBooksListerOptions {
+export interface GoogleDriveCloudSummaryReaderOptions {
   client: GoogleDriveClient;
   isConnected?: () => boolean;
   signal?: AbortSignal;
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function compareDriveFiles(a: GoogleDriveFile, b: GoogleDriveFile): number {
@@ -31,7 +35,7 @@ function isFolder(file: GoogleDriveFile): boolean {
   return file.mimeType === GOOGLE_DRIVE_FOLDER_MIME_TYPE;
 }
 
-function mapError(error: unknown): RemoteBooksResult {
+function mapError(error: unknown): CloudSummaryResult {
   if (error instanceof GoogleDriveAccessTokenError) {
     switch (error.code) {
       case "not-connected":
@@ -74,23 +78,24 @@ function mapError(error: unknown): RemoteBooksResult {
 }
 
 /**
- * Read-only lister for Remote Books stored in the Tranquility appDataFolder
- * layout. It only lists folders/snapshots and downloads snapshots; it never
- * creates folders, uploads, updates, or deletes remote data, and it never
- * exposes filenames, device IDs, paths, blobs, or OAuth tokens.
+ * Read-only reader for the Cloud Summary stored in the Tranquility
+ * appDataFolder layout. It only lists folders/snapshots and downloads
+ * snapshots; it never creates folders, uploads, updates, or deletes remote
+ * data, and it never exposes filenames, device IDs, paths, blobs, or OAuth
+ * tokens.
  */
-export class GoogleDriveRemoteBooksLister {
+export class GoogleDriveCloudSummaryReader {
   private readonly client: GoogleDriveClient;
   private readonly isConnected?: () => boolean;
   private readonly signal?: AbortSignal;
 
-  constructor(options: GoogleDriveRemoteBooksListerOptions) {
+  constructor(options: GoogleDriveCloudSummaryReaderOptions) {
     this.client = options.client;
     this.isConnected = options.isConnected;
     this.signal = options.signal;
   }
 
-  async listBooks(options: { signal?: AbortSignal } = {}): Promise<RemoteBooksResult> {
+  async getSummary(options: { signal?: AbortSignal } = {}): Promise<CloudSummaryResult> {
     const signal = options.signal ?? this.signal;
     if (this.isConnected && !this.isConnected()) {
       return { status: "error", reason: "disconnected" };
@@ -105,7 +110,7 @@ export class GoogleDriveRemoteBooksLister {
         signal,
       );
       if (tranquilityId === null) {
-        return { status: "listed", books: [] };
+        return { status: "ready", summary: { books: 0, voices: 0 } };
       }
       const devicesId = await this.findFolder(
         tranquilityId,
@@ -113,7 +118,7 @@ export class GoogleDriveRemoteBooksLister {
         signal,
       );
       if (devicesId === null) {
-        return { status: "listed", books: [] };
+        return { status: "ready", summary: { books: 0, voices: 0 } };
       }
       const children = await this.client.listChildren(devicesId, signal ? { signal } : {});
       const snapshots = children
@@ -159,7 +164,7 @@ export class GoogleDriveRemoteBooksLister {
       if (readableSnapshots === 0 && corruptSnapshots > 0) {
         return { status: "error", reason: "corrupt" };
       }
-      return { status: "listed", books: activeRemoteBooks(recordSets) };
+      return { status: "ready", summary: summarizeRemoteRecords(recordSets) };
     } catch (error) {
       if (signal?.aborted) {
         return { status: "error", reason: "cancelled" };

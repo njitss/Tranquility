@@ -99,9 +99,9 @@ function createFakeSyncPort() {
     disconnectSyncFolder: vi.fn(async () => notConnectedState),
     setSyncPaused: vi.fn(async (paused: boolean) => (paused ? pausedState : syncedState)),
     syncNow: vi.fn(async () => syncedState),
-    listRemoteBooks: vi.fn(async () => ({
-      status: "listed" as const,
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+    getCloudSummary: vi.fn(async () => ({
+      status: "ready" as const,
+      summary: { books: 2, voices: 1 },
     })),
   };
   return {
@@ -184,11 +184,11 @@ describe("sync IPC handlers", () => {
     await expect(invoke(IPC_CHANNELS.SYNC_NOW)).resolves.toEqual(fake.syncedState);
     expect(port.syncNow).toHaveBeenCalledTimes(1);
 
-    await expect(invoke(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS)).resolves.toEqual({
-      status: "listed",
-      books: [{ title: "Middlemarch", author: "George Eliot" }],
+    await expect(invoke(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY)).resolves.toEqual({
+      status: "ready",
+      summary: { books: 2, voices: 1 },
     });
-    expect(port.listRemoteBooks).toHaveBeenCalledTimes(1);
+    expect(port.getCloudSummary).toHaveBeenCalledTimes(1);
 
     expect(() => invoke(IPC_CHANNELS.SYNC_CONNECT, "")).toThrow();
     expect(port.connectSyncFolder).toHaveBeenCalledTimes(1);
@@ -214,7 +214,7 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DISCONNECT, []],
       [IPC_CHANNELS.SYNC_SET_PAUSED, [false]],
       [IPC_CHANNELS.SYNC_NOW, []],
-      [IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS, []],
+      [IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY, []],
     ] as const) {
       await expect(Promise.resolve(invoke(channel, ...args))).rejects.toThrow(
         "Sync service is unavailable.",
@@ -269,7 +269,7 @@ describe("sync IPC handlers", () => {
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
-      IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS,
+      IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY,
       IPC_CHANNELS.SYNC_DISCONNECT,
       IPC_CHANNELS.SYNC_SET_PAUSED,
       IPC_CHANNELS.SYNC_NOW,

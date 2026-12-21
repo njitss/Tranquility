@@ -10,4 +10,4 @@ Tranquility connects iCloud Drive for **Cloud Sync** by using the user's local m
 ## Consequences
 
 - The Mac must be signed in to iCloud with iCloud Drive enabled for the iCloud Drive option to connect.
-- iCloud Drive reuses the same folder transport and snapshot/blob layout as Another Folder, and **Remote Books** and Cloud Sync verification apply to both Google Drive and iCloud Drive.
+- iCloud Drive reuses the same folder transport and snapshot/blob layout as Another Folder, and the **Cloud Summary** and Cloud Sync verification apply to both Google Drive and iCloud Drive.

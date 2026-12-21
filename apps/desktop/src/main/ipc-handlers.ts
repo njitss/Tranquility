@@ -1,5 +1,6 @@
 import {
   CancelModelDownloadRequestSchema,
+  type CloudSummaryResult,
   CreateCustomVoiceRequestSchema,
   type CustomVoiceExportResult,
   CustomVoiceIdSchema,
@@ -24,7 +25,6 @@ import {
   ReadAloudChapterBoundaryRequestSchema,
   type ReadAloudStopRequest,
   ReadAloudStopRequestSchema,
-  type RemoteBooksResult,
   STOPPED_MCP_SERVER_STATUS,
   SetReadAloudSleepTimerRequestSchema,
   type SyncConnectResult,
@@ -73,7 +73,7 @@ export interface StorageSyncIpcPort {
   connectGoogleDrive(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect(): Promise<void>;
   onGoogleDriveConnectPhaseChanged(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listRemoteBooks(): Promise<RemoteBooksResult>;
+  getCloudSummary(): Promise<CloudSummaryResult>;
   disconnectSyncFolder(): Promise<SyncStateSnapshot>;
   setSyncPaused(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow(): Promise<SyncStateSnapshot>;
@@ -476,11 +476,11 @@ export function registerIpcHandlers(
     }
     return options.sync.cancelGoogleDriveConnect();
   });
-  ipcMain.handle(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS, () => {
+  ipcMain.handle(IPC_CHANNELS.SYNC_GET_CLOUD_SUMMARY, () => {
     if (!options.sync) {
       return unavailableSync();
     }
-    return options.sync.listRemoteBooks();
+    return options.sync.getCloudSummary();
   });
   ipcMain.handle(IPC_CHANNELS.SYNC_DISCONNECT, () => {
     if (!options.sync) {
