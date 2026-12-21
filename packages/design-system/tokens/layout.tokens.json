@@ -230,13 +230,13 @@
         "$value": "37.5rem"
       },
       "hero-aurelius-width": {
-        "$value": "19.6875rem"
-      },
-      "hero-aurelius-height": {
         "$value": "22.96875rem"
       },
-      "hero-voice-bars-max-width": {
-        "$value": "12rem"
+      "hero-aurelius-height": {
+        "$value": "26.796875rem"
+      },
+      "hero-voice-wave-max-width": {
+        "$value": "28rem"
       },
       "hero-line-width": {
         "$value": "0.75"

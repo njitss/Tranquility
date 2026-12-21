@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
 import { ClothWireframeHero } from "../src/renderer/src/views/home/ClothWireframeHero.js";
 import { AureliusHero } from "../src/renderer/src/views/home/heroes/AureliusHero.js";
-import { VoiceBarsHero } from "../src/renderer/src/views/home/heroes/VoiceBarsHero.js";
+import { VoiceWaveHero } from "../src/renderer/src/views/home/heroes/VoiceWaveHero.js";
 
 interface CanvasContextStub {
   clearRect: ReturnType<typeof vi.fn>;
@@ -199,18 +199,22 @@ describe("Home hero artwork components", () => {
     });
   });
 
-  it("draws the five calm Voice Bars, loops while active, and pauses when inactive or reduced motion", () => {
-    const { rerender } = renderWithTheme(<VoiceBarsHero active />);
+  it("draws the seven monochrome voice-line waves, loops while active, and pauses when inactive or reduced motion", () => {
+    const { rerender } = renderWithTheme(<VoiceWaveHero active />);
 
-    const canvas = screen.getByTestId("voice-bars-hero");
+    const canvas = screen.getByTestId("voice-wave-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
-    expect(context.roundRect).toHaveBeenCalledTimes(5);
+    expect(context.stroke).toHaveBeenCalledTimes(7);
+    expect(context.moveTo).toHaveBeenCalledTimes(7);
+    expect(context.lineTo.mock.calls.length).toBeGreaterThan(35);
+    expect(context.fill).not.toHaveBeenCalled();
+    expect(context.roundRect).not.toHaveBeenCalled();
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
 
     rerender(
       <ThemeProvider settings={DEFAULT_APP_SETTINGS}>
-        {() => <VoiceBarsHero active={false} />}
+        {() => <VoiceWaveHero active={false} />}
       </ThemeProvider>,
     );
     expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
@@ -221,13 +225,13 @@ describe("Home hero artwork components", () => {
     requestAnimationFrameSpy.mockClear();
     cancelAnimationFrameSpy.mockClear();
 
-    renderWithTheme(<VoiceBarsHero active={false} />);
+    renderWithTheme(<VoiceWaveHero active={false} />);
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
 
     cleanup();
     stubReducedMotion(true);
-    renderWithTheme(<VoiceBarsHero active />);
-    expect(context.roundRect).toHaveBeenCalledTimes(5);
+    renderWithTheme(<VoiceWaveHero active />);
+    expect(context.stroke).toHaveBeenCalledTimes(7);
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
   });
 });

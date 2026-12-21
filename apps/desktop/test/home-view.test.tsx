@@ -99,7 +99,7 @@ describe("HomeView", () => {
     for (const [testId, layerTestId] of [
       ["cloth-wireframe-hero", "home-hero-hankies"],
       ["aurelius-hero", "home-hero-aurelius"],
-      ["voice-bars-hero", "home-hero-voice-design"],
+      ["voice-wave-hero", "home-hero-voice-design"],
     ] as const) {
       const canvas = screen.getByTestId(testId);
       expect(canvas.tagName).toBe("CANVAS");

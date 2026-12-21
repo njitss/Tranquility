@@ -1,7 +1,7 @@
 import { cn } from "@tranquility/design-system";
 import { ClothWireframeHero } from "../ClothWireframeHero.js";
 import { AureliusHero } from "./AureliusHero.js";
-import { VoiceBarsHero } from "./VoiceBarsHero.js";
+import { VoiceWaveHero } from "./VoiceWaveHero.js";
 
 export type HomeHeroId = "hankies" | "voice-design" | "aurelius-ai";
 
@@ -44,7 +44,7 @@ export function HomeHero({ hero }: HomeHeroProps) {
           hero === "voice-design" ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       >
-        <VoiceBarsHero active={hero === "voice-design"} />
+        <VoiceWaveHero active={hero === "voice-design"} />
       </div>
       <div
         data-testid="home-hero-aurelius"

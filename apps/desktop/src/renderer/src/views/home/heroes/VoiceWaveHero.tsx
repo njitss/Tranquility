@@ -1,48 +1,73 @@
 import { useEffect, useRef } from "react";
 import { useAppTheme } from "../../../components/ThemeProvider.js";
 
-const LOGICAL_WIDTH = 240;
+const LOGICAL_WIDTH = 480;
 const LOGICAL_HEIGHT = 200;
-const BAR_WIDTH = 26;
-const BAR_GAP = 23;
-const BAR_HEIGHTS = [68, 112, 152, 112, 68];
-const LOOP_DURATION_MS = 4000;
-const WAVE_OFFSET = 0.68;
-const PULSE_MIN = 0.78;
-const PULSE_RANGE = 0.22;
+const WAVE_COUNT = 7;
+const SAMPLE_COUNT = 120;
+const LOOP_DURATION_MS = 9000;
+const WAVE_AMPLITUDE = 34;
+const WAVE_SPREAD = 18;
+const WAVE_CYCLES = 1.35;
+const PHASE_SPREAD = 0.65;
 const TAU = Math.PI * 2;
 
-function renderVoiceBarsFrame(
+function renderVoiceWaveFrame(
   context: CanvasRenderingContext2D,
   elapsedMs: number,
   inkColor: string,
 ): void {
   context.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-  context.fillStyle = inkColor;
-  const totalWidth = BAR_HEIGHTS.length * BAR_WIDTH + (BAR_HEIGHTS.length - 1) * BAR_GAP;
-  const startX = (LOGICAL_WIDTH - totalWidth) / 2;
+  context.strokeStyle = inkColor;
+  context.lineCap = "round";
+  context.lineJoin = "round";
   const phase = (elapsedMs / LOOP_DURATION_MS) * TAU;
+  const centerY = LOGICAL_HEIGHT / 2;
+  const maxDepth = (WAVE_COUNT - 1) / 2;
 
-  BAR_HEIGHTS.forEach((baseHeight, index) => {
-    const pulse = PULSE_MIN + PULSE_RANGE * (0.5 + 0.5 * Math.sin(phase - index * WAVE_OFFSET));
-    const height = baseHeight * pulse;
-    const x = startX + index * (BAR_WIDTH + BAR_GAP);
-    const y = (LOGICAL_HEIGHT - height) / 2;
+  for (let line = 0; line < WAVE_COUNT; line += 1) {
+    const depth = maxDepth === 0 ? 0 : (line - maxDepth) / maxDepth;
+    const amplitudeScale = 0.72 + 0.28 * Math.cos(depth * Math.PI * 0.5);
+    const phaseOffset = depth * PHASE_SPREAD;
+    const breath = 0.92 + 0.08 * Math.sin(phase + depth * 0.8);
+    const lineAlpha = 0.24 + 0.28 * (1 - Math.min(1, Math.abs(depth)));
+
+    context.globalAlpha = lineAlpha;
+    context.lineWidth = 0.85;
     context.beginPath();
-    context.roundRect(x, y, BAR_WIDTH, height, BAR_WIDTH / 2);
-    context.fill();
-  });
+    for (let sample = 0; sample <= SAMPLE_COUNT; sample += 1) {
+      const progress = sample / SAMPLE_COUNT;
+      const envelope = Math.sin(Math.PI * progress) ** 1.15;
+      const x = progress * LOGICAL_WIDTH;
+      const wave =
+        Math.sin(progress * TAU * WAVE_CYCLES - phase + phaseOffset) *
+        WAVE_AMPLITUDE *
+        amplitudeScale *
+        breath *
+        envelope;
+      const spread = depth * WAVE_SPREAD * envelope;
+      const y = centerY + spread + wave;
+
+      if (sample === 0) {
+        context.moveTo(x, y);
+      } else {
+        context.lineTo(x, y);
+      }
+    }
+    context.stroke();
+  }
+  context.globalAlpha = 1;
 }
 
-export interface VoiceBarsHeroProps {
+export interface VoiceWaveHeroProps {
   active?: boolean;
 }
 
 /**
- * Temporary Voice Design Home hero: five rounded bars breathing in a slow, shallow traveling
- * wave until the dedicated Stitch Voice Design hero artwork is created.
+ * Temporary Voice Design Home hero: a calm monochrome ribbon of seven voice-line waves, inspired
+ * by LottieFiles' Voice line | wave animation but slowed down and reduced in amplitude.
  */
-export function VoiceBarsHero({ active = true }: VoiceBarsHeroProps) {
+export function VoiceWaveHero({ active = true }: VoiceWaveHeroProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
   const { resolvedAppTheme } = useAppTheme();
@@ -72,7 +97,7 @@ export function VoiceBarsHero({ active = true }: VoiceBarsHeroProps) {
 
     const draw = () => {
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      renderVoiceBarsFrame(context, elapsedRef.current, inkColor);
+      renderVoiceWaveFrame(context, elapsedRef.current, inkColor);
     };
 
     const resize = () => {
@@ -181,11 +206,11 @@ export function VoiceBarsHero({ active = true }: VoiceBarsHeroProps) {
   return (
     <canvas
       ref={canvasRef}
-      data-testid="voice-bars-hero"
+      data-testid="voice-wave-hero"
       aria-hidden="true"
       width={LOGICAL_WIDTH * 2}
       height={LOGICAL_HEIGHT * 2}
-      className="block h-auto w-full max-w-(--tq-layout-home-hero-voice-bars-max-width)"
+      className="block h-auto w-full max-w-(--tq-layout-home-hero-voice-wave-max-width)"
     />
   );
 }
