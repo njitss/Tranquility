@@ -35,6 +35,8 @@ export function createFakeReaderPort(
   let goToGate: Promise<void> | null = null;
   let goToError: Error | null = null;
   let goToEmptyDocument = false;
+  let goToLanguageOverride: { value: string | null } | null = null;
+  let failLiveExtraction = false;
 
   const isLiveRange = (sectionIndex: number, range: Range | null): boolean =>
     Boolean(range && range.startContainer.ownerDocument === docs[sectionIndex]);
@@ -55,8 +57,13 @@ export function createFakeReaderPort(
     },
     getSectionCount: () => docs.length,
     getBookLanguage: () => bookLang,
-    getCfiForRange: (sectionIndex, range) =>
-      `epubcfi(/6/${(sectionIndex + 1) * 2}!/4/${range.startOffset}:${range.endOffset})` as EpubCfi,
+    getCfiForRange: (sectionIndex, range) => {
+      if (failLiveExtraction && range.startContainer.ownerDocument === docs[sectionIndex]) {
+        failLiveExtraction = false;
+        throw new Error("live extraction failed");
+      }
+      return `epubcfi(/6/${(sectionIndex + 1) * 2}!/4/${range.startOffset}:${range.endOffset})` as EpubCfi;
+    },
     setTransientHighlight: (sectionIndex, range) => {
       highlighted.push({
         sectionIndex,
@@ -103,10 +110,12 @@ export function createFakeReaderPort(
         return null;
       }
       currentIndex = sectionIndex;
+      const languageOverride = goToLanguageOverride;
+      goToLanguageOverride = null;
       return {
         index: sectionIndex,
         doc,
-        language: doc.documentElement.lang || bookLang,
+        language: languageOverride ? languageOverride.value : doc.documentElement.lang || bookLang,
       };
     },
     loadSectionDocument: async (sectionIndex) => {
@@ -147,6 +156,12 @@ export function createFakeReaderPort(
     },
     returnEmptyLiveSectionOnNextGoTo: () => {
       goToEmptyDocument = true;
+    },
+    setNextGoToSectionLanguage: (language: string | null) => {
+      goToLanguageOverride = { value: language };
+    },
+    failNextLiveSectionExtraction: () => {
+      failLiveExtraction = true;
     },
   };
 }

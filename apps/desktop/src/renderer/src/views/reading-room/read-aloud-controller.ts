@@ -1647,14 +1647,16 @@ export class ReadingRoomReadAloudController {
               return;
             }
             if (navigated) {
-              const fresh = this.extractForSection(
-                next.sectionIndex,
-                navigated.doc,
-                navigated.language,
-              );
+              const liveLanguage = navigated.language ?? next.language;
+              let fresh: ReadAloudSentence[] = [];
+              try {
+                fresh = this.extractForSection(next.sectionIndex, navigated.doc, liveLanguage);
+              } catch {
+                // Keep probed sentences if live extraction fails.
+              }
               if (fresh.length > 0) {
                 sentences = fresh;
-                language = this.resolveSectionLanguage(navigated.language ?? next.language);
+                language = this.resolveSectionLanguage(liveLanguage);
               }
             }
           }
