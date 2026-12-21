@@ -122,6 +122,21 @@ describe("Home hero artwork components", () => {
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
   });
 
+  it("pauses an active hero animation while the document is hidden and resumes when visible", () => {
+    const { unmount } = renderWithTheme(<AureliusHero active />);
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(2);
+
+    unmount();
+  });
+
   it("draws the five calm Voice Bars, loops while active, and pauses when inactive or reduced motion", () => {
     const { unmount } = renderWithTheme(<VoiceBarsHero active />);
 

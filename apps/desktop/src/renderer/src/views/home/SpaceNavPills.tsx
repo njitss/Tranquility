@@ -1,7 +1,22 @@
-import { AudioLines, Button, Icon, Library, Sparkles, Tooltip } from "@tranquility/design-system";
+import {
+  AudioLines,
+  Button,
+  Icon,
+  Library,
+  Sparkles,
+  Tooltip,
+  cn,
+} from "@tranquility/design-system";
 import type { Book } from "@tranquility/shared";
 import { ContinueReadingHoverCard } from "./ContinueReadingHoverCard.js";
 import type { HomeHeroId } from "./heroes/HomeHero.js";
+
+const SPACE_PILL_CLASS =
+  "inline-flex items-center gap-2 rounded-full border border-outline-variant px-5 py-2.5 font-label text-label-lg text-on-surface";
+const INTERACTIVE_SPACE_PILL_CLASS = cn(
+  SPACE_PILL_CLASS,
+  "bg-surface-container-low transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-surface-container",
+);
 
 export interface SpaceNavPillsProps {
   continueBook: Book | null;
@@ -37,7 +52,7 @@ export function SpaceNavPills({
           variant="secondary"
           size="unstyled"
           onClick={onOpenLibrary}
-          className="inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-low px-5 py-2.5 font-label text-label-lg text-on-surface transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-surface-container"
+          className={INTERACTIVE_SPACE_PILL_CLASS}
         >
           <Icon icon={Library} size="md" className="text-primary" />
           <span>Library</span>
@@ -58,7 +73,7 @@ export function SpaceNavPills({
         onClick={onOpenVoiceDesign}
         onMouseEnter={() => onPreviewHero("voice-design")}
         onFocus={() => onPreviewHero("voice-design")}
-        className="inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-low px-5 py-2.5 font-label text-label-lg text-on-surface transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-surface-container"
+        className={INTERACTIVE_SPACE_PILL_CLASS}
       >
         <Icon icon={AudioLines} size="md" className="text-primary" />
         <span>Voice Design</span>
@@ -71,7 +86,7 @@ export function SpaceNavPills({
           aria-disabled="true"
           onMouseEnter={() => onPreviewHero("aurelius-ai")}
           onFocus={() => onPreviewHero("aurelius-ai")}
-          className="inline-flex cursor-not-allowed items-center gap-2 rounded-full border border-outline-variant bg-surface-container-low px-5 py-2.5 font-label text-label-lg text-on-surface opacity-55"
+          className={cn(SPACE_PILL_CLASS, "cursor-not-allowed bg-surface-container-low opacity-55")}
         >
           <Icon icon={Sparkles} size="md" className="text-primary" />
           <span>Aurelius AI</span>

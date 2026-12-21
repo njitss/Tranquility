@@ -29,21 +29,30 @@ export function HomeHero({ hero }: HomeHeroProps) {
       <div
         data-testid="home-hero-hankies"
         aria-hidden={hero !== "hankies"}
-        className={cn(HERO_LAYER_CLASS, hero === "hankies" ? "opacity-100" : "opacity-0")}
+        className={cn(
+          HERO_LAYER_CLASS,
+          hero === "hankies" ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
         <ClothWireframeHero active={hero === "hankies"} />
       </div>
       <div
         data-testid="home-hero-voice-design"
         aria-hidden={hero !== "voice-design"}
-        className={cn(HERO_LAYER_CLASS, hero === "voice-design" ? "opacity-100" : "opacity-0")}
+        className={cn(
+          HERO_LAYER_CLASS,
+          hero === "voice-design" ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
         <VoiceBarsHero active={hero === "voice-design"} />
       </div>
       <div
         data-testid="home-hero-aurelius"
         aria-hidden={hero !== "aurelius-ai"}
-        className={cn(HERO_LAYER_CLASS, hero === "aurelius-ai" ? "opacity-100" : "opacity-0")}
+        className={cn(
+          HERO_LAYER_CLASS,
+          hero === "aurelius-ai" ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
         <AureliusHero active={hero === "aurelius-ai"} />
       </div>

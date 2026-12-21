@@ -203,24 +203,34 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
       return;
     }
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotionQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let reducedMotion = reducedMotionQuery?.matches ?? false;
+    let pageVisible = typeof document === "undefined" || !document.hidden;
     const pointer: PointerState = { x: -9999, y: -9999, active: false };
     let disposed = false;
     let rafId = 0;
     let inView = true;
-    let lastTimestamp: number | null = null;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = LOGICAL_WIDTH * dpr;
-    canvas.height = LOGICAL_HEIGHT * dpr;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const draw = () => {
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       renderSculptureFrame(context, timeRef.current, pointer, inkColor);
+    };
+
+    const resize = () => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelWidth = LOGICAL_WIDTH * dpr;
+      const pixelHeight = LOGICAL_HEIGHT * dpr;
+      if (canvas.width !== pixelWidth) {
+        canvas.width = pixelWidth;
+      }
+      if (canvas.height !== pixelHeight) {
+        canvas.height = pixelHeight;
+      }
+      draw();
     };
 
     const handleMouseMove = (event: MouseEvent) => {
@@ -243,33 +253,63 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
       }
     };
 
-    const tick = (now: number) => {
+    const tick = () => {
       rafId = 0;
-      if (disposed || reducedMotion || !inView) {
+      if (disposed || reducedMotion || !inView || !pageVisible) {
         return;
       }
-      if (lastTimestamp === null) {
-        lastTimestamp = now;
-      }
-      lastTimestamp = now;
       draw();
       timeRef.current += TIME_STEP;
       rafId = requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
-      if (disposed || reducedMotion || !inView || rafId !== 0) {
+      if (disposed || reducedMotion || !inView || !pageVisible || rafId !== 0) {
         return;
       }
-      lastTimestamp = null;
       rafId = requestAnimationFrame(tick);
     };
 
-    draw();
+    const pauseLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible) {
+        startLoop();
+      } else {
+        pauseLoop();
+      }
+    };
+
+    const handleReducedMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches;
+      if (reducedMotion) {
+        pauseLoop();
+        draw();
+      } else {
+        startLoop();
+      }
+    };
+
+    resize();
     startLoop();
 
     canvas.addEventListener("mousemove", handleMouseMove);
     canvas.addEventListener("mouseleave", handleMouseLeave);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    reducedMotionQuery?.addEventListener("change", handleReducedMotionChange);
+    window.addEventListener("resize", resize);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(canvas);
+    }
 
     let intersectionObserver: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== "undefined") {
@@ -281,9 +321,8 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
         inView = entry.isIntersecting;
         if (inView) {
           startLoop();
-        } else if (rafId !== 0) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
+        } else {
+          pauseLoop();
         }
       });
       intersectionObserver.observe(canvas);
@@ -291,11 +330,13 @@ export function AureliusHero({ active = true }: AureliusHeroProps) {
 
     return () => {
       disposed = true;
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId);
-      }
+      pauseLoop();
       canvas.removeEventListener("mousemove", handleMouseMove);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      reducedMotionQuery?.removeEventListener("change", handleReducedMotionChange);
+      window.removeEventListener("resize", resize);
+      resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
     };
   }, [active, inkColor]);

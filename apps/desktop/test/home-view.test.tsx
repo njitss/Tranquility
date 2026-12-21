@@ -113,17 +113,23 @@ describe("HomeView", () => {
   });
 
   it("switches the hero to the last hovered or focused pill and resets to Hankies on remount", () => {
-    const { unmount } = renderHomeView();
+    const book = TEST_BOOKS[0];
+    if (!book) {
+      throw new Error("Expected TEST_BOOKS fixture");
+    }
+    const { unmount } = renderHomeView({ continueBook: book });
 
     const library = screen.getByRole("button", { name: "Library" });
     const voiceDesign = screen.getByRole("button", { name: "Voice Design" });
     const aureliusAi = screen.getByRole("button", { name: "Aurelius AI" });
+    const continueReadingPopover = screen.getByTestId("home-continue-reading-popover");
     const activeHero = () => screen.getByTestId("home-hero").getAttribute("data-active-hero");
 
     expect(activeHero()).toBe("hankies");
 
     fireEvent.mouseEnter(voiceDesign);
     expect(activeHero()).toBe("voice-design");
+    expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
     fireEvent.mouseLeave(voiceDesign);
     expect(activeHero()).toBe("voice-design");
 
@@ -139,6 +145,7 @@ describe("HomeView", () => {
 
     fireEvent.focus(voiceDesign);
     expect(activeHero()).toBe("voice-design");
+    expect(continueReadingPopover).toHaveClass("opacity-0", "pointer-events-none");
     fireEvent.blur(voiceDesign);
     expect(activeHero()).toBe("voice-design");
 
@@ -146,6 +153,11 @@ describe("HomeView", () => {
     expect(activeHero()).toBe("aurelius-ai");
     fireEvent.blur(aureliusAi);
     expect(activeHero()).toBe("aurelius-ai");
+
+    fireEvent.focus(library);
+    expect(activeHero()).toBe("hankies");
+    fireEvent.blur(library);
+    expect(activeHero()).toBe("hankies");
 
     unmount();
     renderHomeView();

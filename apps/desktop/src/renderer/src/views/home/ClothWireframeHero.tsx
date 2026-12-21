@@ -233,11 +233,12 @@ export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = 
       return;
     }
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
+    const reducedMotionQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let reducedMotion = reducedMotionQuery?.matches ?? false;
+    let pageVisible = typeof document === "undefined" || !document.hidden;
     let disposed = false;
     let rafId = 0;
     let inView = true;
@@ -276,7 +277,7 @@ export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = 
 
     const tick = (now: number) => {
       rafId = 0;
-      if (disposed || reducedMotion || !inView) {
+      if (disposed || reducedMotion || !inView || !pageVisible) {
         return;
       }
       if (lastTimestamp === null) {
@@ -290,17 +291,46 @@ export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = 
     };
 
     const startLoop = () => {
-      if (disposed || reducedMotion || !inView || rafId !== 0) {
+      if (disposed || reducedMotion || !inView || !pageVisible || rafId !== 0) {
         return;
       }
       lastTimestamp = null;
       rafId = requestAnimationFrame(tick);
     };
 
+    const pauseLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      pageVisible = !document.hidden;
+      if (pageVisible) {
+        startLoop();
+      } else {
+        pauseLoop();
+      }
+    };
+
+    const handleReducedMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches;
+      if (reducedMotion) {
+        pauseLoop();
+        draw();
+      } else {
+        startLoop();
+      }
+    };
+
     if (resize()) {
       draw();
     }
     startLoop();
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    reducedMotionQuery?.addEventListener("change", handleReducedMotionChange);
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -319,9 +349,8 @@ export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = 
         inView = entry.isIntersecting;
         if (inView) {
           startLoop();
-        } else if (rafId !== 0) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
+        } else {
+          pauseLoop();
         }
       });
       intersectionObserver.observe(canvas);
@@ -329,9 +358,9 @@ export function ClothWireframeHero({ active = true }: ClothWireframeHeroProps = 
 
     return () => {
       disposed = true;
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId);
-      }
+      pauseLoop();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      reducedMotionQuery?.removeEventListener("change", handleReducedMotionChange);
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
