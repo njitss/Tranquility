@@ -71,6 +71,7 @@ export function BookSelectionBar({
 
   const selectedCount = selectedBooks.length;
   const selectedBookLabel = `${selectedCount} selected ${selectedCount === 1 ? "book" : "books"}`;
+  const deleteLabel = selectedCount === 1 ? "Delete Book" : "Delete Books";
 
   useEffect(() => {
     if (!creatingCollection && !submittingCollection && restoreNewCollectionFocusRef.current) {
@@ -388,7 +389,7 @@ export function BookSelectionBar({
 
         <button
           type="button"
-          aria-label={`Delete Books for ${selectedBookLabel}`}
+          aria-label={`${deleteLabel} for ${selectedBookLabel}`}
           onClick={onDeleteBooks}
           className={cn(
             buttonVariants({ variant: "utility", size: "sm" }),
@@ -396,7 +397,7 @@ export function BookSelectionBar({
           )}
         >
           <Icon icon={Trash2} size="sm" />
-          <span>Delete Books</span>
+          <span>{deleteLabel}</span>
         </button>
 
         <button

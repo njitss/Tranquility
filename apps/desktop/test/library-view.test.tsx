@@ -2,7 +2,15 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   Book,
@@ -2250,7 +2258,7 @@ describe("LibraryView", () => {
     expect(spies.listCollections).not.toHaveBeenCalled();
   });
 
-  it("confirms Remove Book in BookOptionsMenu and removes the book from the Library", async () => {
+  it("deletes immediately from BookOptionsMenu with Delete Book wording, undo, and non-blocking errors", async () => {
     const { repository, spies } = createFakeRepository();
     const onOpenBook = vi.fn();
 
@@ -2260,31 +2268,285 @@ describe("LibraryView", () => {
 
     const card = await screen.findByRole("article", { name: "Harbor Sketches" });
     fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    expect(within(menu).queryByRole("button", { name: /Remove Book/i })).not.toBeInTheDocument();
+    const deleteMenuButton = within(menu).getByRole("button", { name: "Delete Book" });
+    fireEvent.click(deleteMenuButton);
 
-    const removeMenuBtn = await screen.findByRole("button", { name: /Remove Book/i });
-    fireEvent.click(removeMenuBtn);
-
-    const confirmDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: /^Remove$/i }));
-
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await vi.waitFor(() => {
-      expect(spies.removeBook).toHaveBeenCalledWith("book-sample-2");
+      expect(spies.removeBooks).toHaveBeenCalledWith(["book-sample-2"]);
     });
+    expect(spies.removeBook).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
     });
+    const undoBanner = await screen.findByRole("status");
+    expect(undoBanner).toHaveTextContent("Deleted 1 book.");
+    fireEvent.click(within(undoBanner).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("article", { name: "Harbor Sketches" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
 
-    // Failed removeBook -> closes dialog and shows non-blocking error banner
-    spies.removeBook.mockRejectedValueOnce(new Error("Disk write failed"));
+    // Failed batch delete -> closes menu and shows non-blocking error banner
+    spies.removeBooks.mockRejectedValueOnce(new Error("Disk write failed"));
     const secondCard = screen.getByRole("article", { name: "Paper and Ink" });
     fireEvent.click(within(secondCard).getByRole("button", { name: "Book options" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Remove Book/i }));
-    const secondDialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
-    fireEvent.click(within(secondDialog).getByRole("button", { name: /^Remove$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Book" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/Unable to remove book/i);
+    expect(alert).toHaveTextContent(/Unable to delete book/i);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("opens Book options at the pointer on right-click, clears prior selection for an unselected book, and targets just that book", async () => {
+    const { repository } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    const harborCard = screen.getByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "2 selected",
+    );
+
+    const contextEvent = createEvent.contextMenu(harborCard, { clientX: 140, clientY: 90 });
+    fireEvent(harborCard, contextEvent);
+    expect(contextEvent.defaultPrevented).toBe(true);
+
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    expect(menu).toHaveStyle({ left: "140px", top: "90px" });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+    expect(within(menu).getByRole("button", { name: "Open in Reading Room" })).not.toBeDisabled();
+    expect(within(menu).getByRole("button", { name: "Edit Book Details" })).not.toBeDisabled();
+    expect(within(menu).getByRole("button", { name: "Delete Book" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Delete Books" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(menu).getByRole("button", { name: "Open in Reading Room" }));
+    expect(onOpenBook).toHaveBeenCalledWith("book-sample-2");
+    expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+  });
+
+  it("opens Edit Book Details from the right-click menu for a single book", async () => {
+    const { repository } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const card = await screen.findByRole("article", { name: "Harbor Sketches" });
+    fireEvent.contextMenu(card, { clientX: 40, clientY: 50 });
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Edit Book Details" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit Book Details" });
+    expect(within(dialog).getByLabelText("Title")).toHaveValue("Harbor Sketches");
+    expect(screen.queryByRole("dialog", { name: "Book options" })).not.toBeInTheDocument();
+  });
+
+  it("right-clicks a selected multi-selection, disables single-book actions, and deletes all selected books immediately with undo", async () => {
+    const { repository, spies } = createFakeRepository();
+    const onOpenBook = vi.fn();
+
+    render(
+      <LibraryView repository={repository} activeCollectionId={null} onOpenBook={onOpenBook} />,
+    );
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+
+    const contextEvent = createEvent.contextMenu(lanternsCard, { clientX: 52, clientY: 64 });
+    fireEvent(lanternsCard, contextEvent);
+    expect(contextEvent.defaultPrevented).toBe(true);
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    expect(menu).toHaveStyle({ left: "52px", top: "64px" });
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "2 selected",
+    );
+
+    const openButton = within(menu).getByRole("button", { name: "Open in Reading Room" });
+    const editButton = within(menu).getByRole("button", { name: "Edit Book Details" });
+    expect(openButton).toBeDisabled();
+    expect(editButton).toBeDisabled();
+    fireEvent.click(openButton);
+    fireEvent.click(editButton);
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Edit Book Details" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Delete Book" })).not.toBeInTheDocument();
+    const deleteBooksButton = within(menu).getByRole("button", { name: "Delete Books" });
+    expect(deleteBooksButton).not.toBeDisabled();
+    fireEvent.click(deleteBooksButton);
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(spies.removeBooks).toHaveBeenCalledWith(["book-sample-1", "book-sample-4"]);
+    });
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("article", { name: "Lanterns at Dusk" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("toolbar", { name: "Book selection actions" }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent("Deleted 2 books.");
+
+    fireEvent.keyDown(document, { key: "z", metaKey: true });
+    await vi.waitFor(() => {
+      expect(spies.undoLastBookRemoval).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByRole("article", { name: "Lanterns at Dusk" })).toBeInTheDocument();
+    expect(await screen.findByRole("article", { name: "Paper and Ink" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("uses tri-state Collection membership in the right-click multi-selection menu, keeps it open, and recovers from errors", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    const lanternsCard = await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    const paperCard = screen.getByRole("article", { name: "Paper and Ink" });
+    const harborCard = screen.getByRole("article", { name: "Harbor Sketches" });
+    fireEvent.click(within(lanternsCard).getByRole("button", { name: /Lanterns at Dusk by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(paperCard).getByRole("button", { name: /Paper and Ink by / }), {
+      metaKey: true,
+    });
+    fireEvent.click(within(harborCard).getByRole("button", { name: /Harbor Sketches by / }), {
+      metaKey: true,
+    });
+
+    fireEvent.contextMenu(lanternsCard, { clientX: 40, clientY: 50 });
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Add to Collection" }));
+    const collectionMenu = await screen.findByRole("dialog", { name: "Add to Collection" });
+
+    const mixedFieldNotes = within(collectionMenu).getByRole("checkbox", {
+      name: "Add missing selected books to Field Notes",
+    });
+    expect(mixedFieldNotes).toHaveAttribute("aria-checked", "mixed");
+    const mixedCraft = within(collectionMenu).getByRole("checkbox", {
+      name: "Add missing selected books to Craft & Design",
+    });
+    expect(mixedCraft).toHaveAttribute("aria-checked", "mixed");
+
+    fireEvent.click(mixedFieldNotes);
+    await vi.waitFor(() => {
+      expect(spies.assignBooksToCollection).toHaveBeenCalledWith(["book-sample-2"], "col-alpha");
+    });
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("checkbox", {
+          name: "Remove all selected books from Field Notes",
+        }),
+      ).toHaveAttribute("aria-checked", "true");
+    });
+    expect(menu).toBeInTheDocument();
+
+    spies.unassignBooksFromCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.click(
+      within(collectionMenu).getByRole("checkbox", {
+        name: "Remove all selected books from Field Notes",
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Unable to remove book from Collection/i,
+    );
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("checkbox", {
+          name: "Remove all selected books from Field Notes",
+        }),
+      ).toHaveAttribute("aria-disabled", "false");
+    });
+    expect(menu).toBeInTheDocument();
+    expect(collectionMenu).toBeInTheDocument();
+    expect(screen.getByRole("toolbar", { name: "Book selection actions" })).toHaveTextContent(
+      "3 selected",
+    );
+
+    fireEvent.click(
+      within(collectionMenu).getByRole("checkbox", {
+        name: "Remove all selected books from Field Notes",
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(spies.unassignBooksFromCollection).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("checkbox", {
+          name: "Add all selected books to Field Notes",
+        }),
+      ).toHaveAttribute("aria-checked", "false");
+    });
+    expect(menu).toBeInTheDocument();
+  });
+
+  it("opens Book options on right-click for a list row and keeps single-book Add to Collection open and retryable on failure", async () => {
+    const { repository, spies } = createFakeRepository();
+    render(<LibraryView repository={repository} activeCollectionId={null} onOpenBook={vi.fn()} />);
+
+    await screen.findByRole("article", { name: "Lanterns at Dusk" });
+    fireEvent.click(screen.getByRole("radio", { name: "Editorial list view" }));
+    const row = await screen.findByRole("listitem", { name: "Lanterns at Dusk" });
+    const contextEvent = createEvent.contextMenu(row, { clientX: 33, clientY: 77 });
+    fireEvent(row, contextEvent);
+    expect(contextEvent.defaultPrevented).toBe(true);
+    const menu = await screen.findByRole("dialog", { name: "Book options" });
+    expect(menu).toHaveStyle({ left: "33px", top: "77px" });
+    expect(within(menu).getByRole("button", { name: "Delete Book" })).toBeInTheDocument();
+
+    fireEvent.click(within(menu).getByRole("button", { name: "Add to Collection" }));
+    const collectionMenu = await screen.findByRole("dialog", { name: "Add to Collection" });
+    const removeFieldNotes = within(collectionMenu).getByRole("button", {
+      name: "Remove from Field Notes",
+    });
+    spies.unassignBookFromCollection.mockRejectedValueOnce(new Error("Disk write failed"));
+    fireEvent.click(removeFieldNotes);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Unable to remove book from Collection/i,
+    );
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+      ).toHaveAttribute("aria-disabled", "false");
+    });
+    expect(menu).toBeInTheDocument();
+    expect(collectionMenu).toBeInTheDocument();
+
+    fireEvent.click(
+      within(collectionMenu).getByRole("button", { name: "Remove from Field Notes" }),
+    );
+    await vi.waitFor(() => {
+      expect(spies.unassignBookFromCollection).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
+      expect(
+        within(collectionMenu).getByRole("button", { name: "Add to Field Notes" }),
+      ).toBeInTheDocument();
+    });
+    expect(menu).toBeInTheDocument();
   });
 
   it("renders direct books first and immediate child Collection sections in creation order with counts and all direct-book previews", async () => {
@@ -2812,9 +3074,9 @@ describe("LibraryView", () => {
     fireEvent.click(bookButton, { metaKey: true });
     const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
     const deleteBooksButton = within(bar).getByRole("button", {
-      name: "Delete Books for 1 selected book",
+      name: "Delete Book for 1 selected book",
     });
-    expect(deleteBooksButton).toHaveTextContent("Delete Books");
+    expect(deleteBooksButton).toHaveTextContent("Delete Book");
 
     bookButton.focus();
     fireEvent.keyDown(document, { key: "Backspace" });
@@ -2822,7 +3084,7 @@ describe("LibraryView", () => {
       name: "Delete “Lanterns at Dusk”?",
     });
     expect(dialog).toHaveTextContent(
-      "This removes the book and its annotations from your Library. You can re-import the EPUB file later.",
+      "This deletes the book and its annotations from your Library. You can re-import the EPUB file later.",
     );
     const cancelButton = within(dialog).getByRole("button", { name: "Cancel" });
     expect(cancelButton).toHaveFocus();
@@ -2913,7 +3175,7 @@ describe("LibraryView", () => {
     fireEvent.keyDown(document, { key: "Delete" });
     const dialog = await screen.findByRole("alertdialog", { name: "Delete 2 books?" });
     expect(dialog).toHaveTextContent(
-      "This removes 2 books and their annotations from your Library. You can re-import the EPUB files later.",
+      "This deletes 2 books and their annotations from your Library. You can re-import the EPUB files later.",
     );
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -2965,7 +3227,7 @@ describe("LibraryView", () => {
       metaKey: true,
     });
     const bar = screen.getByRole("toolbar", { name: "Book selection actions" });
-    fireEvent.click(within(bar).getByRole("button", { name: /Delete Books for/ }));
+    fireEvent.click(within(bar).getByRole("button", { name: /Delete Book for/ }));
     const dialog = await screen.findByRole("alertdialog", {
       name: "Delete “Lanterns at Dusk”?",
     });
@@ -3068,7 +3330,7 @@ describe("LibraryView", () => {
     });
     fireEvent.click(
       within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
-        name: /Delete Books for/,
+        name: /Delete Book for/,
       }),
     );
     let dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
@@ -3129,7 +3391,7 @@ describe("LibraryView", () => {
     });
     fireEvent.click(
       within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
-        name: /Delete Books for/,
+        name: /Delete Book for/,
       }),
     );
     const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
@@ -3167,7 +3429,7 @@ describe("LibraryView", () => {
     });
     fireEvent.click(
       within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
-        name: /Delete Books for/,
+        name: /Delete Book for/,
       }),
     );
     const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
@@ -3211,7 +3473,7 @@ describe("LibraryView", () => {
     });
     fireEvent.click(
       within(screen.getByRole("toolbar", { name: "Book selection actions" })).getByRole("button", {
-        name: /Delete Books for/,
+        name: /Delete Book for/,
       }),
     );
     const dialog = await screen.findByRole("alertdialog", { name: "Delete “Paper and Ink”?" });
@@ -3228,7 +3490,7 @@ describe("LibraryView", () => {
     expect(screen.queryByRole("article", { name: "Paper and Ink" })).not.toBeInTheDocument();
   });
 
-  it("keeps single Remove Book success when the refresh callback rejects", async () => {
+  it("keeps single Delete Book success when the refresh callback rejects", async () => {
     const { repository } = createFakeRepository();
     const onLibraryMutated = vi.fn().mockRejectedValueOnce(new Error("Refresh failed"));
     render(
@@ -3242,13 +3504,12 @@ describe("LibraryView", () => {
 
     const card = await screen.findByRole("article", { name: "Harbor Sketches" });
     fireEvent.click(within(card).getByRole("button", { name: "Book options" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Remove Book/i }));
-    const dialog = await screen.findByRole("alertdialog", { name: /Remove Book/i });
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Remove$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Book" }));
     await vi.waitFor(() => {
       expect(screen.queryByRole("article", { name: "Harbor Sketches" })).not.toBeInTheDocument();
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent("Deleted 1 book.");
     expect(onLibraryMutated).toHaveBeenCalledTimes(1);
   });
 

@@ -1,5 +1,5 @@
 import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
-import type { DragEvent } from "react";
+import type { DragEvent, MouseEvent } from "react";
 import { BookGridCard } from "./BookGridCard.js";
 import { BookListRow } from "./BookListRow.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
@@ -9,16 +9,26 @@ export interface BookCollectionProps {
   viewMode: LibraryViewMode;
   collections: readonly Collection[];
   selectedBookIds: ReadonlySet<string>;
+  selectedBooks: readonly Book[];
   onToggleSelected: (bookId: string) => void;
+  onBookContextMenu: (book: Book, event: MouseEvent<HTMLElement>) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
+  onAssignBooksToCollection: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onUnassignBooksFromCollection: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
   onCreateCollection: (
     name: string,
     icon?: CollectionIcon | null,
   ) => Promise<Collection> | Collection;
   onUpdateBook: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
-  onRemoveBook: (bookId: string) => Promise<void> | void;
+  onDeleteBooks: (bookIds: readonly string[]) => Promise<void> | void;
   onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
   primaryColor?: string;
@@ -29,13 +39,17 @@ export function BookCollection({
   viewMode,
   collections,
   selectedBookIds,
+  selectedBooks,
   onToggleSelected,
+  onBookContextMenu,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onAssignBooksToCollection,
+  onUnassignBooksFromCollection,
   onCreateCollection,
   onUpdateBook,
-  onRemoveBook,
+  onDeleteBooks,
   onDragStart,
   onDragEnd,
   primaryColor,
@@ -51,13 +65,17 @@ export function BookCollection({
           book={book}
           collections={collections}
           selected={selectedBookIds.has(book.id)}
+          selectedBooks={selectedBooks}
           onToggleSelected={onToggleSelected}
+          onBookContextMenu={onBookContextMenu}
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
+          onAssignBooksToCollection={onAssignBooksToCollection}
+          onUnassignBooksFromCollection={onUnassignBooksFromCollection}
           onCreateCollection={onCreateCollection}
           onUpdateBook={onUpdateBook}
-          onRemoveBook={onRemoveBook}
+          onDeleteBooks={onDeleteBooks}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           primaryColor={primaryColor}
@@ -79,13 +97,17 @@ export function BookCollection({
             book={book}
             collections={collections}
             selected={selectedBookIds.has(book.id)}
+            selectedBooks={selectedBooks}
             onToggleSelected={onToggleSelected}
+            onBookContextMenu={onBookContextMenu}
             onOpenBook={onOpenBook}
             onAssignCollection={onAssignCollection}
             onUnassignCollection={onUnassignCollection}
+            onAssignBooksToCollection={onAssignBooksToCollection}
+            onUnassignBooksFromCollection={onUnassignBooksFromCollection}
             onCreateCollection={onCreateCollection}
             onUpdateBook={onUpdateBook}
-            onRemoveBook={onRemoveBook}
+            onDeleteBooks={onDeleteBooks}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             primaryColor={primaryColor}

@@ -9,10 +9,21 @@ import type {
   UpdateBookInput,
 } from "@tranquility/shared";
 import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
-import { type DragEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CollectionIcon as CollectionIconRenderer } from "../components/CollectionIcon.js";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookCollection } from "./library/BookCollection.js";
+import { BookDetailsModal } from "./library/BookDetailsModal.js";
+import { BookOptionsMenu } from "./library/BookOptionsMenu.js";
 import { BookSelectionBar } from "./library/BookSelectionBar.js";
 import { ChildCollectionSection } from "./library/ChildCollectionSection.js";
 import { CollectionBreadcrumb } from "./library/CollectionBreadcrumb.js";
@@ -124,6 +135,13 @@ export function LibraryView({
     singleTitle: string | null;
   } | null>(null);
   const [deletingBooks, setDeletingBooks] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    id: number;
+    bookId: string;
+    book: Book;
+    point: { x: number; y: number };
+  } | null>(null);
+  const [editingBook, setEditingBook] = useState<Book | null>(null);
   const [localUndoNotice, setLocalUndoNotice] = useState<LibraryUndoNotice | null>(null);
   const undoNotice = onUndoNoticeChange ? (controlledUndoNotice ?? null) : localUndoNotice;
   const setUndoNotice = useCallback(
@@ -144,6 +162,7 @@ export function LibraryView({
   );
   const undoInFlightRef = useRef(false);
   const focusLibraryAfterDeleteRef = useRef(false);
+  const contextMenuSeqRef = useRef(0);
   const collectionsSeqRef = useRef(0);
   const booksSeqRef = useRef(0);
   const librarySectionRef = useRef<HTMLElement | null>(null);
@@ -286,7 +305,9 @@ export function LibraryView({
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest("[data-book-item='true'], [data-book-selection-bar='true']")
+        target.closest(
+          "[data-book-item='true'], [data-book-selection-bar='true'], [data-book-options-menu='true']",
+        )
       ) {
         return;
       }
@@ -449,35 +470,44 @@ export function LibraryView({
     }
   };
 
-  const handleRemoveBook = async (bookId: string) => {
-    setFeedback(null);
-    try {
-      await repository.removeBook(bookId);
-    } catch {
-      setFeedback({
-        tone: "error",
-        badge: "Error",
-        message: "Unable to remove book from Library.",
-      });
-      return;
-    }
-    setUndoNotice(null);
-    setBooks((prev) => prev.filter((book) => book.id !== bookId));
-    setAllBooks((prev) => prev.filter((book) => book.id !== bookId));
-    setSelectedBookIds((previous) => {
-      if (!previous.has(bookId)) {
-        return previous;
+  const deleteBooks = useCallback(
+    async (bookIds: readonly string[]) => {
+      if (bookIds.length === 0) {
+        return;
       }
-      const next = new Set(previous);
-      next.delete(bookId);
-      return next;
-    });
-    try {
-      await onLibraryMutated?.();
-    } catch {
-      // Library refresh is best-effort after a committed removal.
-    }
-  };
+      setFeedback(null);
+      try {
+        await repository.removeBooks(bookIds);
+      } catch {
+        setFeedback({
+          tone: "error",
+          badge: "Error",
+          message:
+            bookIds.length === 1
+              ? "Unable to delete book from Library."
+              : "Unable to delete selected books.",
+        });
+        return;
+      }
+      const removedIds = new Set(bookIds);
+      setBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
+      setAllBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
+      clearBookSelection();
+      setUndoNotice({
+        bookIds: [...bookIds],
+        count: bookIds.length,
+        busy: false,
+        dismissed: false,
+      });
+      focusLibraryAfterDeleteRef.current = true;
+      try {
+        await onLibraryMutated?.();
+      } catch {
+        // Library refresh is best-effort after a committed removal.
+      }
+    },
+    [repository, clearBookSelection, onLibraryMutated, setUndoNotice],
+  );
 
   const clearUndoNoticeForRestoredBooks = (bookIds: readonly string[]) => {
     if (bookIds.length === 0) {
@@ -745,17 +775,51 @@ export function LibraryView({
     onBookDragEnd?.();
   }, [onBookDragEnd]);
 
+  const handleBookContextMenu = useCallback(
+    (book: Book, event: ReactMouseEvent<HTMLElement>) => {
+      event.preventDefault();
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("[role='dialog'], [role='alertdialog']") !== null
+      ) {
+        return;
+      }
+      if (!selectedBookIds.has(book.id)) {
+        clearBookSelection();
+      }
+      contextMenuSeqRef.current += 1;
+      setContextMenu({
+        id: contextMenuSeqRef.current,
+        bookId: book.id,
+        book,
+        point: { x: event.clientX, y: event.clientY },
+      });
+    },
+    [clearBookSelection, selectedBookIds],
+  );
+
+  const contextMenuBook = contextMenu
+    ? (allBooks.find((entry) => entry.id === contextMenu.bookId) ??
+      books.find((entry) => entry.id === contextMenu.bookId) ??
+      contextMenu.book)
+    : null;
+
   const bookCollectionProps = {
     viewMode,
     collections,
     selectedBookIds,
+    selectedBooks,
     onToggleSelected: toggleBookSelection,
+    onBookContextMenu: handleBookContextMenu,
     onOpenBook: handleOpenBook,
     onAssignCollection: handleAssignCollection,
     onUnassignCollection: handleUnassignCollection,
+    onAssignBooksToCollection: handleBulkAssignCollection,
+    onUnassignBooksFromCollection: handleBulkUnassignCollection,
     onCreateCollection: handleCreateCollection,
     onUpdateBook: handleUpdateBook,
-    onRemoveBook: handleRemoveBook,
+    onDeleteBooks: deleteBooks,
     onDragStart: handleBookDragStart,
     onDragEnd: handleBookDragEnd,
     primaryColor,
@@ -807,46 +871,13 @@ export function LibraryView({
       return;
     }
     setDeletingBooks(true);
-    setFeedback(null);
     try {
-      try {
-        await repository.removeBooks(request.bookIds);
-      } catch {
-        setFeedback({
-          tone: "error",
-          badge: "Error",
-          message: "Unable to delete selected books.",
-        });
-        return;
-      }
-      const removedIds = new Set(request.bookIds);
-      setBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
-      setAllBooks((prev) => prev.filter((book) => !removedIds.has(book.id)));
-      clearBookSelection();
-      setUndoNotice({
-        bookIds: request.bookIds,
-        count: request.count,
-        busy: false,
-        dismissed: false,
-      });
-      focusLibraryAfterDeleteRef.current = true;
-      try {
-        await onLibraryMutated?.();
-      } catch {
-        // Library refresh is best-effort after a committed removal.
-      }
+      await deleteBooks(request.bookIds);
     } finally {
       setDeletingBooks(false);
       setDeleteRequest(null);
     }
-  }, [
-    deleteRequest,
-    deletingBooks,
-    repository,
-    clearBookSelection,
-    onLibraryMutated,
-    setUndoNotice,
-  ]);
+  }, [deleteRequest, deletingBooks, deleteBooks]);
 
   useEffect(() => {
     if (!focusLibraryAfterDeleteRef.current || deleteRequest || selectedBookIds.size > 0) {
@@ -1063,6 +1094,41 @@ export function LibraryView({
         )}
       </div>
 
+      {contextMenu && contextMenuBook ? (
+        <BookOptionsMenu
+          key={contextMenu.id}
+          book={contextMenuBook}
+          collections={collections}
+          selected={selectedBookIds.has(contextMenuBook.id)}
+          selectedBooks={selectedBooks}
+          onOpenBook={handleOpenBook}
+          onAssignCollection={handleAssignCollection}
+          onUnassignCollection={handleUnassignCollection}
+          onAssignBooksToCollection={handleBulkAssignCollection}
+          onUnassignBooksFromCollection={handleBulkUnassignCollection}
+          onCreateCollection={handleCreateCollection}
+          onUpdateBook={handleUpdateBook}
+          onEditBook={setEditingBook}
+          onDeleteBooks={deleteBooks}
+          contextMenuPoint={contextMenu.point}
+          onContextMenuClose={() => setContextMenu(null)}
+          showTrigger={false}
+        />
+      ) : null}
+
+      {editingBook ? (
+        <BookDetailsModal
+          book={editingBook}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingBook(null);
+            }
+          }}
+          onSave={handleUpdateBook}
+        />
+      ) : null}
+
       {deleteRequest ? (
         <Modal
           open
@@ -1095,8 +1161,8 @@ export function LibraryView({
               </Text>
               <Text variant="ui-md" tone="muted">
                 {deleteRequest.singleTitle !== null
-                  ? "This removes the book and its annotations from your Library. You can re-import the EPUB file later."
-                  : `This removes ${deleteRequest.count} books and their annotations from your Library. You can re-import the EPUB files later.`}
+                  ? "This deletes the book and its annotations from your Library. You can re-import the EPUB file later."
+                  : `This deletes ${deleteRequest.count} books and their annotations from your Library. You can re-import the EPUB files later.`}
               </Text>
             </div>
           </div>
