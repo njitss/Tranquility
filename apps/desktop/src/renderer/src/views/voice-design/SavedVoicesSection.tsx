@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Icon,
+  Text,
   VoiceOrb,
 } from "@tranquility/design-system";
 import type { CustomVoice } from "@tranquility/shared";
@@ -14,6 +15,11 @@ import {
   isCustomVoiceModelInstalled,
 } from "./provenance.js";
 
+export interface VoiceExportFeedback {
+  readonly tone: "status" | "error";
+  readonly message: string;
+}
+
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
   modelAvailability: CustomVoiceModelAvailability | null;
@@ -21,6 +27,8 @@ export interface SavedVoicesSectionProps {
   onToggle: () => void;
   isVoiceActive: (voice: CustomVoice) => boolean;
   onSelectVoice: (voice: CustomVoice) => void;
+  onExportVoice: (voice: CustomVoice) => void;
+  exportFeedback: VoiceExportFeedback | null;
 }
 
 export function SavedVoicesSection({
@@ -30,6 +38,8 @@ export function SavedVoicesSection({
   onToggle,
   isVoiceActive,
   onSelectVoice,
+  onExportVoice,
+  exportFeedback,
 }: SavedVoicesSectionProps) {
   return (
     <section
@@ -57,6 +67,16 @@ export function SavedVoicesSection({
       </Button>
 
       <div id="saved-voices-grid" hidden={!open}>
+        {exportFeedback ? (
+          <Text
+            role={exportFeedback.tone === "error" ? "alert" : "status"}
+            variant="ui-sm"
+            tone={exportFeedback.tone === "error" ? "error" : "muted"}
+            className="mb-1.5"
+          >
+            {exportFeedback.message}
+          </Text>
+        ) : null}
         {voices.length === 0 ? (
           <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
             No saved Custom Voices yet.
@@ -72,6 +92,7 @@ export function SavedVoicesSection({
                   modelAvailability={modelAvailability}
                   active={active}
                   onSelect={() => onSelectVoice(voice)}
+                  onExport={() => onExportVoice(voice)}
                 />
               );
             })}
@@ -87,6 +108,7 @@ export interface SavedVoiceCardProps {
   modelAvailability: CustomVoiceModelAvailability | null;
   active: boolean;
   onSelect: () => void;
+  onExport: () => void;
 }
 
 export function SavedVoiceCard({
@@ -94,53 +116,69 @@ export function SavedVoiceCard({
   modelAvailability,
   active,
   onSelect,
+  onExport,
 }: SavedVoiceCardProps) {
   const modelMissing = isCustomVoiceModelInstalled(voice.createdWith, modelAvailability) === false;
   return (
-    <Button
-      size="unstyled"
-      variant="utility"
-      type="button"
-      onClick={onSelect}
-      className="tq-voice-card w-full text-left p-2 flex items-center gap-2 group cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+    <div
+      role="group"
+      aria-label={`${voice.name} Custom Voice`}
+      className="tq-voice-card w-full p-2 flex items-center gap-2 group"
     >
-      <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
-        <VoiceOrb
-          palette={voice.orbPalette}
-          seed={voice.orbSeed}
-          resolution={96}
-          animate
-          className="w-8 h-8 block group-hover:scale-105 transition-transform duration-state-change"
-          aria-hidden="true"
-        />
-      </div>
-      <div className="flex flex-col gap-0 min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-1">
-          <span className="font-title text-label-lg leading-snug font-semibold text-on-surface truncate">
-            {voice.name}
+      <Button
+        size="unstyled"
+        variant="utility"
+        type="button"
+        onClick={onSelect}
+        className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-control"
+      >
+        <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
+          <VoiceOrb
+            palette={voice.orbPalette}
+            seed={voice.orbSeed}
+            resolution={96}
+            animate
+            className="w-8 h-8 block group-hover:scale-105 transition-transform duration-state-change"
+            aria-hidden="true"
+          />
+        </div>
+        <div className="flex flex-col gap-0 min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className="font-title text-label-lg leading-snug font-semibold text-on-surface truncate">
+              {voice.name}
+            </span>
+            {active ? (
+              <span
+                aria-label="Active in Read-Aloud"
+                className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"
+              />
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1 text-on-surface-variant">
+            <LanguageFlag language={voice.language} className="w-3 h-3" />
+            <span className="font-ui text-ui-sm leading-tight truncate">
+              {getLanguageLabel(voice.language)}
+            </span>
+          </div>
+          <span className="font-ui text-ui-sm leading-tight text-on-surface-variant truncate">
+            {formatCustomVoiceProvenance(voice.createdWith)}
           </span>
-          {active ? (
-            <span
-              aria-label="Active in Read-Aloud"
-              className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"
-            />
+          {modelMissing ? (
+            <Badge variant="status" tone="warn" className="mt-1 self-start">
+              Model not installed
+            </Badge>
           ) : null}
         </div>
-        <div className="flex items-center gap-1 text-on-surface-variant">
-          <LanguageFlag language={voice.language} className="w-3 h-3" />
-          <span className="font-ui text-ui-sm leading-tight truncate">
-            {getLanguageLabel(voice.language)}
-          </span>
-        </div>
-        <span className="font-ui text-ui-sm leading-tight text-on-surface-variant truncate">
-          {formatCustomVoiceProvenance(voice.createdWith)}
-        </span>
-        {modelMissing ? (
-          <Badge variant="status" tone="warn" className="mt-1 self-start">
-            Model not installed
-          </Badge>
-        ) : null}
-      </div>
-    </Button>
+      </Button>
+      <Button
+        size="unstyled"
+        variant="utility"
+        type="button"
+        onClick={onExport}
+        className="shrink-0 rounded-control px-2 py-1 font-label text-label-md leading-tight"
+      >
+        Export
+      </Button>
+    </div>
   );
 }
