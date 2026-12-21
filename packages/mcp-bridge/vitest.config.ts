@@ -8,7 +8,10 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "text-summary", "html", "lcov", "json-summary"],
       include: ["src/**/*.ts"],
-      exclude: ["src/index.ts", // CLI composition entrypoint; server, client, and discovery are measured],
+      exclude: [
+        // CLI composition entrypoint; server, client, and discovery are measured.
+        "src/index.ts",
+      ],
       thresholds: { lines: 93, branches: 78, functions: 99, statements: 93 },
     },
   },
