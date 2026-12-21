@@ -170,7 +170,7 @@ function resolvePreviewFormatting(formatting: ReaderFormatting | null | undefine
 
 export function readerFormattingPresetLabel(formatting: ReaderFormatting): string {
   if (formatting.matchSystemTheme) {
-    return "Match macOS";
+    return "System";
   }
   switch (formatting.surfaceTheme) {
     case "warm":

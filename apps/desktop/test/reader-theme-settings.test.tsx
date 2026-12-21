@@ -902,7 +902,7 @@ describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
       "page background",
       "muted text",
       "text selection",
-      "Match macOS",
+      "System",
       "Paper",
       "Warm",
       "Obsidian",

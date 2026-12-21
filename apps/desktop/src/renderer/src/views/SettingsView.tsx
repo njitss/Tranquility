@@ -232,7 +232,6 @@ const SETTINGS_NAV_SECTIONS = [
       "Paper",
       "Warm",
       "Obsidian",
-      "Match macOS",
       "Light",
       "Dark",
       "System",
