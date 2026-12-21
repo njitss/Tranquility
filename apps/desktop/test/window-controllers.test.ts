@@ -597,4 +597,55 @@ describe("Window Controllers", () => {
     expect(win?.show).not.toHaveBeenCalled();
     expect(win?.webContents.send).not.toHaveBeenCalled();
   });
+
+  it("SettingsWindowController wires visibility, close prevention, closed cleanup, dev URL, and headless window behavior", async () => {
+    const onShow = vi.fn();
+    const onHide = vi.fn();
+    let quitting = false;
+    const settingsController = new SettingsWindowController({
+      preloadPath: "/tmp/preload.cjs",
+      rendererHtmlPath: "/tmp/index.html",
+      rendererDevUrl: "http://localhost:5173/",
+      isQuitting: () => quitting,
+      headlessE2e: true,
+      onShow,
+      onHide,
+    });
+
+    expect(settingsController.getWindow()).toBeNull();
+    const win = await settingsController.createOrShow(true);
+    if (!electronMocks.instances[0]) {
+      throw new Error("Expected Settings window");
+    }
+    expect(settingsController.getWindow()).toBe(win);
+    expect(electronMocks.browserWindowCalls[0]).toMatchObject({
+      skipTaskbar: true,
+      opacity: 0,
+    });
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(win.loadURL).toHaveBeenCalledWith("http://localhost:5173/index.html");
+    expect(win.showInactive).toHaveBeenCalledTimes(1);
+
+    await settingsController.createOrShow(true);
+    expect(win.showInactive).toHaveBeenCalledTimes(2);
+
+    electronMocks.instances[0]?.handlers.show?.();
+    expect(onShow).toHaveBeenCalledTimes(1);
+    electronMocks.instances[0]?.handlers.hide?.();
+    electronMocks.instances[0]?.handlers.hide?.();
+    expect(onHide).toHaveBeenCalledTimes(1);
+
+    const preventClose = vi.fn();
+    electronMocks.instances[0]?.handlers.close?.({ preventDefault: preventClose });
+    expect(preventClose).toHaveBeenCalledTimes(1);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+
+    quitting = true;
+    const preventQuitClose = vi.fn();
+    electronMocks.instances[0]?.handlers.close?.({ preventDefault: preventQuitClose });
+    expect(preventQuitClose).not.toHaveBeenCalled();
+
+    electronMocks.instances[0]?.handlers.closed?.();
+    expect(settingsController.getWindow()).toBeNull();
+  });
 });

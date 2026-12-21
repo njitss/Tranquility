@@ -378,4 +378,255 @@ describe("epub-parser", () => {
       result.cleanup();
     }
   });
+
+  it("falls back metadata, skips incomplete manifest entries, infers cover extensions, and accepts font-obfuscation encryption", async () => {
+    const coverBytes = Buffer.from("jpeg-cover-bytes");
+    const opf = `<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>42</dc:title>
+    <dc:creator>   </dc:creator>
+    <dc:subject/>
+    <dc:language><![CDATA[ fr ]]></dc:language>
+  </metadata>
+  <manifest>
+    <item href="orphan.xhtml" media-type="application/xhtml+xml"/>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover-image" href="images/cover.jpeg" media-type="application/octet-stream" properties="cover-image"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    const encryptionXml = `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData>
+    <EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+  </EncryptedData>
+</encryption>`;
+    const filePath = writeTempFile(
+      "fallbacks.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "META-INF/encryption.xml", data: encryptionXml },
+        { name: "OEBPS/content.opf", data: opf },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+        { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+        { name: "OEBPS/images/cover.jpeg", data: coverBytes },
+      ]),
+    );
+
+    const parsed = await parseEpubFile(filePath);
+    expect(parsed).toEqual({
+      title: "42",
+      author: "Unknown Author",
+      category: "General",
+      language: "fr",
+      cover: { bytes: new Uint8Array(coverBytes), ext: "jpg" },
+    });
+
+    const missingCoverOpf = opf.replace('href="images/cover.jpeg"', 'href="images/missing.jpeg"');
+    const missingCoverPath = writeTempFile(
+      "missing-cover.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: missingCoverOpf },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+        { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+      ]),
+    );
+    expect((await parseEpubFile(missingCoverPath)).cover).toBeNull();
+  });
+
+  it("rejects invalid encoded paths, traversal hrefs, and missing package artifacts with EpubParseError", async () => {
+    const opfFor = (href: string) => `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="${href}" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    const rejectEpub = async (
+      name: string,
+      entries: ReadonlyArray<{ name: string; data: string | Uint8Array }>,
+      message: RegExp,
+    ) => {
+      const path = writeTempFile(name, createZipBuffer(entries));
+      const error = await parseEpubFile(path).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(EpubParseError);
+      expect((error as Error).message).toMatch(message);
+    };
+
+    await rejectEpub(
+      "bad-percent.epub",
+      [
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: opfFor("%E0%A4%A.xhtml") },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      ],
+      /Invalid percent-encoded archive path/,
+    );
+    await rejectEpub(
+      "traversal.epub",
+      [
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: opfFor("../../escape.xhtml") },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      ],
+      /Invalid archive path/,
+    );
+    await rejectEpub(
+      "missing-container.epub",
+      [{ name: "mimetype", data: "application/epub+zip" }],
+      /missing META-INF\/container\.xml/,
+    );
+    await rejectEpub(
+      "missing-opf.epub",
+      [{ name: "META-INF/container.xml", data: CONTAINER_XML }],
+      /package document not found/,
+    );
+    const emptyContainer = "<container><rootfiles/></container>";
+    await rejectEpub(
+      "missing-rootfile.epub",
+      [{ name: "META-INF/container.xml", data: emptyContainer }],
+      /missing a package rootfile/,
+    );
+    const missingTocOpf = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+  <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    await rejectEpub(
+      "missing-toc.epub",
+      [
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: missingTocOpf },
+        { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+      ],
+      /missing a valid TOC/,
+    );
+    const unresolvedSpineOpf = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    await rejectEpub(
+      "unresolved-spine.epub",
+      [
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: unresolvedSpineOpf },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      ],
+      /spine items do not resolve/,
+    );
+    const noMetadataOpf = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+  <spine><itemref/></spine>
+</package>`;
+    await rejectEpub(
+      "missing-metadata.epub",
+      [
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: noMetadataOpf },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      ],
+      /missing metadata, manifest, or spine/,
+    );
+  });
+
+  it("rejects malformed exploded container layouts and supports idempotent cleanup", async () => {
+    const metaFileDir = createExplodedDir([
+      { name: "META-INF", data: "this is a file, not a directory" },
+    ]);
+    await expect(parseEpubDirectory(metaFileDir)).rejects.toThrow(EpubParseError);
+
+    const coverBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    const explodedDir = createExplodedDir(createExplodedEpubFixtureFiles(coverBytes));
+    const parsed = await parseEpubDirectory(explodedDir);
+    expect(parsed.parsed.title).toBe("The Hobbit");
+    parsed.cleanup();
+    expect(() => parsed.cleanup()).not.toThrow();
+  });
+
+  it("supports attribute-bearing metadata text, alternate cover extensions, empty spines, and oversized archive entries", async () => {
+    const opf = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title id="title">Annotated Title</dc:title>
+    <dc:creator id="author">Annotated Author</dc:creator>
+    <dc:subject>Essays</dc:subject>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover" href="cover.webp" media-type="application/octet-stream" properties="cover-image"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+    const coverBytes = new Uint8Array([1, 2, 3, 4]);
+    const filePath = writeTempFile(
+      "attribute-metadata.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: opf },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+        { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+        { name: "OEBPS/cover.webp", data: coverBytes },
+      ]),
+    );
+    const parsed = await parseEpubFile(filePath);
+    expect(parsed.title).toBe("Annotated Title");
+    expect(parsed.author).toBe("Annotated Author");
+    expect(parsed.cover).toEqual({ bytes: coverBytes, ext: "webp" });
+
+    const unknownCoverPath = writeTempFile(
+      "unknown-cover.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        {
+          name: "OEBPS/content.opf",
+          data: opf.replace("cover.webp", "cover.xyz"),
+        },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+        { name: "OEBPS/ch1.xhtml", data: "<html/>" },
+        { name: "OEBPS/cover.xyz", data: coverBytes },
+      ]),
+    );
+    expect((await parseEpubFile(unknownCoverPath)).cover).toBeNull();
+
+    const emptySpinePath = writeTempFile(
+      "empty-spine.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        {
+          name: "OEBPS/content.opf",
+          data: `<?xml version="1.0"?>
+<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>
+<spine><itemref/></spine></package>`,
+        },
+        { name: "OEBPS/nav.xhtml", data: "<html/>" },
+      ]),
+    );
+    await expect(parseEpubFile(emptySpinePath)).rejects.toThrow(
+      /spine contains no readable chapters/,
+    );
+
+    const oversizedPath = writeTempFile(
+      "oversized.epub",
+      createZipBuffer([
+        { name: "META-INF/container.xml", data: CONTAINER_XML },
+        { name: "OEBPS/content.opf", data: "x".repeat(2 * 1024 * 1024 + 1) },
+      ]),
+    );
+    await expect(parseEpubFile(oversizedPath)).rejects.toThrow(/exceeds size limit/);
+  });
 });
