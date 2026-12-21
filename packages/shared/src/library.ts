@@ -997,6 +997,7 @@ export interface LibrarySeedData {
 
 export interface InMemoryLibraryRepositoryOptions {
   dictionary?: DefinitionDictionary;
+  pronunciationEntryLimit?: number;
 }
 
 const EMPTY_DEFINITION_DICTIONARY: DefinitionDictionary = {
@@ -1049,6 +1050,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     spokenPlaces: Array<[string, SpokenPlace]>;
   } | null = null;
   private readonly dictionary: DefinitionDictionary;
+  private readonly pronunciationEntryLimit: number;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
 
@@ -1066,6 +1068,8 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       }),
     );
     this.dictionary = options.dictionary ?? EMPTY_DEFINITION_DICTIONARY;
+    this.pronunciationEntryLimit =
+      options.pronunciationEntryLimit ?? MAX_PRONUNCIATION_ENTRIES_PER_SCOPE;
   }
 
   private createId(prefix: string, existing: ReadonlyArray<{ id: string }>): string {
@@ -1666,7 +1670,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     if (existingTombstone && existingTombstone.deletedAt === null) {
       throw new Error(duplicatePronunciationMessage(phrase));
     }
-    if (active.length >= MAX_PRONUNCIATION_ENTRIES_PER_SCOPE) {
+    if (active.length >= this.pronunciationEntryLimit) {
       throw new Error(PRONUNCIATION_ERROR_COPY.limit);
     }
     const now = this.nowIso();

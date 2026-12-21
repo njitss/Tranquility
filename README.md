@@ -48,6 +48,24 @@ The tray menu includes **Reload App** directly above **Quit Tranquility**. In pa
 
 Quitting or reloading cleanly disposes active Read-Aloud and Dictation sessions, unloads STT/TTS models, stops the built-in MCP server, cancels sync and Google Drive work, terminates worker threads and macOS helper processes, and stops the local Python inference worker (unloading its models and killing its process group, with bounded SIGTERM-to-SIGKILL escalation) before exit or relaunch.
 
+## Real-Inference Smoke Validation
+
+Pull-request E2E stays in deterministic mock mode. A separate non-blocking nightly/manual workflow, `.github/workflows/real-inference-smoke.yml`, starts the inference worker with `mock_mode=false`, loads a real installed local speech engine, streams synthesis over `/v1/tts/stream`, and validates the f32le audio event shape. It uploads `worker.log` and `result.json` as workflow artifacts on success or failure and exits nonzero with a worker-log tail on failure. Trigger it manually with `gh workflow run real-inference-smoke.yml` (or let the nightly schedule run it); it is never required for pull-request CI.
+
+Local setup and command on macOS:
+
+```bash
+uv sync --directory services/inference
+mkdir -p services/inference/bin
+swiftc -O services/inference/native/tranquility-avspeech.swift \
+  -o services/inference/bin/tranquility-avspeech
+uv run --no-sync --directory services/inference python scripts/real_inference_smoke.py \
+  --artifact-dir "$PWD/artifacts/real-inference-smoke" \
+  --tts-provider apple-tts
+```
+
+The default `--tts-provider auto` prefers an installed compatible Apple System Voices model on macOS; the workflow explicitly selects `apple-tts`. Apple TTS requires macOS with `swiftc` and the compiled helper at `services/inference/bin/tranquility-avspeech` (the packaged app bundles the same binary; set `TRANQUILITY_AVSPEECH_BIN` to override the path). It needs no model weights or network download. Other real providers such as Kokoro require their dependencies (for example `uv sync --directory services/inference --extra mlx`) and model weights already cached locally before passing `--tts-provider <id>`; download them through the app's model download flow or place the Hugging Face snapshot in `TRANQUILITY_MODELS_DIR` (the desktop app defaults it to `<userData>/models/hf-cache`; the standalone script uses `TRANQUILITY_MODELS_DIR`, `HF_HUB_CACHE`, `HF_HOME`, or `~/.cache/huggingface/hub`). The smoke refuses non-installed models instead of triggering a surprise download. If dependency installation or helper compilation fails before the script runs, the failed step's Actions logs are the actionable artifact and the uploaded artifact directory may be empty. Transcription is validated against a real installed non-mock STT provider when one is registered; currently only the mock STT provider exists, so the smoke records transcription as explicitly skipped in `result.json` while still exercising real local speech synthesis.
+
 ## Library EPUB Import
 
 Library EPUB import supports both regular `.epub` zip archives and unpacked/exploded EPUB package directories, including Apple Books iCloud Documents `.epub` directories containing `mimetype`, `META-INF/container.xml`, and package content files; on macOS the native Import picker also allows selecting these directories directly. Unpacked directories are validated with the same EPUB parser rules as zip archives, safely traversed from regular files only (symlinks are skipped), and packaged into a deterministic, standards-valid `.epub` zip with `mimetype` first and uncompressed. The resulting archive is stored through the existing content-addressed `BookBlobStore`, so Reading Room rendering, cover extraction, duplicate detection, and sync continue to work unchanged; re-importing the same directory deduplicates by SHA-256. Invalid packages or directories missing `META-INF/container.xml` report a calm per-file error while the rest of a batch continues importing.
