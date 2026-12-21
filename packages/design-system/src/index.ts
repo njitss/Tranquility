@@ -15,6 +15,13 @@ export {
   buttonVariants,
 } from "./components/Button.js";
 export {
+  CatalogIcon,
+  type CatalogIconProps,
+  isLucideCatalogIconName,
+  lucideCatalogIconNames,
+  searchLucideCatalogIconNames,
+} from "./components/CatalogIcon.js";
+export {
   Card,
   CardContent,
   CardDescription,
@@ -66,6 +73,7 @@ export {
   ChevronRight,
   ChevronUp,
   CircleCheck,
+  CirclePlus,
   Clock,
   CloudCheck,
   CloudSync,
@@ -86,6 +94,7 @@ export {
   Headphones,
   Highlighter,
   History,
+  House,
   Icon,
   Info,
   Languages,
@@ -117,6 +126,8 @@ export {
   Plus,
   Power,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Save,
   Search,
   Settings,
@@ -137,6 +148,13 @@ export {
   X,
   Zap,
 } from "./components/Icon.js";
+export {
+  IconButton,
+  type IconButtonProps,
+  type IconButtonVariantProps,
+  iconButtonVariants,
+} from "./components/IconButton.js";
+export { MenuItem, type MenuItemProps } from "./components/MenuItem.js";
 export { Modal, type ModalProps } from "./components/Modal.js";
 export { Popover, type PopoverProps } from "./components/Popover.js";
 export { ProgressBar, type ProgressBarProps } from "./components/ProgressBar.js";
@@ -152,6 +170,7 @@ export {
   type SliderProps,
   type SliderTick,
 } from "./components/Slider.js";
+export { SectionHeader, type SectionHeaderProps } from "./components/SectionHeader.js";
 export { Stepper, type StepperProps } from "./components/Stepper.js";
 export { Switch, type SwitchProps } from "./components/Switch.js";
 export {
@@ -188,6 +207,10 @@ export {
   useSystemPrefersDark,
   useThemeOverrides,
 } from "./theme/apply-theme.js";
+export {
+  type LengthResolutionContext,
+  resolveTokenLength,
+} from "./theme/resolve-length.js";
 export {
   resolveAppTheme,
   resolveReaderTheme,

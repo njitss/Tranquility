@@ -1,4 +1,4 @@
-import { Icon, Text, X } from "@tranquility/design-system";
+import { Icon, IconButton, Text, X } from "@tranquility/design-system";
 
 export interface SettingsContentHeaderProps {
   activeLabel: string;
@@ -11,15 +11,17 @@ export function SettingsContentHeader({ activeLabel, onClose }: SettingsContentH
       <Text variant="label-md" tone="muted">
         Settings / {activeLabel}
       </Text>
-      <button
+      <IconButton
+        variant="ghost"
+        size="lg"
         type="button"
         aria-label="Close Settings"
         title="Close Settings"
         onClick={onClose}
-        className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-default text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
+        className="inline-flex shrink-0 cursor-pointer items-center justify-center text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon icon={X} size="sm" />
-      </button>
+      </IconButton>
     </div>
   );
 }

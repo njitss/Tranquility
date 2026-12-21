@@ -19,6 +19,7 @@ export class SettingsWindowController {
   private isLoaded = false;
   private pendingRoute: AppRoute | null = null;
   private pendingSettingsFocus: SettingsSection | null = null;
+  private didPresentWindow = false;
   private readonly options: SettingsWindowOptions;
 
   constructor(options: SettingsWindowOptions) {
@@ -39,8 +40,7 @@ export class SettingsWindowController {
         if (this.options.headlessE2e) {
           existing.showInactive();
         } else {
-          existing.show();
-          existing.focus();
+          this.presentWindow(existing);
         }
       }
       return existing;
@@ -100,6 +100,7 @@ export class SettingsWindowController {
         this.isLoaded = false;
         this.pendingRoute = null;
         this.pendingSettingsFocus = null;
+        this.didPresentWindow = false;
       }
     });
 
@@ -121,11 +122,19 @@ export class SettingsWindowController {
       if (this.options.headlessE2e) {
         win.showInactive();
       } else {
-        win.show();
-        win.focus();
+        this.presentWindow(win);
       }
     }
     return win;
+  }
+
+  private presentWindow(win: BrowserWindow): void {
+    if (!this.didPresentWindow) {
+      win.maximize();
+      this.didPresentWindow = true;
+    }
+    win.show();
+    win.focus();
   }
 
   async openRoute(route: AppRoute): Promise<void> {
@@ -153,6 +162,7 @@ export class SettingsWindowController {
     this.isLoaded = false;
     this.pendingRoute = null;
     this.pendingSettingsFocus = null;
+    this.didPresentWindow = false;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }

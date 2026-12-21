@@ -101,6 +101,7 @@ import { ReadAloudCommandDispatcher } from "../src/main/core/read-aloud-command-
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 import { TrayController } from "../src/main/windows/tray-controller.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public speakCalls: TTSSpeakRequest[] = [];
@@ -231,8 +232,10 @@ async function clickMenuItem(label: string): Promise<void> {
   const item = lastTemplate().find((entry) => entry.label === label);
   expect(item).toBeDefined();
   item?.click?.();
-  await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await vi.advanceTimersByTimeAsync(0);
+  for (let i = 0; i < 20; i += 1) {
+    await Promise.resolve();
+  }
 }
 
 const cleanupTasks: Array<() => Promise<void> | void> = [];
@@ -240,6 +243,7 @@ const cleanupTasks: Array<() => Promise<void> | void> = [];
 function createHarness() {
   const dir = mkdtempSync(join(tmpdir(), "tranquility-tray-integration-"));
   const settingsStore = new SettingsStore({ storageDir: dir });
+  settingsStore.update(createMockProviderSettings());
   const workerClient = new FakeWorkerClient();
   const adapters = createMockAdapters();
   const appController = new AppController({
@@ -306,6 +310,7 @@ function createHarness() {
 
 describe("TrayController Read-Aloud integration", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     electronMocks.buildFromTemplate.mockClear();
     electronMocks.createFromBitmap.mockClear();
     electronMocks.createFromPath.mockClear();
@@ -317,6 +322,7 @@ describe("TrayController Read-Aloud integration", () => {
     for (const task of cleanupTasks.splice(0).reverse()) {
       await task();
     }
+    vi.useRealTimers();
   });
 
   it("hides the playback block while loading/preparing/error and routes all owner commands through the dispatcher", async () => {

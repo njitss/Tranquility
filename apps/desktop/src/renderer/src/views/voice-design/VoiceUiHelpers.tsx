@@ -1,4 +1,5 @@
 import {
+  Button,
   Card,
   ChevronDown,
   ChevronRight,
@@ -71,7 +72,7 @@ export interface LanguageFlagProps {
  */
 export function LanguageFlag({ language, className }: LanguageFlagProps) {
   const code = language.trim().toLowerCase().split("-")[0] ?? "";
-  const svgClass = cn("w-3 h-3 rounded-full shrink-0 ring-1 ring-black/10", className);
+  const svgClass = cn("w-3 h-3 rounded-full shrink-0 ring-1 ring-outline-variant/60", className);
 
   switch (code) {
     case "en":
@@ -218,13 +219,15 @@ export function VoiceCollapsibleCard({
       data-testid={testId}
       className="p-gutter-md flex flex-col gap-gutter-sm"
     >
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         id={triggerId}
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => onOpenChange(!open)}
-        className="w-full rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary group"
+        className="w-full rounded-control px-1.5 py-1 flex items-center justify-between gap-2 hover:bg-surface-container transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary group"
       >
         <span className="flex items-center gap-2 min-w-0">
           <Icon
@@ -232,7 +235,7 @@ export function VoiceCollapsibleCard({
             size="md"
             className="text-on-surface-variant group-hover:text-primary transition-colors duration-state-change shrink-0"
           />
-          <span className="font-label text-[13px] leading-snug font-semibold text-on-surface truncate">
+          <span className="font-label text-label-lg leading-snug font-semibold text-on-surface truncate">
             {title}
           </span>
         </span>
@@ -241,7 +244,7 @@ export function VoiceCollapsibleCard({
           size="sm"
           className="text-on-surface-variant shrink-0"
         />
-      </button>
+      </Button>
 
       <div
         id={panelId}

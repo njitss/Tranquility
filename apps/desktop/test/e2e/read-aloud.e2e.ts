@@ -6,6 +6,7 @@ import { createZipBuffer } from "../helpers/zip-test-helper.js";
 import {
   closeAndVerifyWorkerShutdown,
   launchTranquilityApp,
+  openLibrary,
   waitForLiveWorkerPid,
   waitForWindowByUrl,
 } from "./harness.js";
@@ -316,9 +317,7 @@ test("EPUB Reading Room Read-Aloud Paragraph FAB controls jump by Paragraph whil
     activeApp = session.electronApp;
     const { mainPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     await mainPage.evaluate(() =>
@@ -463,9 +462,7 @@ test("non-EPUB hides Read-Aloud FAB, Settings displays Speech Engine/Model/Voice
     activeApp = session.electronApp;
     const { mainPage, overlayPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     // 1. Overlay Pill stays hidden when idle, non-focusable, and always-on-top.
@@ -610,9 +607,7 @@ test("EPUB Reading Room Read-Aloud via FAB and Passage popover with transient hi
     activeApp = session.electronApp;
     const { mainPage, overlayPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     // Give mock synthesis realistic chunk latency so 4-sentence lookahead appends into one continuous session.
@@ -852,9 +847,7 @@ test("multi-page single-chapter EPUB updates live page counter, auto-turns page 
     activeApp = session.electronApp;
     const { mainPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     await mainPage.evaluate(() =>
@@ -1043,9 +1036,7 @@ test("tray dispatcher routes Paragraph commands through real IPC to the Reading 
     activeApp = session.electronApp;
     const { mainPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     await mainPage.evaluate(() =>

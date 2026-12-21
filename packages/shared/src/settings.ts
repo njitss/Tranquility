@@ -44,17 +44,17 @@ export const GeneralSettingsSchema = z.object({
 });
 
 export const STTSettingsSchema = z.object({
-  providerId: z.string().min(1).default("mock-stt"),
-  modelId: z.string().min(1).default("mock-stt-base"),
+  providerId: z.string().min(1).default("apple-speech"),
+  modelId: z.string().min(1).default("apple-speech"),
   language: z.string().min(1).default("auto"),
   activationMode: DictationModeSchema.default("hold"),
   providerConfig: z.record(z.record(z.unknown())).default({}),
 });
 
 export const TTSSettingsSchema = z.object({
-  providerId: z.string().min(1).default("mock-tts"),
-  modelId: z.string().min(1).default("mock-tts-qwen-warm"),
-  voiceId: z.string().min(1).default("alba-en"),
+  providerId: z.string().min(1).default("kokoro-tts"),
+  modelId: z.string().min(1).default("mlx-community/Kokoro-82M-bf16"),
+  voiceId: z.string().min(1).default("af_heart"),
   speed: z.number().min(0.25).max(4.0).default(1.0),
   pitch: z.number().min(0.5).max(2.0).default(1.0),
   volume: z.number().min(0.0).max(1.5).default(1.0),
