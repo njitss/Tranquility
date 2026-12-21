@@ -26,7 +26,7 @@ function renderVoiceWaveFrame(
   const maxDepth = (WAVE_COUNT - 1) / 2;
 
   for (let line = 0; line < WAVE_COUNT; line += 1) {
-    const depth = maxDepth === 0 ? 0 : (line - maxDepth) / maxDepth;
+    const depth = (line - maxDepth) / maxDepth;
     const amplitudeScale = 0.72 + 0.28 * Math.cos(depth * Math.PI * 0.5);
     const phaseOffset = depth * PHASE_SPREAD;
     const breath = 0.92 + 0.08 * Math.sin(phase + depth * 0.8);

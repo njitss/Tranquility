@@ -214,6 +214,7 @@ describe("Home hero artwork components", () => {
     expect(canvas).toHaveAttribute("aria-hidden", "true");
     expect(canvas).toHaveClass("max-w-(--tq-layout-home-hero-voice-wave-max-width)");
     expect(tokens.layout.home["hero-voice-wave-max-width"]).toBe("22.12rem");
+    expect(context.strokeStyle).toBe(tokens.light["on-surface"]);
     expect(context.stroke).toHaveBeenCalledTimes(7);
     expect(context.moveTo).toHaveBeenCalledTimes(7);
     expect(context.lineTo.mock.calls.length).toBeGreaterThan(35);

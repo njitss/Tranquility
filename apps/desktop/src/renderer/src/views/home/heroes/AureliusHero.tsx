@@ -13,7 +13,11 @@ const DOT_BASE = 0.42;
 const DOT_SPAN = 0.64;
 const HOVER_RADIUS = 110;
 const TIME_STEP = 0.012;
+const EDGE_ALPHA_STEP = 0.05;
+const EDGE_WIDTH_STEP = 0.05;
+const DOT_ALPHA_STEP = 0.05;
 const TAU = Math.PI * 2;
+const FOCAL_LENGTH = LOGICAL_HEIGHT / 2 / Math.tan((FOV_DEG * Math.PI) / 360);
 
 interface AureliusSculptureData {
   outlines: number[][][];
@@ -61,20 +65,19 @@ const AURELIUS_NODES: SculptureNode[] = AURELIUS_BUST.nodes.map((node, index) =>
   };
 });
 
-function project3D(x: number, y: number, z: number, rx: number, ry: number, focalLength: number) {
-  const cy = Math.cos(ry);
-  const sy = Math.sin(ry);
-  const x1 = x * cy + z * sy;
-  const z1 = -x * sy + z * cy;
-  const cx = Math.cos(rx);
-  const sx = Math.sin(rx);
-  const y2 = y * cx - z1 * sx;
-  const z2 = y * sx + z1 * cx;
-  const scale = focalLength / Math.max(0.1, CAMERA_Z - z2);
-  return {
-    x: LOGICAL_WIDTH / 2 + x1 * scale,
-    y: LOGICAL_HEIGHT / 2 - y2 * scale,
-  };
+interface EdgeBucket {
+  alpha: number;
+  lineWidth: number;
+  coordinates: number[];
+}
+
+interface DotBucket {
+  alpha: number;
+  dots: number[];
+}
+
+function quantize(value: number, step: number): number {
+  return Math.round(value / step) * step;
 }
 
 function renderSculptureFrame(
@@ -83,9 +86,23 @@ function renderSculptureFrame(
   pointer: PointerState,
   inkColor: string,
 ): void {
-  const focalLength = LOGICAL_HEIGHT / 2 / Math.tan((FOV_DEG * Math.PI) / 360);
   const mainRotY = Math.sin(time * 0.35) * 0.11;
   const mainRotX = Math.cos(time * 0.25) * 0.05;
+  const cosY = Math.cos(mainRotY);
+  const sinY = Math.sin(mainRotY);
+  const cosX = Math.cos(mainRotX);
+  const sinX = Math.sin(mainRotX);
+  const project = (x: number, y: number, z: number) => {
+    const x1 = x * cosY + z * sinY;
+    const z1 = -x * sinY + z * cosY;
+    const y2 = y * cosX - z1 * sinX;
+    const z2 = y * sinX + z1 * cosX;
+    const scale = FOCAL_LENGTH / Math.max(0.1, CAMERA_Z - z2);
+    return {
+      x: LOGICAL_WIDTH / 2 + x1 * scale,
+      y: LOGICAL_HEIGHT / 2 - y2 * scale,
+    };
+  };
   const points: ProjectedPoint[] = [];
 
   context.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -94,7 +111,7 @@ function renderSculptureFrame(
 
   for (const node of AURELIUS_NODES) {
     const breath = Math.sin(time * node.speed + node.phase) * 0.004;
-    const projected = project3D(node.x, node.y, node.z + breath, mainRotX, mainRotY, focalLength);
+    const projected = project(node.x, node.y, node.z + breath);
     let prox = 0;
     if (pointer.active) {
       const distance = Math.hypot(projected.x - pointer.x, projected.y - pointer.y);
@@ -116,6 +133,7 @@ function renderSculptureFrame(
   context.strokeStyle = inkColor;
   context.fillStyle = inkColor;
 
+  const edgeBuckets = new Map<string, EdgeBucket>();
   for (const edge of AURELIUS_BUST.edges) {
     const a = points[edge[0] ?? -1];
     const b = points[edge[1] ?? -1];
@@ -127,36 +145,44 @@ function renderSculptureFrame(
     const boost = Math.max(a.prox, b.prox) * 0.22;
     const combinedAlpha = Math.min(0.68, alpha * (0.34 + feature * EDGE_SCALE) + boost);
     if (combinedAlpha > 0.025) {
-      context.globalAlpha = combinedAlpha;
-      context.lineWidth = feature > 0.45 ? 0.42 + feature * 0.48 : 0.36;
-      context.beginPath();
-      context.moveTo(a.x, a.y);
-      context.lineTo(b.x, b.y);
-      context.stroke();
+      const bucketAlpha = Math.max(0.05, quantize(combinedAlpha, EDGE_ALPHA_STEP));
+      const rawWidth = feature > 0.45 ? 0.42 + feature * 0.48 : 0.36;
+      const bucketWidth = quantize(rawWidth, EDGE_WIDTH_STEP);
+      const key = `${bucketWidth.toFixed(2)}:${bucketAlpha.toFixed(2)}`;
+      let bucket = edgeBuckets.get(key);
+      if (!bucket) {
+        bucket = { alpha: bucketAlpha, lineWidth: bucketWidth, coordinates: [] };
+        edgeBuckets.set(key, bucket);
+      }
+      bucket.coordinates.push(a.x, a.y, b.x, b.y);
     }
+  }
+
+  for (const bucket of edgeBuckets.values()) {
+    context.globalAlpha = bucket.alpha;
+    context.lineWidth = bucket.lineWidth;
+    context.beginPath();
+    for (let index = 0; index < bucket.coordinates.length; index += 4) {
+      context.moveTo(bucket.coordinates[index] ?? 0, bucket.coordinates[index + 1] ?? 0);
+      context.lineTo(bucket.coordinates[index + 2] ?? 0, bucket.coordinates[index + 3] ?? 0);
+    }
+    context.stroke();
   }
 
   if (AURELIUS_BUST.outlines.length > 0) {
     context.globalAlpha = OUTLINE_ALPHA;
     context.lineWidth = OUTLINE_WIDTH;
+    context.beginPath();
     for (const outline of AURELIUS_BUST.outlines) {
       if (outline.length < 2) {
         continue;
       }
-      context.beginPath();
       for (let index = 0; index < outline.length; index += 1) {
         const point = outline[index];
         if (!point) {
           continue;
         }
-        const projected = project3D(
-          point[0] ?? 0,
-          point[1] ?? 0,
-          point[2] ?? 0,
-          mainRotX,
-          mainRotY,
-          focalLength,
-        );
+        const projected = project(point[0] ?? 0, point[1] ?? 0, point[2] ?? 0);
         if (index === 0) {
           context.moveTo(projected.x, projected.y);
         } else {
@@ -164,16 +190,36 @@ function renderSculptureFrame(
         }
       }
       context.closePath();
-      context.stroke();
     }
+    context.stroke();
   }
 
+  const dotBuckets = new Map<number, DotBucket>();
   for (const point of points) {
     const pulse = 0.5 + 0.5 * Math.sin(time * point.speed + point.phase);
     const radius = DOT_BASE + point.w * DOT_SPAN + point.prox * 0.55;
-    context.globalAlpha = Math.min(0.86, 0.2 + point.w * 0.52 + pulse * 0.08 + point.prox * 0.2);
+    const alpha = quantize(
+      Math.min(0.86, 0.2 + point.w * 0.52 + pulse * 0.08 + point.prox * 0.2),
+      DOT_ALPHA_STEP,
+    );
+    let bucket = dotBuckets.get(alpha);
+    if (!bucket) {
+      bucket = { alpha, dots: [] };
+      dotBuckets.set(alpha, bucket);
+    }
+    bucket.dots.push(point.x, point.y, radius);
+  }
+
+  for (const bucket of dotBuckets.values()) {
+    context.globalAlpha = bucket.alpha;
     context.beginPath();
-    context.arc(point.x, point.y, radius, 0, TAU);
+    for (let index = 0; index < bucket.dots.length; index += 3) {
+      const x = bucket.dots[index] ?? 0;
+      const y = bucket.dots[index + 1] ?? 0;
+      const radius = bucket.dots[index + 2] ?? 0;
+      context.moveTo(x + radius, y);
+      context.arc(x, y, radius, 0, TAU);
+    }
     context.fill();
   }
   context.globalAlpha = 1;
