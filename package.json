@@ -9,14 +9,10 @@
     "dev:mock": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && TRANQUILITY_MOCK_MODE=1 pnpm --filter @tranquility/desktop dev",
     "build": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop build",
     "typecheck": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm -r typecheck",
-    "lint": "biome check . && pnpm check:ui-tokens && pnpm run lint:oxlint && pnpm run lint:baseline && pnpm run lint:catalogue && pnpm run lint:escapes && pnpm run lint:rules && uv run --no-sync --directory services/inference ruff check . && uv run --no-sync --directory services/inference ruff format --check .",
+    "lint": "biome check . && pnpm check:ui-tokens && oxlint --config oxlint.config.ts --max-warnings 0 --report-unused-disable-directives . && pnpm run lint:rules && uv run --no-sync --directory services/inference ruff check . && uv run --no-sync --directory services/inference ruff format --check .",
     "test": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system check:tokens && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/design-system test && pnpm --filter @tranquility/shared test && pnpm --filter @tranquility/mcp-bridge test && pnpm --filter @tranquility/desktop test && uv run --no-sync --directory services/inference pytest --cov=tranquility_inference --cov-report=term-missing",
     "test:e2e": "pnpm build && playwright test",
-    "lint:oxlint": "oxlint --config oxlint.config.ts --max-warnings 0 --report-unused-disable-directives .",
-    "lint:rules": "node --test scripts/oxlint/rules.test.ts scripts/oxlint/baseline.test.ts scripts/oxlint/escapes.test.ts scripts/oxlint/catalogue.test.ts",
-    "lint:catalogue": "node scripts/oxlint/catalogue.ts --check",
-    "lint:escapes": "node scripts/oxlint/escapes.ts",
-    "lint:baseline": "node scripts/oxlint/baseline.ts --check",
+    "lint:rules": "node --test lint/rules.test.ts lint/config.test.ts",
     "check:ui-tokens": "node ./packages/design-system/scripts/check-ui-tokens.mjs"
   },
   "devDependencies": {
