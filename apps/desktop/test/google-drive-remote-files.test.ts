@@ -4,6 +4,10 @@ import {
   GoogleDriveApiClient,
   GoogleDriveApiError,
 } from "../src/main/core/google-drive-api.js";
+import {
+  GoogleDriveAccessTokenError,
+  type GoogleDriveAccessTokenErrorCode,
+} from "../src/main/core/google-drive-oauth.js";
 import { GoogleDriveRemoteFilesLister } from "../src/main/core/google-drive-remote-files.js";
 import { FakeGoogleDriveClient } from "./helpers/fake-google-drive.js";
 
@@ -275,5 +279,118 @@ describe("GoogleDriveRemoteFilesLister", () => {
 
     expect(result).toEqual({ status: "error", reason: "auth" });
     expect(JSON.stringify(result)).not.toContain(accessToken);
+  });
+  it("maps access-token error codes, deduplicates weird remote entries, and handles post-scan cancellation or disconnect", async () => {
+    const tokenCases: Array<{ code: GoogleDriveAccessTokenErrorCode; reason: string }> = [
+      { code: "not-connected", reason: "disconnected" },
+      { code: "offline", reason: "offline" },
+      { code: "refresh-failed", reason: "auth" },
+      { code: "token-storage", reason: "auth" },
+      { code: "invalid-response", reason: "auth" },
+    ];
+    for (const entry of tokenCases) {
+      const client = new FakeGoogleDriveClient();
+      client.failNext("list", new GoogleDriveAccessTokenError(entry.code, "token failure"));
+      const lister = new GoogleDriveRemoteFilesLister({ client, isConnected: () => true });
+      await expect(lister.listFiles()).resolves.toEqual({ status: "error", reason: entry.reason });
+    }
+
+    const client = new FakeGoogleDriveClient();
+    const root = client.seedFolderPath(["Tranquility"]);
+    client.items.set("dup-file-a", {
+      id: "dup-file-a",
+      parentId: root.id,
+      name: "same.txt",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    client.items.set("dup-file-b", {
+      id: "dup-file-b",
+      parentId: root.id,
+      name: "same.txt",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    client.items.set("empty-name", {
+      id: "empty-name",
+      parentId: root.id,
+      name: "",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    client.items.set("dup-folder-a", {
+      id: "dup-folder-a",
+      parentId: root.id,
+      name: "Repeat",
+      mimeType: GOOGLE_DRIVE_FOLDER_MIME_TYPE,
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    client.items.set("dup-folder-b", {
+      id: "dup-folder-b",
+      parentId: root.id,
+      name: "Repeat",
+      mimeType: GOOGLE_DRIVE_FOLDER_MIME_TYPE,
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    client.items.set("cycle-child", {
+      id: root.id,
+      parentId: root.id,
+      name: "Cycle",
+      mimeType: GOOGLE_DRIVE_FOLDER_MIME_TYPE,
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    await expect(
+      new GoogleDriveRemoteFilesLister({ client, isConnected: () => true }).listFiles(),
+    ).resolves.toEqual({
+      status: "listed",
+      files: [{ path: "Tranquility/same.txt" }],
+    });
+
+    const inner = new FakeGoogleDriveClient();
+    inner.items.set("root-file", {
+      id: "root-file",
+      parentId: "appDataFolder",
+      name: "file.txt",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(),
+      trashed: false,
+    });
+    const abortController = new AbortController();
+    let listCalls = 0;
+    const abortingClient = {
+      listChildren: async (...args: Parameters<FakeGoogleDriveClient["listChildren"]>) => {
+        listCalls += 1;
+        const result = await inner.listChildren(...args);
+        abortController.abort();
+        return result;
+      },
+    } as unknown as FakeGoogleDriveClient;
+    await expect(
+      new GoogleDriveRemoteFilesLister({
+        client: abortingClient,
+        isConnected: () => true,
+      }).listFiles({ signal: abortController.signal }),
+    ).resolves.toEqual({ status: "error", reason: "cancelled" });
+    expect(listCalls).toBe(1);
+
+    let connected = true;
+    const disconnectingClient = {
+      listChildren: async () => {
+        connected = false;
+        throw new Error("lost connection");
+      },
+    } as unknown as FakeGoogleDriveClient;
+    await expect(
+      new GoogleDriveRemoteFilesLister({
+        client: disconnectingClient,
+        isConnected: () => connected,
+      }).listFiles(),
+    ).resolves.toEqual({ status: "error", reason: "disconnected" });
   });
 });

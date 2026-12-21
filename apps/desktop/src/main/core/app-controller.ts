@@ -8,6 +8,7 @@ import {
   DEFAULT_DICTATION_STATUS,
   DEFAULT_READ_ALOUD_SHORTCUT_STATE,
   DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
+  DICTATION_AVAILABLE,
   type DeleteModelCacheRequest,
   type DeleteModelCacheResponse,
   type DesktopAppState,
@@ -427,16 +428,20 @@ export class AppController {
   }
 
   private buildHotkeyBindings(): HotkeyBinding[] {
-    const activationMode = this.settingsStore.get().stt.activationMode;
-    const dictationBinding: HotkeyBinding =
-      activationMode === "toggle"
-        ? { id: "dictate", accelerator: "Alt+Space", action: "dictate", requiresRelease: false }
-        : { id: "dictate", accelerator: "Alt+Space", action: "dictate" };
-    return [
-      dictationBinding,
+    const bindings: HotkeyBinding[] = [];
+    if (DICTATION_AVAILABLE) {
+      const activationMode = this.settingsStore.get().stt.activationMode;
+      bindings.push(
+        activationMode === "toggle"
+          ? { id: "dictate", accelerator: "Alt+Space", action: "dictate", requiresRelease: false }
+          : { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
+      );
+    }
+    bindings.push(
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
       { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
-    ];
+    );
+    return bindings;
   }
 
   private applyHotkeyRegistrationResults(results: HotkeyRegistrationResult[]): void {
@@ -489,7 +494,9 @@ export class AppController {
     }
     await this.refreshDictationStatus();
 
-    this.dictation.start();
+    if (DICTATION_AVAILABLE) {
+      this.dictation.start();
+    }
     this.tts.start();
     this.unsubModelEvents =
       this.workerClient.subscribeToModelEvents?.((event) => {

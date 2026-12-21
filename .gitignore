@@ -20,6 +20,8 @@ coverage/
 .coverage.*
 htmlcov/
 coverage.xml
+coverage.json
+test-results.xml
 test-results/
 playwright-report/
 blob-report/

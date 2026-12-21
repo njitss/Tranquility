@@ -282,6 +282,8 @@ export async function createControllerHarness(
     narrationSettingsReader: resolvedOptions.narrationSettingsReader,
   });
   await controller.initialize();
+  // Exercise the underlying Dictation coordinator directly; production AppController keeps it gated off.
+  controller.dictation.start();
   return {
     controller,
     settingsStore,

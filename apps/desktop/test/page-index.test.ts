@@ -202,4 +202,79 @@ describe("page-index target grouping", () => {
       "hl-throws",
     ]);
   });
+
+  it("handles malformed target records, throwing resolvers, fallback anchors, and invalid index fields", () => {
+    const doc = {} as Document;
+    const grouped = groupPaginationTargets(
+      [
+        { key: "no-resolvers-toc", kind: "toc", href: "ch1.xhtml" },
+        { key: "no-resolvers-hl", kind: "annotation", cfi: "epubcfi(/6/2!/4/2/1:0)" },
+      ],
+      {},
+    );
+    expect(grouped.unresolvedKeys).toEqual(["no-resolvers-toc", "no-resolvers-hl"]);
+
+    const throwing = groupPaginationTargets(
+      [
+        { key: "toc-throws", kind: "toc", href: "boom.xhtml" },
+        { key: "bad-cfi", kind: "annotation", cfi: "epubcfi(/broken)" },
+        { key: "hl-throws", kind: "annotation", cfi: "epubcfi(/6/2!/4/2/1:0)" },
+      ],
+      {
+        resolveHref: () => {
+          throw new Error("href resolver failed");
+        },
+        resolveCFI: () => {
+          throw new Error("cfi resolver failed");
+        },
+      },
+    );
+    expect(throwing.unresolvedKeys).toEqual(["toc-throws", "bad-cfi", "hl-throws"]);
+
+    const fallback = groupPaginationTargets(
+      [
+        { key: "null-anchor", kind: "toc", href: "null.xhtml" },
+        { key: "undef-anchor", kind: "toc", href: "undef.xhtml" },
+      ],
+      {
+        resolveHref: (href) => ({
+          index: 0,
+          anchor: href === "null.xhtml" ? null : undefined,
+        }),
+      },
+    );
+    expect(fallback.bySection.get(0)?.map((target) => target.anchor(doc))).toEqual([0, 0]);
+
+    expect(
+      groupPaginationTargets(
+        [null as unknown as { key: string }, { key: 7 as unknown as string }],
+        {},
+      ).unresolvedKeys,
+    ).toEqual([]);
+
+    const minimalIndex = {
+      sectionCounts: [0],
+      sectionPrefix: [Number.NaN],
+      sectionLinear: [true],
+      totalPages: 0,
+      targetPages: {},
+    };
+    expect(resolveLivePage(minimalIndex, 0, Number.NaN)).toBeNull();
+    expect(resolveLivePage(minimalIndex, 0.5, 1)).toBeNull();
+    expect(resolveLivePage(minimalIndex, null, 1)).toBeNull();
+    expect(
+      resolveLivePage(
+        {
+          ...minimalIndex,
+          totalPages: 1,
+          sectionCounts: [2],
+          sectionPrefix: [undefined as unknown as number],
+        },
+        0,
+        Number.NaN,
+      ),
+    ).toEqual({ currentPage: 1, totalPages: 1 });
+    expect(resolvePageCounter(null, 0, 1, null)).toBeNull();
+    expect(resolvePageCounter(null, 0, 1, { totalPages: 0 })).toBeNull();
+  });
 });

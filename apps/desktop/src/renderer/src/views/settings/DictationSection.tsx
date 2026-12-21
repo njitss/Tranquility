@@ -1,5 +1,10 @@
-import { Card, Mic, SectionHeader } from "@tranquility/design-system";
-import type { AppSettings, DictationStatus, PartialAppSettings } from "@tranquility/shared";
+import { Badge, Card, Icon, Mic, SectionHeader, Sparkles } from "@tranquility/design-system";
+import {
+  type AppSettings,
+  DICTATION_AVAILABLE,
+  type DictationStatus,
+  type PartialAppSettings,
+} from "@tranquility/shared";
 import { useId, useState } from "react";
 import { DictationEnginePanel } from "./DictationEnginePanel.js";
 import { DictationStatusBadge } from "./DictationStatusBadge.js";
@@ -27,10 +32,71 @@ export interface DictationSectionProps {
   downloadError?: boolean;
 }
 
+export const DICTATION_COMING_SOON_COPY =
+  "Dictation is coming soon. On-device speech recognition isn’t available yet.";
+
+function DictationComingSoonSection({
+  searchQuery = "",
+  sectionMatches = false,
+}: Pick<DictationSectionProps, "searchQuery" | "sectionMatches">) {
+  const showCopy = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    "Coming soon",
+    DICTATION_COMING_SOON_COPY,
+  );
+  return (
+    <Card variant="shell" data-testid="dictation-section">
+      <div className="flex flex-col gap-gutter-sm">
+        <SectionHeader
+          title="Dictation (STT)"
+          icon={Mic}
+          className="px-1.5 py-1"
+          trailing={
+            <Badge
+              data-testid="dictation-status-badge"
+              variant="status"
+              tone="neutral"
+              className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal"
+            >
+              <Icon icon={Sparkles} size="xs" className="text-primary" />
+              <span>Coming soon</span>
+            </Badge>
+          }
+        />
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2 px-2 py-1.5">
+            {showCopy ? (
+              <p
+                data-testid="dictation-coming-soon-copy"
+                className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant"
+              >
+                {DICTATION_COMING_SOON_COPY}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 /**
- * Compact Stitch-style Dictation (STT) section with engine status, language, shortcut, and download state.
+ * Compact Stitch-style Dictation (STT) section. While gated off it shows a non-actionable Coming soon card.
  */
-export function DictationSection({
+export function DictationSection(props: DictationSectionProps) {
+  if (!DICTATION_AVAILABLE) {
+    return (
+      <DictationComingSoonSection
+        searchQuery={props.searchQuery}
+        sectionMatches={props.sectionMatches}
+      />
+    );
+  }
+  return <AvailableDictationSection {...props} />;
+}
+
+function AvailableDictationSection({
   settings,
   dictation,
   searchQuery = "",

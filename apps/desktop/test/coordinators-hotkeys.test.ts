@@ -14,7 +14,6 @@ describe("Dictation and Read-Aloud hotkeys", () => {
   it("registers Option+Fn for speak-selection with Option+S fallback and clears bindings on dispose", async () => {
     const { controller, adapters } = await createControllerHarness();
     expect(adapters.hotkeys.registeredBindings).toEqual([
-      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
       { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);

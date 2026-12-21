@@ -1,4 +1,11 @@
-import { type HTMLAttributes, type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type HTMLAttributes,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { cn } from "../utils/cn.js";
 
 const FOCUSABLE_SELECTOR =
@@ -55,7 +62,7 @@ export function Modal({
   const initialFocusRefLatest = useRef(initialFocusRef);
   initialFocusRefLatest.current = initialFocusRef;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     pointerDownOnBackdropRef.current = false;
     if (!open) {
       return;

@@ -41,7 +41,7 @@ describe("Read-Aloud Model preload at launch", () => {
         config: { expressiveness: DEFAULT_APP_SETTINGS.tts.expressiveness },
       },
     ]);
-    expect(adapters.hotkeys.registeredBindings).toHaveLength(3);
+    expect(adapters.hotkeys.registeredBindings).toHaveLength(2);
     expect(controller.getState().overlay).toMatchObject({
       phase: "idle",
       errorMessage: null,

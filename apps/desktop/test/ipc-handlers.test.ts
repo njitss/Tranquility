@@ -1213,12 +1213,11 @@ describe("registerIpcHandlers", () => {
     });
     expect(controller.refreshPermissions).toHaveBeenCalledTimes(1);
 
-    await expect(invoke(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE)).resolves.toEqual({
-      state: "unavailable",
-      reason: "assets-downloading",
-    });
-    expect(controller.downloadDictationLanguage).toHaveBeenCalledTimes(1);
-    expect(controller.downloadDictationLanguage).toHaveBeenCalledWith();
+    expect(electronMocks.handlers.has(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE)).toBe(false);
+    expect(() => invoke(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE)).toThrow(
+      `Missing handler for ${IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE}`,
+    );
+    expect(controller.downloadDictationLanguage).not.toHaveBeenCalled();
   });
 
   it("validates preview_book_id against active books and rejects owned or append preview requests", async () => {
