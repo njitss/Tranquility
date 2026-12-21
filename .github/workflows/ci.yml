@@ -53,6 +53,11 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Test health report (non-blocking)
+        if: always()
+        continue-on-error: true
+        run: pnpm report:test-health
+
       - name: Upload coverage artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,6 +71,9 @@ jobs:
             services/inference/coverage.xml
             services/inference/coverage.json
             services/inference/htmlcov
+            services/inference/test-results.xml
+            test-results/test-health-report.json
+            test-results/test-health-report.md
           if-no-files-found: warn
 
       - name: E2E

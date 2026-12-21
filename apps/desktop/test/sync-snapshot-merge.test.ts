@@ -8,7 +8,11 @@ import type {
   SyncRecords,
 } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
-import { mergeSyncRecords } from "../src/main/core/sync-merge.js";
+import {
+  type SyncRecordMergeMetadata,
+  compareSyncRecordWinners,
+  mergeSyncRecords,
+} from "../src/main/core/sync-merge.js";
 
 const REAL_SHA = "a".repeat(64);
 
@@ -802,5 +806,107 @@ describe("pure sync record merge", () => {
       "book-1::deleted-collection",
       "missing-book::missing-collection",
     ]);
+  });
+
+  it("orders invalid and equivalent timestamps deterministically and breaks ties by device before canonical content", () => {
+    const baseMetadata = (overrides: Partial<SyncRecordMergeMetadata> = {}) => ({
+      id: "record-1",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deletedAt: null,
+      deviceId: "device-a",
+      ...overrides,
+    });
+
+    const invalid = baseMetadata({ updatedAt: "not-a-date" });
+    const valid = baseMetadata({ updatedAt: "2026-12-10T09:30:00.000Z" });
+    expect(compareSyncRecordWinners(valid, invalid)).toBeGreaterThan(0);
+    expect(compareSyncRecordWinners(invalid, valid)).toBeLessThan(0);
+
+    const invalidLater = baseMetadata({
+      updatedAt: "not-a-date-z",
+      deviceId: "device-a",
+    });
+    const invalidEarlier = baseMetadata({
+      updatedAt: "not-a-date-a",
+      deviceId: "device-b",
+    });
+    expect(compareSyncRecordWinners(invalidLater, invalidEarlier)).toBeGreaterThan(0);
+    expect(compareSyncRecordWinners(invalidEarlier, invalidLater)).toBeLessThan(0);
+    expect(
+      compareSyncRecordWinners(
+        baseMetadata({ updatedAt: "not-a-date", deviceId: "device-a" }),
+        baseMetadata({ updatedAt: "not-a-date", deviceId: "device-b" }),
+      ),
+    ).toBeLessThan(0);
+
+    const utcTimestamp = baseMetadata({
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deviceId: "device-z",
+    });
+    const offsetTimestamp = baseMetadata({
+      updatedAt: "2026-12-10T10:30:00+01:00",
+      deviceId: "device-a",
+    });
+    expect(compareSyncRecordWinners(utcTimestamp, offsetTimestamp)).toBeGreaterThan(0);
+    expect(compareSyncRecordWinners(offsetTimestamp, utcTimestamp)).toBeLessThan(0);
+
+    const laterDeviceWithSmallerCanonicalContent = {
+      ...baseMetadata({ deviceId: "device-b" }),
+      alpha: "a",
+    };
+    const earlierDeviceWithLargerCanonicalContent = {
+      ...baseMetadata({ deviceId: "device-a" }),
+      alpha: "z",
+    };
+    expect(
+      compareSyncRecordWinners(
+        laterDeviceWithSmallerCanonicalContent,
+        earlierDeviceWithLargerCanonicalContent,
+      ),
+    ).toBeGreaterThan(0);
+    expect(
+      compareSyncRecordWinners(
+        earlierDeviceWithLargerCanonicalContent,
+        laterDeviceWithSmallerCanonicalContent,
+      ),
+    ).toBeLessThan(0);
+
+    const canonicalA = {
+      id: "record-1",
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      deletedAt: null,
+      deviceId: "device-a",
+      payload: {
+        alpha: 1,
+        omega: { nestedB: 2, nestedA: 1 },
+        skipped: undefined,
+        list: [{ second: 2, first: 1 }],
+      },
+    };
+    const canonicalB = {
+      deviceId: "device-a",
+      deletedAt: null,
+      updatedAt: "2026-12-10T09:30:00.000Z",
+      id: "record-1",
+      payload: {
+        list: [{ first: 1, second: 2 }],
+        skipped: undefined,
+        omega: { nestedA: 1, nestedB: 2 },
+        alpha: 1,
+      },
+    };
+    expect(compareSyncRecordWinners(canonicalA, canonicalB)).toBe(0);
+
+    const arrayPayload = { ...baseMetadata(), payload: [1, 2] };
+    const objectPayload = { ...baseMetadata(), payload: { 0: 1, 1: 2 } };
+    expect(compareSyncRecordWinners(arrayPayload, objectPayload)).not.toBe(0);
+
+    const firstBook = makeBook({ id: "duplicate-book" });
+    const duplicateBook = makeBook({ id: "duplicate-book" });
+    const merged = mergeSyncRecords([
+      { ...emptyRecords(), books: [firstBook] },
+      { ...emptyRecords(), books: [duplicateBook] },
+    ]);
+    expect(merged.books[0]).toBe(firstBook);
   });
 });

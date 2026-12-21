@@ -7,6 +7,10 @@ export default defineConfig({
   },
   plugins: [react()],
   test: {
+    reporters: [
+      "default",
+      ["../../scripts/vitest-health-reporter.mjs", { outputFile: "coverage/test-health.json" }],
+    ],
     api: { host: "127.0.0.1" },
     include: ["test/**/*.{test.ts,test.tsx}"],
     exclude: ["test/e2e/**"],
