@@ -8,6 +8,7 @@ import {
   type CustomVoice,
   type DesktopAppState,
   type HealthResponse,
+  type LibraryChangeEvent,
   type ModelDescriptor,
   type ProviderDescriptor,
   type TranquilityBridge,
@@ -155,8 +156,10 @@ export interface TestVoiceDesignBridgeOptions {
 export function createTestVoiceDesignBridge(options: TestVoiceDesignBridgeOptions = {}): {
   bridge: TranquilityBridge;
   emitState: (state: DesktopAppState) => void;
+  emitLibraryChanged: (event: LibraryChangeEvent) => void;
 } {
   let stateListener: ((next: DesktopAppState) => void) | null = null;
+  let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
   const initialState = options.state ?? createTestDesktopState();
   const bridge = createTestBridge(
     {
@@ -164,6 +167,12 @@ export function createTestVoiceDesignBridge(options: TestVoiceDesignBridgeOption
         stateListener = listener;
         return () => {
           stateListener = null;
+        };
+      }),
+      onLibraryChanged: vi.fn().mockImplementation((listener) => {
+        libraryListener = listener;
+        return () => {
+          libraryListener = null;
         };
       }),
       ...options.overrides,
@@ -174,6 +183,9 @@ export function createTestVoiceDesignBridge(options: TestVoiceDesignBridgeOption
     bridge,
     emitState: (state) => {
       stateListener?.(state);
+    },
+    emitLibraryChanged: (event) => {
+      libraryListener?.(event);
     },
   };
 }
