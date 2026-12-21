@@ -47,7 +47,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createIpcLibraryRepository } from "../lib/ipc-library-repository.js";
 import { AppearanceSection } from "./settings/AppearanceSection.js";
-import { DictationSection } from "./settings/DictationSection.js";
+import { DICTATION_COMING_SOON_COPY, DictationSection } from "./settings/DictationSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import { McpServerSection } from "./settings/McpServerSection.js";
 import {
@@ -292,24 +292,7 @@ const SETTINGS_NAV_SECTIONS = [
     section: "dictation",
     label: "Dictation (STT)",
     titleTerms: ["Dictation", "Dictation (STT)", "Speech-to-Text", "STT"],
-    contentTerms: [
-      "Apple Speech",
-      "On-device",
-      "Hold",
-      "Toggle",
-      "Language",
-      "Auto-detect",
-      "Alt+Space",
-      "⌥ Space",
-      "Shortcut",
-      "Download Language",
-      "Mock Dictation",
-      "Test mode",
-      "Unavailable",
-      "Ready",
-      "On-Device Speech Engine",
-      "Configure the local speech recognition language and dictation shortcut.",
-    ],
+    contentTerms: ["Coming soon", DICTATION_COMING_SOON_COPY],
     icon: Mic,
   },
   {

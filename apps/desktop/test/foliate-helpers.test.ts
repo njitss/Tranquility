@@ -56,6 +56,17 @@ describe("foliate-helpers", () => {
 
     const narrowAttrs = buildFoliatePaginatorAttributes(formatting, 680);
     expect(narrowAttrs.maxColumnCount).toBe("1");
+
+    const tightAttrs = buildFoliatePaginatorAttributes({ ...formatting, margins: "tight" }, 1100);
+    expect(tightAttrs.margin).toMatch(/px$/);
+    expect(tightAttrs.maxInlineSize).toMatch(/px$/);
+
+    const standardAttrs = buildFoliatePaginatorAttributes(
+      { ...formatting, margins: "standard" },
+      1100,
+    );
+    expect(standardAttrs.margin).toMatch(/px$/);
+    expect(standardAttrs.maxInlineSize).toMatch(/px$/);
   });
 
   it("injects resolved reader colors into iframe styles for current and future chapters", () => {
@@ -348,5 +359,44 @@ describe("foliate-helpers", () => {
         fraction: 0.75,
       }),
     ).toBe(0.25);
+  });
+
+  it("handles missing hrefs and progress fallbacks across canonical and legacy screen metrics", () => {
+    const hrefMap = new Map([["ch-1", "ch1.xhtml"]]);
+    expect(resolveChapterIdFromHref(undefined, hrefMap)).toBeNull();
+    expect(resolveChapterIdFromHref("missing.xhtml", new Map())).toBeNull();
+
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        sectionIndex: 1,
+        sectionSizes: [1000, 3000],
+        sectionSize: 3000,
+        totalBookBytes: 4000,
+      }),
+    ).toBe(0.4375);
+
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        startFraction: Number.NaN,
+      }),
+    ).toBe(0.25);
+    expect(
+      computeViewportProgressFraction({
+        rendererPage: 2,
+        rendererPages: 4,
+        fraction: Number.NaN,
+      }),
+    ).toBe(0);
+    expect(computeViewportPageMetrics({ locationCurrent: Number.NaN, locationTotal: 5 })).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 1,
+      pagesLeftInChapter: 0,
+      currentPage: 1,
+      totalPages: 5,
+    });
   });
 });

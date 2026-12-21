@@ -349,6 +349,8 @@ describe("AppController & Coordinators", () => {
       nowPlaying: resolvedOptions.nowPlaying,
     });
     await controller.initialize();
+    // Exercise the underlying Dictation coordinator directly; production AppController keeps it gated off.
+    controller.dictation.start();
     return {
       controller,
       settingsStore,
@@ -483,7 +485,6 @@ describe("AppController & Coordinators", () => {
   it("registers Option+Fn for speak-selection with Option+S fallback and clears bindings on dispose", async () => {
     const { controller, adapters } = await createHarness();
     expect(adapters.hotkeys.registeredBindings).toEqual([
-      { id: "dictate", accelerator: "Alt+Space", action: "dictate" },
       { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
       { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
     ]);
@@ -1796,7 +1797,7 @@ describe("AppController & Coordinators", () => {
         config: { expressiveness: DEFAULT_APP_SETTINGS.tts.expressiveness },
       },
     ]);
-    expect(adapters.hotkeys.registeredBindings).toHaveLength(3);
+    expect(adapters.hotkeys.registeredBindings).toHaveLength(2);
     expect(controller.getState().overlay).toMatchObject({
       phase: "idle",
       errorMessage: null,

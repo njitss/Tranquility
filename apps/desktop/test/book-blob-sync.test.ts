@@ -666,4 +666,104 @@ describe("Book blob propagation", () => {
       repo.close();
     }
   });
+  it("short-circuits empty, missing-transport, aborted, and failing local-store states", async () => {
+    const blobStore = new BookBlobStore(createTempDir());
+    const emptyStorage = createFakeStorage([]).storage;
+    const transport = new FakeBlobTransport();
+    const empty = createPassContext(blobStore, emptyStorage, transport);
+    await expect(createBookBlobPass(blobStore)(empty.context)).resolves.toEqual({
+      pendingCount: 0,
+    });
+    expect(transport.scanCalls).toEqual([]);
+
+    const activeBook = makeBook("book-half", "a".repeat(64), {
+      sha256: "b".repeat(64),
+      ext: "png",
+    });
+    const { storage } = createFakeStorage([activeBook]);
+    const incompleteTransport = {
+      ...transport,
+      scanBlobs: undefined,
+    } as unknown as FakeBlobTransport;
+    const incomplete = createPassContext(blobStore, storage, incompleteTransport);
+    await expect(createBookBlobPass(blobStore)(incomplete.context)).resolves.toEqual({
+      pendingCount: 1,
+    });
+
+    const controller = new AbortController();
+    controller.abort();
+    const preAborted = createPassContext(blobStore, storage, transport);
+    const preAbortedResult = await createBookBlobPass(blobStore)({
+      ...preAborted.context,
+      signal: controller.signal,
+    });
+    expect(preAbortedResult).toEqual({ pendingCount: 1 });
+    expect(transport.scanCalls).toEqual([]);
+
+    const abortingTransport = new FakeBlobTransport();
+    const abortController = new AbortController();
+    const originalScan = abortingTransport.scanBlobs.bind(abortingTransport);
+    abortingTransport.scanBlobs = async (kind) => {
+      const result = await originalScan(kind);
+      if (kind === "epub") {
+        abortController.abort();
+      }
+      return result;
+    };
+    const noCoverStorage = createFakeStorage([makeBook("book-no-cover", "a".repeat(64))]).storage;
+    const afterScan = createPassContext(blobStore, noCoverStorage, abortingTransport);
+    const afterScanResult = await createBookBlobPass(blobStore)({
+      ...afterScan.context,
+      signal: abortController.signal,
+    });
+    expect(afterScanResult).toEqual({ pendingCount: 1 });
+    expect(abortingTransport.scanCalls).toEqual(["epub"]);
+
+    const throwingStore = {
+      hasEpub: () => {
+        throw new Error("epub probe failed");
+      },
+      hasCover: () => {
+        throw new Error("cover probe failed");
+      },
+    } as unknown as BookBlobStore;
+    const throwingTransport = new FakeBlobTransport();
+    const noScanTransport = {
+      ...throwingTransport,
+      scanBlobs: undefined,
+    } as unknown as FakeBlobTransport;
+    const throwingContext = createPassContext(blobStore, storage, noScanTransport);
+    const throwingResult = await createBookBlobPass(throwingStore)(throwingContext.context);
+    expect(throwingResult).toEqual({ pendingCount: 1 });
+
+    const failingCoverStore = {
+      hasEpub: () => true,
+      hasCover: () => {
+        throw new Error("cover probe failed");
+      },
+    } as unknown as BookBlobStore;
+    const failingCoverContext = createPassContext(blobStore, storage, noScanTransport);
+    await expect(
+      createBookBlobPass(failingCoverStore)(failingCoverContext.context),
+    ).resolves.toEqual({ pendingCount: 1 });
+
+    const coverMissingExt = makeBook(
+      "book-cover-ext",
+      "a".repeat(64),
+      {
+        sha256: "b".repeat(64),
+        ext: "png",
+      },
+      { coverExt: null },
+    );
+    const coverMissingStorage = createFakeStorage([coverMissingExt]).storage;
+    const existingEpubStore = {
+      hasEpub: () => true,
+      hasCover: () => false,
+    } as unknown as BookBlobStore;
+    const noCoverExtResult = await createBookBlobPass(existingEpubStore)(
+      createPassContext(blobStore, coverMissingStorage, noScanTransport).context,
+    );
+    expect(noCoverExtResult).toEqual({ pendingCount: 1 });
+  });
 });

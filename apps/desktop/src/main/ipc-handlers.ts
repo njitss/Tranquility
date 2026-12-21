@@ -2,6 +2,7 @@ import {
   CancelModelDownloadRequestSchema,
   CreateCustomVoiceRequestSchema,
   CustomVoiceIdSchema,
+  DICTATION_AVAILABLE,
   DeleteModelCacheRequestSchema,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
@@ -332,9 +333,11 @@ export function registerIpcHandlers(
     controller.requestSpeechRecognitionPermission(),
   );
   ipcMain.handle(IPC_CHANNELS.PERMISSIONS_REFRESH, () => controller.refreshPermissions());
-  ipcMain.handle(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE, () =>
-    controller.downloadDictationLanguage(),
-  );
+  if (DICTATION_AVAILABLE) {
+    ipcMain.handle(IPC_CHANNELS.DICTATION_DOWNLOAD_LANGUAGE, () =>
+      controller.downloadDictationLanguage(),
+    );
+  }
 
   ipcMain.handle(
     IPC_CHANNELS.MCP_SERVER_STATUS_GET,

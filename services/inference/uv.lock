@@ -1707,6 +1707,7 @@ mlx = [
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "huggingface-hub" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1727,6 +1728,7 @@ provides-extras = ["mlx"]
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = ">=0.28.0" },
+    { name = "huggingface-hub", specifier = ">=0.23.0" },
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", specifier = ">=0.25.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },

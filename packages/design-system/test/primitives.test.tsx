@@ -690,6 +690,26 @@ describe("@tranquility/design-system primitives", () => {
     expect(document.body).toHaveFocus();
   });
 
+  it("moves initial Modal focus during commit before passive effects observe the document", () => {
+    let focusObservedInPassiveEffect: Element | null = null;
+
+    function PassiveFocusObserver() {
+      useEffect(() => {
+        focusObservedInPassiveEffect = document.activeElement;
+      }, []);
+      return null;
+    }
+
+    render(
+      <Modal open onOpenChange={() => {}} aria-label="Focus timing">
+        <PassiveFocusObserver />
+        <button type="button">First action</button>
+      </Modal>,
+    );
+
+    expect(focusObservedInPassiveEffect).toBe(screen.getByRole("button", { name: "First action" }));
+  });
+
   it("focuses the Modal initialFocusRef target when it is focusable inside the dialog", () => {
     function InitialFocusHarness() {
       const preferredRef = useRef<HTMLButtonElement | null>(null);

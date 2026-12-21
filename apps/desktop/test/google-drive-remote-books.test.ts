@@ -5,6 +5,10 @@ import {
   GoogleDriveApiClient,
   GoogleDriveApiError,
 } from "../src/main/core/google-drive-api.js";
+import {
+  GoogleDriveAccessTokenError,
+  type GoogleDriveAccessTokenErrorCode,
+} from "../src/main/core/google-drive-oauth.js";
 import { GoogleDriveRemoteBooksLister } from "../src/main/core/google-drive-remote-books.js";
 import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
 import { FakeGoogleDriveClient } from "./helpers/fake-google-drive.js";
@@ -425,6 +429,28 @@ describe("GoogleDriveRemoteBooksLister", () => {
       if (request.url.pathname === "/drive/v3/files") {
         expect(request.url.searchParams.get("spaces")).toBe("appDataFolder");
       }
+    }
+  });
+
+  it("maps access-token error codes safely without writes", async () => {
+    const tokenCases: Array<{ code: GoogleDriveAccessTokenErrorCode; reason: string }> = [
+      { code: "not-connected", reason: "disconnected" },
+      { code: "offline", reason: "offline" },
+      { code: "refresh-failed", reason: "auth" },
+      { code: "token-storage", reason: "auth" },
+      { code: "invalid-response", reason: "auth" },
+    ];
+    for (const entry of tokenCases) {
+      const client = new FakeGoogleDriveClient();
+      client.failNext("list", new GoogleDriveAccessTokenError(entry.code, "token failure"));
+      const lister = new GoogleDriveRemoteBooksLister({ client, isConnected: () => true });
+      await expect(lister.listBooks()).resolves.toEqual({
+        status: "error",
+        reason: entry.reason,
+      });
+      expect(client.count("createFolder")).toBe(0);
+      expect(client.count("upload")).toBe(0);
+      expect(client.count("update")).toBe(0);
     }
   });
 

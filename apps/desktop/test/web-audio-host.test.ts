@@ -774,6 +774,74 @@ describe("WebAudioPlaybackHost", () => {
     }
   });
 
+  it("preserves explicit media sessions and restores playback state and metadata when the fallback is re-enabled", () => {
+    const explicitMediaSession = new FakeMediaSession();
+    const explicitHost = new WebAudioPlaybackHost({
+      createAudioContext: () => new FakeAudioContext(),
+      mediaSession: explicitMediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    explicitHost.setMediaSessionFallbackEnabled(false);
+    explicitHost.setMediaSessionFallbackEnabled(true);
+    expect(explicitMediaSession.handlers.size).toBeGreaterThan(0);
+    explicitHost.dispose();
+
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    vi.stubGlobal("navigator", { mediaSession });
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSessionFallbackEnabled: false,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    try {
+      host.setMediaSessionFallbackEnabled(false);
+      expect(mediaSession.handlers.size).toBe(0);
+
+      host.handleFrame({
+        event: {
+          type: "started",
+          session_id: "sess-fallback",
+          total_sentences: 1,
+          timestamp_ms: 10,
+        },
+      });
+      host.handleFrame(
+        makeSentenceFrame({
+          sessionId: "sess-fallback",
+          index: 0,
+          total: 1,
+          text: "Fallback sentence.",
+          samples: [0.1, 0.2, 0.3, 0.4],
+        }),
+      );
+
+      host.setMediaSessionFallbackEnabled(true);
+      expect(mediaSession.playbackState).toBe("playing");
+      expect(mediaSession.metadata?.title).toBe("Fallback sentence.");
+      expect(mediaSession.handlers.get("play")).toEqual(expect.any(Function));
+
+      host.handleFrame({
+        event: {
+          type: "paused",
+          session_id: "sess-fallback",
+          sentence_index: 0,
+          timestamp_ms: 20,
+        },
+      });
+      host.setMediaSessionFallbackEnabled(false);
+      host.setMediaSessionFallbackEnabled(true);
+      expect(mediaSession.playbackState).toBe("paused");
+    } finally {
+      host.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("routes mediaSession stop through the owner-aware onStop callback with the active session", () => {
     const ctx = new FakeAudioContext();
     const mediaSession = new FakeMediaSession();
@@ -1242,6 +1310,119 @@ describe("WebAudioPlaybackHost", () => {
     });
     expect(ctx.sources[2]?.stopped).toBe(true);
 
+    host.dispose();
+  });
+
+  it("handles short-sample time stretching, idle completion, same-owner metadata, and cleanup failures", () => {
+    const stretched = timeStretchMonoPcm(new Float32Array([0.25, -0.5, 0.75]), 8000, 2);
+    expect(Array.from(stretched)).toEqual([0.25, 0.75]);
+    expect(timeStretchMonoPcm(new Float32Array(0), 8000, 2)).toHaveLength(0);
+
+    const ctx = new FakeAudioContext();
+    const controls: TTSControlRequest[] = [];
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: (request) => controls.push(request),
+    });
+    host.setPlaybackConfig({ speed: 1.0, volume: 1.0, nativeSpeed: true, ownerBookId: "book-a" });
+
+    host.handleFrame({
+      event: {
+        type: "completed",
+        session_id: "idle-session",
+        total_sentences: 1,
+        timestamp_ms: 1,
+      },
+    });
+    expect(host.getPlaybackState()).toBe("idle");
+
+    // Same owner keeps the live desired config while updating session capability.
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-a", total_sentences: 2, timestamp_ms: 2 },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 0.5,
+        nativeSpeed: false,
+        ownerBookId: "book-a",
+      },
+    });
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-a", total_sentences: 2, timestamp_ms: 3 },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 0.5,
+        nativeSpeed: false,
+        ownerBookId: "book-a",
+      },
+    });
+    expect(ctx.gainNode.gain.value).toBe(1);
+
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 2,
+        text: "Alpha.",
+        samples: Array.from({ length: 4800 }, () => 0.1),
+      }),
+    );
+    const active = ctx.sources.at(-1);
+    expect(active).toBeDefined();
+    if (active) {
+      active.stop = () => {
+        throw new Error("already stopped");
+      };
+      active.disconnect = () => {
+        throw new Error("disconnect failed");
+      };
+    }
+    host.dispose();
+    expect(controls).toEqual([]);
+
+    // Frames after disposal are ignored.
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 2,
+        text: "Ignored.",
+        samples: [0.1],
+      }),
+    );
+  });
+
+  it("updates live gain for session metadata owned by a different book", () => {
+    const ctx = new FakeAudioContext();
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    host.setPlaybackConfig({ speed: 1, volume: 1, nativeSpeed: true, ownerBookId: "book-a" });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 1,
+        text: "Alpha.",
+        samples: [0.1, 0.2],
+      }),
+    );
+    expect(ctx.gainNode.gain.value).toBe(1);
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-b", total_sentences: 1, timestamp_ms: 2 },
+      playbackConfig: {
+        speed: 1,
+        volume: 0.25,
+        nativeSpeed: true,
+        ownerBookId: "book-b",
+      },
+    });
+    expect(ctx.gainNode.gain.value).toBe(0.25);
     host.dispose();
   });
 

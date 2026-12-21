@@ -48,7 +48,7 @@ The helper deployment target remains macOS 11.0 to match the app floor. **Oldest
 
 These checks must be performed on physical macOS hardware; they are documented as manual-only and cannot be replaced by automated tests. Commands below assume `apps/desktop` as the working directory. First verify the packaged ad-hoc build output at `dist/mac-arm64/Tranquility.app` (step 1), then install and approve that build at `/Applications/Tranquility.app` (System Settings → Privacy & Security → Open Anyway) and run steps 2–10 against the installed app unless a step explicitly says development mode.
 
-The main-process Dictation permissions/status runtime, helper modes, and the Settings → Dictation section and General System Permissions row are present. The Settings UI provides the permission actions, Hold/Toggle activation, on-device language readiness, and explicit Download Language action described in steps 4, 5, and 9. UI-driven checks in this checklist remain physical-macOS manual verification and are not automated in CI.
+The main-process Dictation permissions/status runtime, helper modes, the General System Permissions row, and the Settings → Dictation card are present. In v0.1 the Settings → Dictation card is gated to **Coming soon** with no actionable controls, and the `Alt+Space` hotkey and Download Language IPC action are disabled; the underlying permission actions, Hold/Toggle activation, on-device language readiness, and explicit Download Language action described in steps 4, 5, and 9 remain implemented behind the gate. UI-driven checks in this checklist remain physical-macOS manual verification and are not automated in CI.
 
 1. **Packaged ad-hoc output Info.plist and entitlements verification (before installing):**
 

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppSettingsSchema, PartialAppSettingsSchema, type SyncRecords } from "@tranquility/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import type { ProviderFileStats } from "../src/main/core/provider-file-system.js";
 import { WorkerProviderFileSystem } from "../src/main/core/provider-fs-worker-client.js";
@@ -306,5 +306,37 @@ describe("provider sync transport temp cleanup", () => {
     expect(readdirSync(validation.epubsPath)).toEqual([`${existingSha}.epub`]);
     expect(readFileSync(existingPath, "utf-8")).toBe("existing-blob");
     expect(existsSync(join(validation.epubsPath, `${sha}.epub`))).toBe(false);
+  });
+
+  it("supports the default worker factory, explicit homeDir, pre-aborted contexts, and dispose failures", async () => {
+    const root = makeTempDir();
+    const defaultFactory = createProviderSyncTransportFactory({
+      userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "Tranquility.app"),
+      homeDir: join(root, "home"),
+    });
+    const defaultTransport = defaultFactory(join(root, "Folder"), {
+      signal: new AbortController().signal,
+    });
+    await expect(defaultTransport.dispose?.()).resolves.toBeUndefined();
+
+    const abortedController = new AbortController();
+    abortedController.abort();
+    const failingFs = {
+      dispose: vi.fn(async () => {
+        throw new Error("worker dispose failed");
+      }),
+    } as unknown as DisposableProviderFileSystem;
+    const abortedFactory = createProviderSyncTransportFactory({
+      userDataDir: join(root, "userData"),
+      appBundlePath: join(root, "Tranquility.app"),
+      createFileSystem: () => failingFs,
+    });
+    const abortedTransport = abortedFactory(join(root, "Folder"), {
+      signal: abortedController.signal,
+    });
+    expect(failingFs.dispose).toHaveBeenCalledTimes(1);
+    await expect(abortedTransport.dispose?.()).resolves.toBeUndefined();
+    expect(failingFs.dispose).toHaveBeenCalledTimes(1);
   });
 });
