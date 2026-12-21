@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
+import { ClothWireframeHero } from "../src/renderer/src/views/home/ClothWireframeHero.js";
 import { AureliusHero } from "../src/renderer/src/views/home/heroes/AureliusHero.js";
 import { VoiceBarsHero } from "../src/renderer/src/views/home/heroes/VoiceBarsHero.js";
 
@@ -141,6 +142,61 @@ describe("Home hero artwork components", () => {
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(2);
 
     unmount();
+  });
+
+  it("pauses the Hankies cloth animation when active changes to false", () => {
+    const { rerender } = renderWithTheme(<ClothWireframeHero active />);
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ThemeProvider settings={DEFAULT_APP_SETTINGS}>
+        {() => <ClothWireframeHero active={false} />}
+      </ThemeProvider>,
+    );
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+  });
+
+  it("advances the Aurelius constellation by elapsed time rather than frame count", () => {
+    let queue: FrameRequestCallback[] = [];
+    let nextRafId = 1;
+    requestAnimationFrameSpy.mockImplementation((callback: FrameRequestCallback) => {
+      queue.push(callback);
+      return nextRafId++;
+    });
+
+    const runForDuration = (stepMs: number, durationMs: number) => {
+      cleanup();
+      context = createContextStub();
+      getContextSpy.mockReturnValue(context as unknown as CanvasRenderingContext2D);
+      queue = [];
+      nextRafId = 1;
+      renderWithTheme(<AureliusHero active />);
+
+      const steps = Math.round(durationMs / stepMs);
+      for (let index = 0; index <= steps; index += 1) {
+        const frame = queue.shift();
+        if (!frame) {
+          throw new Error("Expected a queued animation frame");
+        }
+        if (index === steps) {
+          context.arc.mockClear();
+        }
+        frame(index * stepMs);
+      }
+      return context.arc.mock.calls.map(([x, y]) => [x, y]);
+    };
+
+    const framesAt60Hz = runForDuration(1000 / 60, 200);
+    const framesAt120Hz = runForDuration(1000 / 120, 200);
+    cleanup();
+
+    expect(framesAt60Hz.length).toBeGreaterThan(0);
+    expect(framesAt120Hz).toHaveLength(framesAt60Hz.length);
+    framesAt60Hz.forEach(([x, y], index) => {
+      const other = framesAt120Hz[index];
+      expect(x).toBeCloseTo(other?.[0] ?? Number.NaN, 6);
+      expect(y).toBeCloseTo(other?.[1] ?? Number.NaN, 6);
+    });
   });
 
   it("draws the five calm Voice Bars, loops while active, and pauses when inactive or reduced motion", () => {
