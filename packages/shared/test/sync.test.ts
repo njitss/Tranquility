@@ -80,6 +80,7 @@ const baseCollection = {
   id: "col-1",
   name: "Field Notes",
   parentId: null,
+  icon: null,
   createdAt: "2026-11-15T10:00:00.000Z",
   updatedAt: "2026-11-15T10:00:00.000Z",
   deletedAt: null,
@@ -272,6 +273,18 @@ describe("Sync record contracts", () => {
       deviceId: "device-local",
     });
     expect(SyncCollectionRecordSchema.parse(baseCollection)).toEqual(baseCollection);
+    expect(
+      SyncCollectionRecordSchema.parse({
+        ...baseCollection,
+        icon: { kind: "lucide", name: "book-open", color: "#3A7D44" },
+      }).icon,
+    ).toEqual({ kind: "lucide", name: "book-open", color: "#3a7d44" });
+    expect(
+      SyncCollectionRecordSchema.parse({
+        ...baseCollection,
+        icon: { kind: "emoji", emoji: "a" },
+      }).icon,
+    ).toBeNull();
     expect(SyncBookCollectionRecordSchema.parse(baseBookCollection)).toEqual(baseBookCollection);
     expect(SyncHighlightRecordSchema.parse(baseHighlight)).toEqual(baseHighlight);
     expect(SyncNoteRecordSchema.parse(baseNote)).toEqual(baseNote);
@@ -518,8 +531,9 @@ describe("Sync record contracts", () => {
   });
 
   it("defaults missing Collection parentId to null for v1/v2 snapshots while requiring it in v3", () => {
+    const { icon: _baseIcon, ...baseCollectionWithoutIcon } = baseCollection;
     const legacyCollection = {
-      ...baseCollection,
+      ...baseCollectionWithoutIcon,
       parentId: undefined,
     };
     const legacyRecords = {
@@ -539,6 +553,7 @@ describe("Sync record contracts", () => {
     });
     expect(v1.formatVersion).toBe(1);
     expect(v1.records.collections[0]?.parentId).toBeNull();
+    expect(v1.records.collections[0]?.icon).toBeNull();
 
     const v2 = SyncSnapshotSchema.parse({
       formatVersion: 2,
@@ -554,6 +569,7 @@ describe("Sync record contracts", () => {
     });
     expect(v2.formatVersion).toBe(2);
     expect(v2.records.collections[0]?.parentId).toBeNull();
+    expect(v2.records.collections[0]?.icon).toBeNull();
 
     const v3 = {
       formatVersion: 3,
@@ -562,7 +578,7 @@ describe("Sync record contracts", () => {
       exportedAt: "2026-12-20T05:00:00.000Z",
       records: {
         ...legacyRecords,
-        collections: [{ ...baseCollection, parentId: "col-parent" }],
+        collections: [{ ...baseCollectionWithoutIcon, parentId: "col-parent" }],
         narrationSettings: [],
         pronunciationEntries: [],
         spokenPlaces: [],
@@ -670,6 +686,7 @@ describe("Sync record contracts", () => {
   });
 
   it("validates the strict versioned device snapshot contract", () => {
+    const { icon: _baseIcon, ...legacyCollection } = baseCollection;
     const snapshot = {
       formatVersion: 1,
       writerDeviceId: "device-local",
@@ -683,7 +700,7 @@ describe("Sync record contracts", () => {
             deletedAt: "2026-12-11T09:30:00.000Z",
           },
         ],
-        collections: [baseCollection],
+        collections: [legacyCollection],
         bookCollections: [baseBookCollection],
         highlights: [baseHighlight],
         notes: [baseNote],
@@ -691,7 +708,22 @@ describe("Sync record contracts", () => {
       },
     };
 
-    expect(SyncSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(SyncSnapshotSchema.parse(snapshot)).toEqual({
+      ...snapshot,
+      records: {
+        ...snapshot.records,
+        collections: [{ ...legacyCollection, icon: null }],
+      },
+    });
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...snapshot,
+        records: {
+          ...snapshot.records,
+          collections: [{ ...baseCollection, icon: { kind: "lucide", name: "star", color: null } }],
+        },
+      }).success,
+    ).toBe(false);
     expect(SyncDeviceIdSchema.parse("0a1b2c3d-4e5f-6789-abcd-ef0123456789")).toBe(
       "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
     );
@@ -712,7 +744,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 5 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 6 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(

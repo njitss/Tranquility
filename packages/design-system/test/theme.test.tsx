@@ -9,14 +9,17 @@ import {
   DEFAULT_THEME_SLOT_ID,
   pickContrastingTextColor,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   THEME_OVERRIDE_PROPERTY_ALLOWLIST,
+  applyDocumentTheme,
   applyThemeOverrides,
   clearThemeOverrides,
   resolveAppTheme,
   resolveReaderTheme,
   tokens,
+  useSyncTheme,
+  useSystemPrefersDark,
   useThemeOverrides,
 } from "../src/index.js";
 
@@ -746,6 +749,100 @@ describe("runtime theme override application", () => {
     });
     for (const key of [...Object.keys(app.overrides), ...Object.keys(reader.overrides)]) {
       expect(THEME_OVERRIDE_PROPERTY_ALLOWLIST).toContain(key);
+    }
+  });
+
+  it("syncs the document theme through useSyncTheme and tolerates a missing document", () => {
+    const missingDocument = {} as Document;
+    applyDocumentTheme("dark", missingDocument);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    const { rerender } = renderHook(({ theme }) => useSyncTheme(theme), {
+      initialProps: { theme: "dark" as const },
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    rerender({ theme: "light" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("tracks system appearance changes through matchMedia change events", () => {
+    let listener: ((event: MediaQueryListEvent) => void) | null = null;
+    const removeEventListener = vi.fn();
+    const addEventListener = vi.fn(
+      (_event: string, handler: (event: MediaQueryListEvent) => void) => {
+        listener = handler;
+      },
+    );
+    const matchMedia = vi.fn(() => ({
+      matches: false,
+      addEventListener,
+      removeEventListener,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }));
+    const original = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMedia,
+    });
+    try {
+      const { result, unmount } = renderHook(() => useSystemPrefersDark());
+      expect(result.current).toBe(false);
+      expect(addEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+      act(() => {
+        listener?.({ matches: true } as MediaQueryListEvent);
+      });
+      expect(result.current).toBe(true);
+      unmount();
+      expect(removeEventListener).toHaveBeenCalledWith("change", expect.any(Function));
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(window, "matchMedia");
+      } else {
+        Object.defineProperty(window, "matchMedia", original);
+      }
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("falls back to legacy matchMedia listeners when addEventListener is unavailable", () => {
+    let listener: ((event: MediaQueryListEvent) => void) | null = null;
+    const removeListener = vi.fn();
+    const addListener = vi.fn((handler: (event: MediaQueryListEvent) => void) => {
+      listener = handler;
+    });
+    const matchMedia = vi.fn(
+      () =>
+        ({
+          matches: true,
+          addListener,
+          removeListener,
+        }) as unknown as MediaQueryList,
+    );
+    const original = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMedia,
+    });
+    try {
+      const { result, unmount } = renderHook(() => useSystemPrefersDark());
+      expect(result.current).toBe(true);
+      expect(addListener).toHaveBeenCalledWith(expect.any(Function));
+      act(() => {
+        listener?.({ matches: false } as MediaQueryListEvent);
+      });
+      expect(result.current).toBe(false);
+      unmount();
+      expect(removeListener).toHaveBeenCalledWith(expect.any(Function));
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(window, "matchMedia");
+      } else {
+        Object.defineProperty(window, "matchMedia", original);
+      }
+      vi.restoreAllMocks();
     }
   });
 });

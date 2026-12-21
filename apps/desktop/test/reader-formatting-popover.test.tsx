@@ -30,7 +30,7 @@ describe("ReaderFormattingPopover", () => {
     expect(dialog).toHaveClass("tq-glass");
     expect(dialog).toHaveClass("overflow-y-auto");
     expect(dialog).toHaveClass("overscroll-contain");
-    expect(dialog).toHaveClass("max-h-[min(32rem,calc(100vh-5rem))]");
+    expect(dialog).toHaveClass("max-h-(--tq-layout-popover-max-height-md)");
     const nestedCard = dialog.querySelector(".tq-nested-card");
     expect(nestedCard).toBeInTheDocument();
     expect(nestedCard).toHaveClass("shrink-0");
@@ -104,7 +104,7 @@ describe("ReaderFormattingPopover", () => {
     expect(updateFormattingSpy).toHaveBeenCalledWith({ fontSizePx: 18 });
   });
 
-  it("switches the Reader themes radiogroup (Paper, Warm, Obsidian, Match macOS) with built-in clears", async () => {
+  it("switches the Reader themes radiogroup (Paper, Warm, Obsidian, System) with built-in clears", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
 
@@ -120,7 +120,7 @@ describe("ReaderFormattingPopover", () => {
     const paperRadio = within(themeGroup).getByRole("radio", { name: /Paper/i });
     const warmRadio = within(themeGroup).getByRole("radio", { name: /Warm/i });
     const obsidianRadio = within(themeGroup).getByRole("radio", { name: /Obsidian/i });
-    const matchRadio = within(themeGroup).getByRole("radio", { name: /Match macOS/i });
+    const matchRadio = within(themeGroup).getByRole("radio", { name: /^System$/ });
 
     expect(paperRadio).toBeChecked();
     expect(paperRadio).toHaveAttribute("aria-checked", "true");
@@ -171,7 +171,7 @@ describe("ReaderFormattingPopover", () => {
     });
   });
 
-  it("shows the active Custom Reader Theme banner, leaves presets unpressed, and clears custom on Clear, preset selection, Match macOS, and Reset", async () => {
+  it("shows the active Custom Reader Theme banner, leaves presets unpressed, and clears custom on Clear, preset selection, System, and Reset", async () => {
     const repository = createTestLibraryRepository();
     const updateFormattingSpy = vi.spyOn(repository, "updateReaderFormatting");
     const resetFormattingSpy = vi.spyOn(repository, "resetReaderFormatting");
@@ -213,7 +213,7 @@ describe("ReaderFormattingPopover", () => {
       expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
       expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
       expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
-      expect(within(themeGroup).getByRole("radio", { name: /Match macOS/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /^System$/ })).not.toBeChecked();
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
       expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
@@ -251,7 +251,7 @@ describe("ReaderFormattingPopover", () => {
       updateSettings.mockClear();
       unmountPreset();
 
-      // Match macOS clears custom.
+      // System clears custom.
       const { unmount: unmountMatch } = render(
         <ReadingRoomView repository={repository} bookId="book-sample-1" appearance={appearance} />,
       );
@@ -259,7 +259,7 @@ describe("ReaderFormattingPopover", () => {
       await within(matchRegion).findByText(/A quiet desk by a north window/i);
       fireEvent.click(within(matchRegion).getByRole("button", { name: /Aa/i }));
       dialog = await screen.findByRole("dialog", { name: "Themes and Settings" });
-      fireEvent.click(within(dialog).getByRole("radio", { name: /Match macOS/i }));
+      fireEvent.click(within(dialog).getByRole("radio", { name: /^System$/ }));
       expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
       expect(matchRegion).toHaveAttribute("data-reader-surface", "system");
       expect(updateSettings).toHaveBeenCalledWith({
@@ -412,7 +412,7 @@ describe("ReaderFormattingPopover", () => {
       expect(within(themeGroup).getByRole("radio", { name: /Paper/i })).not.toBeChecked();
       expect(within(themeGroup).getByRole("radio", { name: /Warm/i })).not.toBeChecked();
       expect(within(themeGroup).getByRole("radio", { name: /Obsidian/i })).not.toBeChecked();
-      expect(within(themeGroup).getByRole("radio", { name: /Match macOS/i })).not.toBeChecked();
+      expect(within(themeGroup).getByRole("radio", { name: /^System$/ })).not.toBeChecked();
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
       expect(screen.queryByTestId("custom-reader-theme-banner")).not.toBeInTheDocument();
@@ -498,7 +498,7 @@ describe("ReaderFormattingPopover", () => {
     expect(lineSpacingSlider).toHaveAttribute("max", "2.1");
     expect(lineSpacingSlider).toHaveAttribute("step", "0.05");
     expect(within(dialog).getByText("1.65")).toBeInTheDocument();
-    expect(lineSpacingSlider.closest(".max-w-\\[144px\\]")).not.toBeNull();
+    expect(lineSpacingSlider.closest('[data-testid="line-spacing-slider-row"]')).not.toBeNull();
 
     fireEvent.change(lineSpacingSlider, { target: { value: "1.9" } });
     expect(within(dialog).getByText("1.90")).toBeInTheDocument();

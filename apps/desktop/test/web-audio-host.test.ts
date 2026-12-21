@@ -1291,4 +1291,127 @@ describe("WebAudioPlaybackHost", () => {
       }),
     );
   });
+
+  it("updates live gain for session metadata owned by a different book", () => {
+    const ctx = new FakeAudioContext();
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    host.setPlaybackConfig({ speed: 1, volume: 1, nativeSpeed: true, ownerBookId: "book-a" });
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 1,
+        text: "Alpha.",
+        samples: [0.1, 0.2],
+      }),
+    );
+    expect(ctx.gainNode.gain.value).toBe(1);
+
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-b", total_sentences: 1, timestamp_ms: 2 },
+      playbackConfig: {
+        speed: 1,
+        volume: 0.25,
+        nativeSpeed: true,
+        ownerBookId: "book-b",
+      },
+    });
+    expect(ctx.gainNode.gain.value).toBe(0.25);
+    host.dispose();
+  });
+
+  it("unwraps adapted native audio nodes when connecting the default AudioContext", () => {
+    class NativeAudioNode {
+      connect(_destination: unknown): unknown {
+        return _destination;
+      }
+
+      disconnect(): void {}
+    }
+    class NativeGainNode extends NativeAudioNode {
+      public gain = { value: 1 };
+    }
+    class NativeSourceNode extends NativeAudioNode {
+      public buffer: unknown = null;
+      public playbackRate = { value: 24000 };
+      public onended: (() => void) | null = null;
+      start(_when?: number, _offset?: number): void {}
+      stop(): void {}
+    }
+
+    const destination = new NativeAudioNode();
+    const gain = new NativeGainNode();
+    const source = new NativeSourceNode();
+    const sourceConnections: unknown[] = [];
+    const gainConnections: unknown[] = [];
+    source.connect = (node: unknown) => {
+      sourceConnections.push(node);
+      return node;
+    };
+    gain.connect = (node: unknown) => {
+      gainConnections.push(node);
+      return node;
+    };
+
+    class NativeAudioContext {
+      public currentTime = 0;
+      public state = "running";
+      public onstatechange: (() => void) | null = null;
+      public destination = destination;
+      createBuffer(numberOfChannels: number, length: number, sampleRate: number): FakeAudioBuffer {
+        return new FakeAudioBuffer(numberOfChannels, length, sampleRate);
+      }
+      createBufferSource(): NativeSourceNode {
+        return source;
+      }
+      createGain(): NativeGainNode {
+        return gain;
+      }
+      async resume(): Promise<void> {}
+      async close(): Promise<void> {}
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    vi.stubGlobal("window", globalThis);
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: NativeAudioContext,
+    });
+    try {
+      const host = new WebAudioPlaybackHost({
+        mediaSession: null,
+        onAck: () => {},
+        onControl: () => {},
+      });
+      host.handleFrame({
+        event: { type: "started", session_id: "sess-native", total_sentences: 1, timestamp_ms: 1 },
+      });
+      host.handleFrame(
+        makeSentenceFrame({
+          sessionId: "sess-native",
+          index: 0,
+          total: 1,
+          text: "One.",
+          samples: [0.1, 0.2],
+        }),
+      );
+
+      expect(gainConnections).toEqual([destination]);
+      expect(sourceConnections).toEqual([gain]);
+      host.dispose();
+    } finally {
+      if (descriptor === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        Object.defineProperty(globalThis, "AudioContext", descriptor);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -385,7 +385,7 @@ describe("epub-parser", () => {
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>42</dc:title>
-    <dc:creator>   </dc:creator>
+    <dc:creator><b/></dc:creator>
     <dc:subject/>
     <dc:language><![CDATA[ fr ]]></dc:language>
   </metadata>

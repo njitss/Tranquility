@@ -8,16 +8,16 @@
     "theme": "system"
   },
   "stt": {
-    "providerId": "mock-stt",
-    "modelId": "mock-stt-base",
+    "providerId": "apple-speech",
+    "modelId": "apple-speech",
     "language": "auto",
     "activationMode": "hold",
     "providerConfig": {}
   },
   "tts": {
-    "providerId": "mock-tts",
-    "modelId": "mock-tts-qwen-warm",
-    "voiceId": "alba-en",
+    "providerId": "kokoro-tts",
+    "modelId": "mlx-community/Kokoro-82M-bf16",
+    "voiceId": "af_heart",
     "speed": 1.0,
     "pitch": 1.0,
     "volume": 1.0,

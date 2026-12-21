@@ -14,11 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type {
-  ListVoicesResult,
-  SpeechResult,
-  SpeechServicePort,
-} from "@tranquility/mcp-bridge/client";
+import type { ListVoicesResult, SpeechResult } from "@tranquility/mcp-bridge/client";
 import type { TTSControlResponse } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -160,23 +156,6 @@ function allocateFreePort(): Promise<number> {
 
 function readDiscovery(path: string): McpDiscoveryFile {
   return JSON.parse(readFileSync(path, "utf-8")) as McpDiscoveryFile;
-}
-
-function waitForStatus(
-  controller: McpHttpServerController,
-  predicate: (status: ReturnType<McpHttpServerController["getStatus"]>) => boolean,
-): Promise<void> {
-  if (predicate(controller.getStatus())) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const unsub = controller.onStatusChanged((status) => {
-      if (predicate(status)) {
-        unsub();
-        resolve();
-      }
-    });
-  });
 }
 
 describe("McpHttpServerController", () => {
@@ -628,12 +607,20 @@ describe("McpHttpServerController", () => {
     await controller.start();
     const discoveryPath = join(dir, "mcp-server.json");
     expect(existsSync(discoveryPath)).toBe(true);
-    const outcome = await Promise.race([
-      controller.stop().then((status) => status),
-      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 250)),
-    ]);
-    expect(outcome).not.toBe("timeout");
-    expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
+    vi.useFakeTimers();
+    try {
+      const stopPromise = controller.stop();
+      let outcome: Awaited<ReturnType<typeof controller.stop>> | undefined;
+      void stopPromise.then((status) => {
+        outcome = status;
+      });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(outcome).toBeDefined();
+      expect(outcome).toMatchObject({ status: "stopped", url: null, token: null });
+      await stopPromise;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(existsSync(discoveryPath)).toBe(false);
     expect(hangingPort.cancelOwnedSessions).toHaveBeenCalledTimes(1);
 

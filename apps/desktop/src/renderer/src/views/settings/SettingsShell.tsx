@@ -55,7 +55,7 @@ export function SettingsShell({
         }
       }}
       aria-labelledby={titleId}
-      className="h-[min(760px,calc(100vh-2rem))] w-full max-w-[980px] gap-0 overflow-hidden p-0"
+      className="h-(--tq-layout-settings-shell-height) w-full max-w-(--tq-layout-settings-shell-max-width) gap-0 overflow-hidden p-0"
     >
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <SettingsSidebar
