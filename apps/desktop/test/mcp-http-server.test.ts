@@ -745,6 +745,8 @@ describe("McpHttpServerController", () => {
     expect(status.status).toBe("error");
     expect(status.url).toBeNull();
     expect(status.token).toBeNull();
-    expect(status.error).toBeTruthy();
+    expect(status.error).toContain(tokenDirectory);
+    expect(status.error).not.toMatch(/[a-f0-9]{64}/);
+    expect(statSync(tokenDirectory).isDirectory()).toBe(true);
   });
 });

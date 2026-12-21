@@ -105,35 +105,38 @@ describe("createWordNetDictionary", () => {
     await expect(dictionary.lookup("   ")).rejects.toThrow();
   });
 
-  it("covers inflection candidate generation for unknown noun, verb, and adjective endings", async () => {
+  it("resolves noun, verb, and adjective inflections and preserves punctuation terms", async () => {
     const dictionary = createWordNetDictionary();
-    const terms = [
-      "running",
-      "stopped",
-      "studied",
-      "carried",
-      "tried",
-      "flies",
-      "boxes",
-      "classes",
-      "happier",
-      "happiest",
-      "redder",
-      "reddest",
-      "bigger",
-      "biggest",
-      "making",
-      "taking",
-      "played",
-      "fixed",
-      "watched",
-      "well-known",
-      "don't",
+    const cases: Array<{ term: string; definition: RegExp | null }> = [
+      { term: "running", definition: /play in which a player attempts to carry the ball/i },
+      { term: "stopped", definition: /blocked/i },
+      { term: "studied", definition: /conscious design or premeditation/i },
+      { term: "carried", definition: /act of carrying something/i },
+      { term: "tried", definition: /tested and proved useful or correct/i },
+      { term: "flies", definition: /space over the stage/i },
+      { term: "boxes", definition: /rectangular.*container/i },
+      { term: "classes", definition: /things sharing a common attribute/i },
+      { term: "happier", definition: /joy or pleasure/i },
+      { term: "redder", definition: /red color or pigment/i },
+      { term: "reddest", definition: /red color or pigment/i },
+      { term: "bigger", definition: /large or big relative to something else/i },
+      { term: "making", definition: /act that results in something coming to be/i },
+      { term: "taking", definition: /act of someone who picks up or takes something/i },
+      { term: "played", definition: /games.*engaged in/i },
+      { term: "fixed", definition: /unchanging value/i },
+      { term: "watched", definition: /portable timepiece/i },
+      { term: "well-known", definition: /widely or fully known/i },
+      { term: "don't", definition: null },
     ];
-    for (const term of terms) {
-      const result = await dictionary.lookup(term);
-      expect(result.term).toBe(term);
-      expect(["found", "not-found"]).toContain(result.status);
+    for (const entry of cases) {
+      const result = await dictionary.lookup(entry.term);
+      expect(result.term).toBe(entry.term);
+      if (entry.definition === null) {
+        expect(result).toEqual({ status: "not-found", term: entry.term, definition: null });
+      } else {
+        expect(result.status).toBe("found");
+        expect(result.definition).toMatch(entry.definition);
+      }
     }
   });
 });

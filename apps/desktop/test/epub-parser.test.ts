@@ -453,8 +453,9 @@ describe("epub-parser", () => {
       message: RegExp,
     ) => {
       const path = writeTempFile(name, createZipBuffer(entries));
-      await expect(parseEpubFile(path)).rejects.toThrow(EpubParseError);
-      await expect(parseEpubFile(path)).rejects.toThrow(message);
+      const error = await parseEpubFile(path).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(EpubParseError);
+      expect((error as Error).message).toMatch(message);
     };
 
     await rejectEpub(

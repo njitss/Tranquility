@@ -554,5 +554,8 @@ describe("InferenceWorkerClient", () => {
     await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
     unsubscribe();
     client.close();
+    const callsAfterClose = fetchMock.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(fetchMock.mock.calls.length).toBe(callsAfterClose);
   });
 });
