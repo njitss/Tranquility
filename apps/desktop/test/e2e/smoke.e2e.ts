@@ -18,6 +18,11 @@ async function assertSidebarLockedToViewport(page: Page): Promise<void> {
   expect(box).not.toBeNull();
   expect(box?.y).toBe(0);
   expect(Math.abs((box?.height ?? 0) - viewportHeight)).toBeLessThanOrEqual(1);
+  const paddingTop = await sidebar.evaluate((el) =>
+    Number.parseFloat(window.getComputedStyle(el).paddingTop),
+  );
+  expect(paddingTop).toBeGreaterThanOrEqual(38);
+  expect(paddingTop).toBeLessThanOrEqual(40);
 }
 
 async function captureScreenshotIfEnabled(page: Page, filename: string): Promise<void> {
