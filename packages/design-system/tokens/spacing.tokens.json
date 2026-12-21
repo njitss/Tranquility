@@ -2,12 +2,26 @@
   "$description": "Tranquility 4px-grid spatial rhythm tokens.",
   "spacing": {
     "$type": "dimension",
-    "gutter-xs": { "$value": "4px" },
-    "gutter-sm": { "$value": "8px" },
-    "gutter-md": { "$value": "16px" },
-    "gutter-lg": { "$value": "24px" },
-    "gutter-xl": { "$value": "32px" },
-    "panel-padding": { "$value": "20px" },
-    "section": { "$value": "48px" }
+    "gutter-xs": {
+      "$value": "0.25rem"
+    },
+    "gutter-sm": {
+      "$value": "0.5rem"
+    },
+    "gutter-md": {
+      "$value": "1rem"
+    },
+    "gutter-lg": {
+      "$value": "1.5rem"
+    },
+    "gutter-xl": {
+      "$value": "2rem"
+    },
+    "panel-padding": {
+      "$value": "1.25rem"
+    },
+    "section": {
+      "$value": "3rem"
+    }
   }
 }

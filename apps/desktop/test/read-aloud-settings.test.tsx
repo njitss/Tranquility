@@ -3,7 +3,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type ActiveSlotStatus,
-  DEFAULT_APP_SETTINGS,
   type ModelDownloadProgressEvent,
   type ProvidersResponse,
 } from "@tranquility/shared";
@@ -12,6 +11,7 @@ import providersFixture from "../../../packages/shared/fixtures/providers.json" 
   type: "json",
 };
 import { ReadAloudSection } from "../src/renderer/src/views/settings/ReadAloudSection.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 function createProviders(): ProvidersResponse {
   return structuredClone(providersFixture) as ProvidersResponse;
@@ -40,7 +40,7 @@ function renderSection(
 
   render(
     <ReadAloudSection
-      settings={structuredClone(DEFAULT_APP_SETTINGS)}
+      settings={createMockProviderSettings()}
       providers={createProviders().tts}
       activeSlot={"activeSlot" in options ? (options.activeSlot ?? null) : createSlot()}
       downloadProgress={options.downloadProgress ?? null}

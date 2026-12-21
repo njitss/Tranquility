@@ -3,22 +3,22 @@
   "fab": {
     "$type": "dimension",
     "rest-size": {
-      "$value": "46px"
+      "$value": "2.875rem"
     },
     "open-width": {
-      "$value": "304px"
+      "$value": "19rem"
     },
     "open-width-wide": {
-      "$value": "340px"
+      "$value": "21.25rem"
     },
     "open-width-wider": {
-      "$value": "368px"
+      "$value": "23rem"
     },
     "open-width-widest": {
-      "$value": "404px"
+      "$value": "25.25rem"
     },
     "open-height": {
-      "$value": "50px"
+      "$value": "3.125rem"
     }
   }
 }

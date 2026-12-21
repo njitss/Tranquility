@@ -1,10 +1,5 @@
-import { Button } from "@tranquility/design-system";
+import { Button, Input } from "@tranquility/design-system";
 import type { FormEvent, RefObject } from "react";
-import {
-  highlightColorGhostButtonClass,
-  highlightColorHexInputClass,
-  highlightColorNameInputClass,
-} from "./highlightColorClasses.js";
 
 export interface HighlightColorFormError {
   field: "name" | "hex" | "operation";
@@ -58,7 +53,7 @@ export function HighlightColorAddForm({
       aria-busy={adding || undefined}
       className="flex flex-wrap items-center gap-1.5"
     >
-      <input
+      <Input
         ref={addNameRef}
         type="text"
         aria-label="Color name"
@@ -72,13 +67,15 @@ export function HighlightColorAddForm({
           onClearError();
         }}
         disabled={addDisabled}
-        className={highlightColorNameInputClass}
+        className="flex-1 min-w-(--tq-layout-dialog-highlight-color-name-min-width) py-1 font-ui text-label-md"
       />
       <label
-        className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+        htmlFor={`${addButtonId}-color-picker`}
+        className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-control cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
         style={{ backgroundColor: normalizedAddHex ?? defaultAddColor }}
       >
-        <input
+        <Input
+          id={`${addButtonId}-color-picker`}
           type="color"
           aria-label="Choose highlight color"
           value={normalizedAddHex ?? defaultAddColor.toLowerCase()}
@@ -90,7 +87,7 @@ export function HighlightColorAddForm({
           className="opacity-0 absolute inset-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
         />
       </label>
-      <input
+      <Input
         ref={addHexRef}
         type="text"
         aria-label="Hex color"
@@ -103,7 +100,7 @@ export function HighlightColorAddForm({
           onClearError();
         }}
         disabled={addDisabled}
-        className={highlightColorHexInputClass}
+        className="w-20 py-1 font-mono text-mono-sm uppercase"
       />
       <Button
         id={addButtonId}
@@ -204,7 +201,7 @@ export function HighlightColorEditForm({
         aria-label={`Edit ${entryName}`}
         className="border-0 p-0 m-0 min-w-0 flex flex-wrap items-center gap-1.5"
       >
-        <input
+        <Input
           ref={editNameRef}
           type="text"
           aria-label="Color name"
@@ -218,13 +215,15 @@ export function HighlightColorEditForm({
             onClearError();
           }}
           disabled={editingSaving}
-          className={highlightColorNameInputClass}
+          className="flex-1 min-w-(--tq-layout-dialog-highlight-color-name-min-width) py-1 font-ui text-label-md"
         />
         <label
-          className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-sm cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+          htmlFor={`${formTestId}-color-picker`}
+          className="relative w-6 h-6 rounded-full border border-outline-variant/80 shadow-control cursor-pointer overflow-hidden shrink-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
           style={{ backgroundColor: normalizedEditHex ?? entryColor }}
         >
-          <input
+          <Input
+            id={`${formTestId}-color-picker`}
             type="color"
             aria-label="Choose highlight color"
             value={normalizedEditHex ?? entryColor.toLowerCase()}
@@ -236,7 +235,7 @@ export function HighlightColorEditForm({
             className="opacity-0 absolute inset-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
           />
         </label>
-        <input
+        <Input
           ref={editHexRef}
           type="text"
           aria-label="Hex color"
@@ -249,17 +248,18 @@ export function HighlightColorEditForm({
             onClearError();
           }}
           disabled={editingSaving}
-          className={highlightColorHexInputClass}
+          className="w-20 py-1 font-mono text-mono-sm uppercase"
         />
         <div className="flex items-center gap-1 shrink-0">
-          <button
+          <Button
+            variant="utility"
+            size="sm"
             type="button"
             onClick={onCancel}
             disabled={editingSaving}
-            className={highlightColorGhostButtonClass}
           >
             Cancel
-          </button>
+          </Button>
           <Button type="submit" variant="primary" size="sm" disabled={editingSaving}>
             {editingSaving ? "Saving…" : "Save"}
           </Button>

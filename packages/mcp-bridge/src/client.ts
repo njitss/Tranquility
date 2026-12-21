@@ -119,8 +119,8 @@ export class TranquilityWorkerSpeechClient implements SpeechServicePort {
     this.baseUrl = parsed.baseUrl;
     this.wsBaseUrl = parsed.wsBaseUrl;
     this.token = validateBearerToken(config.token);
-    this.defaultProviderId = config.defaultProviderId ?? "mock-tts";
-    this.defaultModelId = config.defaultModelId ?? "mock-tts-qwen-warm";
+    this.defaultProviderId = config.defaultProviderId ?? "kokoro-tts";
+    this.defaultModelId = config.defaultModelId ?? "mlx-community/Kokoro-82M-bf16";
     this.httpTimeoutMs = config.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
     this.wsTimeoutMs = config.wsTimeoutMs ?? DEFAULT_WS_TIMEOUT_MS;
     this.fetchFn = config.fetchFn ?? fetch;

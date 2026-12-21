@@ -5,6 +5,7 @@ import { type ElectronApplication, expect, test } from "@playwright/test";
 import {
   closeAndVerifyWorkerShutdown,
   launchTranquilityApp,
+  openLibrary,
   waitForLiveWorkerPid,
 } from "./harness.js";
 
@@ -54,9 +55,7 @@ test("deterministic mock Dictation E2E in headless mock mode", async () => {
     activeApp = session.electronApp;
     const { mainPage, overlayPage } = session;
 
-    await expect(mainPage.getByRole("region", { name: "Library" })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openLibrary(mainPage);
     activeWorkerPid = await waitForLiveWorkerPid(mainPage);
 
     const initialState = await mainPage.evaluate(() => window.tranquility.getState());

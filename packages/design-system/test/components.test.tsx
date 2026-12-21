@@ -45,7 +45,11 @@ describe("@tranquility/design-system components", () => {
     expect(primary).toHaveClass("rounded-full", "bg-primary", "text-on-primary");
 
     const icon = screen.getByRole("button", { name: "Settings" });
-    expect(icon).toHaveClass("rounded-full", "h-9", "w-9");
+    expect(icon).toHaveClass(
+      "rounded-full",
+      "h-(--tq-layout-control-icon-xl)",
+      "w-(--tq-layout-control-icon-xl)",
+    );
 
     const utility = screen.getByRole("button", { name: "Load" });
     expect(utility).toHaveClass("bg-transparent", "border-0", "text-on-surface-variant");
@@ -138,14 +142,28 @@ describe("@tranquility/design-system components", () => {
     const parentClick = vi.fn();
     const onDismiss = vi.fn();
     render(
-      <Chip variant="input" onClick={parentClick} onDismiss={onDismiss} dismissLabel="Remove label">
-        Label
-      </Chip>,
+      <div onClick={parentClick}>
+        <Chip variant="input" onDismiss={onDismiss} dismissLabel="Remove label">
+          Label
+        </Chip>
+      </div>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Remove label" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(parentClick).not.toHaveBeenCalled();
+  });
+
+  it("renders a semantic button when a non-dismiss Chip receives onClick", () => {
+    const onClick = vi.fn();
+    render(
+      <Chip variant="status" onClick={onClick}>
+        Ready
+      </Chip>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("renders Slider, RangeSlider, Typography, and FormControls", () => {

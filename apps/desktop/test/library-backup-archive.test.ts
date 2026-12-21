@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Book, LibrarySeedData } from "@tranquility/shared";
 import {
   LibraryBackupManifestSchema,
@@ -297,7 +296,7 @@ describe("Library backup archive core", () => {
     const manifest = LibraryBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8")));
     expect(manifest).toMatchObject({
       format: "tranquility-library-backup",
-      formatVersion: 4,
+      formatVersion: 5,
       createdAt: "2026-12-20T10:00:00.000Z",
       appVersion: "0.1.0",
       records: {
@@ -431,10 +430,17 @@ describe("Library backup archive core", () => {
     );
   });
 
-  it("round-trips v4 nullable Collection parentId and Highlight palette active/tombstone records", async () => {
+  it("round-trips v5 nullable Collection parentId, Collection icons, and Highlight palette active/tombstone records", async () => {
     const { repo } = await createSeededRepository();
-    const parent = await repo.createCollection({ name: "Parent Collection" });
-    const child = await repo.createCollection({ name: "Child Collection", parentId: parent.id });
+    const parent = await repo.createCollection({
+      name: "Parent Collection",
+      icon: { kind: "lucide", name: "book-heart", color: "#3A7D44" },
+    });
+    const child = await repo.createCollection({
+      name: "Child Collection",
+      parentId: parent.id,
+      icon: { kind: "emoji", emoji: "📚" },
+    });
     await repo.createCollection({ name: "Grandchild Collection", parentId: child.id });
     await repo.deleteCollection(child.id);
     const customPalette = await repo.createHighlightPaletteEntry({
@@ -460,7 +466,7 @@ describe("Library backup archive core", () => {
     if (validated.status !== "valid") {
       throw new Error("Expected valid archive");
     }
-    expect(validated.manifest.formatVersion).toBe(4);
+    expect(validated.manifest.formatVersion).toBe(5);
     const exportedRecords = repo.exportSyncRecords();
     expect(validated.records.collections).toEqual(exportedRecords.collections);
     expect(validated.records.highlightPalette).toEqual(exportedRecords.highlightPalette);
@@ -476,8 +482,15 @@ describe("Library backup archive core", () => {
     );
     const restoredParent = validated.records.collections.find((item) => item.id === parent.id);
     const restoredChild = validated.records.collections.find((item) => item.id === child.id);
-    expect(restoredParent).toMatchObject({ parentId: null, deletedAt: null });
-    expect(restoredChild).toMatchObject({ parentId: parent.id });
+    expect(restoredParent).toMatchObject({
+      parentId: null,
+      deletedAt: null,
+      icon: { kind: "lucide", name: "book-heart", color: "#3a7d44" },
+    });
+    expect(restoredChild).toMatchObject({
+      parentId: parent.id,
+      icon: { kind: "emoji", emoji: "📚" },
+    });
     expect(restoredChild?.deletedAt).not.toBeNull();
     const restoredGrandchild = validated.records.collections.find(
       (item) => item.name === "Grandchild Collection",

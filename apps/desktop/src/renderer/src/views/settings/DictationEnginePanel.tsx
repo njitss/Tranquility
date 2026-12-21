@@ -77,7 +77,7 @@ export function DictationEnginePanel({
         <div
           role="alert"
           className={cn(
-            "flex items-start gap-1.5 font-ui text-[11px] leading-snug",
+            "flex items-start gap-1.5 font-ui text-ui-sm leading-snug",
             warning.error ? "text-status-err" : "text-status-warn",
           )}
         >
@@ -96,7 +96,7 @@ export function DictationEnginePanel({
             <div className="flex flex-col gap-1">
               <label
                 htmlFor="dictation-language"
-                className="font-label text-[12px] font-medium text-on-surface-variant"
+                className="font-label text-label-md font-medium text-on-surface-variant"
               >
                 Language
               </label>
@@ -125,7 +125,7 @@ export function DictationEnginePanel({
               {resolvedHelper ? (
                 <p
                   data-testid="dictation-resolved-locale"
-                  className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant"
+                  className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant"
                 >
                   {resolvedHelper}
                 </p>
@@ -136,11 +136,11 @@ export function DictationEnginePanel({
           {showShortcut ? (
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <span className="inline-flex items-center gap-1.5 font-label text-[12px] font-medium text-on-surface-variant">
+                <span className="inline-flex items-center gap-1.5 font-label text-label-md font-medium text-on-surface-variant">
                   <span>Shortcut</span>
                   <kbd
                     title="Alt+Space"
-                    className="inline-flex items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 font-mono text-[10px] text-on-surface-variant"
+                    className="inline-flex items-center justify-center rounded-sm border border-outline-variant bg-surface-container px-1.5 py-0.5 font-mono text-mono-sm text-on-surface-variant"
                   >
                     ⌥ Space
                   </kbd>
@@ -159,7 +159,7 @@ export function DictationEnginePanel({
                   disabled={downloadInProgress}
                 />
               </div>
-              <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+              <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
                 {settings.stt.activationMode === "hold"
                   ? "Hold Alt+Space to dictate."
                   : "Press Alt+Space to start and stop dictating."}
