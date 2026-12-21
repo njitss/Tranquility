@@ -5,11 +5,11 @@ import { ProviderFsError } from "../src/main/core/provider-file-system.js";
 import type { DisposableProviderFileSystem } from "../src/main/core/provider-sync-transport.js";
 
 class ControlledCloudSummaryReader {
-  readonly signals: AbortSignal[] = [];
+  readonly signals: Array<AbortSignal | undefined> = [];
   readonly resolvers: Array<(result: CloudSummaryResult) => void> = [];
 
   getSummary(options: { signal?: AbortSignal } = {}): Promise<CloudSummaryResult> {
-    this.signals.push(options.signal as AbortSignal);
+    this.signals.push(options.signal);
     return new Promise<CloudSummaryResult>((resolve) => {
       this.resolvers.push(resolve);
     });
