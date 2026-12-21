@@ -42,7 +42,7 @@ import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from ".
 import type {
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  GoogleDriveRemoteFilesResult,
+  RemoteBooksResult,
   SyncConnectResult,
   SyncFolderCandidate,
   SyncFolderPickResult,
@@ -219,7 +219,7 @@ export interface TranquilityBridge {
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
   onGoogleDriveConnectPhaseChanged?(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listGoogleDriveRemoteFiles?(): Promise<GoogleDriveRemoteFilesResult>;
+  listRemoteBooks?(): Promise<RemoteBooksResult>;
   disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
   setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow?(): Promise<SyncStateSnapshot>;

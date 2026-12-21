@@ -360,9 +360,9 @@ describe("preload bridge", () => {
     await bridge?.syncNow?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SYNC_NOW);
 
-    await bridge?.listGoogleDriveRemoteFiles?.();
+    await bridge?.listRemoteBooks?.();
     expect(electronPreloadMocks.invoke).toHaveBeenLastCalledWith(
-      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES,
+      IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS,
     );
 
     const listener = vi.fn();

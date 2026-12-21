@@ -12,12 +12,9 @@ import {
   RefreshCw,
   cn,
 } from "@tranquility/design-system";
-import type { SyncStateSnapshot } from "@tranquility/shared";
+import type { RemoteBooksErrorReason, SyncStateSnapshot } from "@tranquility/shared";
 import type { RefObject } from "react";
-import {
-  GoogleDriveRemoteFilesPanel,
-  type RemoteFilesState,
-} from "./GoogleDriveRemoteFilesPanel.js";
+import { RemoteBooksPanel, type RemoteBooksState } from "./RemoteBooksPanel.js";
 
 export interface SyncStatusPresentation {
   label: string;
@@ -46,12 +43,14 @@ export interface ConnectedSyncPanelProps {
   onOpenDisconnectConfirm: () => void;
   onCancelDisconnectConfirm: () => void;
   onConfirmDisconnect: () => void;
-  googleDriveConnected: boolean;
-  remoteFilesOpen: boolean;
-  remoteFilesPanelId: string;
-  remoteFilesState: RemoteFilesState;
-  onToggleRemoteFiles: () => void;
-  onRetryRemoteFiles: () => void;
+  showRemoteBooks: boolean;
+  remoteBooksOpen: boolean;
+  remoteBooksPanelId: string;
+  remoteBooksState: RemoteBooksState;
+  remoteBooksEmptyCopy: string;
+  remoteBooksErrorCopy: Record<RemoteBooksErrorReason, string>;
+  onToggleRemoteBooks: () => void;
+  onRetryRemoteBooks: () => void;
 }
 
 export function ConnectedSyncPanel({
@@ -75,12 +74,14 @@ export function ConnectedSyncPanel({
   onOpenDisconnectConfirm,
   onCancelDisconnectConfirm,
   onConfirmDisconnect,
-  googleDriveConnected,
-  remoteFilesOpen,
-  remoteFilesPanelId,
-  remoteFilesState,
-  onToggleRemoteFiles,
-  onRetryRemoteFiles,
+  showRemoteBooks,
+  remoteBooksOpen,
+  remoteBooksPanelId,
+  remoteBooksState,
+  remoteBooksEmptyCopy,
+  remoteBooksErrorCopy,
+  onToggleRemoteBooks,
+  onRetryRemoteBooks,
 }: ConnectedSyncPanelProps) {
   return (
     <div className="flex flex-col gap-2">
@@ -246,13 +247,15 @@ export function ConnectedSyncPanel({
         </fieldset>
       ) : null}
 
-      {googleDriveConnected ? (
-        <GoogleDriveRemoteFilesPanel
-          remoteFilesOpen={remoteFilesOpen}
-          panelId={remoteFilesPanelId}
-          remoteFilesState={remoteFilesState}
-          onToggle={onToggleRemoteFiles}
-          onRetry={onRetryRemoteFiles}
+      {showRemoteBooks ? (
+        <RemoteBooksPanel
+          open={remoteBooksOpen}
+          panelId={remoteBooksPanelId}
+          state={remoteBooksState}
+          emptyCopy={remoteBooksEmptyCopy}
+          errorCopy={remoteBooksErrorCopy}
+          onToggle={onToggleRemoteBooks}
+          onRetry={onRetryRemoteBooks}
         />
       ) : null}
     </div>

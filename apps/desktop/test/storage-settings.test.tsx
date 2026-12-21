@@ -7,11 +7,11 @@ import {
   type DesktopAppState,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
-  type GoogleDriveRemoteFilesResult,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
   type LibraryBackupRestorePrepareResult,
   type ProvidersResponse,
+  type RemoteBooksResult,
   type SyncConnectResult,
   type SyncFolderCandidate,
   type SyncFolderPickResult,
@@ -74,8 +74,8 @@ function renderStorage(
     onPrepareRestore: vi.fn(async () => ({ status: "cancelled" as const })),
     onConfirmRestore: vi.fn(async () => ({ status: "restored" as const })),
     onCancelRestore: vi.fn(async () => undefined),
-    onListGoogleDriveRemoteFiles: vi.fn(
-      async (): Promise<GoogleDriveRemoteFilesResult> => ({ status: "listed", files: [] }),
+    onListRemoteBooks: vi.fn(
+      async (): Promise<RemoteBooksResult> => ({ status: "listed", books: [] }),
     ),
     ...overrides,
   };
@@ -1239,7 +1239,7 @@ describe("StorageSection", () => {
     );
   });
 
-  it("hides the remote files disclosure unless Google Drive is connected", () => {
+  it("hides the Remote Books disclosure unless Google Drive is connected", () => {
     const states: SyncStateSnapshot[] = [
       NOT_CONNECTED,
       {
@@ -1262,18 +1262,18 @@ describe("StorageSection", () => {
       const { unmount } = renderStorage({ syncState });
       const card = screen.getByTestId("sync-backup-card");
       expect(
-        within(card).queryByRole("button", { name: "View remote files" }),
+        within(card).queryByRole("button", { name: "See books stored in the cloud" }),
       ).not.toBeInTheDocument();
-      expect(within(card).queryByTestId("google-drive-remote-files")).not.toBeInTheDocument();
+      expect(within(card).queryByTestId("remote-books")).not.toBeInTheDocument();
       unmount();
     }
   });
 
-  it("expands Remote files for connected Google Drive, shows loading then deterministic grouped counts, and preserves existing controls", async () => {
-    let resolveList!: (result: GoogleDriveRemoteFilesResult) => void;
-    const onListGoogleDriveRemoteFiles = vi.fn(
+  it("collapsed-by-default Remote Books loads lazily on expand, lists Title — Author rows, filters, and bounds scrolling", async () => {
+    let resolveList!: (result: RemoteBooksResult) => void;
+    const onListRemoteBooks = vi.fn(
       () =>
-        new Promise<GoogleDriveRemoteFilesResult>((resolve) => {
+        new Promise<RemoteBooksResult>((resolve) => {
           resolveList = resolve;
         }),
     );
@@ -1286,81 +1286,90 @@ describe("StorageSection", () => {
         pendingCount: 0,
         errorReason: null,
       },
-      onListGoogleDriveRemoteFiles,
+      onListRemoteBooks,
     });
     const card = screen.getByTestId("sync-backup-card");
     expect(within(card).getByRole("button", { name: "Sync now" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(within(card).getByRole("button", { name: "Disconnect" })).toBeEnabled();
 
-    const trigger = within(card).getByRole("button", { name: "View remote files" });
+    const trigger = within(card).getByRole("button", {
+      name: "See books stored in the cloud",
+    });
     expect(trigger).toBeVisible();
     expect(trigger).toHaveClass("justify-start");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    const panel = within(card).getByTestId("google-drive-remote-files-panel");
+    const panel = within(card).getByTestId("remote-books-panel");
     expect(trigger).toHaveAttribute("aria-controls", panel.id);
     expect(panel.id).not.toBe("");
     expect(panel).not.toBeVisible();
-    expect(
-      within(card).getByText(/Read-only list of Library snapshots and book files/),
-    ).toBeVisible();
+    expect(within(card).queryByText(/Read-only list of Library snapshots/)).not.toBeInTheDocument();
+    expect(onListRemoteBooks).not.toHaveBeenCalled();
 
     fireEvent.click(trigger);
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(trigger).toHaveAccessibleName("Hide remote files");
+    expect(trigger).toHaveAccessibleName("Hide books stored in the cloud");
     expect(panel).toBeVisible();
-    expect(onListGoogleDriveRemoteFiles).toHaveBeenCalledTimes(1);
+    expect(onListRemoteBooks).toHaveBeenCalledTimes(1);
     const loading = within(panel).getByRole("status");
-    expect(loading).toHaveTextContent("Loading remote files…");
+    expect(loading).toHaveTextContent("Loading books stored in the cloud…");
     expect(loading).toHaveAttribute("aria-busy", "true");
 
     await act(async () => {
       resolveList({
         status: "listed",
-        files: [
-          { path: "Tranquility/devices/device-b.json" },
-          { path: "Tranquility/blobs/epubs/bbbb.epub" },
-          { path: "Tranquility/devices/device-a.json" },
-          { path: "Tranquility/blobs/covers/aaaa.png" },
+        books: [
+          { title: "Emma", author: "Jane Austen" },
+          { title: "Middlemarch", author: "George Eliot" },
+          { title: "Persuasion", author: "Jane Austen" },
         ],
       });
     });
 
     expect(within(panel).queryByRole("status")).not.toBeInTheDocument();
-    expect(panel).toHaveTextContent("4 files in Google Drive’s hidden app data folder.");
-    const snapshots = within(panel).getByRole("region", {
-      name: "Snapshots: Tranquility/devices",
-    });
-    expect(within(snapshots).getByText("2 files")).toBeVisible();
-    expect(within(snapshots).getByText("Tranquility/devices")).toBeVisible();
+    expect(panel).toHaveTextContent("3 books stored in the cloud");
+    const list = within(panel).getByRole("list", { name: "Books stored in the cloud" });
+    expect(list).toHaveClass("overflow-y-auto");
+    expect(list.className).toContain("max-h-(--tq-layout-settings-remote-books-list-max-height)");
     expect(
-      within(snapshots)
+      within(list)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["device-a.json", "device-b.json"]);
+    ).toEqual(["Emma — Jane Austen", "Middlemarch — George Eliot", "Persuasion — Jane Austen"]);
+    for (const hidden of ["Tranquility/devices", ".json", "device-", "blobs", "sha256"]) {
+      expect(panel).not.toHaveTextContent(hidden);
+    }
 
-    const epubs = within(panel).getByRole("region", {
-      name: "EPUB blobs: Tranquility/blobs/epubs",
+    const search = within(panel).getByRole("searchbox", {
+      name: "Search books stored in the cloud",
     });
-    expect(within(epubs).getByText("1 file")).toBeVisible();
-    expect(within(epubs).getByRole("listitem")).toHaveTextContent("bbbb.epub");
-
-    const covers = within(panel).getByRole("region", {
-      name: "Cover blobs: Tranquility/blobs/covers",
-    });
-    expect(within(covers).getByText("1 file")).toBeVisible();
-    expect(within(covers).getByRole("listitem")).toHaveTextContent("aaaa.png");
+    fireEvent.change(search, { target: { value: "george" } });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Middlemarch — George Eliot"]);
+    fireEvent.change(search, { target: { value: "fitzgerald" } });
+    expect(within(panel).getByRole("status")).toHaveTextContent("No books match your search.");
+    expect(
+      within(panel).queryByRole("list", { name: "Books stored in the cloud" }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "austen" } });
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(2);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(trigger).toHaveAccessibleName("View remote files");
+    expect(trigger).toHaveAccessibleName("See books stored in the cloud");
     expect(panel).not.toBeVisible();
+
+    fireEvent.click(trigger);
+    expect(onListRemoteBooks).toHaveBeenCalledTimes(2);
   });
 
-  it("shows a calm empty remote files state when Google Drive has no files", async () => {
-    const onListGoogleDriveRemoteFiles = vi.fn(
-      async (): Promise<GoogleDriveRemoteFilesResult> => ({ status: "listed", files: [] }),
+  it("shows a calm empty Remote Books state when no book snapshots exist", async () => {
+    const onListRemoteBooks = vi.fn(
+      async (): Promise<RemoteBooksResult> => ({ status: "listed", books: [] }),
     );
     renderStorage({
       syncState: {
@@ -1371,18 +1380,18 @@ describe("StorageSection", () => {
         pendingCount: 0,
         errorReason: null,
       },
-      onListGoogleDriveRemoteFiles,
+      onListRemoteBooks,
     });
     const card = screen.getByTestId("sync-backup-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View remote files" }));
-    const panel = within(card).getByTestId("google-drive-remote-files-panel");
+    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+    const panel = within(card).getByTestId("remote-books-panel");
     expect(
       await within(panel).findByText(
-        "No remote files yet. After Tranquility syncs, your Library snapshots and book files appear here from Google Drive’s hidden app data folder.",
+        "No books stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books appear here.",
       ),
     ).toBeVisible();
     expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
-    expect(within(panel).queryByRole("region")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("searchbox")).not.toBeInTheDocument();
   });
 
   it("shows accessible auth/offline/timeout/error states with Retry and handles disconnected/cancelled safely", async () => {
@@ -1425,30 +1434,30 @@ describe("StorageSection", () => {
       },
       {
         reason: "error",
-        copy: "Couldn’t load remote files from Google Drive. Try again.",
+        copy: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
         role: "alert",
         retry: true,
       },
       {
         reason: "cancelled",
-        copy: "Loading remote files was cancelled. Try again.",
+        copy: "Loading books stored in the cloud was cancelled. Try again.",
         role: "status",
         retry: true,
       },
       {
         reason: "disconnected",
-        copy: "Google Drive isn’t connected. Connect Google Drive to view remote files.",
+        copy: "Google Drive isn’t connected. Connect Google Drive to view books stored in the cloud.",
         role: "status",
         retry: false,
       },
     ];
     for (const testCase of cases) {
-      const onListGoogleDriveRemoteFiles = vi
-        .fn<() => Promise<GoogleDriveRemoteFilesResult>>()
+      const onListRemoteBooks = vi
+        .fn<() => Promise<RemoteBooksResult>>()
         .mockResolvedValueOnce({ status: "error", reason: testCase.reason })
         .mockResolvedValueOnce({
           status: "listed",
-          files: [{ path: "Tranquility/devices/device-a.json" }],
+          books: [{ title: "Middlemarch", author: "George Eliot" }],
         });
       const { unmount } = renderStorage({
         syncState: {
@@ -1459,11 +1468,11 @@ describe("StorageSection", () => {
           pendingCount: 0,
           errorReason: null,
         },
-        onListGoogleDriveRemoteFiles,
+        onListRemoteBooks,
       });
       const card = screen.getByTestId("sync-backup-card");
-      fireEvent.click(within(card).getByRole("button", { name: "View remote files" }));
-      const panel = within(card).getByTestId("google-drive-remote-files-panel");
+      fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+      const panel = within(card).getByTestId("remote-books-panel");
       await waitFor(() => {
         expect(within(panel).getByRole(testCase.role)).toHaveTextContent(testCase.copy);
       });
@@ -1471,12 +1480,9 @@ describe("StorageSection", () => {
         const retry = within(panel).getByRole("button", { name: "Retry" });
         expect(retry).toBeEnabled();
         fireEvent.click(retry);
-        expect(
-          await within(panel).findByRole("region", {
-            name: "Snapshots: Tranquility/devices",
-          }),
-        ).toBeVisible();
-        expect(onListGoogleDriveRemoteFiles).toHaveBeenCalledTimes(2);
+        expect(await within(panel).findByText("Middlemarch — George Eliot")).toBeVisible();
+        expect(panel).toHaveTextContent("1 book stored in the cloud");
+        expect(onListRemoteBooks).toHaveBeenCalledTimes(2);
       } else {
         expect(within(panel).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
       }
@@ -1484,7 +1490,7 @@ describe("StorageSection", () => {
     }
 
     const throwing = vi
-      .fn<() => Promise<GoogleDriveRemoteFilesResult>>()
+      .fn<() => Promise<RemoteBooksResult>>()
       .mockRejectedValueOnce(new Error("bridge failed"));
     renderStorage({
       syncState: {
@@ -1495,17 +1501,63 @@ describe("StorageSection", () => {
         pendingCount: 0,
         errorReason: null,
       },
-      onListGoogleDriveRemoteFiles: throwing,
+      onListRemoteBooks: throwing,
     });
     const card = screen.getByTestId("sync-backup-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View remote files" }));
-    const panel = within(card).getByTestId("google-drive-remote-files-panel");
+    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+    const panel = within(card).getByTestId("remote-books-panel");
     await waitFor(() => {
       expect(within(panel).getByRole("alert")).toHaveTextContent(
-        "Couldn’t load remote files from Google Drive. Try again.",
+        "Couldn’t load books stored in the cloud from Google Drive. Try again.",
       );
     });
     expect(within(panel).getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("resets Remote Books state on disconnect or provider change", async () => {
+    const connectedState: SyncStateSnapshot = {
+      phase: "synced",
+      connectedFolderPath: null,
+      connectedProvider: "google-drive",
+      lastSyncedAt: "2026-12-20T17:14:00.000Z",
+      pendingCount: 0,
+      errorReason: null,
+    };
+    const onListRemoteBooks = vi.fn(
+      async (): Promise<RemoteBooksResult> => ({
+        status: "listed",
+        books: [{ title: "Emma", author: "Jane Austen" }],
+      }),
+    );
+    const { rerender, props } = renderStorage({
+      syncState: connectedState,
+      onListRemoteBooks,
+    });
+    const card = screen.getByTestId("sync-backup-card");
+    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+    expect(await within(card).findByText("Emma — Jane Austen")).toBeVisible();
+    expect(onListRemoteBooks).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <StorageSection
+        {...props}
+        syncState={{
+          ...connectedState,
+          connectedFolderPath: "/Users/reader/Dropbox/Tranquility",
+          connectedProvider: "local-folder",
+        }}
+      />,
+    );
+    expect(within(card).queryByTestId("remote-books")).not.toBeInTheDocument();
+
+    rerender(<StorageSection {...props} syncState={connectedState} />);
+    const trigger = within(card).getByRole("button", {
+      name: "See books stored in the cloud",
+    });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).getByTestId("remote-books-panel")).not.toBeVisible();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(onListRemoteBooks).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -1587,7 +1639,7 @@ function createSyncBridgeMock(overrides?: Partial<TranquilityBridge>) {
     connectGoogleDrive: vi
       .fn()
       .mockResolvedValue({ status: "error", reason: "authorization-failed" }),
-    listGoogleDriveRemoteFiles: vi.fn().mockResolvedValue({ status: "listed" as const, files: [] }),
+    listRemoteBooks: vi.fn().mockResolvedValue({ status: "listed" as const, books: [] }),
     disconnectSyncFolder: vi.fn().mockResolvedValue(NOT_CONNECTED),
     setSyncPaused: vi.fn().mockResolvedValue(NOT_CONNECTED),
     syncNow: vi.fn().mockResolvedValue(NOT_CONNECTED),
@@ -2115,7 +2167,7 @@ describe("SettingsView Storage integration", () => {
     expect(unsubPhase).toHaveBeenCalledTimes(1);
   });
 
-  it("wires Google Drive remote files bridge loading and Storage search terms through SettingsView", async () => {
+  it("wires Remote Books bridge loading and Storage search terms through SettingsView", async () => {
     const connectedState: SyncStateSnapshot = {
       phase: "synced",
       connectedFolderPath: null,
@@ -2124,13 +2176,13 @@ describe("SettingsView Storage integration", () => {
       pendingCount: 0,
       errorReason: null,
     };
-    const listGoogleDriveRemoteFiles = vi.fn(async () => ({
+    const listRemoteBooks = vi.fn(async () => ({
       status: "listed" as const,
-      files: [{ path: "Tranquility/devices/device-a.json" }],
+      books: [{ title: "Middlemarch", author: "George Eliot" }],
     }));
     const { bridge } = createSyncBridgeMock({
       getSyncState: vi.fn().mockResolvedValue(connectedState),
-      listGoogleDriveRemoteFiles,
+      listRemoteBooks,
     });
     render(
       <SettingsView
@@ -2145,7 +2197,11 @@ describe("SettingsView Storage integration", () => {
       expect(within(storage).getByText("Sync provider: Google Drive")).toBeVisible();
     });
     const searchInput = screen.getByLabelText("Search settings");
-    for (const term of ["Remote files", "View remote files", "Google Drive remote files"]) {
+    for (const term of [
+      "Remote Books",
+      "See books stored in the cloud",
+      "Hide books stored in the cloud",
+    ]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("storage-section")).toBeVisible();
       expect(
@@ -2155,11 +2211,9 @@ describe("SettingsView Storage integration", () => {
     fireEvent.change(searchInput, { target: { value: "" } });
 
     const card = within(storage).getByTestId("sync-backup-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View remote files" }));
-    expect(
-      await within(card).findByRole("region", { name: "Snapshots: Tranquility/devices" }),
-    ).toBeVisible();
-    expect(listGoogleDriveRemoteFiles).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+    expect(await within(card).findByText("Middlemarch — George Eliot")).toBeVisible();
+    expect(listRemoteBooks).toHaveBeenCalledTimes(1);
   });
 
   it("enables Google Drive out of the box and starts OAuth connect without a not-configured path", async () => {

@@ -20,11 +20,11 @@ import {
 import type {
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  GoogleDriveRemoteFilesResult,
   LibraryBackupExportResult,
   LibraryBackupPreview,
   LibraryBackupRestoreConfirmResult,
   LibraryBackupRestorePrepareResult,
+  RemoteBooksResult,
   SyncConnectErrorReason,
   SyncConnectResult,
   SyncFolderCandidate,
@@ -34,8 +34,8 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import { InfoTooltip } from "../../components/InfoTooltip.js";
 import { ConnectedSyncPanel } from "./ConnectedSyncPanel.js";
-import type { RemoteFilesState } from "./GoogleDriveRemoteFilesPanel.js";
 import { LibraryBackupCard } from "./LibraryBackupCard.js";
+import type { RemoteBooksState } from "./RemoteBooksPanel.js";
 import { RestoreBackupDialog } from "./RestoreBackupDialog.js";
 import { SyncProviderOptionCard } from "./SyncProviderOptionCard.js";
 import {
@@ -48,6 +48,8 @@ import {
   GOOGLE_DRIVE_CONNECT_ERROR_COPY,
   GOOGLE_DRIVE_DENIED_COPY,
   GOOGLE_DRIVE_OPTION_DESCRIPTION,
+  GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+  GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY,
   GOOGLE_DRIVE_SYNC_ERROR_COPY,
   GOOGLE_DRIVE_TIMEOUT_COPY,
   GOOGLE_DRIVE_WAITING_COPY,
@@ -91,7 +93,7 @@ export interface StorageSectionProps {
   onPrepareRestore: () => Promise<LibraryBackupRestorePrepareResult>;
   onConfirmRestore: (restoreToken: string) => Promise<LibraryBackupRestoreConfirmResult>;
   onCancelRestore: (restoreToken: string) => Promise<void>;
-  onListGoogleDriveRemoteFiles?: () => Promise<GoogleDriveRemoteFilesResult>;
+  onListRemoteBooks?: () => Promise<RemoteBooksResult>;
   searchQuery?: string;
 }
 
@@ -156,7 +158,7 @@ export function StorageSection({
   onPrepareRestore,
   onConfirmRestore,
   onCancelRestore,
-  onListGoogleDriveRemoteFiles,
+  onListRemoteBooks,
   searchQuery = "",
 }: StorageSectionProps) {
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -171,9 +173,9 @@ export function StorageSection({
   const [disconnectError, setDisconnectError] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(false);
   const [libraryBackupOpen, setLibraryBackupOpen] = useState(false);
-  const [remoteFilesOpen, setRemoteFilesOpen] = useState(false);
-  const [remoteFilesState, setRemoteFilesState] = useState<RemoteFilesState>({ status: "idle" });
-  const remoteFilesRequestSeq = useRef(0);
+  const [remoteBooksOpen, setRemoteBooksOpen] = useState(false);
+  const [remoteBooksState, setRemoteBooksState] = useState<RemoteBooksState>({ status: "idle" });
+  const remoteBooksRequestSeq = useRef(0);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [preparingRestore, setPreparingRestore] = useState(false);
   const [confirmingRestore, setConfirmingRestore] = useState(false);
@@ -188,7 +190,7 @@ export function StorageSection({
   const disconnectConfirmId = useId();
   const syncBackupPanelId = useId();
   const libraryBackupPanelId = useId();
-  const remoteFilesPanelId = useId();
+  const remoteBooksPanelId = useId();
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
   const disconnectCancelWrapRef = useRef<HTMLSpanElement | null>(null);
 
@@ -235,49 +237,47 @@ export function StorageSection({
 
   useEffect(() => {
     if (!googleDriveConnected) {
-      remoteFilesRequestSeq.current += 1;
-      setRemoteFilesOpen(false);
-      setRemoteFilesState({ status: "idle" });
+      remoteBooksRequestSeq.current += 1;
+      setRemoteBooksOpen(false);
+      setRemoteBooksState({ status: "idle" });
     }
   }, [googleDriveConnected]);
 
   useEffect(
     () => () => {
-      remoteFilesRequestSeq.current += 1;
+      remoteBooksRequestSeq.current += 1;
     },
     [],
   );
 
-  const loadRemoteFiles = async () => {
-    const requestId = remoteFilesRequestSeq.current + 1;
-    remoteFilesRequestSeq.current = requestId;
-    setRemoteFilesState({ status: "loading" });
-    let result: GoogleDriveRemoteFilesResult;
+  const loadRemoteBooks = async () => {
+    const requestId = remoteBooksRequestSeq.current + 1;
+    remoteBooksRequestSeq.current = requestId;
+    setRemoteBooksState({ status: "loading" });
+    let result: RemoteBooksResult;
     try {
-      result = onListGoogleDriveRemoteFiles
-        ? await onListGoogleDriveRemoteFiles()
-        : { status: "error", reason: "error" };
+      result = onListRemoteBooks ? await onListRemoteBooks() : { status: "error", reason: "error" };
     } catch {
       result = { status: "error", reason: "error" };
     }
-    if (requestId !== remoteFilesRequestSeq.current) {
+    if (requestId !== remoteBooksRequestSeq.current) {
       return;
     }
     if (result.status === "listed") {
-      setRemoteFilesState({ status: "listed", files: result.files });
+      setRemoteBooksState({ status: "listed", books: result.books });
     } else {
-      setRemoteFilesState({ status: "error", reason: result.reason });
+      setRemoteBooksState({ status: "error", reason: result.reason });
     }
   };
 
-  const handleToggleRemoteFiles = () => {
-    if (remoteFilesOpen) {
-      remoteFilesRequestSeq.current += 1;
-      setRemoteFilesOpen(false);
+  const handleToggleRemoteBooks = () => {
+    if (remoteBooksOpen) {
+      remoteBooksRequestSeq.current += 1;
+      setRemoteBooksOpen(false);
       return;
     }
-    setRemoteFilesOpen(true);
-    void loadRemoteFiles();
+    setRemoteBooksOpen(true);
+    void loadRemoteBooks();
   };
 
   useEffect(() => {
@@ -744,12 +744,14 @@ export function StorageSection({
                   onOpenDisconnectConfirm={openDisconnectConfirm}
                   onCancelDisconnectConfirm={cancelDisconnectConfirm}
                   onConfirmDisconnect={() => void handleConfirmDisconnect()}
-                  googleDriveConnected={googleDriveConnected}
-                  remoteFilesOpen={remoteFilesOpen}
-                  remoteFilesPanelId={remoteFilesPanelId}
-                  remoteFilesState={remoteFilesState}
-                  onToggleRemoteFiles={handleToggleRemoteFiles}
-                  onRetryRemoteFiles={() => void loadRemoteFiles()}
+                  showRemoteBooks={googleDriveConnected}
+                  remoteBooksOpen={remoteBooksOpen}
+                  remoteBooksPanelId={remoteBooksPanelId}
+                  remoteBooksState={remoteBooksState}
+                  remoteBooksEmptyCopy={GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY}
+                  remoteBooksErrorCopy={GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY}
+                  onToggleRemoteBooks={handleToggleRemoteBooks}
+                  onRetryRemoteBooks={() => void loadRemoteBooks()}
                 />
               )}
             </div>

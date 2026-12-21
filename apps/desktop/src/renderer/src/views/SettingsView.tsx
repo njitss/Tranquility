@@ -17,7 +17,6 @@ import {
   type DesktopAppState,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
-  type GoogleDriveRemoteFilesResult,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
@@ -32,6 +31,7 @@ import {
   type PronunciationEntry,
   type ReaderFormatting,
   ReaderFormattingSchema,
+  type RemoteBooksResult,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
   type SyncConnectErrorReason,
@@ -95,9 +95,10 @@ const STORAGE_SEARCH_TERMS = [
   "app data folder",
   "OAuth",
   "Connected folder",
-  "Remote files",
-  "View remote files",
-  "Google Drive remote files",
+  "Remote Books",
+  "See books stored in the cloud",
+  "Hide books stored in the cloud",
+  "books stored in the cloud",
   "Sync folder",
   "Sync providers",
   "iCloud",
@@ -1778,12 +1779,12 @@ export function SettingsView({
     }
   };
 
-  const handleListGoogleDriveRemoteFiles = async (): Promise<GoogleDriveRemoteFilesResult> => {
-    if (!bridge || typeof bridge.listGoogleDriveRemoteFiles !== "function") {
+  const handleListRemoteBooks = async (): Promise<RemoteBooksResult> => {
+    if (!bridge || typeof bridge.listRemoteBooks !== "function") {
       return { status: "error", reason: "error" };
     }
     try {
-      return await bridge.listGoogleDriveRemoteFiles();
+      return await bridge.listRemoteBooks();
     } catch {
       return { status: "error", reason: "error" };
     }
@@ -1921,7 +1922,7 @@ export function SettingsView({
           onPrepareRestore={handlePrepareLibraryRestore}
           onConfirmRestore={handleConfirmLibraryRestore}
           onCancelRestore={handleCancelLibraryRestore}
-          onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
+          onListRemoteBooks={handleListRemoteBooks}
           searchQuery={searchQuery}
         />
       ) : effectiveSection === "read-aloud" ? (
