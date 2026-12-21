@@ -25,12 +25,18 @@
   --color-surface-bright: var(--tq-surface-bright);
   --color-surface-container-lowest: var(--tq-surface-container-lowest);
   --color-surface-container-low: var(--tq-surface-container-low);
+  --color-surface-low: var(--tq-surface-low);
   --color-surface-container: var(--tq-surface-container);
+  --color-surface-card: var(--tq-surface-card);
   --color-surface-container-high: var(--tq-surface-container-high);
   --color-surface-container-highest: var(--tq-surface-container-highest);
   --color-on-surface: var(--tq-on-surface);
   --color-surface-variant: var(--tq-surface-variant);
   --color-on-surface-variant: var(--tq-on-surface-variant);
+  --color-on-surface-muted: var(--tq-on-surface-muted);
+  --color-selection: var(--tq-selection);
+  --color-track: var(--tq-track);
+  --color-switch-off: var(--tq-switch-off);
   --color-outline: var(--tq-outline);
   --color-outline-variant: var(--tq-outline-variant);
   --color-inverse-surface: var(--tq-inverse-surface);
@@ -42,12 +48,15 @@
   --color-status-warn: var(--tq-status-warn);
   --color-status-err: var(--tq-status-err);
   --color-glass-surface: var(--tq-glass-surface);
+  --color-glass-bg: var(--tq-glass-bg);
   --color-glass-pill-surface: var(--tq-glass-pill-surface);
   --color-reader-warm-surface: var(--tq-reader-warm-surface);
   --color-reader-warm-surface-elevated: var(--tq-reader-warm-surface-elevated);
   --color-reader-warm-on-surface: var(--tq-reader-warm-on-surface);
   --color-reader-warm-on-surface-variant: var(--tq-reader-warm-on-surface-variant);
   --color-reader-warm-border: var(--tq-reader-warm-border);
+  --color-scrim-overlay: var(--tq-scrim-overlay);
+  --color-switch-knob: var(--tq-switch-knob);
 
   /* Named Tranquility Palette Colors */
   --color-tq-sage-green: var(--tq-palette-greens-sage-green);
@@ -80,6 +89,9 @@
 
   /* Elevation Shadows */
   --shadow-ambient: var(--tq-shadow-ambient);
+  --shadow-glass: var(--tq-glass-shadow);
+  --shadow-card: var(--tq-card-shadow);
+  --shadow-control: var(--tq-control-shadow);
 
   /* Font Families */
   --font-display: var(--tq-font-serif);
@@ -148,6 +160,10 @@
   --text-mono-sm--line-height: var(--tq-text-mono-sm-line-height);
   --text-mono-sm--letter-spacing: var(--tq-text-mono-sm-tracking);
   --text-mono-sm--font-weight: var(--tq-text-mono-sm-weight);
+  --text-ui-sm: var(--tq-text-ui-sm-size);
+  --text-ui-sm--line-height: var(--tq-text-ui-sm-line-height);
+  --text-ui-sm--letter-spacing: var(--tq-text-ui-sm-tracking);
+  --text-ui-sm--font-weight: var(--tq-text-ui-sm-weight);
 
   /* Spacing Scale */
   --spacing-gutter-xs: var(--tq-space-gutter-xs);
@@ -158,17 +174,143 @@
   --spacing-panel-padding: var(--tq-space-panel-padding);
   --spacing-section: var(--tq-space-section);
 
+  /* Responsive Layout & Geometry Utilities */
+  --spacing-layout-window-titlebar-height: var(--tq-layout-window-titlebar-height);
+  --spacing-layout-reader-margin-tight: var(--tq-layout-reader-margin-tight);
+  --spacing-layout-reader-margin-standard: var(--tq-layout-reader-margin-standard);
+  --spacing-layout-reader-margin-wide: var(--tq-layout-reader-margin-wide);
+  --spacing-layout-reader-margin-min-tight: var(--tq-layout-reader-margin-min-tight);
+  --spacing-layout-reader-margin-min-standard: var(--tq-layout-reader-margin-min-standard);
+  --spacing-layout-reader-margin-min-wide: var(--tq-layout-reader-margin-min-wide);
+  --spacing-layout-reader-margin-ratio-tight: var(--tq-layout-reader-margin-ratio-tight);
+  --spacing-layout-reader-margin-ratio-standard: var(--tq-layout-reader-margin-ratio-standard);
+  --spacing-layout-reader-margin-ratio-wide: var(--tq-layout-reader-margin-ratio-wide);
+  --spacing-layout-reader-breakpoint-single-column: var(--tq-layout-reader-breakpoint-single-column);
+  --spacing-layout-reader-breakpoint-single-height: var(--tq-layout-reader-breakpoint-single-height);
+  --spacing-layout-reader-pagination-viewport-offset: var(--tq-layout-reader-pagination-viewport-offset);
+  --spacing-layout-reader-min-content-width: var(--tq-layout-reader-min-content-width);
+  --spacing-layout-reader-min-column-width: var(--tq-layout-reader-min-column-width);
+  --spacing-layout-reader-min-available-height: var(--tq-layout-reader-min-available-height);
+  --spacing-layout-reader-char-width-ratio-serif: var(--tq-layout-reader-char-width-ratio-serif);
+  --spacing-layout-reader-char-width-ratio-mono: var(--tq-layout-reader-char-width-ratio-mono);
+  --spacing-layout-reader-header-zone-height: var(--tq-layout-reader-header-zone-height);
+  --spacing-layout-reader-header-zone-width: var(--tq-layout-reader-header-zone-width);
+  --spacing-layout-reader-measure: var(--tq-layout-reader-measure);
+  --spacing-layout-reader-foliate-margin-tight: var(--tq-layout-reader-foliate-margin-tight);
+  --spacing-layout-reader-foliate-margin-standard: var(--tq-layout-reader-foliate-margin-standard);
+  --spacing-layout-reader-foliate-margin-wide: var(--tq-layout-reader-foliate-margin-wide);
+  --spacing-layout-reader-foliate-max-inline-size-tight: var(--tq-layout-reader-foliate-max-inline-size-tight);
+  --spacing-layout-reader-foliate-max-inline-size-standard: var(--tq-layout-reader-foliate-max-inline-size-standard);
+  --spacing-layout-reader-foliate-max-inline-size-wide: var(--tq-layout-reader-foliate-max-inline-size-wide);
+  --spacing-layout-reader-foliate-single-column-breakpoint: var(--tq-layout-reader-foliate-single-column-breakpoint);
+  --spacing-layout-reader-foliate-gap-default-percent: var(--tq-layout-reader-foliate-gap-default-percent);
+  --spacing-layout-reader-foliate-overlayer-highlight-opacity: var(--tq-layout-reader-foliate-overlayer-highlight-opacity);
+  --spacing-layout-reader-pending-download-max-width: var(--tq-layout-reader-pending-download-max-width);
+  --spacing-layout-reader-pending-download-icon-size: var(--tq-layout-reader-pending-download-icon-size);
+  --spacing-layout-reader-transient-search-opacity-light: var(--tq-layout-reader-transient-search-opacity-light);
+  --spacing-layout-reader-transient-search-opacity-dark: var(--tq-layout-reader-transient-search-opacity-dark);
+  --spacing-layout-reader-transient-read-aloud-opacity-light: var(--tq-layout-reader-transient-read-aloud-opacity-light);
+  --spacing-layout-reader-transient-read-aloud-opacity-dark: var(--tq-layout-reader-transient-read-aloud-opacity-dark);
+  --spacing-layout-reader-transient-highlight-radius: var(--tq-layout-reader-transient-highlight-radius);
+  --spacing-layout-reader-transient-highlight-padding-x: var(--tq-layout-reader-transient-highlight-padding-x);
+  --spacing-layout-reader-transient-highlight-padding-y: var(--tq-layout-reader-transient-highlight-padding-y);
+  --spacing-layout-popover-narration-width: var(--tq-layout-popover-narration-width);
+  --spacing-layout-popover-max-height-md: var(--tq-layout-popover-max-height-md);
+  --spacing-layout-popover-max-height-search: var(--tq-layout-popover-max-height-search);
+  --spacing-layout-popover-max-width-viewport: var(--tq-layout-popover-max-width-viewport);
+  --spacing-layout-popover-selection-width: var(--tq-layout-popover-selection-width);
+  --spacing-layout-popover-selection-tooltip-max-width: var(--tq-layout-popover-selection-tooltip-max-width);
+  --spacing-layout-popover-formatting-slider-width: var(--tq-layout-popover-formatting-slider-width);
+  --spacing-layout-control-icon-xs: var(--tq-layout-control-icon-xs);
+  --spacing-layout-control-icon-sm: var(--tq-layout-control-icon-sm);
+  --spacing-layout-control-icon-md: var(--tq-layout-control-icon-md);
+  --spacing-layout-control-icon-lg: var(--tq-layout-control-icon-lg);
+  --spacing-layout-control-icon-xl: var(--tq-layout-control-icon-xl);
+  --spacing-layout-control-switch-width: var(--tq-layout-control-switch-width);
+  --spacing-layout-control-switch-height: var(--tq-layout-control-switch-height);
+  --spacing-layout-control-switch-knob: var(--tq-layout-control-switch-knob);
+  --spacing-layout-control-switch-offset-off: var(--tq-layout-control-switch-offset-off);
+  --spacing-layout-control-switch-offset-on: var(--tq-layout-control-switch-offset-on);
+  --spacing-layout-control-slider-track-height: var(--tq-layout-control-slider-track-height);
+  --spacing-layout-control-slider-thumb-size: var(--tq-layout-control-slider-thumb-size);
+  --spacing-layout-overlay-pill-max-width: var(--tq-layout-overlay-pill-max-width);
+  --spacing-layout-overlay-pill-min-height: var(--tq-layout-overlay-pill-min-height);
+  --spacing-layout-settings-shell-max-width: var(--tq-layout-settings-shell-max-width);
+  --spacing-layout-settings-shell-height: var(--tq-layout-settings-shell-height);
+  --spacing-layout-settings-theme-preview-sidebar-width: var(--tq-layout-settings-theme-preview-sidebar-width);
+  --spacing-layout-settings-remote-books-list-max-height: var(--tq-layout-settings-remote-books-list-max-height);
+  --spacing-layout-library-max-width: var(--tq-layout-library-max-width);
+  --spacing-layout-library-cover-card-max-width: var(--tq-layout-library-cover-card-max-width);
+  --spacing-layout-home-center-max-width: var(--tq-layout-home-center-max-width);
+  --spacing-layout-home-hero-max-width: var(--tq-layout-home-hero-max-width);
+  --spacing-layout-home-hero-aurelius-width: var(--tq-layout-home-hero-aurelius-width);
+  --spacing-layout-home-hero-aurelius-height: var(--tq-layout-home-hero-aurelius-height);
+  --spacing-layout-home-hero-voice-wave-max-width: var(--tq-layout-home-hero-voice-wave-max-width);
+  --spacing-layout-home-hero-line-width: var(--tq-layout-home-hero-line-width);
+  --spacing-layout-home-hero-line-opacity: var(--tq-layout-home-hero-line-opacity);
+  --spacing-layout-home-dot-field-height: var(--tq-layout-home-dot-field-height);
+  --spacing-layout-home-hover-card-width: var(--tq-layout-home-hover-card-width);
+  --spacing-layout-home-hover-card-spine-width: var(--tq-layout-home-hover-card-spine-width);
+  --spacing-layout-home-hover-card-spine-height: var(--tq-layout-home-hover-card-spine-height);
+  --spacing-layout-home-hover-card-progress-height: var(--tq-layout-home-hover-card-progress-height);
+  --spacing-layout-home-ink-reference-width: var(--tq-layout-home-ink-reference-width);
+  --spacing-layout-home-ink-dot-min-radius: var(--tq-layout-home-ink-dot-min-radius);
+  --spacing-layout-home-ink-dot-max-radius: var(--tq-layout-home-ink-dot-max-radius);
+  --spacing-layout-home-ink-thread-width: var(--tq-layout-home-ink-thread-width);
+  --spacing-layout-home-ink-thread-distance: var(--tq-layout-home-ink-thread-distance);
+  --spacing-layout-home-ink-hover-radius: var(--tq-layout-home-ink-hover-radius);
+  --spacing-layout-home-ink-drift-x: var(--tq-layout-home-ink-drift-x);
+  --spacing-layout-home-ink-drift-y: var(--tq-layout-home-ink-drift-y);
+  --spacing-layout-home-ink-hover-top-slack: var(--tq-layout-home-ink-hover-top-slack);
+  --spacing-layout-home-ink-hover-bottom-slack: var(--tq-layout-home-ink-hover-bottom-slack);
+  --spacing-layout-home-ink-anchor-a-x: var(--tq-layout-home-ink-anchor-a-x);
+  --spacing-layout-home-ink-anchor-a-y: var(--tq-layout-home-ink-anchor-a-y);
+  --spacing-layout-home-ink-anchor-b-x: var(--tq-layout-home-ink-anchor-b-x);
+  --spacing-layout-home-ink-anchor-b-y: var(--tq-layout-home-ink-anchor-b-y);
+  --spacing-layout-home-ink-anchor-c-x: var(--tq-layout-home-ink-anchor-c-x);
+  --spacing-layout-home-ink-anchor-c-y: var(--tq-layout-home-ink-anchor-c-y);
+  --spacing-layout-home-ink-anchor-d-x: var(--tq-layout-home-ink-anchor-d-x);
+  --spacing-layout-home-ink-anchor-d-y: var(--tq-layout-home-ink-anchor-d-y);
+  --spacing-layout-home-ink-anchor-e-x: var(--tq-layout-home-ink-anchor-e-x);
+  --spacing-layout-home-ink-anchor-e-y: var(--tq-layout-home-ink-anchor-e-y);
+  --spacing-layout-voice-design-max-width: var(--tq-layout-voice-design-max-width);
+  --spacing-layout-voice-design-error-toast-max-width: var(--tq-layout-voice-design-error-toast-max-width);
+  --spacing-layout-voice-design-modal-max-width: var(--tq-layout-voice-design-modal-max-width);
+  --spacing-layout-dialog-restore-max-width: var(--tq-layout-dialog-restore-max-width);
+  --spacing-layout-dialog-theme-name-min-width: var(--tq-layout-dialog-theme-name-min-width);
+  --spacing-layout-dialog-theme-create-name-min-width: var(--tq-layout-dialog-theme-create-name-min-width);
+  --spacing-layout-dialog-highlight-color-name-min-width: var(--tq-layout-dialog-highlight-color-name-min-width);
+  --spacing-layout-highlight-palette-swatch-size: var(--tq-layout-highlight-palette-swatch-size);
+  --spacing-layout-highlight-palette-max-height: var(--tq-layout-highlight-palette-max-height);
+  --spacing-layout-icon-picker-grid-columns: var(--tq-layout-icon-picker-grid-columns);
+  --spacing-layout-icon-picker-emoji-columns: var(--tq-layout-icon-picker-emoji-columns);
+  --spacing-layout-icon-picker-grid-gap: var(--tq-layout-icon-picker-grid-gap);
+  --spacing-layout-icon-picker-lucide-row-height: var(--tq-layout-icon-picker-lucide-row-height);
+  --spacing-layout-icon-picker-lucide-viewport-height: var(--tq-layout-icon-picker-lucide-viewport-height);
+  --spacing-layout-icon-picker-emoji-row-height: var(--tq-layout-icon-picker-emoji-row-height);
+  --spacing-layout-icon-picker-emoji-viewport-height: var(--tq-layout-icon-picker-emoji-viewport-height);
+  --spacing-layout-icon-xs: var(--tq-layout-icon-xs);
+  --spacing-layout-icon-sm: var(--tq-layout-icon-sm);
+  --spacing-layout-icon-md: var(--tq-layout-icon-md);
+  --spacing-layout-icon-lg: var(--tq-layout-icon-lg);
+  --spacing-layout-icon-xl: var(--tq-layout-icon-xl);
+
   /* Squircle & Pill Radii */
   --radius-sm: var(--tq-radius-sm);
   --radius-default: var(--tq-radius-default);
+  --radius-control: var(--tq-radius-control);
   --radius-md: var(--tq-radius-md);
+  --radius-card: var(--tq-radius-card);
   --radius-lg: var(--tq-radius-lg);
+  --radius-shell: var(--tq-radius-shell);
   --radius-xl: var(--tq-radius-xl);
   --radius-full: var(--tq-radius-full);
+  --radius-pill: var(--tq-radius-pill);
 
   /* Damped Motion Curves */
   --ease-state-change: var(--tq-ease-state-change);
   --ease-surface-enter: var(--tq-ease-surface-enter);
   --ease-surface-exit: var(--tq-ease-surface-exit);
   --ease-theme-crossfade: var(--tq-ease-theme-crossfade);
+  --ease-stagger: var(--tq-ease-stagger);
 }

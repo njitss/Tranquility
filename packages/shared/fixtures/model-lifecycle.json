@@ -16,5 +16,24 @@
     "model_id": "mock-tts-qwen-warm",
     "state": "ready",
     "error_message": null
+  },
+  "cancel_download_request": {
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16"
+  },
+  "cancel_download_response": {
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16",
+    "cancelled": true
+  },
+  "delete_cache_request": {
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16"
+  },
+  "delete_cache_response": {
+    "provider_id": "kokoro-tts",
+    "model_id": "mlx-community/Kokoro-82M-bf16",
+    "deleted": true,
+    "freed_bytes": 163840000
   }
 }

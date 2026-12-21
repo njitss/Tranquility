@@ -62,6 +62,54 @@ describe("@tranquility/design-system tokens", () => {
     expect(Object.keys(tokens.light)).toEqual(Object.keys(tokens.dark));
     expect(tokens.light.primary).toBe("#597D58");
     expect(tokens.dark.primary).toBe("#A9D1A6");
+    expect(tokens.light["surface-low"]).toBe("#FAF9F6");
+    expect(tokens.dark["surface-low"]).toBe("#212221");
+    expect(tokens.light["surface-card"]).toBe("#FFFFFF");
+    expect(tokens.dark["surface-card"]).toBe("#212221");
+    expect(tokens.light["on-surface-muted"]).toBe("#494949");
+    expect(tokens.dark["on-surface-muted"]).toBe("#C8C6BE");
+    expect(tokens.light.selection).toBe("#597D58");
+    expect(tokens.dark.selection).toBe("#A9D1A6");
+    expect(tokens.light.track).toBe("#E4E6DE");
+    expect(tokens.dark.track).toBe("#363835");
+    expect(tokens.light["switch-off"]).toBe("#DFDDD6");
+    expect(tokens.dark["switch-off"]).toBe("#35353A");
+    expect(tokens.light["glass-bg"]).toBe("rgba(254, 254, 252, 0.86)");
+    expect(tokens.dark["glass-bg"]).toBe("rgba(33, 34, 33, 0.86)");
+    expect(tokens.light["glass-shadow"]).toContain("rgba(29, 29, 31, 0.10)");
+    expect(tokens.dark["glass-shadow"]).toContain("rgba(0, 0, 0, 0.54)");
+    expect(tokens.light["card-shadow"]).toContain("rgba(29, 29, 31, 0.05)");
+    expect(tokens.dark["card-shadow"]).toContain("rgba(0, 0, 0, 0.35)");
+  });
+
+  it("emits .light and .dark selector parity and Zen radii, glass, and FAB geometry CSS tokens", () => {
+    const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    expect(themesCss).toContain(':root,\n[data-theme="light"],\n.light {');
+    expect(themesCss).toContain('[data-theme="dark"],\n.dark {');
+    expect(themesCss).toContain("--tq-surface-card: #FFFFFF;");
+    expect(themesCss).toContain("--tq-surface-card: #212221;");
+    expect(themesCss).toContain("--tq-switch-off: #DFDDD6;");
+    expect(themesCss).toContain("--tq-switch-off: #35353A;");
+    expect(themesCss).toContain("--tq-selection: #597D58;");
+    expect(themesCss).toContain("--tq-selection: #A9D1A6;");
+
+    const primitivesCss = readFileSync(
+      resolve(pkgRoot, "src/styles/generated/primitives.css"),
+      "utf-8",
+    );
+    expect(primitivesCss).toContain("--tq-radius-control: 0.75rem;");
+    expect(primitivesCss).toContain("--tq-radius-card: 1rem;");
+    expect(primitivesCss).toContain("--tq-radius-shell: 1.375rem;");
+    expect(primitivesCss).toContain("--tq-radius-pill: 9999px;");
+    expect(primitivesCss).toContain("--tq-fab-rest-size: 2.875rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width: 19rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-wide: 21.25rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-wider: 23rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-widest: 25.25rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-height: 3.125rem;");
+    const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
+    expect(utilitiesCss).toContain("width: min(var(--tq-fab-open-width), calc(100vw - 2.5rem));");
+    expect(utilitiesCss).toContain("max-width: calc(100vw - 2.5rem);");
   });
 
   it("exposes Warm reader surface tokens aligned with the canonical palette", () => {
@@ -79,15 +127,71 @@ describe("@tranquility/design-system tokens", () => {
 
     const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
     expect(utilitiesCss).toContain('[data-reader-surface="warm"]');
+    expect(utilitiesCss).toContain("@utility tq-nested-card");
   });
 
-  it("defines typography, spacing, radii, and motion token scales", () => {
-    expect(Object.keys(tokens.typography)).toHaveLength(14);
+  it("defines typography, spacing, radii, fab, voiceOrb, and motion token scales", () => {
+    expect(Object.keys(tokens.typography)).toHaveLength(15);
     expect(Object.keys(tokens.spacing)).toHaveLength(7);
-    expect(Object.keys(tokens.radii)).toHaveLength(6);
-    expect(Object.keys(tokens.motion)).toHaveLength(4);
-    expect(tokens.typography["body-lg"].fontSize).toBe("18px");
+    expect(Object.keys(tokens.radii)).toHaveLength(10);
+    expect(Object.keys(tokens.motion)).toHaveLength(5);
+    expect(tokens.typography["body-lg"].fontSize).toBe("1.125rem");
+    expect(tokens.typography["ui-sm"].fontSize).toBe("0.75rem");
+    expect(tokens.layout.reader["breakpoint-single-column"]).toBe("60rem");
+    expect(tokens.layout.window["titlebar-height"]).toBe("38px");
     expect(tokens.radii.full).toBe("9999px");
+    expect(tokens.radii.control).toBe("0.75rem");
+    expect(tokens.radii.card).toBe("1rem");
+    expect(tokens.radii.shell).toBe("1.375rem");
+    expect(tokens.radii.pill).toBe("9999px");
+    expect(tokens.fab).toEqual({
+      "rest-size": "2.875rem",
+      "open-width": "19rem",
+      "open-width-wide": "21.25rem",
+      "open-width-wider": "23rem",
+      "open-width-widest": "25.25rem",
+      "open-height": "3.125rem",
+    });
+    expect(Object.keys(tokens.voiceOrb)).toEqual(["sage", "slate", "terra", "plum", "eucalyptus"]);
+    for (const palette of Object.values(tokens.voiceOrb)) {
+      expect(Object.keys(palette)).toEqual(["deep", "mid", "bright", "accent", "core"]);
+      for (const stop of Object.values(palette)) {
+        expect(stop).toHaveLength(3);
+      }
+    }
+  });
+
+  it("removes fixed highlight-* semantic tokens and generated Tailwind utilities", () => {
+    const removedKeys = [
+      "highlight-sage",
+      "highlight-teal",
+      "highlight-cerulean",
+      "highlight-iris",
+      "highlight-coral",
+    ] as const;
+    for (const key of removedKeys) {
+      expect(tokens.light).not.toHaveProperty(key);
+      expect(tokens.dark).not.toHaveProperty(key);
+    }
+    const themesCss = readFileSync(resolve(pkgRoot, "src/styles/generated/themes.css"), "utf-8");
+    const tailwindCss = readFileSync(
+      resolve(pkgRoot, "src/styles/generated/tailwind-theme.css"),
+      "utf-8",
+    );
+    for (const key of removedKeys) {
+      expect(themesCss).not.toContain(`--tq-${key}`);
+      expect(tailwindCss).not.toContain(`--color-${key}`);
+    }
+    const lightJson = readJson<{ semantic: { light: Record<string, unknown> } }>(
+      resolve(pkgRoot, "tokens/semantic.light.tokens.json"),
+    );
+    const darkJson = readJson<{ semantic: { dark: Record<string, unknown> } }>(
+      resolve(pkgRoot, "tokens/semantic.dark.tokens.json"),
+    );
+    for (const key of removedKeys) {
+      expect(lightJson.semantic.light).not.toHaveProperty(key);
+      expect(darkJson.semantic.dark).not.toHaveProperty(key);
+    }
   });
 
   it("has zero drift between W3C DTCG JSON tokens and generated files", () => {

@@ -1,4 +1,4 @@
-import type { AppRoute } from "@tranquility/shared";
+import type { AppRoute, SettingsSection } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { BrowserWindow } from "electron";
 
@@ -8,6 +8,8 @@ export interface SettingsWindowOptions {
   rendererDevUrl?: string;
   isQuitting: () => boolean;
   skipTaskbar?: boolean;
+  appIconPath?: string;
+  headlessE2e?: boolean;
   onShow?: () => void;
   onHide?: () => void;
 }
@@ -17,6 +19,8 @@ export class SettingsWindowController {
   private loadPromise: Promise<void> | null = null;
   private isLoaded = false;
   private pendingRoute: AppRoute | null = null;
+  private pendingSettingsFocus: SettingsSection | null = null;
+  private didPresentWindow = false;
   private readonly options: SettingsWindowOptions;
 
   constructor(options: SettingsWindowOptions) {
@@ -34,8 +38,11 @@ export class SettingsWindowController {
         await this.loadPromise;
       }
       if (showImmediately && !existing.isDestroyed()) {
-        existing.show();
-        existing.focus();
+        if (this.options.headlessE2e) {
+          existing.showInactive();
+        } else {
+          this.presentWindow(existing);
+        }
       }
       return existing;
     }
@@ -46,8 +53,10 @@ export class SettingsWindowController {
       minWidth: 760,
       minHeight: 560,
       show: false,
-      skipTaskbar: Boolean(this.options.skipTaskbar),
+      skipTaskbar: Boolean(this.options.skipTaskbar || this.options.headlessE2e),
+      ...(this.options.headlessE2e ? { opacity: 0 } : {}),
       title: "Tranquility",
+      ...(this.options.appIconPath ? { icon: this.options.appIconPath } : {}),
       titleBarStyle: "hiddenInset",
       webPreferences: {
         preload: this.options.preloadPath,
@@ -56,6 +65,10 @@ export class SettingsWindowController {
         sandbox: true,
       },
     });
+
+    if (this.options.headlessE2e) {
+      win.setIgnoreMouseEvents(true);
+    }
 
     let lastVisibilityState: "shown" | "hidden" | null = null;
     const notifyHiddenOnce = () => {
@@ -88,6 +101,8 @@ export class SettingsWindowController {
         this.loadPromise = null;
         this.isLoaded = false;
         this.pendingRoute = null;
+        this.pendingSettingsFocus = null;
+        this.didPresentWindow = false;
       }
     });
 
@@ -106,10 +121,22 @@ export class SettingsWindowController {
     await this.loadPromise;
 
     if (!win.isDestroyed() && showImmediately) {
-      win.show();
-      win.focus();
+      if (this.options.headlessE2e) {
+        win.showInactive();
+      } else {
+        this.presentWindow(win);
+      }
     }
     return win;
+  }
+
+  private presentWindow(win: BrowserWindow): void {
+    if (!this.didPresentWindow) {
+      win.maximize();
+      this.didPresentWindow = true;
+    }
+    win.show();
+    win.focus();
   }
 
   async openRoute(route: AppRoute): Promise<void> {
@@ -122,10 +149,22 @@ export class SettingsWindowController {
     }
   }
 
+  async openSettings(focusSection: SettingsSection = "general"): Promise<void> {
+    this.pendingSettingsFocus = focusSection;
+    const win = await this.createOrShow(true);
+    if (!win.isDestroyed() && this.isLoaded && this.pendingSettingsFocus !== null) {
+      const target = this.pendingSettingsFocus;
+      this.pendingSettingsFocus = null;
+      win.webContents.send(IPC_CHANNELS.SETTINGS_FOCUS, target);
+    }
+  }
+
   destroy(): void {
     this.loadPromise = null;
     this.isLoaded = false;
     this.pendingRoute = null;
+    this.pendingSettingsFocus = null;
+    this.didPresentWindow = false;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }

@@ -1,102 +1,142 @@
 import {
-  Badge,
+  AudioLines,
   Button,
   Card,
-  CollapsibleSection,
-  Field,
-  FieldLabel,
   Icon,
-  Input,
-  Pause,
-  Play,
-  Select,
-  Slider,
-  Square,
-  Stepper,
+  LoaderCircle,
+  Power,
+  SectionHeader,
   Text,
+  Zap,
+  cn,
 } from "@tranquility/design-system";
-import type {
-  ActiveSlotStatus,
-  AppSettings,
-  JsonSchemaProperty,
-  ModelLifecycleState,
-  OverlayPhase,
-  PartialAppSettings,
-  ProviderDescriptor,
-  TTSControlAction,
+import {
+  type ActiveSlotStatus,
+  type AppSettings,
+  type JsonSchemaProperty,
+  type ModelDescriptor,
+  type ModelDownloadProgressEvent,
+  type ModelLifecycleState,
+  NARRATION_ENGINE_LABELS,
+  type OverlayPhase,
+  type PartialAppSettings,
+  type ProviderDescriptor,
+  formatNarrationEngineLabel,
+  makeNarrationEngineKey,
+  narrationEngineSupportsExpressiveness,
 } from "@tranquility/shared";
-import { useState } from "react";
-import { SchemaConfigFields } from "./SchemaConfigFields.js";
-import { shouldShowRow } from "./search.js";
-import { modelStateTone } from "./status.js";
+import { useEffect, useState } from "react";
+import {
+  PronunciationLexiconCard,
+  type PronunciationLexiconCardProps,
+} from "./PronunciationLexiconCard.js";
+import { ReadAloudProviderVoicePanel } from "./ReadAloudProviderVoicePanel.js";
+import { ReadAloudStatusBadge } from "./ReadAloudStatusBadge.js";
+import { ReadAloudTunePanel } from "./ReadAloudTunePanel.js";
+import { formatBytes } from "./formatBytes.js";
+import { matchesSearch, shouldShowRow } from "./search.js";
 
 export interface ReadAloudSectionProps {
   settings: AppSettings;
   providers: readonly ProviderDescriptor[];
   activeSlot: ActiveSlotStatus | null;
+  downloadProgress: ModelDownloadProgressEvent | null;
   playbackPhase: OverlayPhase;
   hasBridge: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   searchQuery: string;
   sectionMatches: boolean;
+  deepLinkToken?: number | null;
   modelBusy: boolean;
+  cacheBusy: boolean;
   playbackBusy: boolean;
   onUpdateSettings: (patch: PartialAppSettings) => Promise<void> | void;
   onLoadModel: () => void;
   onUnloadModel: () => void;
+  onCancelDownload: () => void;
+  onDeleteCache: () => void;
   onSpeak: (text: string) => void;
-  onControlSpeech: (action: TTSControlAction) => void;
+  onStop: () => void;
+  pronunciationLexicon: PronunciationLexiconCardProps;
 }
 
-const PHASE_LABELS: Record<OverlayPhase, string> = {
-  idle: "Idle",
-  recording: "Recording",
-  transcribing: "Transcribing",
-  speaking: "Speaking",
-  paused: "Paused",
-  error: "Error",
-};
+const QWEN3_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
 
-function phaseTone(phase: OverlayPhase): "neutral" | "ok" | "warn" | "err" {
-  if (phase === "speaking") {
-    return "ok";
-  }
-  if (phase === "paused" || phase === "recording" || phase === "transcribing") {
-    return "warn";
-  }
-  if (phase === "error") {
-    return "err";
-  }
-  return "neutral";
-}
+const PROVIDER_SUBSECTION_TITLE = "Provider & Voice";
+const TUNE_SUBSECTION_TITLE = "Tune your model";
+
+export const PRONUNCIATION_LEXICON_SEARCH_TERMS = [
+  "Pronunciation Lexicon",
+  "Pronunciation",
+  "Lexicon",
+  "Pronounce",
+  "Respelling",
+  "Phonetic",
+  "Word or phrase",
+  "Per-book",
+  "Book override",
+  "Preview",
+  "Change how the TTS reader pronounces words",
+  "Add pronunciation",
+] as const;
 
 /**
- * Collapsible Read-Aloud (TTS) configuration, dynamic provider schema, and playback queue test panel.
+ * Flat Read-Aloud Settings section with collapsed Provider & Voice, Tune your model, and its own Pronunciation Lexicon card.
  */
 export function ReadAloudSection({
   settings,
   providers,
   activeSlot,
+  downloadProgress,
   playbackPhase,
   hasBridge,
-  open,
-  onOpenChange,
   searchQuery,
   sectionMatches,
+  deepLinkToken = null,
   modelBusy,
+  cacheBusy,
   playbackBusy,
   onUpdateSettings,
   onLoadModel,
   onUnloadModel,
+  onCancelDownload,
+  onDeleteCache,
   onSpeak,
-  onControlSpeech,
+  onStop,
+  pronunciationLexicon,
 }: ReadAloudSectionProps) {
   const [testText, setTestText] = useState("Tranquility reads aloud with calm local precision.");
+  const [providerExpanded, setProviderExpanded] = useState(false);
+  const [tuneExpanded, setTuneExpanded] = useState(false);
 
+  useEffect(() => {
+    if (deepLinkToken === null) {
+      return;
+    }
+    setProviderExpanded(true);
+  }, [deepLinkToken]);
+
+  const engineOptions = providers.flatMap((provider) => {
+    if (provider.models.length === 0) {
+      return [
+        {
+          key: makeNarrationEngineKey(provider.id, ""),
+          provider,
+          model: undefined as ModelDescriptor | undefined,
+          label: formatNarrationEngineLabel(provider),
+        },
+      ];
+    }
+    return provider.models.map((model) => ({
+      key: makeNarrationEngineKey(provider.id, model.id),
+      provider,
+      model: model as ModelDescriptor | undefined,
+      label: formatNarrationEngineLabel(provider, model),
+    }));
+  });
+
+  const selectedEngineKey = makeNarrationEngineKey(settings.tts.providerId, settings.tts.modelId);
   const selectedProvider = providers.find((p) => p.id === settings.tts.providerId);
-  const models = selectedProvider?.models ?? [];
-  const selectedModel = models.find((m) => m.id === settings.tts.modelId);
+  const selectedModel = selectedProvider?.models.find((m) => m.id === settings.tts.modelId);
   const voices = Array.from(
     new Map(
       [...(selectedModel?.voices ?? []), ...(selectedProvider?.voices ?? [])].map((voice) => [
@@ -107,19 +147,39 @@ export function ReadAloudSection({
   );
 
   const slotState: ModelLifecycleState =
-    activeSlot &&
-    activeSlot.provider_id === settings.tts.providerId &&
-    activeSlot.model_id === settings.tts.modelId
-      ? activeSlot.state
-      : (selectedModel?.state ?? "unloaded");
+    downloadProgress &&
+    (downloadProgress.state === "downloading" || downloadProgress.state === "loading")
+      ? downloadProgress.state
+      : activeSlot &&
+          activeSlot.provider_id === settings.tts.providerId &&
+          activeSlot.model_id === settings.tts.modelId
+        ? activeSlot.state
+        : (selectedModel?.state ?? "unloaded");
 
-  const mergedProperties: Record<string, JsonSchemaProperty> = {
-    ...(selectedProvider?.settings_schema.properties ?? {}),
-    ...(selectedModel?.settings_schema.properties ?? {}),
-  };
+  const isDownloading = slotState === "downloading" || downloadProgress?.state === "downloading";
+  const isModelLoading = slotState === "loading" || slotState === "downloading";
+  const loadBusy = modelBusy || isModelLoading;
+  const downloadPercent = Math.min(100, Math.max(0, Math.round(downloadProgress?.percent ?? 0)));
+  const cachedSizeBytes = selectedModel?.size_bytes ?? null;
+  const canDeleteCache =
+    cachedSizeBytes !== null && (slotState === "unloaded" || slotState === "error");
+
+  const showStyleInstruction =
+    settings.tts.providerId === "qwen3-tts" && settings.tts.modelId === QWEN3_1_7B_MODEL_ID;
+
+  const showNativePitch = Boolean(selectedProvider?.capabilities.native_pitch);
+  const showExpressiveness = narrationEngineSupportsExpressiveness(selectedProvider, selectedModel);
+
+  const remainingProperties: Record<string, JsonSchemaProperty> = Object.fromEntries(
+    Object.entries({
+      ...(selectedProvider?.settings_schema.properties ?? {}),
+      ...(selectedModel?.settings_schema.properties ?? {}),
+    }).filter(([key]) => key !== "expressiveness" && key !== "instruct"),
+  );
 
   const providerConfig = settings.tts.providerConfig[settings.tts.providerId] ?? {};
   const isPlayingOrPaused = playbackPhase === "speaking" || playbackPhase === "paused";
+  const isSearching = searchQuery.trim().length > 0;
 
   const handleSchemaChange = (key: string, value: unknown) => {
     void onUpdateSettings({
@@ -135,288 +195,220 @@ export function ReadAloudSection({
     });
   };
 
+  const handleEngineChange = (nextKey: string) => {
+    const matched = engineOptions.find((opt) => opt.key === nextKey);
+    if (!matched) {
+      return;
+    }
+    const nextVoices = matched.model?.voices.length
+      ? matched.model.voices
+      : matched.provider.voices;
+    const nextVoiceId = nextVoices.some((v) => v.id === settings.tts.voiceId)
+      ? settings.tts.voiceId
+      : (nextVoices[0]?.id ?? settings.tts.voiceId);
+    void onUpdateSettings({
+      tts: {
+        providerId: matched.provider.id,
+        ...(matched.model ? { modelId: matched.model.id } : {}),
+        voiceId: nextVoiceId,
+      },
+    });
+  };
+
+  const providerTitleMatches =
+    sectionMatches ||
+    matchesSearch(searchQuery, PROVIDER_SUBSECTION_TITLE, "Speech Engine & Voice");
+  const tuneTitleMatches =
+    sectionMatches ||
+    matchesSearch(
+      searchQuery,
+      TUNE_SUBSECTION_TITLE,
+      "Tune",
+      "Prosody & Pacing",
+      "background playback",
+      "Adjust speed, pitch, expressiveness, sentence pauses, and background playback.",
+    );
+  const showProviderSubsection =
+    providerTitleMatches ||
+    shouldShowRow(
+      searchQuery,
+      false,
+      "Speech Engine",
+      "Voice",
+      "Load",
+      "Unload",
+      "Delete Cache",
+      "Cancel",
+      "Style Instruction",
+      "Select the speech model and narrator voice used for Read-Aloud.",
+    );
+  const showSpeed = shouldShowRow(searchQuery, tuneTitleMatches, "Speed");
+  const showPitchRow = showNativePitch && shouldShowRow(searchQuery, tuneTitleMatches, "Pitch");
+  const showVolume = shouldShowRow(searchQuery, tuneTitleMatches, "Volume");
+  const showExpressivenessRow =
+    showExpressiveness && shouldShowRow(searchQuery, tuneTitleMatches, "Expressiveness");
+  const showPause = shouldShowRow(searchQuery, tuneTitleMatches, "Sentence Pause");
+  const showTestPlayback = shouldShowRow(
+    searchQuery,
+    tuneTitleMatches,
+    "Test Playback",
+    "Play",
+    "Stop",
+    "Sample Playback",
+  );
+  const showTuneSubsection =
+    tuneTitleMatches ||
+    showSpeed ||
+    showPitchRow ||
+    showVolume ||
+    showExpressivenessRow ||
+    showPause ||
+    showTestPlayback ||
+    Object.keys(remainingProperties).length > 0;
+  const showPronunciationLexicon = shouldShowRow(
+    searchQuery,
+    sectionMatches,
+    ...PRONUNCIATION_LEXICON_SEARCH_TERMS,
+  );
+  const providerBodyOpen = providerExpanded || (isSearching && showProviderSubsection);
+  const tuneBodyOpen = tuneExpanded || (isSearching && showTuneSubsection);
+
+  const showEngineSelect = shouldShowRow(searchQuery, providerTitleMatches, "Speech Engine");
+  const showVoiceSelect = shouldShowRow(searchQuery, providerTitleMatches, "Voice");
+  const showDownloadProgress =
+    isDownloading && shouldShowRow(searchQuery, providerTitleMatches, "Downloading", "Cancel");
+  const showCacheRow =
+    cachedSizeBytes !== null &&
+    shouldShowRow(searchQuery, providerTitleMatches, "Delete Cache", "Cached");
+  const showStyleRow =
+    showStyleInstruction &&
+    shouldShowRow(searchQuery, providerTitleMatches, "Style Instruction", "instruct");
+
   return (
-    <Card>
-      <CollapsibleSection
-        title="Read-Aloud (Text-to-Speech)"
-        open={open}
-        onOpenChange={onOpenChange}
-        trailing={
-          <Badge variant="status" tone={modelStateTone(slotState)}>
-            {slotState}
-          </Badge>
-        }
-      >
-        <div className="flex flex-col gap-gutter-md pt-gutter-xs">
-          {shouldShowRow(searchQuery, sectionMatches, "Load TTS Model", "Unload") && (
-            <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-              <Text variant="ui-md" tone="muted">
-                {selectedProvider?.description ??
-                  "Select a TTS provider, voice, and prosody defaults."}
-              </Text>
-              <div className="flex items-center gap-gutter-sm">
+    <div className="flex flex-col gap-gutter-sm">
+      <Card variant="shell" data-testid="read-aloud-section">
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1.5 py-1">
+            <SectionHeader
+              title="Read-Aloud (TTS)"
+              icon={AudioLines}
+              className="min-w-0 flex-1"
+              trailing={<ReadAloudStatusBadge slotState={slotState} />}
+            />
+            <div className="flex shrink-0 items-center gap-1">
+              {slotState === "ready" ? (
                 <Button
-                  variant="primary"
+                  variant="utility"
                   size="sm"
-                  disabled={modelBusy || slotState === "loading" || slotState === "downloading"}
-                  onClick={onLoadModel}
-                >
-                  Load TTS Model
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={modelBusy || slotState === "unloaded"}
+                  className="min-w-24"
+                  disabled={modelBusy}
+                  aria-busy={modelBusy || undefined}
                   onClick={onUnloadModel}
                 >
-                  Unload
+                  <Icon
+                    icon={modelBusy ? LoaderCircle : Power}
+                    size="xs"
+                    className={cn(modelBusy && "animate-spin")}
+                  />
+                  <span>Unload</span>
                 </Button>
-              </div>
+              ) : (
+                <Button
+                  variant="utility"
+                  size="sm"
+                  className="min-w-24 text-primary hover:text-primary"
+                  disabled={loadBusy}
+                  aria-busy={loadBusy || undefined}
+                  onClick={onLoadModel}
+                >
+                  <Icon
+                    icon={loadBusy ? LoaderCircle : Zap}
+                    size="xs"
+                    className={cn(loadBusy && "animate-spin")}
+                  />
+                  <span>Load</span>
+                </Button>
+              )}
             </div>
-          )}
-
-          {activeSlot?.error_message ? (
-            <Text variant="ui-md" className="text-status-err">
-              {activeSlot.error_message}
-            </Text>
-          ) : null}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
-            {shouldShowRow(searchQuery, sectionMatches, "Provider") && (
-              <Field>
-                <FieldLabel htmlFor="tts-provider">Provider</FieldLabel>
-                <Select
-                  id="tts-provider"
-                  value={settings.tts.providerId}
-                  onChange={(e) => {
-                    const nextProviderId = e.target.value;
-                    const nextProvider = providers.find((p) => p.id === nextProviderId);
-                    const nextModel = nextProvider?.models[0];
-                    const nextVoices = nextModel?.voices.length
-                      ? nextModel.voices
-                      : (nextProvider?.voices ?? []);
-                    const nextVoiceId = nextVoices.some((v) => v.id === settings.tts.voiceId)
-                      ? settings.tts.voiceId
-                      : (nextVoices[0]?.id ?? settings.tts.voiceId);
-                    void onUpdateSettings({
-                      tts: {
-                        providerId: nextProviderId,
-                        ...(nextModel ? { modelId: nextModel.id } : {}),
-                        voiceId: nextVoiceId,
-                      },
-                    });
-                  }}
-                >
-                  {providers.length > 0 ? (
-                    providers.map((provider) => (
-                      <option key={provider.id} value={provider.id}>
-                        {provider.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.tts.providerId}>{settings.tts.providerId}</option>
-                  )}
-                </Select>
-              </Field>
-            )}
-
-            {shouldShowRow(searchQuery, sectionMatches, "Model") && (
-              <Field>
-                <FieldLabel htmlFor="tts-model">Model</FieldLabel>
-                <Select
-                  id="tts-model"
-                  value={settings.tts.modelId}
-                  onChange={(e) => {
-                    const nextModelId = e.target.value;
-                    const nextModel = models.find((m) => m.id === nextModelId);
-                    const nextVoices = nextModel?.voices.length
-                      ? nextModel.voices
-                      : (selectedProvider?.voices ?? []);
-                    const nextVoiceId = nextVoices.some((v) => v.id === settings.tts.voiceId)
-                      ? settings.tts.voiceId
-                      : (nextVoices[0]?.id ?? settings.tts.voiceId);
-                    void onUpdateSettings({
-                      tts: {
-                        modelId: nextModelId,
-                        voiceId: nextVoiceId,
-                      },
-                    });
-                  }}
-                >
-                  {models.length > 0 ? (
-                    models.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.tts.modelId}>{settings.tts.modelId}</option>
-                  )}
-                </Select>
-              </Field>
-            )}
-
-            {shouldShowRow(searchQuery, sectionMatches, "Voice") && (
-              <Field>
-                <FieldLabel htmlFor="tts-voice">Voice</FieldLabel>
-                <Select
-                  id="tts-voice"
-                  value={settings.tts.voiceId}
-                  onChange={(e) => void onUpdateSettings({ tts: { voiceId: e.target.value } })}
-                >
-                  {voices.length > 0 ? (
-                    voices.map((voice) => (
-                      <option key={voice.id} value={voice.id}>
-                        {voice.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={settings.tts.voiceId}>{settings.tts.voiceId}</option>
-                  )}
-                </Select>
-              </Field>
-            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
-            {shouldShowRow(searchQuery, sectionMatches, "Speed") && (
-              <Slider
-                id="tts-speed"
-                label="Speed"
-                aria-label="Speed"
-                min={0.25}
-                max={4.0}
-                step={0.05}
-                value={settings.tts.speed}
-                displayValue={`${settings.tts.speed.toFixed(2)}x`}
-                onChange={(e) => void onUpdateSettings({ tts: { speed: Number(e.target.value) } })}
-              />
-            )}
+          <div className="flex flex-col gap-2.5">
+            {activeSlot?.error_message ? (
+              <Text variant="ui-md" className="px-2 text-status-err">
+                {activeSlot.error_message}
+              </Text>
+            ) : null}
 
-            {shouldShowRow(searchQuery, sectionMatches, "Pitch") && (
-              <Slider
-                id="tts-pitch"
-                label="Pitch"
-                aria-label="Pitch"
-                min={0.5}
-                max={2.0}
-                step={0.05}
-                value={settings.tts.pitch}
-                displayValue={`${settings.tts.pitch.toFixed(2)}x`}
-                onChange={(e) => void onUpdateSettings({ tts: { pitch: Number(e.target.value) } })}
+            {showProviderSubsection ? (
+              <ReadAloudProviderVoicePanel
+                expanded={providerBodyOpen}
+                panelId="provider-voice-panel"
+                onToggle={() => setProviderExpanded((expanded) => !expanded)}
+                showEngineSelect={showEngineSelect}
+                showVoiceSelect={showVoiceSelect}
+                showDownloadProgress={showDownloadProgress}
+                showCacheRow={showCacheRow}
+                showStyleRow={showStyleRow}
+                engineOptions={engineOptions}
+                selectedEngineKey={selectedEngineKey}
+                selectedEngineFallbackLabel={
+                  NARRATION_ENGINE_LABELS[selectedEngineKey] ??
+                  (settings.tts.modelId || settings.tts.providerId)
+                }
+                onEngineChange={handleEngineChange}
+                voiceId={settings.tts.voiceId}
+                voices={voices}
+                onVoiceChange={(voiceId) => void onUpdateSettings({ tts: { voiceId } })}
+                downloadPercent={downloadPercent}
+                downloadDisplayValue={
+                  downloadProgress?.total_bytes
+                    ? `${formatBytes(downloadProgress.downloaded_bytes)} / ${formatBytes(downloadProgress.total_bytes)}`
+                    : undefined
+                }
+                hasBridge={hasBridge}
+                onCancelDownload={onCancelDownload}
+                cachedSizeBytes={cachedSizeBytes}
+                canDeleteCache={canDeleteCache}
+                cacheBusy={cacheBusy}
+                onDeleteCache={onDeleteCache}
+                providerConfig={providerConfig}
+                onStyleChange={(value) => handleSchemaChange("instruct", value)}
               />
-            )}
+            ) : null}
 
-            {shouldShowRow(searchQuery, sectionMatches, "Volume") && (
-              <Slider
-                id="tts-volume"
-                label="Volume"
-                aria-label="Volume"
-                min={0.0}
-                max={1.5}
-                step={0.05}
-                value={settings.tts.volume}
-                displayValue={`${Math.round(settings.tts.volume * 100)}%`}
-                onChange={(e) => void onUpdateSettings({ tts: { volume: Number(e.target.value) } })}
+            {showTuneSubsection ? (
+              <ReadAloudTunePanel
+                expanded={tuneBodyOpen}
+                panelId="tune-model-panel"
+                onToggle={() => setTuneExpanded((expanded) => !expanded)}
+                showSpeed={showSpeed}
+                showPitchRow={showPitchRow}
+                showVolume={showVolume}
+                showExpressivenessRow={showExpressivenessRow}
+                showPause={showPause}
+                showTestPlayback={showTestPlayback}
+                tts={settings.tts}
+                onUpdateSettings={onUpdateSettings}
+                remainingProperties={remainingProperties}
+                providerConfig={providerConfig}
+                onSchemaChange={handleSchemaChange}
+                searchQuery={searchQuery}
+                providerTitleMatches={providerTitleMatches}
+                testText={testText}
+                onTestTextChange={setTestText}
+                hasBridge={hasBridge}
+                playbackBusy={playbackBusy}
+                isPlayingOrPaused={isPlayingOrPaused}
+                onSpeak={onSpeak}
+                onStop={onStop}
               />
-            )}
+            ) : null}
           </div>
-
-          {shouldShowRow(searchQuery, sectionMatches, "Sentence Pause") && (
-            <Stepper
-              label="Sentence Pause"
-              value={settings.tts.sentencePauseMs}
-              min={0}
-              max={5000}
-              step={50}
-              formatValue={(value) => `${value} ms`}
-              onChange={(sentencePauseMs) => void onUpdateSettings({ tts: { sentencePauseMs } })}
-            />
-          )}
-
-          <SchemaConfigFields
-            idPrefix="tts-schema"
-            properties={mergedProperties}
-            values={providerConfig}
-            searchQuery={searchQuery}
-            sectionMatches={sectionMatches}
-            onChange={handleSchemaChange}
-          />
-
-          {shouldShowRow(
-            searchQuery,
-            sectionMatches,
-            "Test Streaming Playback Queue",
-            "Speak",
-            "Pause",
-            "Resume",
-            "Skip",
-            "Cancel",
-          ) && (
-            <section
-              aria-label="Test Streaming Playback Queue"
-              className="rounded-default border border-outline-variant bg-surface-container p-gutter-md flex flex-col gap-gutter-sm"
-            >
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <Text as="h3" variant="label-lg">
-                  Test Streaming Playback Queue
-                </Text>
-                <Badge variant="status" tone={phaseTone(playbackPhase)}>
-                  {PHASE_LABELS[playbackPhase]}
-                </Badge>
-              </div>
-
-              <Field>
-                <FieldLabel htmlFor="tts-test-text">Test speech text</FieldLabel>
-                <Input
-                  id="tts-test-text"
-                  value={testText}
-                  onChange={(e) => setTestText(e.target.value)}
-                  placeholder="Enter sample text to test streaming playback…"
-                />
-              </Field>
-
-              <div className="flex flex-wrap items-center gap-gutter-sm">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!hasBridge || playbackBusy || !testText.trim()}
-                  onClick={() => onSpeak(testText.trim())}
-                >
-                  <Icon icon={Play} size="xs" />
-                  <span>Speak</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                  onClick={() => onControlSpeech(playbackPhase === "paused" ? "resume" : "pause")}
-                >
-                  <Icon icon={playbackPhase === "paused" ? Play : Pause} size="xs" />
-                  <span>{playbackPhase === "paused" ? "Resume" : "Pause"}</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                  onClick={() => onControlSpeech("skip_next")}
-                >
-                  <span>Skip</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!hasBridge || playbackBusy || !isPlayingOrPaused}
-                  onClick={() => onControlSpeech("cancel")}
-                >
-                  <Icon icon={Square} size="xs" />
-                  <span>Cancel</span>
-                </Button>
-              </div>
-            </section>
-          )}
         </div>
-      </CollapsibleSection>
-    </Card>
+      </Card>
+      {showPronunciationLexicon ? (
+        <PronunciationLexiconCard {...pronunciationLexicon} searchActive={isSearching} />
+      ) : null}
+    </div>
   );
 }

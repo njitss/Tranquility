@@ -1,9 +1,10 @@
 import { type ReactNode, useId, useState } from "react";
 import { cn } from "../utils/cn.js";
-import { ChevronDown, Icon } from "./Icon.js";
+import { ChevronDown, Icon, type LucideIcon } from "./Icon.js";
 
 export interface CollapsibleSectionProps {
   title: ReactNode;
+  icon?: LucideIcon;
   trailing?: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
@@ -19,6 +20,7 @@ export interface CollapsibleSectionProps {
  */
 export function CollapsibleSection({
   title,
+  icon,
   trailing,
   open,
   defaultOpen = false,
@@ -72,6 +74,9 @@ export function CollapsibleSection({
               isOpen ? "rotate-0" : "-rotate-90",
             )}
           />
+          {icon ? (
+            <Icon icon={icon} size="sm" className="shrink-0 text-on-surface-variant" />
+          ) : null}
           <span className="truncate">{title}</span>
         </span>
         {trailing ? <span className="shrink-0">{trailing}</span> : null}

@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, useId, useState } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useId, useState } from "react";
 import { cn } from "../utils/cn.js";
 
 export interface SwitchProps
@@ -7,17 +7,19 @@ export interface SwitchProps
   defaultChecked?: boolean;
   onCheckedChange?: (checked: boolean) => void;
   label?: string;
+  labelAccessory?: ReactNode;
   description?: string;
 }
 
 /**
- * Accessible binary toggle switch with optional editorial label and description.
+ * Accessible binary toggle switch with optional editorial label, label accessory, and description.
  */
 export function Switch({
   checked,
   defaultChecked = false,
   onCheckedChange,
   label,
+  labelAccessory,
   description,
   disabled = false,
   id,
@@ -50,15 +52,18 @@ export function Switch({
       {label || description ? (
         <div className="flex flex-col gap-0.5">
           {label ? (
-            <label
-              htmlFor={switchId}
-              className={cn(
-                "font-ui text-ui-md text-on-surface select-none",
-                disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer",
-              )}
-            >
-              {label}
-            </label>
+            <span className="inline-flex items-center gap-1.5">
+              <label
+                htmlFor={switchId}
+                className={cn(
+                  "font-ui text-ui-md text-on-surface select-none",
+                  disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer",
+                )}
+              >
+                {label}
+              </label>
+              {labelAccessory}
+            </span>
           ) : null}
           {description ? (
             <span
@@ -75,25 +80,25 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={isChecked}
+        data-checked={isChecked ? "true" : "false"}
         aria-describedby={ariaDescribedBy ?? descriptionId}
         disabled={disabled}
         onClick={handleClick}
         className={cn(
-          "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-state-change ease-state-change",
+          "tq-switch relative inline-flex h-(--tq-layout-control-switch-height) w-(--tq-layout-control-switch-width) shrink-0 items-center rounded-pill border-0 p-0 transition-colors duration-state-change ease-state-change",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           "disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer",
-          isChecked
-            ? "bg-primary border-primary"
-            : "bg-surface-container-highest border-outline-variant",
+          isChecked ? "bg-primary" : "bg-switch-off",
         )}
         {...props}
       >
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none inline-block h-4 w-4 rounded-full bg-on-primary shadow-sm transition-transform duration-state-change ease-state-change",
-            isChecked ? "translate-x-5.5" : "translate-x-1",
-            !isChecked && "bg-on-surface-variant",
+            "tq-switch-knob pointer-events-none inline-block h-(--tq-layout-control-switch-knob) w-(--tq-layout-control-switch-knob) rounded-pill bg-switch-knob shadow-control transition-transform duration-state-change ease-state-change",
+            isChecked
+              ? "translate-x-(--tq-layout-control-switch-offset-on)"
+              : "translate-x-(--tq-layout-control-switch-offset-off)",
           )}
         />
       </button>

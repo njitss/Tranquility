@@ -1,92 +1,63 @@
-import {
-  BookOpen,
-  Button,
-  Card,
-  Check,
-  Copy,
-  Icon,
-  Popover,
-  StickyNote,
-  Text,
-  Trash2,
-  cn,
-  tokens,
-} from "@tranquility/design-system";
+import { Popover, Text, cn } from "@tranquility/design-system";
 import {
   type DefinitionLookupResult,
-  HIGHLIGHT_COLORS,
+  HIGHLIGHT_PALETTE_FALLBACK_LABEL,
   type Highlight,
   type HighlightColor,
+  type HighlightPaletteEntry,
   type Note,
+  createDefaultHighlightPaletteEntries,
+  resolveHighlightPaletteEntry,
 } from "@tranquility/shared";
-import { type RefObject, useState } from "react";
+import {
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { copyTextToClipboard } from "../lib/clipboard.js";
+import {
+  type AnnotationPopoverPosition,
+  type AnnotationPopoverRect,
+  computeAnnotationColorPalettePlacement,
+  computeAnnotationPopoverPosition,
+  getRangeAnchorRect,
+  isUsableRect,
+  toAnnotationPopoverRect,
+} from "./annotationPopoverPosition.js";
+import { DefinitionLookupCard } from "./selection/DefinitionLookupCard.js";
+import { HighlightPalettePopover } from "./selection/HighlightPalettePopover.js";
+import { NoteComposer } from "./selection/NoteComposer.js";
+import { SelectionActionRow } from "./selection/SelectionActionRow.js";
+import type { DefinitionLookupState, TooltipHandlers } from "./selection/types.js";
 
-export interface HighlightColorMeta {
-  label: string;
-  swatchColor: string;
-  highlightBg: string;
-  highlightBorder: string;
+export { copyTextToClipboard } from "../lib/clipboard.js";
+
+const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = createDefaultHighlightPaletteEntries();
+
+function isActivePaletteEntry(entry: HighlightPaletteEntry): boolean {
+  return (entry as { deletedAt?: string | null }).deletedAt == null;
 }
 
-export const HIGHLIGHT_COLOR_META: Record<HighlightColor, HighlightColorMeta> = {
-  "botanical-sage": {
-    label: "Botanical Sage",
-    swatchColor: tokens.palette.greens["sage-green"],
-    highlightBg: "rgba(113, 134, 109, 0.24)",
-    highlightBorder: "rgba(113, 134, 109, 0.65)",
-  },
-  "seafoam-teal": {
-    label: "Seafoam Teal",
-    swatchColor: tokens.palette.greens.eucalyptus,
-    highlightBg: "rgba(122, 161, 153, 0.26)",
-    highlightBorder: "rgba(122, 161, 153, 0.65)",
-  },
-  cerulean: {
-    label: "Cerulean",
-    swatchColor: tokens.palette.blues["cerulean-blue"],
-    highlightBg: "rgba(100, 183, 197, 0.26)",
-    highlightBorder: "rgba(100, 183, 197, 0.65)",
-  },
-  "iris-plum": {
-    label: "Iris Plum",
-    swatchColor: tokens.palette.purples["muted-lavender"],
-    highlightBg: "rgba(181, 166, 201, 0.30)",
-    highlightBorder: "rgba(110, 80, 102, 0.55)",
-  },
-  "coral-rose": {
-    label: "Coral Rose",
-    swatchColor: tokens.palette.pinks["rose-pink"],
-    highlightBg: "rgba(219, 126, 126, 0.24)",
-    highlightBorder: "rgba(219, 126, 126, 0.65)",
-  },
-};
-
-export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback
-    }
+function resolvePopupPaletteEntries(
+  palette: readonly HighlightPaletteEntry[] | undefined,
+  colorOrder: readonly HighlightColor[] | undefined,
+): readonly HighlightPaletteEntry[] {
+  if (palette) {
+    return palette.filter(isActivePaletteEntry);
   }
-  if (typeof document !== "undefined" && typeof document.execCommand === "function") {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      return document.execCommand("copy");
-    } catch {
-      return false;
-    } finally {
-      document.body.removeChild(textarea);
-    }
+  if (colorOrder && colorOrder.length > 0) {
+    const byId = new Map(DEFAULT_HIGHLIGHT_PALETTE_ENTRIES.map((entry) => [entry.id, entry]));
+    return colorOrder.flatMap((id) => {
+      const entry = byId.get(id);
+      return entry ? [entry] : [];
+    });
   }
-  return false;
+  return DEFAULT_HIGHLIGHT_PALETTE_ENTRIES;
 }
 
 export interface TextSelectionPopoverProps {
@@ -94,14 +65,42 @@ export interface TextSelectionPopoverProps {
   onOpenChange: (open: boolean) => void;
   anchorRef?: RefObject<HTMLElement | null>;
   passageQuote: string;
-  chapterTitle: string;
-  pageNumber: number;
   highlight: Highlight | null;
   note: Note | null;
+  anchorRange?: Range | null;
+  boundaryElement?: HTMLElement | null;
+  palette?: readonly HighlightPaletteEntry[];
+  colorOrder?: readonly HighlightColor[];
   onSelectColor: (color: HighlightColor) => Promise<void> | void;
   onSaveNote: (body: string) => Promise<void> | void;
-  onLookupDefinition: (term: string) => Promise<DefinitionLookupResult>;
   onRemoveHighlight: () => Promise<void> | void;
+  onReadAloudFromHere?: () => void;
+  onLookupDefinition?: (term: string) => Promise<DefinitionLookupResult> | DefinitionLookupResult;
+}
+
+function getViewportBounds(): AnnotationPopoverRect {
+  return {
+    top: 0,
+    left: 0,
+    right: window.innerWidth,
+    bottom: window.innerHeight,
+    width: window.innerWidth,
+    height: window.innerHeight,
+  };
+}
+
+function positionsEqual(
+  previous: AnnotationPopoverPosition | null,
+  next: AnnotationPopoverPosition,
+): boolean {
+  return Boolean(
+    previous &&
+      previous.left === next.left &&
+      previous.top === next.top &&
+      previous.width === next.width &&
+      previous.maxHeight === next.maxHeight &&
+      previous.placement === next.placement,
+  );
 }
 
 /**
@@ -112,24 +111,269 @@ export function TextSelectionPopover({
   onOpenChange,
   anchorRef,
   passageQuote,
-  chapterTitle,
-  pageNumber,
   highlight,
   note,
+  anchorRange = null,
+  boundaryElement = null,
+  palette,
+  colorOrder,
   onSelectColor,
   onSaveNote,
-  onLookupDefinition,
   onRemoveHighlight,
+  onReadAloudFromHere,
+  onLookupDefinition,
 }: TextSelectionPopoverProps) {
-  const activeColor = highlight?.color ?? null;
+  const activePaletteEntries = resolvePopupPaletteEntries(palette, colorOrder);
+  const activePaletteById = new Map(
+    activePaletteEntries.map((entry) => [entry.id, entry] as const),
+  );
+  const requestedHighlightColor =
+    highlight && activePaletteById.has(highlight.color) ? highlight.color : null;
+  const targetColor: HighlightColor | null =
+    requestedHighlightColor ?? activePaletteEntries[0]?.id ?? null;
+  const displayedColorMeta = targetColor
+    ? resolveHighlightPaletteEntry(activePaletteEntries, targetColor)
+    : resolveHighlightPaletteEntry([], "unavailable");
+  const displayedColorLabel = targetColor
+    ? displayedColorMeta.label
+    : HIGHLIGHT_PALETTE_FALLBACK_LABEL;
+  const paletteSwatches = activePaletteEntries
+    .filter((entry) => entry.id !== targetColor)
+    .map((entry) => ({
+      id: entry.id,
+      resolved: resolveHighlightPaletteEntry(activePaletteEntries, entry.id),
+    }));
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note?.body ?? "");
   const [savingNote, setSavingNote] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [definitionLookup, setDefinitionLookup] = useState<DefinitionLookupState | null>(null);
+  const [popoverPosition, setPopoverPosition] = useState<AnnotationPopoverPosition | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [activeSwatchIndex, setActiveSwatchIndex] = useState(0);
+  const [palettePlacement, setPalettePlacement] = useState<"above" | "below">("above");
+  const [paletteAnchorLeft, setPaletteAnchorLeft] = useState<number | null>(null);
+  const rovingSwatchIndex = Math.min(activeSwatchIndex, Math.max(paletteSwatches.length - 1, 0));
+  const [hoverTooltip, setHoverTooltip] = useState<{
+    label: string;
+    left: number;
+    top: number;
+    placement: "above" | "below";
+  } | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const annotateButtonRef = useRef<HTMLButtonElement | null>(null);
+  const paletteRef = useRef<HTMLFieldSetElement | null>(null);
+  const paletteSwatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingPaletteFocusRef = useRef(false);
+  const suppressAnnotateFocusOpenRef = useRef(false);
+  const paletteCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (paletteCloseTimerRef.current !== null) {
+        window.clearTimeout(paletteCloseTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const cancelPaletteClose = () => {
+    if (paletteCloseTimerRef.current !== null) {
+      window.clearTimeout(paletteCloseTimerRef.current);
+      paletteCloseTimerRef.current = null;
+    }
+  };
+
+  const openPalette = () => {
+    cancelPaletteClose();
+    setActiveSwatchIndex(0);
+    setPaletteOpen(true);
+  };
+
+  const schedulePaletteClose = () => {
+    const activeElement = document.activeElement;
+    if (
+      annotateButtonRef.current?.contains(activeElement) ||
+      paletteRef.current?.contains(activeElement)
+    ) {
+      return;
+    }
+    cancelPaletteClose();
+    paletteCloseTimerRef.current = window.setTimeout(() => {
+      paletteCloseTimerRef.current = null;
+      setPaletteOpen(false);
+    }, 300);
+  };
+
+  useEffect(() => {
+    if (!paletteOpen || !pendingPaletteFocusRef.current) {
+      return;
+    }
+    pendingPaletteFocusRef.current = false;
+    paletteSwatchRefs.current[0]?.focus();
+  }, [paletteOpen]);
+
+  const hideTooltip = () => {
+    setHoverTooltip((prev) => (prev === null ? prev : null));
+  };
+
+  const showTooltip = (
+    target: HTMLElement,
+    label: string,
+    preferredPlacement: "above" | "below",
+  ) => {
+    const rect = target.getBoundingClientRect();
+    const boundaryRect = boundaryElement?.getBoundingClientRect();
+    const bounds =
+      boundaryRect && isUsableRect(boundaryRect)
+        ? toAnnotationPopoverRect(boundaryRect)
+        : getViewportBounds();
+    const tooltipHeight = 32;
+    const gap = 8;
+    const spaceAbove = rect.top - gap - (bounds.top + 8);
+    const spaceBelow = bounds.bottom - 8 - (rect.bottom + gap);
+    let placement = preferredPlacement;
+    if (placement === "above" && spaceAbove < tooltipHeight && spaceBelow >= tooltipHeight) {
+      placement = "below";
+    } else if (placement === "below" && spaceBelow < tooltipHeight && spaceAbove >= tooltipHeight) {
+      placement = "above";
+    }
+    const halfWidth = 96;
+    const minLeft = bounds.left + 8 + halfWidth;
+    const maxLeft = bounds.right - 8 - halfWidth;
+    const rawLeft = rect.left + rect.width / 2;
+    const left =
+      maxLeft < minLeft
+        ? (bounds.left + bounds.right) / 2
+        : Math.min(maxLeft, Math.max(minLeft, rawLeft));
+    setHoverTooltip({
+      label,
+      left,
+      top: placement === "above" ? rect.top - gap : rect.bottom + gap,
+      placement,
+    });
+  };
+
+  const tooltipHandlers: TooltipHandlers = (label, preferredPlacement = "below") => ({
+    onMouseEnter: (event: ReactMouseEvent<HTMLElement>) =>
+      showTooltip(event.currentTarget, label, preferredPlacement),
+    onMouseLeave: hideTooltip,
+    onFocus: (event: ReactFocusEvent<HTMLElement>) =>
+      showTooltip(event.currentTarget, label, preferredPlacement),
+    onBlur: hideTooltip,
+    onMouseDown: hideTooltip,
+  });
+
+  useLayoutEffect(() => {
+    if (!open) {
+      if (paletteCloseTimerRef.current !== null) {
+        window.clearTimeout(paletteCloseTimerRef.current);
+        paletteCloseTimerRef.current = null;
+      }
+      setPaletteOpen(false);
+      setHoverTooltip(null);
+      setPaletteAnchorLeft(null);
+      setPopoverPosition(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      const anchor = getRangeAnchorRect(anchorRange);
+      if (!anchor) {
+        // Keep the last known placement if a transiently detached Range cannot be measured.
+        return;
+      }
+      const boundaryRect = boundaryElement?.getBoundingClientRect();
+      const bounds =
+        boundaryRect && isUsableRect(boundaryRect)
+          ? toAnnotationPopoverRect(boundaryRect)
+          : getViewportBounds();
+      const contentRect = contentRef.current?.getBoundingClientRect();
+      let popupHeight = 0;
+      if (contentRect && isUsableRect(contentRect)) {
+        const panel = contentRef.current?.parentElement;
+        const panelStyle = panel ? window.getComputedStyle(panel) : null;
+        const verticalChrome = [
+          panelStyle?.paddingTop,
+          panelStyle?.paddingBottom,
+          panelStyle?.borderTopWidth,
+          panelStyle?.borderBottomWidth,
+        ].reduce((total, value) => total + (Number.parseFloat(value ?? "") || 0), 0);
+        popupHeight = contentRect.height + verticalChrome;
+      }
+      const nextPosition = computeAnnotationPopoverPosition({
+        anchor,
+        bounds,
+        popupHeight,
+      });
+      setPopoverPosition((prev) => (positionsEqual(prev, nextPosition) ? prev : nextPosition));
+      const renderedPopupHeight = Math.min(popupHeight, nextPosition.maxHeight);
+      const nextPalettePlacement = computeAnnotationColorPalettePlacement({
+        popupTop: nextPosition.top,
+        popupHeight: renderedPopupHeight,
+        bounds,
+      });
+      setPalettePlacement((prev) => (prev === nextPalettePlacement ? prev : nextPalettePlacement));
+      const wrapperRect = wrapperRef.current?.getBoundingClientRect();
+      const annotateRect = annotateButtonRef.current?.getBoundingClientRect();
+      if (paletteOpen && wrapperRect && isUsableRect(wrapperRect) && annotateRect) {
+        const paletteWidth = paletteRef.current?.offsetWidth || 162;
+        const annotateCenterRelative =
+          annotateRect.left + annotateRect.width / 2 - wrapperRect.left;
+        const viewportCenter = nextPosition.left + annotateCenterRelative;
+        const minCenter = bounds.left + 8 + paletteWidth / 2;
+        const maxCenter = bounds.right - 8 - paletteWidth / 2;
+        const clampedCenter =
+          maxCenter < minCenter
+            ? (bounds.left + bounds.right) / 2
+            : Math.min(maxCenter, Math.max(minCenter, viewportCenter));
+        const nextCenter = clampedCenter - nextPosition.left;
+        setPaletteAnchorLeft((prev) =>
+          prev !== null && Math.abs(prev - nextCenter) < 0.5 ? prev : nextCenter,
+        );
+      } else {
+        setPaletteAnchorLeft((prev) => (prev === null ? prev : null));
+      }
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    const anchorWindow = (anchorRange?.startContainer as Node | undefined)?.ownerDocument
+      ?.defaultView;
+    if (anchorWindow && anchorWindow !== window) {
+      anchorWindow.addEventListener("scroll", updatePosition, true);
+    }
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePosition) : null;
+    if (resizeObserver) {
+      if (contentRef.current) {
+        resizeObserver.observe(contentRef.current);
+      }
+      if (boundaryElement) {
+        resizeObserver.observe(boundaryElement);
+      }
+    }
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      if (anchorWindow && anchorWindow !== window) {
+        anchorWindow.removeEventListener("scroll", updatePosition, true);
+      }
+    };
+  }, [open, anchorRange, boundaryElement, paletteOpen]);
 
   const handleSelectColor = async (color: HighlightColor) => {
+    cancelPaletteClose();
+    setActiveSwatchIndex(0);
+    setPaletteOpen(false);
+    hideTooltip();
     try {
       await onSelectColor(color);
+      onOpenChange(false);
     } catch {
       setFeedback("Unable to update highlight.");
     }
@@ -168,15 +412,28 @@ export function TextSelectionPopover({
   };
 
   const handleLookupDefinition = async () => {
-    const term = passageQuote.trim();
-    if (!term) {
+    if (definitionLookup?.status === "loading") {
       return;
     }
+    if (!onLookupDefinition) {
+      setDefinitionLookup({ status: "error" });
+      return;
+    }
+    setFeedback(null);
+    setDefinitionLookup({ status: "loading", term: passageQuote.trim() });
     try {
-      const result = await onLookupDefinition(term);
-      setFeedback(result.definition ?? result.message);
+      const result = await onLookupDefinition(passageQuote);
+      if (result.status === "found") {
+        setDefinitionLookup({
+          status: "found",
+          term: result.term,
+          definition: result.definition,
+        });
+      } else {
+        setDefinitionLookup({ status: "not-found", term: result.term });
+      }
     } catch {
-      setFeedback("Dictionary lookup unavailable.");
+      setDefinitionLookup({ status: "error" });
     }
   };
 
@@ -191,126 +448,192 @@ export function TextSelectionPopover({
     }
   };
 
+  const handlePaletteSwatchFocus = (index: number, event: ReactFocusEvent<HTMLButtonElement>) => {
+    setActiveSwatchIndex(index);
+    showTooltip(
+      event.currentTarget,
+      paletteSwatches[index]?.resolved.label ?? "",
+      palettePlacement === "above" ? "above" : "below",
+    );
+  };
+
+  const handlePaletteSwatchKeyDown = (
+    index: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    const count = paletteSwatches.length;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const nextIndex = (index + 1) % count;
+      setActiveSwatchIndex(nextIndex);
+      paletteSwatchRefs.current[nextIndex]?.focus();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const nextIndex = (index - 1 + count) % count;
+      setActiveSwatchIndex(nextIndex);
+      paletteSwatchRefs.current[nextIndex]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPaletteClose();
+      setActiveSwatchIndex(0);
+      setPaletteOpen(false);
+      hideTooltip();
+      suppressAnnotateFocusOpenRef.current = true;
+      annotateButtonRef.current?.focus();
+    }
+  };
+
   return (
-    <Popover
-      open={open}
-      onOpenChange={onOpenChange}
-      anchorRef={anchorRef}
-      aria-label="Text selection actions"
-      className="fixed left-1/2 top-24 -translate-x-1/2 z-40 w-[23rem] max-w-[calc(100vw-2rem)] flex flex-col gap-gutter-sm"
+    <div
+      ref={wrapperRef}
+      data-placement={popoverPosition?.placement}
+      style={
+        popoverPosition
+          ? {
+              left: popoverPosition.left,
+              top: popoverPosition.top,
+              width: popoverPosition.width,
+            }
+          : undefined
+      }
+      className={cn(
+        "fixed z-40",
+        !popoverPosition &&
+          "left-1/2 top-24 -translate-x-1/2 w-(--tq-layout-popover-selection-width) max-w-(--tq-layout-popover-max-width-viewport)",
+      )}
     >
-      <div className="flex items-center justify-between gap-gutter-sm">
-        <Text as="span" variant="label-sm" tone="muted" className="truncate">
-          {chapterTitle} · p. {pageNumber}
-        </Text>
-      </div>
-
-      <fieldset
-        aria-label="Highlight colors"
-        className="m-0 p-0 border-0 flex items-center justify-between gap-gutter-xs"
+      <Popover
+        open={open}
+        onOpenChange={onOpenChange}
+        anchorRef={anchorRef}
+        extraInsideRef={paletteRef}
+        aria-label="Text selection actions"
+        className="w-full max-w-full p-3"
+        style={
+          popoverPosition
+            ? { maxHeight: popoverPosition.maxHeight, overflowY: "auto" }
+            : { maxHeight: "calc(100dvh - 2rem)", overflowY: "auto" }
+        }
       >
-        {HIGHLIGHT_COLORS.map((color) => {
-          const meta = HIGHLIGHT_COLOR_META[color];
-          const isSelected = activeColor === color;
-          return (
-            <button
-              key={color}
-              type="button"
-              aria-label={meta.label}
-              aria-pressed={isSelected}
-              title={meta.label}
-              onClick={() => void handleSelectColor(color)}
-              style={{ backgroundColor: meta.swatchColor }}
-              className={cn(
-                "h-8 w-8 rounded-full border-2 flex items-center justify-center text-white cursor-pointer",
-                "transition-transform duration-state-change ease-state-change hover:scale-105",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                isSelected ? "border-on-surface ring-2 ring-primary/40" : "border-white/70",
-              )}
-            >
-              {isSelected ? <Check size={14} strokeWidth={2.5} aria-hidden="true" /> : null}
-            </button>
-          );
-        })}
-      </fieldset>
-
-      <div className="flex flex-wrap items-center gap-gutter-xs pt-gutter-xs border-t border-outline-variant/60">
-        <Button
-          variant={noteComposerOpen ? "primary" : "secondary"}
-          size="sm"
-          aria-expanded={noteComposerOpen}
-          onClick={handleToggleNoteComposer}
-        >
-          <Icon icon={StickyNote} size="xs" />
-          <span>Note</span>
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => void handleCopyPassage()}>
-          <Icon icon={Copy} size="xs" />
-          <span>Copy passage</span>
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => void handleLookupDefinition()}>
-          <Icon icon={BookOpen} size="xs" />
-          <span>Look up definition</span>
-        </Button>
-        {highlight ? (
-          <Button
-            variant="tertiary"
-            size="sm"
-            onClick={() => void handleRemoveHighlight()}
-            className="text-error hover:bg-error-container/40"
-          >
-            <Icon icon={Trash2} size="xs" />
-            <span>Remove highlight</span>
-          </Button>
-        ) : null}
-      </div>
-
-      {noteComposerOpen ? (
-        <Card
-          as="div"
-          className="p-gutter-sm bg-surface-container-low border-outline-variant flex flex-col gap-gutter-sm"
-        >
-          <Text
-            variant="ui-md"
-            tone="muted"
-            className="italic line-clamp-3 border-l-2 border-primary pl-2"
-          >
-            “{passageQuote}”
-          </Text>
-          <textarea
-            aria-label="Note"
-            rows={3}
-            value={noteDraft}
-            onChange={(event) => setNoteDraft(event.target.value)}
-            placeholder="Write a note for this passage..."
-            className="w-full rounded-default border border-outline-variant bg-surface-container-lowest px-3 py-2 font-ui text-ui-md text-on-surface placeholder:text-outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary resize-y"
+        <div ref={contentRef} className="flex flex-col gap-gutter-sm">
+          <SelectionActionRow
+            annotateButtonRef={annotateButtonRef}
+            targetColor={targetColor}
+            displayedColorLabel={displayedColorLabel}
+            swatchColor={displayedColorMeta.swatchColor}
+            paletteOpen={paletteOpen}
+            onAnnotateMouseEnter={(event) => {
+              openPalette();
+              showTooltip(event.currentTarget, "Annotate", "below");
+            }}
+            onAnnotateMouseLeave={() => {
+              schedulePaletteClose();
+              hideTooltip();
+            }}
+            onAnnotateFocus={(event) => {
+              if (suppressAnnotateFocusOpenRef.current) {
+                suppressAnnotateFocusOpenRef.current = false;
+              } else {
+                openPalette();
+              }
+              showTooltip(event.currentTarget, "Annotate", "below");
+            }}
+            onAnnotateBlur={(event) => {
+              if (!paletteRef.current?.contains(event.relatedTarget)) {
+                schedulePaletteClose();
+              }
+              hideTooltip();
+            }}
+            onAnnotateMouseDown={hideTooltip}
+            onAnnotateKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+                event.preventDefault();
+                if (paletteOpen) {
+                  paletteSwatchRefs.current[0]?.focus();
+                } else {
+                  pendingPaletteFocusRef.current = true;
+                  openPalette();
+                }
+              }
+            }}
+            onClickAnnotate={() => {
+              if (targetColor) {
+                void handleSelectColor(targetColor);
+              }
+            }}
+            tooltipHandlers={tooltipHandlers}
+            noteComposerOpen={noteComposerOpen}
+            onToggleNoteComposer={handleToggleNoteComposer}
+            definitionLoading={definitionLookup?.status === "loading"}
+            onLookupDefinition={() => void handleLookupDefinition()}
+            onCopyPassage={() => void handleCopyPassage()}
+            onReadAloudFromHere={onReadAloudFromHere}
+            highlightPresent={highlight !== null}
+            onRemoveHighlight={() => void handleRemoveHighlight()}
           />
-          <div className="flex items-center justify-between gap-gutter-sm">
-            <Text as="span" variant="label-md" tone="muted" className="truncate">
-              {chapterTitle} · p. {pageNumber}
+
+          {definitionLookup ? <DefinitionLookupCard definitionLookup={definitionLookup} /> : null}
+
+          {noteComposerOpen ? (
+            <NoteComposer
+              noteDraft={noteDraft}
+              savingNote={savingNote}
+              onNoteDraftChange={setNoteDraft}
+              onCancel={handleCancelNote}
+              onSubmit={() => void handleSubmitNote()}
+              tooltipHandlers={tooltipHandlers}
+            />
+          ) : null}
+
+          {feedback ? (
+            <Text as="output" aria-live="polite" variant="label-md" tone="primary">
+              {feedback}
             </Text>
-            <div className="flex items-center gap-gutter-xs shrink-0">
-              <Button variant="secondary" size="sm" onClick={handleCancelNote}>
-                <span>Cancel</span>
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!noteDraft.trim() || savingNote}
-                onClick={() => void handleSubmitNote()}
-              >
-                <span>Save Note</span>
-              </Button>
-            </div>
-          </div>
-        </Card>
+          ) : null}
+        </div>
+      </Popover>
+
+      {open && paletteOpen ? (
+        <HighlightPalettePopover
+          paletteRef={paletteRef}
+          paletteSwatches={paletteSwatches}
+          palettePlacement={palettePlacement}
+          paletteAnchorLeft={paletteAnchorLeft}
+          rovingSwatchIndex={rovingSwatchIndex}
+          paletteSwatchRefs={paletteSwatchRefs}
+          onMouseEnter={cancelPaletteClose}
+          onMouseLeave={schedulePaletteClose}
+          onFocus={cancelPaletteClose}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget) &&
+              !annotateButtonRef.current?.contains(event.relatedTarget)
+            ) {
+              schedulePaletteClose();
+            }
+          }}
+          onSelectColor={(color) => void handleSelectColor(color)}
+          onSwatchFocus={handlePaletteSwatchFocus}
+          onSwatchKeyDown={handlePaletteSwatchKeyDown}
+          tooltipHandlers={tooltipHandlers}
+        />
       ) : null}
 
-      {feedback ? (
-        <Text as="output" aria-live="polite" variant="label-md" tone="primary">
-          {feedback}
-        </Text>
+      {open && hoverTooltip ? (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-50 max-w-(--tq-layout-popover-selection-tooltip-max-width) whitespace-nowrap rounded-control bg-on-surface px-2 py-1 font-ui text-label-md text-background shadow-card"
+          style={{
+            left: hoverTooltip.left,
+            top: hoverTooltip.top,
+            transform:
+              hoverTooltip.placement === "above" ? "translate(-50%, -100%)" : "translate(-50%, 0)",
+          }}
+        >
+          {hoverTooltip.label}
+        </div>
       ) : null}
-    </Popover>
+    </div>
   );
 }

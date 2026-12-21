@@ -1,0 +1,116 @@
+import { Button, ChevronDown, ChevronRight, Icon, VoiceOrb } from "@tranquility/design-system";
+import type { CustomVoice } from "@tranquility/shared";
+import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
+
+export interface SavedVoicesSectionProps {
+  voices: readonly CustomVoice[];
+  open: boolean;
+  onToggle: () => void;
+  isVoiceActive: (voice: CustomVoice) => boolean;
+  onSelectVoice: (voice: CustomVoice) => void;
+}
+
+export function SavedVoicesSection({
+  voices,
+  open,
+  onToggle,
+  isVoiceActive,
+  onSelectVoice,
+}: SavedVoicesSectionProps) {
+  return (
+    <section
+      aria-label="Saved Voices"
+      data-testid="saved-voices-section"
+      className="flex flex-col gap-1.5"
+    >
+      <Button
+        size="unstyled"
+        variant="utility"
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls="saved-voices-grid"
+        className="w-full px-1 py-0.5 flex items-center justify-between gap-gutter-sm text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+      >
+        <span className="font-label text-label-md leading-none tracking-wider font-semibold uppercase text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change">
+          SAVED VOICES
+        </span>
+        <Icon
+          icon={open ? ChevronDown : ChevronRight}
+          size="sm"
+          className="text-on-surface-variant group-hover:text-on-surface transition-colors duration-state-change"
+        />
+      </Button>
+
+      <div id="saved-voices-grid" hidden={!open}>
+        {voices.length === 0 ? (
+          <div className="rounded-control border border-dashed border-outline-variant/80 px-3 py-2.5 font-ui text-ui-sm text-on-surface-variant">
+            No saved Custom Voices yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {voices.map((voice) => {
+              const active = isVoiceActive(voice);
+              return (
+                <SavedVoiceCard
+                  key={voice.id}
+                  voice={voice}
+                  active={active}
+                  onSelect={() => onSelectVoice(voice)}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export interface SavedVoiceCardProps {
+  voice: CustomVoice;
+  active: boolean;
+  onSelect: () => void;
+}
+
+export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps) {
+  return (
+    <Button
+      size="unstyled"
+      variant="utility"
+      type="button"
+      onClick={onSelect}
+      className="tq-voice-card w-full text-left p-2 flex items-center gap-2 group cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+    >
+      <div className="w-9 h-9 rounded-control bg-transparent border border-outline-variant/50 flex items-center justify-center shrink-0">
+        <VoiceOrb
+          palette={voice.orbPalette}
+          seed={voice.orbSeed}
+          resolution={96}
+          animate
+          className="w-8 h-8 block group-hover:scale-105 transition-transform duration-state-change"
+          aria-hidden="true"
+        />
+      </div>
+      <div className="flex flex-col gap-0 min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-title text-label-lg leading-snug font-semibold text-on-surface truncate">
+            {voice.name}
+          </span>
+          {active ? (
+            <span
+              aria-label="Active in Read-Aloud"
+              className="w-1.5 h-1.5 rounded-full bg-primary shrink-0"
+            />
+          ) : null}
+        </div>
+        <div className="flex items-center gap-1 text-on-surface-variant">
+          <LanguageFlag language={voice.language} className="w-3 h-3" />
+          <span className="font-ui text-ui-sm leading-tight truncate">
+            {getLanguageLabel(voice.language)}
+          </span>
+        </div>
+      </div>
+    </Button>
+  );
+}

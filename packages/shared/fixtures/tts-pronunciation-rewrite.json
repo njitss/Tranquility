@@ -1,0 +1,36 @@
+{
+  "speak_request": {
+    "text": "Shiv-awn reads. Second sentence.",
+    "display_text": "Siobhan reads. Second sentence.",
+    "policy": "interrupt"
+  },
+  "speak_request_preview": {
+    "text": "Siobhan reads.",
+    "display_text": "Siobhan reads.",
+    "pronunciation_overlay": {
+      "phrase": "Siobhan",
+      "respelling": "Shiv-awn"
+    },
+    "policy": "interrupt"
+  },
+  "speak_response": {
+    "session_id": "sess-001",
+    "sentence_count": 2,
+    "status": "started"
+  },
+  "sentence_event": {
+    "type": "sentence",
+    "session_id": "sess-001",
+    "sentence_index": 0,
+    "total_sentences": 2,
+    "text": "Siobhan reads.",
+    "spoken_text": "Shiv-awn reads.",
+    "sample_rate": 24000,
+    "channels": 1,
+    "sample_format": "f32le",
+    "byte_length": 96000,
+    "timestamp_ms": 1010,
+    "chunk_index": 0,
+    "is_final_chunk": true
+  }
+}

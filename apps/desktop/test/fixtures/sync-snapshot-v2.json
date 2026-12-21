@@ -1,0 +1,26 @@
+{
+  "formatVersion": 2,
+  "writerDeviceId": "device-fixture",
+  "appVersion": "0.1.0",
+  "exportedAt": "2026-12-20T05:00:00.000Z",
+  "records": {
+    "books": [],
+    "collections": [
+      {
+        "id": "col-fixture",
+        "name": "Fixture Collection",
+        "createdAt": "2026-11-15T10:00:00.000Z",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "deletedAt": null,
+        "deviceId": "device-fixture"
+      }
+    ],
+    "bookCollections": [],
+    "highlights": [],
+    "notes": [],
+    "bookmarks": [],
+    "narrationSettings": [],
+    "pronunciationEntries": [],
+    "spokenPlaces": []
+  }
+}
