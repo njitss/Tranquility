@@ -45,6 +45,8 @@ export class FakeWorkerClient implements InferenceWorkerClientPort {
   public ttsState: "unloaded" | "downloading" | "loading" | "ready" = "unloaded";
   public healthCalls = 0;
   public listProvidersCalls = 0;
+  public mockMode = true;
+  public voiceDesignModelInstalled = false;
   public loadCalls: LoadModelRequest[] = [];
   public unloadCalls: UnloadModelRequest[] = [];
   public speakCalls: TTSSpeakRequest[] = [];
@@ -63,7 +65,8 @@ export class FakeWorkerClient implements InferenceWorkerClientPort {
       status: "ok",
       version: "0.1.0",
       pid: 4242,
-      mock_mode: true,
+      mock_mode: this.mockMode,
+      voice_design_model_installed: this.mockMode ? false : this.voiceDesignModelInstalled,
       active_stt: {
         provider_id: this.sttState === "ready" ? "mock-stt" : null,
         model_id: this.sttState === "ready" ? "mock-stt-base" : null,

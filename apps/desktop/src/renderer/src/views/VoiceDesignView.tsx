@@ -1,10 +1,14 @@
-import type {
-  AppSettings,
-  CustomVoice,
-  DesktopAppState,
-  ModelDownloadProgressEvent,
-  PartialAppSettings,
-  TranquilityBridge,
+import {
+  type AppSettings,
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
+  CUSTOM_VOICE_DESIGN_MODEL_ID,
+  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  type CustomVoice,
+  type DesktopAppState,
+  type ModelDownloadProgressEvent,
+  type PartialAppSettings,
+  type TranquilityBridge,
 } from "@tranquility/shared";
 import { type ChangeEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -23,12 +27,7 @@ import { SavedVoicesSection } from "./voice-design/SavedVoicesSection.js";
 import { VoicePromptCard } from "./voice-design/VoicePromptCard.js";
 import type { ActiveVoiceTake } from "./voice-design/types.js";
 
-const VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
-const VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
-const VOICE_DESIGN_DOWNLOAD_KEY = `${VOICE_DESIGN_PROVIDER_ID}:${VOICE_DESIGN_MODEL_ID}`;
-
-const QWEN3_BASE_PROVIDER_ID = "qwen3-tts-base";
-const QWEN3_BASE_DEFAULT_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
+const VOICE_DESIGN_DOWNLOAD_KEY = `${CUSTOM_VOICE_DESIGN_PROVIDER_ID}:${CUSTOM_VOICE_DESIGN_MODEL_ID}`;
 
 const DEFAULT_PREVIEW_SENTENCE =
   "In a quiet library, every well-turned phrase settles clearly on the ear.";
@@ -160,20 +159,20 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const isVoiceActive = (voice: CustomVoice): boolean =>
     Boolean(
       settings &&
-        (settings.tts.providerId === QWEN3_BASE_PROVIDER_ID ||
+        (settings.tts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID ||
           settings.tts.providerId === "mock-tts") &&
         settings.tts.voiceId === voice.id,
     );
 
   const activateCustomVoice = async (voice: CustomVoice) => {
     const hasBaseEngine = desktopState?.providers.tts.some(
-      (provider) => provider.id === QWEN3_BASE_PROVIDER_ID,
+      (provider) => provider.id === CUSTOM_VOICE_BASE_PROVIDER_ID,
     );
     const useMockEngine = Boolean(desktopState?.workerHealth?.mock_mode && !hasBaseEngine);
     const preservedBaseModelId =
-      settings?.tts.providerId === QWEN3_BASE_PROVIDER_ID && settings.tts.modelId
+      settings?.tts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID && settings.tts.modelId
         ? settings.tts.modelId
-        : QWEN3_BASE_DEFAULT_MODEL_ID;
+        : CUSTOM_VOICE_BASE_1_7B_MODEL_ID;
     await onUpdateSettings({
       tts: useMockEngine
         ? {
@@ -182,7 +181,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
             voiceId: voice.id,
           }
         : {
-            providerId: QWEN3_BASE_PROVIDER_ID,
+            providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
             modelId: preservedBaseModelId,
             voiceId: voice.id,
           },
@@ -354,8 +353,8 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
   const handleCancelVoiceDesignDownload = async () => {
     try {
       await bridge?.cancelModelDownload?.({
-        provider_id: VOICE_DESIGN_PROVIDER_ID,
-        model_id: VOICE_DESIGN_MODEL_ID,
+        provider_id: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+        model_id: CUSTOM_VOICE_DESIGN_MODEL_ID,
       });
     } catch {
       // Download cancel state propagates cleanly via onStateChanged.
@@ -469,6 +468,13 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
     bridge?.createCustomVoice && takeDurationValid && voiceName.trim() && !saving,
   );
   const activeVoice = voices.find((voice) => isVoiceActive(voice)) ?? null;
+  const modelAvailability =
+    desktopState?.workerConnected === true
+      ? {
+          providers: desktopState.providers.tts,
+          voiceDesignModelInstalled: desktopState.workerHealth?.voice_design_model_installed,
+        }
+      : null;
 
   return (
     <section
@@ -486,6 +492,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoicesSection
         voices={voices}
+        modelAvailability={modelAvailability}
         open={savedOpen}
         onToggle={() => setSavedOpen((prev) => !prev)}
         isVoiceActive={isVoiceActive}
@@ -554,6 +561,7 @@ export function VoiceDesignView({ bridge, settings, onUpdateSettings }: VoiceDes
 
       <SavedVoiceModal
         voice={selectedVoice}
+        modelAvailability={modelAvailability}
         open={selectedVoice !== null}
         isActive={selectedVoice ? isVoiceActive(selectedVoice) : false}
         onClose={() => setSelectedVoice(null)}

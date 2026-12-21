@@ -1,9 +1,22 @@
-import { Button, ChevronDown, ChevronRight, Icon, VoiceOrb } from "@tranquility/design-system";
+import {
+  Badge,
+  Button,
+  ChevronDown,
+  ChevronRight,
+  Icon,
+  VoiceOrb,
+} from "@tranquility/design-system";
 import type { CustomVoice } from "@tranquility/shared";
 import { LanguageFlag, getLanguageLabel } from "./VoiceUiHelpers.js";
+import {
+  type CustomVoiceModelAvailability,
+  formatCustomVoiceProvenance,
+  isCustomVoiceModelInstalled,
+} from "./provenance.js";
 
 export interface SavedVoicesSectionProps {
   voices: readonly CustomVoice[];
+  modelAvailability: CustomVoiceModelAvailability | null;
   open: boolean;
   onToggle: () => void;
   isVoiceActive: (voice: CustomVoice) => boolean;
@@ -12,6 +25,7 @@ export interface SavedVoicesSectionProps {
 
 export function SavedVoicesSection({
   voices,
+  modelAvailability,
   open,
   onToggle,
   isVoiceActive,
@@ -55,6 +69,7 @@ export function SavedVoicesSection({
                 <SavedVoiceCard
                   key={voice.id}
                   voice={voice}
+                  modelAvailability={modelAvailability}
                   active={active}
                   onSelect={() => onSelectVoice(voice)}
                 />
@@ -69,11 +84,18 @@ export function SavedVoicesSection({
 
 export interface SavedVoiceCardProps {
   voice: CustomVoice;
+  modelAvailability: CustomVoiceModelAvailability | null;
   active: boolean;
   onSelect: () => void;
 }
 
-export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps) {
+export function SavedVoiceCard({
+  voice,
+  modelAvailability,
+  active,
+  onSelect,
+}: SavedVoiceCardProps) {
+  const modelMissing = isCustomVoiceModelInstalled(voice.createdWith, modelAvailability) === false;
   return (
     <Button
       size="unstyled"
@@ -110,6 +132,14 @@ export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps)
             {getLanguageLabel(voice.language)}
           </span>
         </div>
+        <span className="font-ui text-ui-sm leading-tight text-on-surface-variant truncate">
+          {formatCustomVoiceProvenance(voice.createdWith)}
+        </span>
+        {modelMissing ? (
+          <Badge variant="status" tone="warn" className="mt-1 self-start">
+            Model not installed
+          </Badge>
+        ) : null}
       </div>
     </Button>
   );

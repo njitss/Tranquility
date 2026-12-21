@@ -1,5 +1,6 @@
 import {
   type AppSettings,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
   type CancelModelDownloadRequest,
   type CancelModelDownloadResponse,
   type CreateCustomVoiceRequest,
@@ -562,6 +563,9 @@ export class AppController {
         delete nextDownloads[key];
       }
       this.setState({ modelDownloads: nextDownloads });
+      if (event.state === "ready") {
+        void this.refreshWorker();
+      }
       return;
     }
 
@@ -776,7 +780,12 @@ export class AppController {
   }
 
   async createCustomVoice(request: CreateCustomVoiceRequest): Promise<CustomVoice> {
-    const created = this.requireCustomVoiceStore().create(request);
+    const activeTts = this.settingsStore.get().tts;
+    const createdWith =
+      request.source === "cloned" && activeTts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID
+        ? { providerId: CUSTOM_VOICE_BASE_PROVIDER_ID, modelId: activeTts.modelId }
+        : null;
+    const created = this.requireCustomVoiceStore().create(request, { createdWith });
     await this.syncWorkerVoices();
     return created;
   }
