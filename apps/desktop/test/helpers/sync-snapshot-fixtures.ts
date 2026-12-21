@@ -1,6 +1,7 @@
 import type {
   SyncBookRecord,
   SyncCollectionRecord,
+  SyncCustomVoiceRecord,
   SyncRecords,
   SyncSnapshotRecords,
 } from "@tranquility/shared";
@@ -22,6 +23,7 @@ export const emptySnapshotRecords = (): SyncSnapshotRecords => ({
   narrationSettings: [],
   pronunciationEntries: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 export const emptyRecords = (): SyncRecords => ({
@@ -29,7 +31,16 @@ export const emptyRecords = (): SyncRecords => ({
 });
 
 export const legacyV3SnapshotRecords = () => {
-  const { highlightPalette: _highlightPalette, ...records } = emptySnapshotRecords();
+  const {
+    highlightPalette: _highlightPalette,
+    voices: _voices,
+    ...records
+  } = emptySnapshotRecords();
+  return records;
+};
+
+export const legacyV5SnapshotRecords = () => {
+  const { voices: _voices, ...records } = emptySnapshotRecords();
   return records;
 };
 
@@ -86,11 +97,35 @@ export const makeCollection = (
   ...overrides,
 });
 
+export const makeVoice = (
+  overrides: Partial<SyncCustomVoiceRecord> & Pick<SyncCustomVoiceRecord, "id">,
+): SyncCustomVoiceRecord => ({
+  name: "Calm Clara",
+  language: "en",
+  source: "designed",
+  description: "Warm studio voice",
+  refText: "Good evening.",
+  orbPalette: "sage",
+  orbSeed: 4.2,
+  durationSec: 7,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base",
+  audioSha256: "b".repeat(64),
+  updatedAt: "2026-12-17T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: DEVICE_A,
+  ...overrides,
+});
+
 export const makeSnapshot = (
   overrides: Record<string, unknown> = {},
   records: Record<string, unknown> = {},
 ) => ({
-  formatVersion: 5,
+  formatVersion: 6,
   writerDeviceId: DEVICE_A,
   appVersion: "0.1.0",
   exportedAt: "2026-12-20T05:00:00.000Z",

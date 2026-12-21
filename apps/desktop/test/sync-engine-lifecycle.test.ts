@@ -127,7 +127,7 @@ describe("sync engine lifecycle", () => {
     ).toHaveLength(1);
   });
 
-  it("upgrades an unchanged v1 own snapshot to formatVersion 5 and merges v1 and v2 remote records", async () => {
+  it("upgrades an unchanged v1 own snapshot to formatVersion 6 and merges v1 and v2 remote records", async () => {
     const local = emptyRecords();
     const localCollection = makeCollection("col-local", "Local", { deviceId: DEVICE_ID });
     local.collections = [localCollection];
@@ -200,7 +200,7 @@ describe("sync engine lifecycle", () => {
     expect(harness.world.ops("write")).toHaveLength(1);
     const ownContent = harness.world.folderSnapshots(FOLDER).get(DEVICE_ID) ?? "";
     const parsed = SyncSnapshotSchema.parse(JSON.parse(ownContent));
-    expect(parsed.formatVersion).toBe(5);
+    expect(parsed.formatVersion).toBe(6);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-local",
       "col-v1-remote",
@@ -223,7 +223,7 @@ describe("sync engine lifecycle", () => {
       localRecords: local,
       lastSyncedAt: "2026-12-19T00:00:00.000Z",
     });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 7);
 
     await harness.engine.syncNow();
     expect(harness.engine.getSyncState()).toEqual({

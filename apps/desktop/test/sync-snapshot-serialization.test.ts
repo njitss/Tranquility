@@ -14,6 +14,7 @@ import {
   emptyRecords,
   makeBook,
   makeCollection,
+  makeVoice,
 } from "./helpers/sync-snapshot-fixtures.js";
 
 describe("sync snapshot serialization", () => {
@@ -95,7 +96,7 @@ describe("sync snapshot serialization", () => {
     expect(reorderedFields).toBe(fieldsReorderedReference);
 
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(5);
+    expect(parsed.formatVersion).toBe(6);
     expect(parsed.records.books.map((book) => book.id)).toEqual(["book-1", "book-2"]);
     expect(parsed.records.collections.map((collection) => collection.id)).toEqual([
       "col-1",
@@ -241,6 +242,24 @@ describe("sync snapshot serialization", () => {
         deviceId: DEVICE_A,
       },
     ];
+    records.voices = [
+      makeVoice({
+        id: "voice-zulu",
+        name: "Zulu Voice",
+        updatedAt: "2026-12-11T09:30:00.000Z",
+        deletedAt: "2026-12-11T09:30:00.000Z",
+        deviceId: DEVICE_B,
+      }),
+      makeVoice({
+        id: "voice-alpha",
+        name: "Alpha Voice",
+        source: "cloned",
+        createdWith: null,
+        description: undefined,
+        refText: undefined,
+        deviceId: DEVICE_A,
+      }),
+    ];
     const first = serializeSyncSnapshot({
       writerDeviceId: DEVICE_A,
       appVersion: "0.1.0",
@@ -257,11 +276,12 @@ describe("sync snapshot serialization", () => {
         narrationSettings: [...records.narrationSettings].reverse(),
         pronunciationEntries: [...records.pronunciationEntries].reverse(),
         spokenPlaces: [...records.spokenPlaces].reverse(),
+        voices: [...records.voices].reverse(),
       },
     });
     expect(reordered).toBe(first);
     const parsed = SyncSnapshotSchema.parse(JSON.parse(first));
-    expect(parsed.formatVersion).toBe(5);
+    expect(parsed.formatVersion).toBe(6);
     expect(parsed.records.books).toEqual([]);
     expect(parsed.records.highlightPalette.map((record) => record.id)).toEqual([
       "botanical-sage",
@@ -287,7 +307,21 @@ describe("sync snapshot serialization", () => {
       "pronunciation::global::siobhan",
     ]);
     expect(parsed.records.spokenPlaces.map((record) => record.id)).toEqual(["book-a", "book-b"]);
+    expect(parsed.records.voices.map((record) => record.id)).toEqual(["voice-alpha", "voice-zulu"]);
+    expect(parsed.records.voices[1]).toMatchObject({
+      name: "Zulu Voice",
+      createdWith: {
+        providerId: "qwen3-tts-voice-design",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      },
+      playbackEngine: "qwen3-tts-base",
+      audioSha256: "b".repeat(64),
+      deletedAt: "2026-12-11T09:30:00.000Z",
+      deviceId: DEVICE_B,
+    });
+    expect(parsed.records.voices[0]?.createdWith).toBeNull();
     expect(first).toContain('"highlightPalette"');
+    expect(first).toContain('"voices"');
   });
 
   it("builds exact device snapshot filenames and rejects temp or conflict copies", () => {

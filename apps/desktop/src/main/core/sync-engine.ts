@@ -7,6 +7,7 @@ import {
   type SyncStateSnapshot,
 } from "@tranquility/shared";
 import type {
+  BlobKind,
   BlobReadResult,
   BlobScanResult,
   BlobWriteResult,
@@ -39,7 +40,7 @@ export interface SyncTransport {
   scanSnapshots(): Promise<SnapshotScanResult>;
   readSnapshot(deviceId: string): Promise<SnapshotReadResult>;
   writeSnapshot(deviceId: string, snapshot: string): Promise<SnapshotWriteResult>;
-  scanBlobs?(kind: "epub" | "cover"): Promise<BlobScanResult>;
+  scanBlobs?(kind: BlobKind): Promise<BlobScanResult>;
   putBlob?(request: PutBlobRequest): Promise<BlobWriteResult>;
   readBlob?(request: ReadBlobRequest): Promise<BlobReadResult>;
   dispose?(): Promise<void> | void;

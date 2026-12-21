@@ -1134,6 +1134,7 @@ describe("registerIpcHandlers", () => {
 
   it("validates and delegates Custom Voice CRUD, VoiceDesign preview, audio fetch, and mic permission IPC", async () => {
     const { controller } = createFakeController();
+    const onLibraryMutated = vi.fn();
     const exportCustomVoice = vi.fn(async (voiceId: string) =>
       voiceId === "voice-1"
         ? ({ status: "exported" } as const)
@@ -1163,7 +1164,7 @@ describe("registerIpcHandlers", () => {
       vi.fn(async () => true),
       undefined,
       undefined,
-      { voiceTransfer },
+      { onLibraryMutated, voiceTransfer },
     );
 
     expect(() => invoke(IPC_CHANNELS.VOICES_CREATE, { name: "" })).toThrow();
@@ -1203,6 +1204,7 @@ describe("registerIpcHandlers", () => {
       source: "cloned",
       wavBytes,
     });
+    expect(onLibraryMutated).toHaveBeenLastCalledWith({ kind: "library" });
 
     await invoke(IPC_CHANNELS.VOICES_UPDATE, {
       id: "voice-1",
@@ -1214,9 +1216,17 @@ describe("registerIpcHandlers", () => {
       name: "Updated",
       orbPalette: "sage",
     });
+    expect(onLibraryMutated).toHaveBeenLastCalledWith({ kind: "library" });
 
+    onLibraryMutated.mockClear();
     await expect(invoke(IPC_CHANNELS.VOICES_DELETE, "voice-1")).resolves.toBe(true);
     expect(controller.deleteCustomVoice).toHaveBeenCalledWith("voice-1");
+    expect(onLibraryMutated).toHaveBeenCalledTimes(1);
+    expect(onLibraryMutated).toHaveBeenLastCalledWith({ kind: "library" });
+
+    controller.deleteCustomVoice.mockResolvedValueOnce(false);
+    await expect(invoke(IPC_CHANNELS.VOICES_DELETE, "missing")).resolves.toBe(false);
+    expect(onLibraryMutated).toHaveBeenCalledTimes(1);
 
     expect(invoke(IPC_CHANNELS.VOICES_GET_AUDIO, "voice-1")).toEqual(
       new Uint8Array([82, 73, 70, 70]),

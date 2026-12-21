@@ -3,11 +3,11 @@ import { BOOK_COVER_EXTENSIONS } from "./library.js";
 import {
   SyncCoverExtensionSchema,
   SyncSha256Schema,
-  SyncSnapshotRecordsSchema,
   SyncSnapshotRecordsV1Schema,
   SyncSnapshotRecordsV2Schema,
   SyncSnapshotRecordsV3Schema,
   SyncSnapshotRecordsV4Schema,
+  SyncSnapshotRecordsV5Schema,
   SyncTimestampSchema,
 } from "./sync.js";
 
@@ -86,7 +86,7 @@ export const LibraryBackupManifestSchema = z
   });
 export type LibraryBackupManifest = z.infer<typeof LibraryBackupManifestSchema>;
 
-export const LibraryBackupRecordsSchema = SyncSnapshotRecordsSchema;
+export const LibraryBackupRecordsSchema = SyncSnapshotRecordsV5Schema;
 export type LibraryBackupRecords = z.infer<typeof LibraryBackupRecordsSchema>;
 export const LibraryBackupRecordsV1Schema = SyncSnapshotRecordsV1Schema;
 export type LibraryBackupRecordsV1 = z.infer<typeof LibraryBackupRecordsV1Schema>;
@@ -96,6 +96,8 @@ export const LibraryBackupRecordsV3Schema = SyncSnapshotRecordsV3Schema;
 export type LibraryBackupRecordsV3 = z.infer<typeof LibraryBackupRecordsV3Schema>;
 export const LibraryBackupRecordsV4Schema = SyncSnapshotRecordsV4Schema;
 export type LibraryBackupRecordsV4 = z.infer<typeof LibraryBackupRecordsV4Schema>;
+export const LibraryBackupRecordsV5Schema = SyncSnapshotRecordsV5Schema;
+export type LibraryBackupRecordsV5 = z.infer<typeof LibraryBackupRecordsV5Schema>;
 
 export const LibraryBackupPreviewSchema = z
   .object({

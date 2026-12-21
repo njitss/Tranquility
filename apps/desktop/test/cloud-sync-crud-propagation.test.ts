@@ -86,6 +86,7 @@ function emptyRecords(): SyncRecords {
     pronunciationEntries: [],
     narrationSettings: [],
     spokenPlaces: [],
+    voices: [],
   };
 }
 
@@ -1128,7 +1129,7 @@ describe("Library CRUD Cloud Sync propagation", () => {
       harness.writeRemoteSnapshot(
         REMOTE_DEVICE,
         JSON.stringify({
-          formatVersion: 6,
+          formatVersion: 7,
           writerDeviceId: REMOTE_DEVICE,
           appVersion: "0.2.0",
           exportedAt: FIXED_NOW,

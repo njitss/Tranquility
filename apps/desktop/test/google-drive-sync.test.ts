@@ -133,6 +133,7 @@ const emptyRecords = (): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 const makeCollection = (
@@ -1091,7 +1092,7 @@ describe("SyncEngine Google Drive appDataFolder integration", () => {
     await retry.engine.dispose();
 
     const newerText = JSON.stringify({
-      formatVersion: 6,
+      formatVersion: 7,
       writerDeviceId: REMOTE_DEVICE,
       appVersion: "0.2.0",
       exportedAt: FIXED_NOW,
@@ -1126,7 +1127,7 @@ describe("SyncEngine Google Drive appDataFolder integration", () => {
       DEVICES_PATH,
       `${REMOTE_DEVICE}.json`,
       JSON.stringify({
-        formatVersion: 6,
+        formatVersion: 7,
         writerDeviceId: REMOTE_DEVICE,
         appVersion: "0.2.0",
         exportedAt: FIXED_NOW,

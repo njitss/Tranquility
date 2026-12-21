@@ -393,6 +393,28 @@ function customVoiceContentMatches(left: CustomVoice, right: CustomVoice): boole
   );
 }
 
+function toSyncCustomVoiceRecord(row: CustomVoiceRow): SyncRecords["voices"][number] {
+  const stored = parseCustomVoiceRow(row);
+  return {
+    id: stored.voice.id,
+    name: stored.voice.name,
+    language: stored.voice.language,
+    source: stored.voice.source,
+    ...(stored.voice.description !== undefined ? { description: stored.voice.description } : {}),
+    ...(stored.voice.refText !== undefined ? { refText: stored.voice.refText } : {}),
+    orbPalette: stored.voice.orbPalette,
+    orbSeed: stored.voice.orbSeed,
+    durationSec: stored.voice.durationSec,
+    createdAt: stored.voice.createdAt,
+    createdWith: stored.voice.createdWith,
+    playbackEngine: stored.voice.playbackEngine,
+    audioSha256: stored.audioSha256,
+    updatedAt: stored.voice.updatedAt,
+    deletedAt: stored.deletedAt,
+    deviceId: stored.deviceId,
+  };
+}
+
 function parseCustomVoiceRow(row: CustomVoiceRow): StoredCustomVoice {
   const voice = CustomVoiceSchema.parse({
     id: row.id,
@@ -610,6 +632,9 @@ function buildRestoredSyncRecords(
       nextTimestamp,
       deviceId,
     ),
+    // Library backup format 5 archives do not carry voices yet; keep local
+    // Custom Voice records unchanged on restore until backup format 6.
+    voices: local.voices,
   };
 }
 
@@ -788,6 +813,9 @@ export class SqliteLibraryRepository
         ORDER BY id ASC
       `)
       .all() as SpokenPlaceRow[];
+    const customVoiceRows = this.db
+      .prepare("SELECT * FROM custom_voices ORDER BY id ASC")
+      .all() as CustomVoiceRow[];
 
     return SyncRecordsSchema.parse({
       books: bookRows.map((row) => ({
@@ -905,6 +933,7 @@ export class SqliteLibraryRepository
         deletedAt: row.deleted_at,
         deviceId: row.device_id,
       })),
+      voices: customVoiceRows.map((row) => toSyncCustomVoiceRecord(row)),
     });
   }
 
@@ -1038,6 +1067,7 @@ export class SqliteLibraryRepository
       spokenPlaces: parsedRecords.spokenPlaces.filter(
         (place) => !localSeedBookIds.has(place.bookId),
       ),
+      voices: parsedRecords.voices,
     };
     const records = mergeSyncRecords([filteredRecords]);
     const maxUpdatedAtMs = this.findMaxUpdatedAtMs(filteredRecords);
@@ -1189,6 +1219,30 @@ export class SqliteLibraryRepository
         deleted_at = excluded.deleted_at,
         device_id = excluded.device_id
     `);
+    const upsertCustomVoice = this.db.prepare(`
+      INSERT INTO custom_voices (
+        id, name, language, source, description, ref_text, orb_palette, orb_seed,
+        duration_sec, created_with_provider_id, created_with_model_id, playback_engine,
+        audio_sha256, created_at, updated_at, deleted_at, device_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        language = excluded.language,
+        source = excluded.source,
+        description = excluded.description,
+        ref_text = excluded.ref_text,
+        orb_palette = excluded.orb_palette,
+        orb_seed = excluded.orb_seed,
+        duration_sec = excluded.duration_sec,
+        created_with_provider_id = excluded.created_with_provider_id,
+        created_with_model_id = excluded.created_with_model_id,
+        playback_engine = excluded.playback_engine,
+        audio_sha256 = excluded.audio_sha256,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        deleted_at = excluded.deleted_at,
+        device_id = excluded.device_id
+    `);
 
     const tx = this.db.transaction((): boolean => {
       const localRecords = this.exportSyncRecords();
@@ -1220,6 +1274,7 @@ export class SqliteLibraryRepository
         records.spokenPlaces,
         localRecords.spokenPlaces,
       );
+      const winningVoices = selectWinningRecords(records.voices, localRecords.voices);
       const effectivePronunciationEntries = new Map(
         localRecords.pronunciationEntries.map((entry) => [entry.id, entry]),
       );
@@ -1363,6 +1418,27 @@ export class SqliteLibraryRepository
           place.deviceId,
         );
       }
+      for (const voice of winningVoices) {
+        upsertCustomVoice.run(
+          voice.id,
+          voice.name,
+          voice.language,
+          voice.source,
+          voice.description ?? null,
+          voice.refText ?? null,
+          voice.orbPalette,
+          voice.orbSeed,
+          voice.durationSec,
+          voice.createdWith?.providerId ?? null,
+          voice.createdWith?.modelId ?? null,
+          voice.playbackEngine,
+          voice.audioSha256,
+          voice.createdAt,
+          voice.updatedAt,
+          voice.deletedAt,
+          voice.deviceId,
+        );
+      }
       return (
         winningBooks.length +
           winningCollections.length +
@@ -1373,7 +1449,8 @@ export class SqliteLibraryRepository
           winningHighlightPalette.length +
           winningPronunciationEntries.length +
           winningNarrationSettings.length +
-          winningSpokenPlaces.length >
+          winningSpokenPlaces.length +
+          winningVoices.length >
         0
       );
     });
@@ -1402,6 +1479,7 @@ export class SqliteLibraryRepository
       records.pronunciationEntries,
       records.narrationSettings,
       records.spokenPlaces,
+      records.voices,
     ];
     for (const group of recordGroups) {
       for (const record of group) {

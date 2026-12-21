@@ -144,6 +144,7 @@ describe("ConnectedFolderTransport", () => {
       blobsPath: join(canonicalPath, "Tranquility", "blobs"),
       epubsPath: join(canonicalPath, "Tranquility", "blobs", "epubs"),
       coversPath: join(canonicalPath, "Tranquility", "blobs", "covers"),
+      voicesPath: join(canonicalPath, "Tranquility", "blobs", "voices"),
     });
     if (!result.ok) {
       return;
@@ -155,6 +156,7 @@ describe("ConnectedFolderTransport", () => {
       result.blobsPath,
       result.epubsPath,
       result.coversPath,
+      result.voicesPath,
     ]) {
       expect(statSync(directory).isDirectory()).toBe(true);
     }
@@ -162,6 +164,7 @@ describe("ConnectedFolderTransport", () => {
     expect(readdirSync(result.devicesPath)).toEqual([]);
     expect(readdirSync(result.epubsPath)).toEqual([]);
     expect(readdirSync(result.coversPath)).toEqual([]);
+    expect(readdirSync(result.voicesPath)).toEqual([]);
 
     await expect(transport.validateFolder()).resolves.toEqual(result);
     expect(existsSync(result.tranquilityPath)).toBe(true);
@@ -547,7 +550,14 @@ describe("ConnectedFolderTransport", () => {
       sha256: hash,
       ext: "jpg",
     });
+    expect(blobFilename("voice", hash)).toBe(`${hash}.wav`);
+    expect(parseBlobFilename(`${hash}.wav`)).toEqual({
+      kind: "voice",
+      sha256: hash,
+      ext: "wav",
+    });
     expect(parseBlobFilename(`${hash}.jpg`, "epub")).toBeNull();
+    expect(parseBlobFilename(`${hash}.wav`, "cover")).toBeNull();
     for (const invalid of [
       `${hash.toUpperCase()}.epub`,
       `${hash}.epub.tmp`,
@@ -633,8 +643,10 @@ describe("ConnectedFolderTransport", () => {
 
     const epubHash = "a".repeat(64);
     const coverHash = "b".repeat(64);
+    const voiceHash = "d".repeat(64);
     const epubFile = `${epubHash}.epub`;
     const coverFile = `${coverHash}.png`;
+    const voiceFile = `${voiceHash}.wav`;
     writeFileSync(join(validation.epubsPath, epubFile), "epub-bytes");
     writeFileSync(join(validation.epubsPath, `${coverHash}.png`), "cover-in-wrong-folder");
     writeFileSync(join(validation.epubsPath, `${epubHash}.epub.tmp`), "temp");
@@ -648,6 +660,9 @@ describe("ConnectedFolderTransport", () => {
     writeFileSync(join(validation.coversPath, `${coverHash}.bmp`), "unsupported-ext");
     writeFileSync(join(validation.coversPath, `${coverHash}.png.partial`), "partial");
     writeFileSync(join(validation.coversPath, `${coverHash}.png.tmp`), "temp");
+    writeFileSync(join(validation.voicesPath, voiceFile), "voice-bytes");
+    writeFileSync(join(validation.voicesPath, `${voiceHash}.mp3`), "unsupported-ext");
+    writeFileSync(join(validation.voicesPath, `${voiceHash}.wav.tmp`), "temp");
 
     const epubScan = await transport.scanBlobs("epub");
     expect(epubScan).toEqual({
@@ -692,12 +707,28 @@ describe("ConnectedFolderTransport", () => {
         `${coverHash}.png.tmp`,
       ].sort(),
     });
+    const voiceScan = await transport.scanBlobs("voice");
+    expect(voiceScan).toEqual({
+      ok: true,
+      kind: "voice",
+      blobs: [
+        {
+          kind: "voice",
+          sha256: voiceHash,
+          ext: "wav",
+          filename: voiceFile,
+          path: join(validation.voicesPath, voiceFile),
+        },
+      ],
+      ignored: [`${voiceHash}.mp3`, `${voiceHash}.wav.tmp`].sort(),
+    });
 
     for (const file of [
       join(validation.epubsPath, `${epubHash}.epub.tmp`),
       join(validation.epubsPath, `${epubHash}.epub (1)`),
       join(validation.coversPath, `${coverHash}.png.tmp`),
       join(validation.coversPath, `${coverHash}.bmp`),
+      join(validation.voicesPath, `${voiceHash}.wav.tmp`),
     ]) {
       expect(existsSync(file)).toBe(true);
     }
@@ -879,6 +910,29 @@ describe("ConnectedFolderTransport", () => {
     await expect(
       transport.readBlob({ kind: "cover", sha256: coverSha, ext: "png" }),
     ).resolves.toMatchObject({ ok: true, bytes: coverBytes });
+
+    const voiceBytes = new Uint8Array([82, 73, 70, 70, 87, 65, 86, 69]);
+    const voiceSha = createHash("sha256").update(voiceBytes).digest("hex");
+    await expect(
+      transport.putBlob({ kind: "voice", sha256: voiceSha, bytes: voiceBytes }),
+    ).resolves.toMatchObject({
+      ok: true,
+      status: "written",
+      kind: "voice",
+      sha256: voiceSha,
+      ext: "wav",
+      filename: `${voiceSha}.wav`,
+      path: join(validation.voicesPath, `${voiceSha}.wav`),
+    });
+    await expect(transport.readBlob({ kind: "voice", sha256: voiceSha })).resolves.toMatchObject({
+      ok: true,
+      kind: "voice",
+      sha256: voiceSha,
+      ext: "wav",
+      filename: `${voiceSha}.wav`,
+      path: join(validation.voicesPath, `${voiceSha}.wav`),
+      bytes: voiceBytes,
+    });
 
     const truncated = new Uint8Array(epubBytes.slice(0, 3));
     writeFileSync(epubPath, truncated);

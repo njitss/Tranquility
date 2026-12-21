@@ -12,8 +12,9 @@ export const DEVICES_DIRECTORY_NAME = "devices";
 export const BLOBS_DIRECTORY_NAME = "blobs";
 export const EPUB_BLOBS_DIRECTORY_NAME = "epubs";
 export const COVER_BLOBS_DIRECTORY_NAME = "covers";
+export const VOICE_BLOBS_DIRECTORY_NAME = "voices";
 
-export type BlobKind = "epub" | "cover";
+export type BlobKind = "epub" | "cover" | "voice";
 export type CoverBlobExtension = "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" | "avif";
 
 export const COVER_BLOB_EXTENSIONS: readonly CoverBlobExtension[] = [
@@ -96,11 +97,13 @@ export type SnapshotReadResult = SnapshotReadSuccess | TransportOperationFailure
 
 export type PutBlobRequest =
   | { kind: "epub"; sha256: string; bytes: Uint8Array }
-  | { kind: "cover"; sha256: string; ext: string; bytes: Uint8Array };
+  | { kind: "cover"; sha256: string; ext: string; bytes: Uint8Array }
+  | { kind: "voice"; sha256: string; bytes: Uint8Array };
 
 export type ReadBlobRequest =
   | { kind: "epub"; sha256: string }
-  | { kind: "cover"; sha256: string; ext: string };
+  | { kind: "cover"; sha256: string; ext: string }
+  | { kind: "voice"; sha256: string };
 
 export interface BlobWriteSuccess {
   ok: true;
@@ -183,6 +186,9 @@ export function descriptorForBlob(kind: BlobKind, sha256: string, ext?: string):
   if (kind === "epub") {
     return { kind, sha256: digest, ext: "epub", filename: `${digest}.epub` };
   }
+  if (kind === "voice") {
+    return { kind, sha256: digest, ext: "wav", filename: `${digest}.wav` };
+  }
   if (!ext) {
     throw new RangeError("Cover blob requires an extension.");
   }
@@ -232,10 +238,14 @@ function normalizeCoverExtension(ext: string): CoverBlobExtension {
 
 export function blobFilename(kind: "epub", sha256: string): string;
 export function blobFilename(kind: "cover", sha256: string, ext: string): string;
+export function blobFilename(kind: "voice", sha256: string): string;
 export function blobFilename(kind: BlobKind, sha256: string, ext?: string): string {
   const digest = normalizeSha256(sha256);
   if (kind === "epub") {
     return `${digest}.epub`;
+  }
+  if (kind === "voice") {
+    return `${digest}.wav`;
   }
   if (!ext) {
     throw new RangeError("Cover blob filename requires an extension.");
@@ -259,6 +269,8 @@ export function parseBlobFilename(
   let kind: BlobKind;
   if (ext === "epub") {
     kind = "epub";
+  } else if (ext === "wav") {
+    kind = "voice";
   } else if (COVER_EXTENSION_SET.has(ext)) {
     kind = "cover";
   } else {
@@ -285,6 +297,7 @@ export interface ConnectedFolderValidationSuccess {
   blobsPath: string;
   epubsPath: string;
   coversPath: string;
+  voicesPath: string;
 }
 
 export interface ConnectedFolderValidationFailure {
@@ -514,6 +527,12 @@ export class ConnectedFolderTransport {
         BLOBS_DIRECTORY_NAME,
         COVER_BLOBS_DIRECTORY_NAME,
       ),
+      voicesPath: join(
+        canonicalPath,
+        TRANQUILITY_DIRECTORY_NAME,
+        BLOBS_DIRECTORY_NAME,
+        VOICE_BLOBS_DIRECTORY_NAME,
+      ),
     };
 
     for (const directory of [
@@ -522,6 +541,7 @@ export class ConnectedFolderTransport {
       paths.blobsPath,
       paths.epubsPath,
       paths.coversPath,
+      paths.voicesPath,
     ]) {
       const layoutError = await this.ensureDirectory(directory);
       if (layoutError) {
@@ -762,7 +782,8 @@ export class ConnectedFolderTransport {
         error: { kind: "unavailable", code: "EINVAL" },
       };
     }
-    const directory = kind === "epub" ? paths.epubsPath : paths.coversPath;
+    const directory =
+      kind === "epub" ? paths.epubsPath : kind === "voice" ? paths.voicesPath : paths.coversPath;
     let entries: string[];
     try {
       entries = await this.call(() => this.fs.readdir(directory));
@@ -836,7 +857,9 @@ export class ConnectedFolderTransport {
     const descriptor =
       request.kind === "epub"
         ? descriptorForBlob("epub", request.sha256)
-        : descriptorForBlob("cover", request.sha256, request.ext);
+        : request.kind === "voice"
+          ? descriptorForBlob("voice", request.sha256)
+          : descriptorForBlob("cover", request.sha256, request.ext);
     const actualHash = createHash("sha256").update(request.bytes).digest("hex");
     if (actualHash !== descriptor.sha256) {
       return { ok: false, error: { kind: "corrupt", code: "EHASHMISMATCH" } };
@@ -845,7 +868,12 @@ export class ConnectedFolderTransport {
     if (!paths) {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
-    const directory = descriptor.kind === "epub" ? paths.epubsPath : paths.coversPath;
+    const directory =
+      descriptor.kind === "epub"
+        ? paths.epubsPath
+        : descriptor.kind === "voice"
+          ? paths.voicesPath
+          : paths.coversPath;
     const targetPath = join(directory, descriptor.filename);
     const skipped = (): BlobWriteSkipped => ({
       ok: true,
@@ -914,12 +942,19 @@ export class ConnectedFolderTransport {
     const descriptor =
       request.kind === "epub"
         ? descriptorForBlob("epub", request.sha256)
-        : descriptorForBlob("cover", request.sha256, request.ext);
+        : request.kind === "voice"
+          ? descriptorForBlob("voice", request.sha256)
+          : descriptorForBlob("cover", request.sha256, request.ext);
     const paths = this.validated;
     if (!paths) {
       return { ok: false, error: { kind: "unavailable", code: "EINVAL" } };
     }
-    const directory = descriptor.kind === "epub" ? paths.epubsPath : paths.coversPath;
+    const directory =
+      descriptor.kind === "epub"
+        ? paths.epubsPath
+        : descriptor.kind === "voice"
+          ? paths.voicesPath
+          : paths.coversPath;
     const targetPath = join(directory, descriptor.filename);
     const read = await this.readRegularFile(targetPath);
     if (!read.ok) {

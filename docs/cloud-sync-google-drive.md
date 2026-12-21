@@ -77,12 +77,14 @@ Tranquility uses only the user's private Google Drive `appDataFolder`. The layou
 appDataFolder/
   Tranquility/
     devices/
-      <deviceId>.json          # per-device Sync snapshot (format v1-v4, current v4)
+      <deviceId>.json          # per-device Sync snapshot (format v1-v6, current v6)
     blobs/
       epubs/
         <sha256>.epub          # immutable content-addressed EPUB blob
       covers/
         <sha256>.<ext>         # immutable content-addressed cover blob (jpg, png, webp, gif, svg, avif)
+      voices/
+        <sha256>.wav           # immutable content-addressed Custom Voice reference audio blob
 ```
 
 SQLite databases are never placed in Google Drive. The local `library.db` stays in Tranquility's `userData` directory per ADR 0002; Drive only receives snapshots and immutable blobs. Existing remote snapshots are merged deterministically and a newer snapshot `formatVersion` is refused read-only until Tranquility is updated.
@@ -95,10 +97,10 @@ Expanding **Remote Books** lazy-loads the canonical `Tranquility/devices/<device
 
 ## Google Drive API constraints and implementation notes
 
-- **Folder IDs / listing:** each sync pass validates and resolves `Tranquility`, `devices`, `blobs`, `epubs`, and `covers` read-only by listing non-trashed folders with `spaces=appDataFolder`, a parent query, and `mimeType = application/vnd.google-apps.folder`; missing folders are created lazily only before the first write so a newer-format refusal never mutates Drive. `files.list` uses `pageSize=1000`, `nextPageToken` pagination, and bounded page count.
+- **Folder IDs / listing:** each sync pass validates and resolves `Tranquility`, `devices`, `blobs`, `epubs`, `covers`, and `voices` read-only by listing non-trashed folders with `spaces=appDataFolder`, a parent query, and `mimeType = application/vnd.google-apps.folder`; missing folders are created lazily only before the first write so a newer-format refusal never mutates Drive. `files.list` uses `pageSize=1000`, `nextPageToken` pagination, and bounded page count.
 - **Trashed/excluded files:** queries include `trashed = false`; trashed items are ignored. Unknown filenames and folders masquerading as snapshot/blob files are ignored in scans instead of treated as corrupt.
 - **Duplicate names:** Google Drive permits duplicate file names. Scans deterministically choose the lexicographically lowest file id for a duplicate snapshot/blob name and ignore extras; writes update the canonical existing file id and never delete duplicates or other remote data.
-- **Immutable blobs:** blobs are content-addressed by SHA-256 filename. Existing remote blobs are skipped (`already-exists`); uploaded and downloaded bytes are verified against the expected SHA-256. Per-item upload or download faults count toward the pending state and retry later without failing the sync.
+- **Immutable blobs:** blobs are content-addressed by SHA-256 filename across `epubs`, `covers`, and `voices`. Existing remote blobs are skipped (`already-exists`); uploaded and downloaded bytes are verified against the expected SHA-256. Per-item upload or download faults, including metadata-only **Custom Voices** whose reference audio has not arrived yet, count toward the pending state and retry later without failing the sync.
 - **Uploads:** multipart uploads are used for small files; larger files (over 5 MB, including large EPUBs) use Drive resumable upload sessions (`uploadType=resumable` with `X-Upload-Content-Type`/`X-Upload-Content-Length`), then upload in 256 KiB-aligned `Content-Range` chunks with per-chunk timeout/progress handling. Resumable uploads honor server-confirmed `Range` progress so partial acceptance resumes from the confirmed byte without skipping data, stall safely when progress is unconfirmed, and query final status with `Content-Range: bytes */<total>` when all bytes are confirmed. Session locations must be HTTPS (or loopback HTTP in development) on the configured upload origin before the bearer token is attached.
 - **Rate limits / retries:** 429, 5xx, and Drive 403 rate-limit reasons such as `rateLimitExceeded`/`userRateLimitExceeded`/`rate_limit_exceeded`/`dailyLimitExceeded` retry with bounded attempts and exponential backoff, honoring `Retry-After` up to a 60-second cap; other 403 responses remain permission errors. Request timeouts act as an inactivity bound reset as response body chunks arrive, so slow-but-progressing large downloads complete, while stalled body reads and retry backoff waits remain abortable and map to structured unavailable/timeout sync errors; a 401 forces one token refresh retry before failing as an auth/permission error.
 - **No Change tokens / push notifications (current):** Tranquility does not rely on Drive Changes API tokens or push webhooks; each sync pass lists the small `appDataFolder` layout and reads snapshots/blobs. This avoids stale change-token state across reinstalls and keeps deterministic merge semantics. Focus/debounce/manual triggers reuse the existing SyncEngine lifecycle.
@@ -112,8 +114,8 @@ CI runs deterministic fake OAuth loopback, fake token fetch, fake Drive API/fetc
 
 1. Launch Tranquility normally with no `TRANQUILITY_GOOGLE_OAUTH_*` environment variables set at runtime (for a packaged build, with `TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET` injected at build time; for local dev, configured once in `apps/desktop/.env.local`); confirm Settings → Storage → Sync & Backup shows the inline **Google Drive** option with **Connect Google Drive…** enabled out of the box, and that only the bundled public Desktop OAuth client ID and build-injected non-confidential installed-app client secret are configured, no real client secret exists in source/CI, and no user tokens or per-user secrets are present.
 2. Click **Connect Google Drive…**: confirm the system browser opens Google's consent screen with only `drive.appdata`, the loopback redirect succeeds, connecting states clear, and the Sync & Backup card shows **Sync provider: Google Drive** and Synced.
-3. Inspect Drive's app data folder (for example in Google Drive API Explorer) and confirm the `Tranquility/devices` and `Tranquility/blobs/{epubs,covers}` layout, no SQLite files, and no unexpected files outside the app data folder.
-4. Verify a second Mac signed into the same Google account merges snapshots and downloads EPUB/cover blobs; verify pause/resume, **Sync now**, debounced Library updates, and the shared CRUD matrix in [cloud-sync.md](cloud-sync.md).
+3. Inspect Drive's app data folder (for example in Google Drive API Explorer) and confirm the `Tranquility/devices` and `Tranquility/blobs/{epubs,covers,voices}` layout, no SQLite files, and no unexpected files outside the app data folder.
+4. Verify a second Mac signed into the same Google account merges snapshots and downloads EPUB/cover and **Custom Voice** audio blobs; verify pause/resume, **Sync now**, debounced Library updates, and the shared CRUD matrix in [cloud-sync.md](cloud-sync.md).
 5. Verify cancel (close/cancel while waiting), deny, timeout by leaving the browser prompt idle, offline mid-sign-in, and token/storage failures all show calm recoverable states and retry cleanly.
 6. Verify tokens are stored in `google-drive-tokens.enc` with mode `0600` and `/usr/bin/security`/Keychain-backed safeStorage encryption, no token plaintext appears in `settings.json`, logs, snapshots, backups, or renderer storage, and expired tokens refresh automatically.
 7. Verify **Disconnect** revokes the token, removes local credentials, clears provider metadata, keeps local books, and leaves all remote Tranquility files intact; verify signing back in restores sync.
