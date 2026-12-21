@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type {
   AppSettings,
   Highlight,
@@ -122,7 +121,6 @@ function openSwatches(popover: HTMLElement) {
 
 describe("Reading Room dynamic Highlight palette integration", () => {
   afterEach(() => {
-    cleanup();
     if (bridgeInstalled) {
       Object.defineProperty(window, "tranquility", {
         configurable: true,
@@ -131,7 +129,6 @@ describe("Reading Room dynamic Highlight palette integration", () => {
       originalTranquility = undefined;
       bridgeInstalled = false;
     }
-    vi.restoreAllMocks();
   });
 
   it("loads active palette order with lastHighlightColor promoted, appends new colors, prunes removed IDs, and refreshes annotations on palette events", async () => {

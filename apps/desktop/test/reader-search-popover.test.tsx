@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReaderSearchPopover } from "../src/renderer/src/components/ReaderSearchPopover.js";
 import type {
   BookSearchMatch,
@@ -112,11 +111,6 @@ function renderHarness(initial: HarnessProps = {}) {
 }
 
 describe("ReaderSearchPopover", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("renders the Stitch glass pill shell, labelled input, idle copy, focus entry, and focus return", () => {
     const { anchorRef, rerenderWith } = renderHarness();
 

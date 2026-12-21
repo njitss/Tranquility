@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import type { FoliateTocItem } from "../src/renderer/src/views/reading-room/foliate-helpers.js";
@@ -228,7 +227,6 @@ describe("Reading Room viewport-adaptive footer page counter", () => {
   });
 
   afterEach(() => {
-    cleanup();
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       writable: true,

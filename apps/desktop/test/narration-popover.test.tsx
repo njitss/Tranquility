@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
@@ -13,7 +12,7 @@ import {
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
 import { useRef, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   NarrationPopover,
   type NarrationPopoverProps,
@@ -271,10 +270,6 @@ function openDialog() {
 }
 
 describe("NarrationPopover", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("opens as a labelled glass dialog with focus inside, closes via Escape/outside/close, returns focus, and selection does not close", () => {
     render(<NarrationHarness />);
     const trigger = screen.getByRole("button", { name: "Narration settings" });

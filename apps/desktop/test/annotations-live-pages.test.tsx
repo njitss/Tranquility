@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Bookmark, Chapter, Highlight, Note } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AnnotationOverviewPopover } from "../src/renderer/src/components/AnnotationOverviewPopover.js";
 
 const chapters: Chapter[] = [
@@ -124,11 +123,6 @@ function cardLabels(dialog: HTMLElement): string[] {
 }
 
 describe("AnnotationOverviewPopover live page numbers", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("shows live Highlight and Bookmark page labels, preserves chapter order, and sorts resolved by live page then creation with unresolved last", () => {
     const highlights = [
       makeHighlight("h-late", "ch-1", 1, 1, "Late same page", "2026-01-03T12:00:00.000Z"),

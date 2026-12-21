@@ -29,7 +29,6 @@ describe("renderer 24 kHz WAV encoder", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   it("enforces exact 24 kHz frame bounds and 10 MB file size bounds", async () => {

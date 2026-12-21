@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   HIGHLIGHT_PALETTE_FALLBACK_COLOR,
   type Highlight,
   type HighlightPaletteEntry,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AnnotationOverviewPopover } from "../src/renderer/src/components/AnnotationOverviewPopover.js";
 import { TextSelectionPopover } from "../src/renderer/src/components/TextSelectionPopover.js";
 
@@ -75,11 +74,6 @@ function renderPopover(overrides: Partial<React.ComponentProps<typeof TextSelect
 }
 
 describe("TextSelectionPopover dynamic Highlight palette", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("uses the active palette in recency order, accessible swatch names, tooltips, roving focus, and Escape", () => {
     const recencyPalette = [SHORT_PALETTE[2], SHORT_PALETTE[0], SHORT_PALETTE[1]] as const;
     const { onSelectColor } = renderPopover({ palette: recencyPalette });
@@ -210,11 +204,6 @@ function renderOverview(
 }
 
 describe("AnnotationOverviewPopover dynamic Highlight palette", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("maps palette-ordered filters with wrapping rows, selected ring plus Check, single-select toggle, and row accessible color names", () => {
     const unsortedPalette = [SHORT_PALETTE[2], SHORT_PALETTE[0], SHORT_PALETTE[1]] as const;
     renderOverview({

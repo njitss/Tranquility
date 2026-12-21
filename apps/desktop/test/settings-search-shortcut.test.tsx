@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 function renderModal() {
@@ -35,10 +26,6 @@ function dispatchSlash(target: EventTarget = document, init: KeyboardEventInit =
 }
 
 describe("Settings search slash shortcut", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("focuses the search input and prevents slash insertion when focus is on navigation or content", () => {
     renderModal();
     const searchInput = screen.getByLabelText("Search settings");

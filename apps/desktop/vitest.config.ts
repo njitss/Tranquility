@@ -9,6 +9,7 @@ export default defineConfig({
   test: {
     api: { host: "127.0.0.1" },
     include: ["test/**/*.{test.ts,test.tsx}"],
+    setupFiles: ["./test/setup.ts"],
     exclude: ["test/e2e/**"],
     coverage: {
       provider: "v8",

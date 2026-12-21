@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   type CustomVoice,
@@ -8,7 +7,7 @@ import {
   type DesktopAppState,
   type TranquilityBridge,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { encodeFloat32To24kMonoWav } from "../src/renderer/src/lib/wav-encoder.js";
 import { VoiceDesignView } from "../src/renderer/src/views/VoiceDesignView.js";
 
@@ -91,11 +90,6 @@ function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
 }
 
 describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("renders borderless SAVED VOICES grid, View mode modal, Edit toggle, and Discard flow", async () => {
     const voice = makeSampleVoice();
     const listCustomVoices = vi.fn().mockResolvedValue([voice]);

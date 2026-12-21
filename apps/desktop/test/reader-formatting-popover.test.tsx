@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReaderFormattingPopover", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("opens Themes and Settings dialog from Aa button and dismisses via toggle, Escape, outside click, and other header popovers", async () => {
     const repository = createTestLibraryRepository();
 

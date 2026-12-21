@@ -1,21 +1,13 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type ActiveSlotStatus,
   DEFAULT_APP_SETTINGS,
   type ModelDownloadProgressEvent,
-  type ProvidersResponse,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import providersFixture from "../../../packages/shared/fixtures/providers.json" with {
-  type: "json",
-};
+import { describe, expect, it, vi } from "vitest";
 import { ReadAloudSection } from "../src/renderer/src/views/settings/ReadAloudSection.js";
-
-function createProviders(): ProvidersResponse {
-  return structuredClone(providersFixture) as ProvidersResponse;
-}
+import { createTestProviders } from "./helpers/provider-fixtures.js";
 
 function createSlot(overrides: Partial<ActiveSlotStatus> = {}): ActiveSlotStatus {
   return {
@@ -41,7 +33,7 @@ function renderSection(
   render(
     <ReadAloudSection
       settings={structuredClone(DEFAULT_APP_SETTINGS)}
-      providers={createProviders().tts}
+      providers={createTestProviders().tts}
       activeSlot={"activeSlot" in options ? (options.activeSlot ?? null) : createSlot()}
       downloadProgress={options.downloadProgress ?? null}
       playbackPhase="idle"
@@ -89,10 +81,6 @@ function renderSection(
 }
 
 describe("ReadAloudSection model lifecycle action", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("shows only an enabled Load button when the selected Model is unloaded", () => {
     const { section, onLoadModel, onUnloadModel } = renderSection();
     const loadButton = within(section).getByRole("button", { name: "Load" });

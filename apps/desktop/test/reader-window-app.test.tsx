@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
@@ -9,18 +8,17 @@ import {
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReaderWindowApp } from "../src/renderer/src/ReaderWindowApp.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
   afterEach(() => {
-    cleanup();
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
   });
 
   it("hydrates theme from bridge, uses IPC libraryCall adapter, and syncs formatting and annotations live", async () => {
     const backendRepo = createTestLibraryRepository();
-    const original = window.tranquility;
     let settingsListener: ((next: AppSettings) => void) | null = null;
     let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
 
@@ -40,9 +38,8 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     const darkSettings = structuredClone(DEFAULT_APP_SETTINGS);
     darkSettings.general.theme = "dark";
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
+    const restoreBridge = installTestBridge(
+      createTestBridge({
         getSettings: vi.fn().mockResolvedValue(DEFAULT_APP_SETTINGS),
         onSettingsChanged: vi.fn((listener: (next: AppSettings) => void) => {
           settingsListener = listener;
@@ -53,8 +50,8 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
           libraryListener = listener;
           return () => {};
         }),
-      },
-    });
+      }),
+    );
 
     try {
       render(<ReaderWindowApp bookId="book-sample-1" />);
@@ -133,10 +130,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
         expect(region.querySelector('[data-highlight-color="cerulean"]')).toBeInTheDocument();
       });
     } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: original,
-      });
+      restoreBridge();
     }
   });
 

@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type DictationStatus,
   type DictationSupportedLanguage,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DictationSection } from "../src/renderer/src/views/settings/DictationSection.js";
 
 const SUPPORTED_LANGUAGES: DictationSupportedLanguage[] = [
@@ -70,10 +69,6 @@ function renderSection(
 }
 
 describe("DictationSection", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the flat Stitch Dictation (STT) section header with Mic icon, status badge, and ready status without legacy placeholder controls", () => {
     renderSection();
 
@@ -178,10 +173,6 @@ describe("DictationSection", () => {
 });
 
 describe("DictationSection engine controls", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the On-Device Speech Engine compact collapsible header with tooltip, Language select options, resolved-locale helper, and settings callbacks", () => {
     const duplicateLanguages: DictationSupportedLanguage[] = [
       { id: "ja-JP", label: "Japanese (Japan)", onDevice: true, assetStatus: "installed" },
@@ -329,10 +320,6 @@ it("keeps an unavailable stored language visible in the select while reflecting 
 });
 
 describe("DictationSection language download hooks", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("shows the compact Download Language action only for missing assets and invokes the hook", () => {
     const onDownloadLanguage = vi.fn();
     const missing = renderSection({
@@ -498,10 +485,6 @@ describe("DictationSection language download hooks", () => {
 });
 
 describe("DictationSection search row filtering", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("auto-expands and filters rows for row matches while showing all rows on a title match", () => {
     const language = renderSection({ searchQuery: "Language" });
     expect(screen.getByRole("button", { name: "On-Device Speech Engine" })).toHaveAttribute(

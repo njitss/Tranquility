@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
   type OverlayViewState,
   type ReadAloudCommandMessage,
 } from "@tranquility/shared";
 import { forwardRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -51,11 +50,6 @@ vi.mock("../src/renderer/src/views/reading-room/FoliateReaderCanvas.js", () => (
 }));
 
 describe("ReadingRoomView Read-Aloud command subscription", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("forwards subscribed Read-Aloud commands to the controller and cleans up when unfocused/unmounted", async () => {
     const repo = createTestLibraryRepository();
     const seedBook = (await repo.listBooks())[0];

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_READER_FORMATTING,
@@ -168,10 +167,8 @@ function overlayState(overrides: Partial<OverlayViewState>): OverlayViewState {
 
 describe("ReadingRoomReadAloudController", () => {
   afterEach(() => {
-    cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   it("keeps a four-sentence lookahead window fed ahead of playback to absorb slow Speech Engines", async () => {
@@ -962,7 +959,6 @@ describe("ReadingRoomReadAloudController", () => {
     }
 
     // Verify FoliateReaderCanvas sets --overlayer-highlight-opacity: 0.38 and falls back to view.goTo(cfi) for stale ranges without calling onManualNavigation.
-    vi.restoreAllMocks();
     class FakeFoliateView extends HTMLElement {
       public book = {
         toc: [],

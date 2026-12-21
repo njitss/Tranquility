@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Bookmark, Chapter, Highlight } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
@@ -312,8 +311,6 @@ describe("Reading Room live annotation page numbers", () => {
   });
 
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       writable: true,

@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   Book,
@@ -24,12 +15,13 @@ import type {
   UpdateBookInput,
 } from "@tranquility/shared";
 import { MAX_BOOK_COVER_BYTES } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LibraryView } from "../src/renderer/src/views/LibraryView.js";
 import {
   BOOK_SPINE_SHADOW_CLASS,
   COVER_TONE_STYLES,
 } from "../src/renderer/src/views/library/coverTones.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 function testCollection(
@@ -164,10 +156,6 @@ function clickWithPointerSequence(element: HTMLElement) {
 }
 
 describe("LibraryView", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders compact Continue Reading shell Card for the most recently read book and opens it on Resume", async () => {
     const { repository } = createFakeRepository();
     const onOpenBook = vi.fn();
@@ -402,19 +390,17 @@ describe("LibraryView", () => {
       pendingBlobs: ["epub", "cover"],
     });
     const { repository, spies } = createFakeRepository({ books: [pendingBook] });
-    const original = window.tranquility;
     let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
     const unsubscribe = vi.fn();
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
+    const restoreBridge = installTestBridge(
+      createTestBridge({
         onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
           libraryListener = listener;
           return unsubscribe;
         }),
-      },
-    });
+      }),
+    );
 
     try {
       const { unmount } = render(
@@ -443,10 +429,7 @@ describe("LibraryView", () => {
       unmount();
       expect(unsubscribe).toHaveBeenCalledTimes(1);
     } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: original,
-      });
+      restoreBridge();
     }
   });
 
@@ -508,19 +491,17 @@ describe("LibraryView", () => {
 
   it("refreshes progress and annotation counts when onLibraryChanged broadcasts", async () => {
     const { repository } = createFakeRepository();
-    const original = window.tranquility;
     let libraryListener: ((event: LibraryChangeEvent) => void) | null = null;
     const unsubscribe = vi.fn();
 
-    Object.defineProperty(window, "tranquility", {
-      configurable: true,
-      value: {
+    const restoreBridge = installTestBridge(
+      createTestBridge({
         onLibraryChanged: vi.fn((listener: (event: LibraryChangeEvent) => void) => {
           libraryListener = listener;
           return unsubscribe;
         }),
-      },
-    });
+      }),
+    );
 
     try {
       const { unmount } = render(
@@ -557,10 +538,7 @@ describe("LibraryView", () => {
       unmount();
       expect(unsubscribe).toHaveBeenCalledTimes(1);
     } finally {
-      Object.defineProperty(window, "tranquility", {
-        configurable: true,
-        value: original,
-      });
+      restoreBridge();
     }
   });
 

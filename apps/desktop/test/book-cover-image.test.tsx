@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import {
   BookCoverImage,
   TINY_COVER_MAX_EDGE_PX,
 } from "../src/renderer/src/views/library/BookCoverImage.js";
 
 describe("BookCoverImage", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("crops normal covers and only contains images whose short edge is below the tiny threshold", () => {
     render(<BookCoverImage src="tranquility-blob://covers/test.png" alt="Book cover" />);
     const image = screen.getByRole("img", { name: "Book cover" });

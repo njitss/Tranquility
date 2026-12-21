@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 function renderModal(onClose = vi.fn()) {
@@ -27,10 +26,6 @@ function visibleFocusableElements(container: HTMLElement): HTMLElement[] {
 }
 
 describe("Settings modal shell", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("closes from the close button, Escape, and backdrop clicks when no nested modal blocks it", () => {
     const { onClose, unmount } = renderModal();
     fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
   createDefaultHighlightPaletteEntries,
@@ -12,8 +11,6 @@ import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReadingRoom Highlight palette recolor refresh", () => {
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
   });

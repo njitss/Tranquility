@@ -1,23 +1,15 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
-  type ProvidersResponse,
   type TranquilityBridge,
   type UpdateStateSnapshot,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import providersFixture from "../../../packages/shared/fixtures/providers.json" with {
-  type: "json",
-};
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
-
-function createTestProviders(): ProvidersResponse {
-  return structuredClone(providersFixture) as ProvidersResponse;
-}
+import { createTestProviders } from "./helpers/provider-fixtures.js";
 
 function createTestState(overrides?: Partial<DesktopAppState>): DesktopAppState {
   return {
@@ -130,9 +122,6 @@ function createBridgeMock(
 }
 
 describe("SettingsView", () => {
-  afterEach(() => {
-    cleanup();
-  });
   function selectSettingsSection(name: string) {
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     fireEvent.click(within(dialog).getByRole("button", { name }));

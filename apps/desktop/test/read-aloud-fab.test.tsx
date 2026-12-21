@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type ReadAloudSleepTimerSnapshot,
@@ -15,7 +14,6 @@ import { UNSUPPORTED_LANGUAGE_MESSAGE } from "../src/renderer/src/views/reading-
 
 describe("ReadAloudFab", () => {
   afterEach(() => {
-    cleanup();
     vi.useRealTimers();
   });
 

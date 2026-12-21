@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
@@ -11,7 +10,7 @@ import {
   evaluateHighlightPaletteContrast,
 } from "@tranquility/shared";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 import { HighlightColorsSection } from "../src/renderer/src/views/settings/HighlightColorsSection.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
@@ -42,10 +41,6 @@ function createPaletteRepository(
 }
 
 describe("Highlight Colors Settings subsection", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders a compact collapsible header with count and info tooltip that expands to loading and disabled add row", async () => {
     const pending = deferred<HighlightPaletteEntry[]>();
     const repository = createPaletteRepository({

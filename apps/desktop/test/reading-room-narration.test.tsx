@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   type DesktopAppState,
   type NarrationSettings,
   type OverlayViewState,
-  type ProvidersResponse,
   type ReadAloudActiveChapterRequest,
   type ReadAloudChapterBoundaryRequest,
   type ReadAloudSleepTimerSnapshot,
@@ -17,11 +15,10 @@ import {
 } from "@tranquility/shared";
 import { forwardRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import providersFixture from "../../../packages/shared/fixtures/providers.json" with {
-  type: "json",
-};
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
+import { installTestBridge } from "./helpers/bridge-factory.js";
 import { TEST_BOOKS, createTestLibraryRepository } from "./helpers/library-fixtures.js";
+import { createTestProviders } from "./helpers/provider-fixtures.js";
 
 const controllerMocks = vi.hoisted(() => {
   const instances: Array<{
@@ -81,7 +78,7 @@ vi.mock("../src/renderer/src/views/reading-room/FoliateReaderCanvas.js", () => (
 }));
 
 function createBridgeMock(overrides: Partial<TranquilityBridge> = {}) {
-  const providers = structuredClone(providersFixture) as ProvidersResponse;
+  const providers = createTestProviders();
   const desktopState = {
     workerConnected: true,
     workerHealth: {
@@ -182,8 +179,6 @@ async function makeEpubRepository(zenMode = false) {
 
 describe("Reading Room Narration settings", () => {
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
     controllerMocks.instances.length = 0;
   });
 
@@ -192,8 +187,7 @@ describe("Reading Room Narration settings", () => {
     const updateSpy = vi.spyOn(repository, "updateNarrationSettings");
     const resetSpy = vi.spyOn(repository, "resetNarrationSettings");
     const { bridge, openSettings } = createBridgeMock();
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -253,7 +247,7 @@ describe("Reading Room Narration settings", () => {
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
       expect(trigger).toHaveFocus();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -267,8 +261,7 @@ describe("Reading Room Narration settings", () => {
       getSettings: vi.fn(async () => structuredClone(globalSettings)),
       updateSettings,
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -301,7 +294,7 @@ describe("Reading Room Narration settings", () => {
       expect(updateSettings).not.toHaveBeenCalled();
       expect(globalSettings.tts.speed).toBe(1.5);
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -330,8 +323,7 @@ describe("Reading Room Narration settings", () => {
       getSettings: vi.fn(async () => structuredClone(globalSettings)),
       updateSettings,
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       const first = render(<ReadingRoomView repository={repository} bookId={bookA.id} />);
@@ -354,7 +346,7 @@ describe("Reading Room Narration settings", () => {
       expect(await repository.getNarrationSettings(bookB.id)).toBeNull();
       expect(updateSettings).not.toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -365,8 +357,7 @@ describe("Reading Room Narration settings", () => {
     const { bridge } = createBridgeMock({
       getSettings: vi.fn(async () => structuredClone(globalSettings)),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -428,7 +419,7 @@ describe("Reading Room Narration settings", () => {
         ).toHaveTextContent("1.75×"),
       );
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -441,8 +432,7 @@ describe("Reading Room Narration settings", () => {
         return () => {};
       }),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -518,15 +508,14 @@ describe("Reading Room Narration settings", () => {
       });
       expect(within(dialog).queryByText(/This book’s Speech Engine/)).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
   it("keeps Narration available in Zen Mode through the active FAB while idle Zen hides the FAB", async () => {
     const { repository, epubBook } = await makeEpubRepository(true);
     const { bridge } = createBridgeMock();
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -564,7 +553,7 @@ describe("Reading Room Narration settings", () => {
       await waitFor(() => expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument());
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -576,8 +565,7 @@ describe("Reading Room Narration settings", () => {
       sectionIndex: 1,
     });
     const { bridge } = createBridgeMock();
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       const { unmount } = render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -652,7 +640,7 @@ describe("Reading Room Narration settings", () => {
       expect(within(dialog).queryByText(SPOKEN_PLACE_RESUME_CAPTION)).not.toBeInTheDocument();
       unmount();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -679,8 +667,7 @@ describe("Reading Room Narration settings", () => {
         return () => {};
       }),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -739,7 +726,7 @@ describe("Reading Room Narration settings", () => {
       expect(within(section).getByRole("timer")).toHaveTextContent("Stops in 14:52.");
       expect(openSettings).not.toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -772,8 +759,7 @@ describe("Reading Room Narration settings", () => {
     }));
     const { bridge, desktopState } = createBridgeMock({ setReadAloudSleepTimer });
     desktopState.readAloudTimer = offAvailable;
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -814,7 +800,7 @@ describe("Reading Room Narration settings", () => {
       expect(offButton).toHaveAttribute("aria-pressed", "true");
       expect(within(fab).queryByRole("button", { name: /Sleep timer/i })).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -827,8 +813,7 @@ describe("Reading Room Narration settings", () => {
         return () => {};
       }),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
     const armed: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
       mode: "15m",
@@ -882,7 +867,7 @@ describe("Reading Room Narration settings", () => {
       expect(announcer).toHaveTextContent("Sleep timer ended.");
       expect(screen.queryByRole("dialog", { name: "Narration" })).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -895,8 +880,7 @@ describe("Reading Room Narration settings", () => {
         return () => {};
       }),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
     const armed: ReadAloudSleepTimerSnapshot = {
       ...DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
       mode: "end-of-chapter",
@@ -930,7 +914,7 @@ describe("Reading Room Narration settings", () => {
       expect(announcer).toHaveTextContent("Sleep timer ended.");
       expect(screen.queryByTestId("read-aloud-fab")).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -984,8 +968,7 @@ describe("Reading Room Narration settings", () => {
       ],
     };
     desktopState.providers.tts = [...desktopState.providers.tts, kokoroProvider];
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -1021,7 +1004,7 @@ describe("Reading Room Narration settings", () => {
         expressiveness: 0.8,
       });
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 
@@ -1038,8 +1021,7 @@ describe("Reading Room Narration settings", () => {
         return () => {};
       }),
     });
-    const originalBridge = window.tranquility;
-    Object.defineProperty(window, "tranquility", { configurable: true, value: bridge });
+    const restoreBridge = installTestBridge(bridge);
 
     try {
       render(<ReadingRoomView repository={repository} bookId={epubBook.id} />);
@@ -1070,7 +1052,7 @@ describe("Reading Room Narration settings", () => {
       });
       await waitFor(() => expect(within(dialog).getByLabelText("Voice")).toHaveValue("alba-en"));
     } finally {
-      Object.defineProperty(window, "tranquility", { configurable: true, value: originalBridge });
+      restoreBridge();
     }
   });
 });

@@ -65,7 +65,6 @@ describe("InferenceWorkerClient", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   it("sends Bearer auth headers on HTTP calls and maps non-OK responses to descriptive errors", async () => {

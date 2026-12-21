@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
@@ -11,17 +10,13 @@ import {
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
   type LibraryBackupRestorePrepareResult,
-  type ProvidersResponse,
   type SyncConnectResult,
   type SyncFolderCandidate,
   type SyncFolderPickResult,
   type SyncStateSnapshot,
   type TranquilityBridge,
 } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import providersFixture from "../../../packages/shared/fixtures/providers.json" with {
-  type: "json",
-};
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 import {
   ANOTHER_FOLDER_OPTION_DESCRIPTION,
@@ -34,6 +29,7 @@ import {
   StorageSection,
   type StorageSectionProps,
 } from "../src/renderer/src/views/settings/StorageSection.js";
+import { createTestProviders } from "./helpers/provider-fixtures.js";
 
 const NOT_CONNECTED: SyncStateSnapshot = {
   phase: "not-connected",
@@ -95,10 +91,6 @@ function renderStorage(
 }
 
 describe("StorageSection", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders flat Storage header, collapsed cards, combined Sync tooltip copy, and inline provider list without modal or old visible copy", async () => {
     renderStorage(undefined, { collapsed: true });
 
@@ -1530,7 +1522,7 @@ function createTestDesktopState(): DesktopAppState {
       },
       playback_state: "idle",
     },
-    providers: structuredClone(providersFixture) as ProvidersResponse,
+    providers: createTestProviders(),
     overlay: {
       phase: "idle",
       subtitle: null,
@@ -1617,10 +1609,6 @@ function openStorageSettings() {
 }
 
 describe("SettingsView Storage integration", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("selects Storage from left navigation with collapsed subsections, auto-expands them by search, and shows matching content for every approved term", async () => {
     const { bridge } = createSyncBridgeMock({
       getSyncState: vi.fn().mockResolvedValue({

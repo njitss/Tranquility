@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type {
   AppSettings,
   DesktopAppState,
@@ -15,6 +14,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OverlayPill } from "../src/renderer/src/components/OverlayPill.js";
 import { OverlayApp } from "../src/renderer/src/overlay-main.js";
+import { createTestBridge, installTestBridge } from "./helpers/bridge-factory.js";
 
 function makeOverlay(overrides: Partial<OverlayViewState> = {}): OverlayViewState {
   return {
@@ -64,7 +64,7 @@ function createBridgeMock() {
   }));
   const stopReadAloud = vi.fn(async () => {});
 
-  const bridge = {
+  const bridge = createTestBridge({
     getState,
     getSettings,
     controlSpeech,
@@ -81,7 +81,7 @@ function createBridgeMock() {
         settingsListener = null;
       };
     }),
-  } as unknown as TranquilityBridge;
+  });
 
   return {
     bridge,
@@ -96,8 +96,6 @@ function createBridgeMock() {
 
 describe("OverlayPill & OverlayApp", () => {
   afterEach(() => {
-    cleanup();
-    (window as unknown as { tranquility?: TranquilityBridge }).tranquility = undefined;
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
   });
@@ -349,7 +347,7 @@ describe("OverlayPill & OverlayApp", () => {
     );
     mock.getState.mockResolvedValue(speakingState);
     mock.getSettings.mockResolvedValue(DEFAULT_APP_SETTINGS);
-    window.tranquility = mock.bridge;
+    installTestBridge(mock.bridge);
 
     render(<OverlayApp />);
     await screen.findByRole("button", { name: /Pause Read-Aloud/i });
@@ -395,7 +393,7 @@ describe("OverlayPill & OverlayApp", () => {
         }),
     );
     mock.getSettings.mockResolvedValue(DEFAULT_APP_SETTINGS);
-    window.tranquility = mock.bridge;
+    installTestBridge(mock.bridge);
 
     render(<OverlayApp />);
 
@@ -445,7 +443,7 @@ describe("OverlayPill & OverlayApp", () => {
     presetSettings.general.theme = "dark";
     mock.getState.mockResolvedValue(makeAppState(makeOverlay({ phase: "idle" })));
     mock.getSettings.mockResolvedValue(customSettings);
-    window.tranquility = mock.bridge;
+    installTestBridge(mock.bridge);
 
     const { unmount } = render(<OverlayApp />);
     await vi.waitFor(() => {
@@ -523,7 +521,7 @@ describe("OverlayPill & OverlayApp", () => {
     };
     mock.getState.mockResolvedValue(makeAppState(makeOverlay({ phase: "idle" })));
     mock.getSettings.mockResolvedValue(pairSettings);
-    window.tranquility = mock.bridge;
+    installTestBridge(mock.bridge);
 
     try {
       const { unmount } = render(<OverlayApp />);
@@ -613,7 +611,7 @@ describe("OverlayPill & OverlayApp", () => {
     };
     mock.getState.mockResolvedValue(makeAppState(makeOverlay({ phase: "idle" })));
     mock.getSettings.mockResolvedValue(pairSettings);
-    window.tranquility = mock.bridge;
+    installTestBridge(mock.bridge);
 
     try {
       const { unmount } = render(<OverlayApp />);

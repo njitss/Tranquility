@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { tokens } from "@tranquility/design-system";
 import {
@@ -16,7 +15,7 @@ import {
   contrastRatio,
 } from "@tranquility/shared";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 function applySettingsPatch(current: AppSettings, patch: PartialAppSettings): AppSettings {
@@ -153,10 +152,6 @@ function createReaderTheme(
 }
 
 describe("Settings Appearance E-Reader row and Reader Themes modal", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the Stitch E-Reader Appearance expandable subsection after App Appearance with disclosure, helper copy, and Mode row", async () => {
     const { libraryCall } = renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
     await waitFor(() => {

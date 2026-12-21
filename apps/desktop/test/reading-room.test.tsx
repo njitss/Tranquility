@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { applyThemeOverrides, clearThemeOverrides, tokens } from "@tranquility/design-system";
 import {
   DEFAULT_APP_SETTINGS,
@@ -13,7 +12,6 @@ import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
 describe("ReadingRoomView", () => {
   afterEach(() => {
-    cleanup();
     document.documentElement.removeAttribute("style");
     delete document.documentElement.dataset.theme;
   });

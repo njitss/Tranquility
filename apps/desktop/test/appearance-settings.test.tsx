@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
@@ -9,7 +8,7 @@ import {
   contrastRatio,
 } from "@tranquility/shared";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
 
 function applySettingsPatch(current: AppSettings, patch: PartialAppSettings): AppSettings {
@@ -84,10 +83,6 @@ function createCustomTheme(
 }
 
 describe("Settings Appearance App Theme row and modal", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("renders the flat Appearance modal section with collapsed subsections, status badge, and App Appearance controls", () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     render(<SettingsView settings={settings} onUpdateSettings={vi.fn()} />);

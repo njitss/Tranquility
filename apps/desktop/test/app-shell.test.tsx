@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppRoute,
   type AppSettings,
@@ -165,7 +156,6 @@ function installBridgeMock(overrides?: {
 
 describe("AppShell", () => {
   afterEach(() => {
-    cleanup();
     delete document.documentElement.dataset.theme;
     document.documentElement.removeAttribute("style");
   });

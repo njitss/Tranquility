@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DEFAULT_APP_SETTINGS, type EpubCfi, type Highlight } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -476,8 +475,6 @@ describe("Reading Room in-book search", () => {
   });
 
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
     Object.defineProperty(window, "tranquility", {
       configurable: true,
       value: originalBridge,

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DefinitionLookupResult } from "@tranquility/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ReadingRoomView } from "../src/renderer/src/views/ReadingRoomView.js";
 import { createTestLibraryRepository } from "./helpers/library-fixtures.js";
 
@@ -17,11 +16,6 @@ function openColorPalette(popover: HTMLElement): HTMLElement {
 }
 
 describe("Reading Room annotations popovers", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
   it("renders existing Highlights interactively and recolors an existing Highlight from TextSelectionPopover", async () => {
     const repository = createTestLibraryRepository();
     const updateHighlightSpy = vi.spyOn(repository, "updateHighlight");

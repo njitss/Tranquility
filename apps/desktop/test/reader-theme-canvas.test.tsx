@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import "@testing-library/jest-dom/vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { DEFAULT_READER_FORMATTING } from "@tranquility/shared";
 import { createElement, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -84,7 +83,6 @@ if (!customElements.get("foliate-view")) {
 
 describe("FoliateReaderCanvas resolved reader colors", () => {
   afterEach(() => {
-    cleanup();
     transientAddCalls.length = 0;
   });
 
