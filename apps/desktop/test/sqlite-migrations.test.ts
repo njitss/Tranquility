@@ -2,13 +2,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+
 import { basename, join } from "node:path";
 import {
   DEFAULT_HIGHLIGHT_PALETTE,
@@ -28,29 +26,13 @@ import {
   verifyPreMigrationBackup,
 } from "../src/main/core/sqlite-migrations.js";
 import { createLegacyLibraryDatabase, insertLegacyBook } from "./helpers/legacy-library-fixture.js";
-import { TEST_LIBRARY_SEED } from "./helpers/library-fixtures.js";
+import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
 describe("Library database migrations and pre-migration backups", () => {
-  const tempDirs: string[] = [];
-  const openRepos: SqliteLibraryRepository[] = [];
+  const { createTempDir, openRepository, forgetRepository, cleanup } =
+    createSqliteRepositoryHarness("tranquility-migrations-");
 
-  const createTempDir = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), "tranquility-migrations-"));
-    tempDirs.push(dir);
-    return dir;
-  };
-
-  afterEach(() => {
-    while (openRepos.length > 0) {
-      openRepos.pop()?.close();
-    }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop();
-      if (dir) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
+  afterEach(cleanup);
 
   const listBackups = (userDataDir: string): string[] => {
     const backupsDir = join(userDataDir, "backups");
@@ -63,12 +45,7 @@ describe("Library database migrations and pre-migration backups", () => {
   it("initializes a fresh Library database to the current schema without creating a pre-migration backup", async () => {
     const userDataDir = createTempDir();
     const blobStore = new BookBlobStore(userDataDir);
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore,
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir, blobStore });
 
     const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
@@ -115,12 +92,7 @@ describe("Library database migrations and pre-migration backups", () => {
       },
     });
 
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore,
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir, blobStore });
 
     expect(await repo.listCollections()).toEqual([
       {
@@ -219,12 +191,7 @@ describe("Library database migrations and pre-migration backups", () => {
     frozen.pragma("user_version = 2");
     frozen.close();
 
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore,
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir, blobStore });
 
     const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
@@ -405,12 +372,7 @@ describe("Library database migrations and pre-migration backups", () => {
     mkdirSync(join(userDataDir, "blobs", "epubs"), { recursive: true });
     writeFileSync(join(userDataDir, "blobs", "epubs", "sentinel.epub"), "epub blob bytes");
 
-    const repo = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore,
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(repo);
+    const { repo } = await openRepository({ userDataDir, blobStore });
 
     const books = await repo.listBooks();
     expect(books.map((book) => book.id)).toEqual(["legacy-book"]);
@@ -456,14 +418,9 @@ describe("Library database migrations and pre-migration backups", () => {
     }
 
     repo.close();
-    openRepos.splice(openRepos.indexOf(repo), 1);
+    forgetRepository(repo);
 
-    const reopened = await SqliteLibraryRepository.open({
-      userDataDir,
-      blobStore,
-      seed: TEST_LIBRARY_SEED,
-    });
-    openRepos.push(reopened);
+    const { repo: reopened } = await openRepository({ userDataDir, blobStore });
     expect(listBackups(userDataDir)).toHaveLength(1);
     expect((await reopened.listBooks()).map((book) => book.id)).toEqual(["legacy-book"]);
   });
@@ -697,11 +654,11 @@ describe("Library database migrations and pre-migration backups", () => {
     );
     mkdirSync(join(backupsDir, "nested"));
 
-    const repo = await SqliteLibraryRepository.open({
+    const { repo } = await openRepository({
       userDataDir,
       blobStore: new BookBlobStore(userDataDir),
+      seed: null,
     });
-    openRepos.push(repo);
 
     const matchingBackups = listBackups(userDataDir).filter((name) =>
       /^library-pre-v0-to-v[0-9]+-\d{8}T\d{9}Z(?:-[0-9a-f]+)?\.db$/.test(name),
