@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css}"
+      run: pnpm exec biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    ruff:
+      root: "services/inference/"
+      glob: "*.py"
+      run: uv run --no-sync ruff check --fix {staged_files} && uv run --no-sync ruff format {staged_files}
+      stage_fixed: true
