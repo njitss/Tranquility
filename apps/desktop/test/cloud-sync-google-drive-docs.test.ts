@@ -9,6 +9,7 @@ import { DEFAULT_GOOGLE_DRIVE_OAUTH_CLIENT_ID } from "../src/main/core/google-dr
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "../../..");
 const doc = readFileSync(join(repoRoot, "docs/cloud-sync-google-drive.md"), "utf-8");
+const sharedDoc = readFileSync(join(repoRoot, "docs/cloud-sync.md"), "utf-8");
 const readme = readFileSync(join(repoRoot, "README.md"), "utf-8");
 const viteConfig = readFileSync(join(__dirname, "../electron.vite.config.ts"), "utf-8");
 const vitestConfig = readFileSync(join(__dirname, "../vitest.config.ts"), "utf-8");
@@ -173,5 +174,70 @@ describe("Google Drive cloud sync documentation", () => {
     expect(doc).toMatch(/no `TRANQUILITY_GOOGLE_OAUTH_\*` environment variables/i);
     expect(doc).toMatch(/no user tokens or per-user secrets are present/i);
     expect(doc).not.toMatch(/no client secret appears in source or the packaged app/i);
+  });
+
+  it("documents Google OAuth Testing limits, production readiness, and the shared Google Drive + iCloud Drive manual verification gate", () => {
+    expect(doc).toMatch(/Testing/);
+    expect(doc).toMatch(/allowlisted test users/i);
+    expect(doc).toMatch(/100/);
+    expect(doc).toMatch(/7 days/i);
+    expect(doc).toMatch(/In production/);
+    expect(doc).toMatch(/basic\/brand verification/i);
+    expect(doc).toMatch(/cloud-sync\.md/);
+    expect(readme).toMatch(/docs\/cloud-sync\.md/);
+
+    expect(sharedDoc).toMatch(/manual verification gate/i);
+    expect(sharedDoc).toMatch(/no live (Google|Apple).*credentials/i);
+    expect(sharedDoc).toMatch(/external network access/i);
+    expect(sharedDoc).toMatch(/TRANQUILITY_REAL_PROVIDER_CHECK=1/);
+    expect(sharedDoc).toMatch(/Google Drive/);
+    expect(sharedDoc).toMatch(/iCloud Drive/);
+    expect(sharedDoc).toMatch(/Another Folder/);
+    expect(sharedDoc).toMatch(/Connect Google Drive/);
+    expect(sharedDoc).toMatch(/Connect iCloud Drive/);
+    expect(sharedDoc).toMatch(/OAuth consent screen/i);
+    expect(sharedDoc).toMatch(/In production/);
+    expect(sharedDoc).toMatch(/basic\/brand verification/i);
+    expect(sharedDoc).toMatch(/7 days/i);
+    expect(sharedDoc).toMatch(/allowlisted test users/i);
+    expect(sharedDoc).toMatch(/100/);
+    for (const entity of [
+      /books/i,
+      /collections/i,
+      /book[–-]collection associations/i,
+      /highlights/i,
+      /notes/i,
+      /bookmarks/i,
+      /Highlight palette/i,
+      /pronunciation entries/i,
+      /Narration Settings/i,
+      /spoken places/i,
+      /EPUB.*cover blobs/i,
+    ]) {
+      expect(sharedDoc).toMatch(entity);
+    }
+    expect(sharedDoc).toMatch(/create \/ edit \/ delete/i);
+    expect(sharedDoc).toMatch(/two Macs|second Mac/i);
+    expect(sharedDoc).toMatch(/deterministic(?:ally)? merge|merges? deterministically/i);
+    expect(sharedDoc).toMatch(/tombstone/i);
+    expect(sharedDoc).toMatch(
+      /never (?:deletes?|remote-degrades?|remote-deletes?|deletes? remote)/i,
+    );
+    expect(sharedDoc).toMatch(/Disconnect/i);
+    expect(sharedDoc).toMatch(/Pause/);
+    expect(sharedDoc).toMatch(/Resume/);
+    expect(sharedDoc).toMatch(/Sync now/);
+    expect(sharedDoc).toMatch(/offline/i);
+    expect(sharedDoc).toMatch(/\bauth/i);
+    expect(sharedDoc).toMatch(/corrupt/i);
+    expect(sharedDoc).toMatch(/newer-format|newer format/i);
+    expect(sharedDoc).toMatch(/retry/i);
+    expect(sharedDoc).toMatch(/restart/i);
+    expect(sharedDoc).toMatch(/reconnect/i);
+    expect(sharedDoc).toMatch(/Remote Books/);
+    expect(sharedDoc).toMatch(/lazy[- ]upload/i);
+    expect(sharedDoc).toMatch(/placeholder|File Provider/i);
+    expect(sharedDoc).toMatch(/Tranquility\/devices/);
+    expect(sharedDoc).toMatch(/Tranquility\/blobs/);
   });
 });
