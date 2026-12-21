@@ -265,10 +265,19 @@ export class AppController {
 
     this.nowPlaying = new ReadAloudNowPlayingController({
       bridge: deps.nowPlaying ?? null,
-      dispatchCommand: (command) =>
-        this.readAloudCommandHandler
-          ? this.readAloudCommandHandler(command)
-          : this.dispatchGenericReadAloudCommand(command),
+      dispatchCommand: async (command) => {
+        try {
+          if (this.readAloudCommandHandler) {
+            await this.readAloudCommandHandler(command);
+          } else {
+            await this.dispatchGenericReadAloudCommand(command);
+          }
+        } finally {
+          if (command === "stop") {
+            this.clearReadAloudSleepTimer();
+          }
+        }
+      },
     });
 
     this.tts = new TTSQueueCoordinator({

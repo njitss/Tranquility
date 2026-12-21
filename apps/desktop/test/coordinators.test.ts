@@ -2199,6 +2199,46 @@ describe("AppController & Coordinators", () => {
     await controller.dispose();
   });
 
+  it("clears the Read-Aloud sleep timer on native Now Playing stop using the owning book and expected session", async () => {
+    const nowPlaying = new FakeNowPlayingAdapter();
+    const { controller, workerClient } = await createHarness({ nowPlaying });
+    workerClient.ttsState = "ready";
+    const sent: Array<{ bookId: string; message: ReadAloudCommandMessage }> = [];
+    const dispatcher = new ReadAloudCommandDispatcher({
+      getActivePlayback: () => controller.getActivePlayback(),
+      getLastOwnerPlayback: () => controller.getLastOwnerPlayback(),
+      getTerminalErrorPlayback: () => controller.getTerminalErrorPlayback(),
+      sendToReadingRoomWindow: (bookId, message) => {
+        sent.push({ bookId, message });
+        return bookId === "book-a";
+      },
+      dispatchGeneric: (command, options) =>
+        controller.dispatchGenericReadAloudCommand(
+          command,
+          options?.expectedSessionId,
+          options?.requesterBookId,
+        ),
+    });
+    controller.setReadAloudCommandHandler((command) => dispatcher.dispatch(command));
+
+    await controller.speak({ text: "Owner book sentence." }, "book-a");
+    expect(controller.setReadAloudSleepTimer({ mode: "15m" }, "book-a")).toMatchObject({
+      mode: "15m",
+      ownerBookId: "book-a",
+      ownerSessionId: "sess-1",
+    });
+
+    nowPlaying.emitRemote("stop");
+
+    await vi.waitFor(() => expect(controller.getState().readAloudTimer.mode).toBe("off"));
+    expect(sent).toEqual([
+      { bookId: "book-a", message: { command: "stop", expectedSessionId: "sess-1" } },
+    ]);
+    expect(controller.getState().readAloudTimer.mode).toBe("off");
+
+    await controller.dispose();
+  });
+
   it("keeps Now Playing metadata current across audio-host sentence progress and interrupted owner changes", async () => {
     const nowPlaying = new FakeNowPlayingAdapter();
     const { controller, workerClient } = await createHarness({ nowPlaying });
