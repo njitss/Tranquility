@@ -31,6 +31,7 @@ import { MockPermissionAdapter, createMockAdapters } from "../src/main/adapters/
 import { AppController } from "../src/main/core/app-controller.js";
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public ttsState: "unloaded" | "loading" | "ready" = "ready";
@@ -255,6 +256,7 @@ describe("Dictation AppController arbitration and status", () => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-dictation-arb-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update(createMockProviderSettings());
     const workerClient = new FakeWorkerClient();
     const adapters = createMockAdapters();
     const engine = new FakeEngine();
@@ -305,6 +307,7 @@ describe("Dictation AppController arbitration and status", () => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-dictation-shortcut-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update(createMockProviderSettings());
     const workerClient = new FakeWorkerClient();
     const adapters = createMockAdapters();
     adapters.hotkeys.unavailableReasons.dictate = "input-monitoring";

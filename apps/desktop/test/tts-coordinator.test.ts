@@ -1,6 +1,5 @@
 import {
   type AppSettings,
-  DEFAULT_APP_SETTINGS,
   type HealthResponse,
   type ModelEvent,
   type ModelLifecycleState,
@@ -22,6 +21,7 @@ import {
   TTS_MODEL_DOWNLOADING_MESSAGE,
 } from "../src/main/core/tts-coordinator.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 async function flushPromises(): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
@@ -31,8 +31,8 @@ async function flushPromises(): Promise<void> {
 
 function makeHealth(
   ttsState: ModelLifecycleState,
-  providerId: string | null = DEFAULT_APP_SETTINGS.tts.providerId,
-  modelId: string | null = DEFAULT_APP_SETTINGS.tts.modelId,
+  providerId: string | null = "mock-tts",
+  modelId: string | null = "mock-tts-qwen-warm",
   errorMessage: string | null = null,
 ): HealthResponse {
   return {
@@ -52,7 +52,7 @@ function makeHealth(
 }
 
 function createCoordinatorHarness(
-  settings: AppSettings = DEFAULT_APP_SETTINGS,
+  settings: AppSettings = createMockProviderSettings(),
   options: { modelEvents?: boolean } = {},
 ) {
   const overlays: OverlayViewState[] = [];
@@ -383,8 +383,8 @@ describe("TTSQueueCoordinator", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -429,8 +429,8 @@ describe("TTSQueueCoordinator", () => {
 
     resolveLoad({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -450,8 +450,8 @@ describe("TTSQueueCoordinator", () => {
     vi.mocked(workerClient.health).mockResolvedValue(makeHealth("unloaded", null, null));
     vi.mocked(workerClient.loadModel).mockResolvedValueOnce({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "downloading",
       error_message: null,
     });
@@ -495,7 +495,7 @@ describe("TTSQueueCoordinator", () => {
   });
 
   it("preloads the selected Model with TTS config, shares one in-flight load with speech, and emits no overlay state on its own", async () => {
-    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings = createMockProviderSettings();
     settings.tts.expressiveness = 0.75;
     settings.tts.providerConfig["mock-tts"] = { instruct: "Calm narration" };
     const { coordinator, overlays, workerClient, adapters } = createCoordinatorHarness(settings);
@@ -635,8 +635,8 @@ describe("TTSQueueCoordinator", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "error",
       error_message: "TTS model exploded.",
     });
@@ -676,8 +676,8 @@ describe("TTSQueueCoordinator", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -730,8 +730,8 @@ describe("TTSQueueCoordinator", () => {
     emitModelEvent({
       type: "model_state",
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -768,8 +768,8 @@ describe("TTSQueueCoordinator", () => {
 
     resolveLoad({
       kind: "tts",
-      provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-      model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+      provider_id: "mock-tts",
+      model_id: "mock-tts-qwen-warm",
       state: "ready",
       error_message: null,
     });
@@ -977,8 +977,8 @@ describe("TTSQueueCoordinator", () => {
       emitModelEvent({
         type: "model_state",
         kind: "tts",
-        provider_id: DEFAULT_APP_SETTINGS.tts.providerId,
-        model_id: DEFAULT_APP_SETTINGS.tts.modelId,
+        provider_id: "mock-tts",
+        model_id: "mock-tts-qwen-warm",
         state: "ready",
         error_message: null,
       });

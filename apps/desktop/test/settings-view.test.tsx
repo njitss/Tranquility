@@ -3,7 +3,6 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
-  DEFAULT_APP_SETTINGS,
   type DesktopAppState,
   type ProvidersResponse,
   type TranquilityBridge,
@@ -14,6 +13,7 @@ import providersFixture from "../../../packages/shared/fixtures/providers.json" 
   type: "json",
 };
 import { SettingsView } from "../src/renderer/src/views/SettingsView.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 function createTestProviders(): ProvidersResponse {
   return structuredClone(providersFixture) as ProvidersResponse;
@@ -77,8 +77,8 @@ function createBridgeMock(
   });
 
   const bridge: TranquilityBridge = {
-    getSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
-    updateSettings: vi.fn().mockResolvedValue(structuredClone(DEFAULT_APP_SETTINGS)),
+    getSettings: vi.fn().mockResolvedValue(createMockProviderSettings()),
+    updateSettings: vi.fn().mockResolvedValue(createMockProviderSettings()),
     getState: vi.fn().mockResolvedValue(structuredClone(initialState)),
     refreshWorker: vi.fn().mockResolvedValue(structuredClone(initialState)),
     listProviders: vi.fn().mockResolvedValue(structuredClone(initialState.providers)),
@@ -157,7 +157,7 @@ describe("SettingsView", () => {
         },
       }),
     );
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     const { unmount } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />,
@@ -218,7 +218,7 @@ describe("SettingsView", () => {
       }),
     );
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
@@ -291,7 +291,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -388,7 +388,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -451,7 +451,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -510,7 +510,7 @@ describe("SettingsView", () => {
     const { rerender } = render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={onUpdateSettings}
       />,
     );
@@ -616,7 +616,7 @@ describe("SettingsView", () => {
     }
     fireEvent.change(searchInput, { target: { value: "" } });
 
-    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const enabledSettings: AppSettings = createMockProviderSettings();
     enabledSettings.general.mcpServerEnabled = true;
     rerender(
       <SettingsView
@@ -657,7 +657,7 @@ describe("SettingsView", () => {
       getMcpServerStatus,
       regenerateMcpServerToken,
     });
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.general.mcpServerEnabled = true;
 
     render(<SettingsView bridge={bridge} settings={settings} onUpdateSettings={vi.fn()} />);
@@ -815,7 +815,7 @@ describe("SettingsView", () => {
   it("renders the Preload Read-Aloud Model General switch with tooltip copy, toggle states, and search terms", () => {
     const { bridge } = createBridgeMock();
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
 
     const { rerender } = render(
       <SettingsView bridge={bridge} settings={settings} onUpdateSettings={onUpdateSettings} />,
@@ -833,7 +833,7 @@ describe("SettingsView", () => {
       general: { preloadReadAloudModel: true },
     });
 
-    const enabledSettings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const enabledSettings: AppSettings = createMockProviderSettings();
     enabledSettings.general.preloadReadAloudModel = true;
     rerender(
       <SettingsView
@@ -866,7 +866,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -927,7 +927,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={onUpdateSettings}
       />,
     );
@@ -1018,7 +1018,7 @@ describe("SettingsView", () => {
     });
 
     const onUpdateSettings = vi.fn();
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.expressiveness = 0.5;
 
     render(
@@ -1136,7 +1136,7 @@ describe("SettingsView", () => {
     }
     mockProvider.capabilities.expressiveness = false;
     const { bridge } = createBridgeMock(createTestState({ providers }));
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.providerId = "mock-tts";
     settings.tts.modelId = "mock-tts-qwen-warm";
     settings.tts.expressiveness = 0.5;
@@ -1182,7 +1182,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -1522,7 +1522,7 @@ describe("SettingsView", () => {
       speak: speakMock,
     });
 
-    const settings: AppSettings = structuredClone(DEFAULT_APP_SETTINGS);
+    const settings: AppSettings = createMockProviderSettings();
     settings.tts.providerId = "kokoro-tts";
     settings.tts.modelId = "mlx-community/Kokoro-82M-bf16";
     settings.tts.voiceId = "af_heart";
@@ -1689,9 +1689,7 @@ describe("SettingsView", () => {
 
     // Omitted bridge disables Play and shows offline banner
     cleanup();
-    render(
-      <SettingsView settings={structuredClone(DEFAULT_APP_SETTINGS)} onUpdateSettings={vi.fn()} />,
-    );
+    render(<SettingsView settings={createMockProviderSettings()} onUpdateSettings={vi.fn()} />);
     expect(screen.getByTestId("worker-offline-banner")).toBeInTheDocument();
     selectSettingsSection("Read-Aloud (TTS)");
     expandSettingsDisclosure("Tune your model");
@@ -1721,7 +1719,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
         updateState={updateState}
         onCheckForUpdates={onCheckForUpdates}
@@ -1781,7 +1779,7 @@ describe("SettingsView", () => {
       render(
         <SettingsView
           bridge={bridge}
-          settings={structuredClone(DEFAULT_APP_SETTINGS)}
+          settings={createMockProviderSettings()}
           onUpdateSettings={vi.fn()}
           updateState={updateState}
           onCheckForUpdates={onCheckForUpdates}
@@ -1852,7 +1850,7 @@ describe("SettingsView", () => {
       render(
         <SettingsView
           bridge={bridge}
-          settings={structuredClone(DEFAULT_APP_SETTINGS)}
+          settings={createMockProviderSettings()}
           onUpdateSettings={vi.fn()}
           updateState={updateState}
           onCheckForUpdates={vi.fn()}
@@ -1928,7 +1926,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );
@@ -1958,7 +1956,7 @@ describe("SettingsView", () => {
     render(
       <SettingsView
         bridge={bridge}
-        settings={structuredClone(DEFAULT_APP_SETTINGS)}
+        settings={createMockProviderSettings()}
         onUpdateSettings={vi.fn()}
       />,
     );

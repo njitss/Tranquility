@@ -251,6 +251,17 @@ describe("AppController & Coordinators", () => {
     const dir = mkdtempSync(join(tmpdir(), "tranquility-coord-"));
     dirs.push(dir);
     const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update({
+      tts: {
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "alba-en",
+      },
+      stt: {
+        providerId: "mock-stt",
+        modelId: "mock-stt-base",
+      },
+    });
     if (resolvedOptions.preloadReadAloudModel) {
       settingsStore.update({ general: { preloadReadAloudModel: true } });
     }
@@ -290,6 +301,76 @@ describe("AppController & Coordinators", () => {
     for (const dir of dirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("migrates legacy mock TTS settings to the first available real provider when the worker exposes no mock provider", async () => {
+    const kokoroProvider = {
+      id: "kokoro-tts",
+      name: "Kokoro-82M",
+      kind: "tts",
+      version: "1.0.0",
+      description: "Local Kokoro speech",
+      capabilities: {
+        streaming_input: false,
+        streaming_output: true,
+        native_speed: true,
+        voice_cloning: false,
+        offline: true,
+        native_pitch: false,
+        expressiveness: false,
+      },
+      supported_languages: ["en"],
+      voices: [{ id: "af_heart", name: "Heart", language: "en", gender: "female" }],
+      settings_schema: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+      models: [
+        {
+          id: "mlx-community/Kokoro-82M-bf16",
+          name: "Kokoro-82M (BF16)",
+          provider_id: "kokoro-tts",
+          kind: "tts",
+          installed: true,
+          size_bytes: null,
+          state: "unloaded",
+          supported_languages: ["en"],
+          voices: [{ id: "af_heart", name: "Heart", language: "en", gender: "female" }],
+          hardware: {
+            cpu: true,
+            cuda: false,
+            mps: true,
+            estimated_ram_mb: 100,
+            compatible: true,
+            reason: null,
+          },
+          settings_schema: {
+            type: "object",
+            properties: {},
+            required: [],
+            additionalProperties: false,
+          },
+        },
+      ],
+      active_model_id: null,
+      state: "unloaded",
+      error_message: null,
+    } satisfies ProvidersResponse["tts"][number];
+
+    const { controller } = await createHarness({
+      configureWorker: (worker) => {
+        worker.listProviders = async () => ({ stt: [], tts: [kokoroProvider] });
+      },
+    });
+
+    expect(controller.getSettings().tts).toMatchObject({
+      providerId: "kokoro-tts",
+      modelId: "mlx-community/Kokoro-82M-bf16",
+      voiceId: "af_heart",
+    });
+    await controller.dispose();
   });
 
   it("cancels active Read-Aloud, disposes adapters, unloads STT/TTS models, and closes the worker on dispose", async () => {
