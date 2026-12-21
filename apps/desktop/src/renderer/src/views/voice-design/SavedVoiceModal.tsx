@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Field,
   FieldLabel,
@@ -20,6 +21,7 @@ import {
   type CustomVoice,
   ORB_PALETTES,
   type OrbPalette,
+  type ProviderDescriptor,
   type UpdateCustomVoiceRequest,
 } from "@tranquility/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -30,9 +32,11 @@ import {
   formatDurationClock,
   getLanguageLabel,
 } from "./VoiceUiHelpers.js";
+import { formatCustomVoiceProvenance, isCustomVoiceModelInstalled } from "./provenance.js";
 
 export interface SavedVoiceModalProps {
   voice: CustomVoice | null;
+  providers: readonly ProviderDescriptor[];
   open: boolean;
   isActive: boolean;
   onClose: () => void;
@@ -47,6 +51,7 @@ export interface SavedVoiceModalProps {
  */
 export function SavedVoiceModal({
   voice,
+  providers,
   open,
   isActive,
   onClose,
@@ -213,6 +218,7 @@ export function SavedVoiceModal({
   const snippet = voice.description ?? (voice.refText ? `“${voice.refText}”` : null);
   const sourceLabel = voice.source === "designed" ? "Designed" : "Cloned";
   const durationLabel = formatDurationClock(voice.durationSec);
+  const modelMissing = !isCustomVoiceModelInstalled(voice.createdWith, providers);
 
   return (
     <Modal
@@ -253,6 +259,16 @@ export function SavedVoiceModal({
                 <span className="font-mono text-mono-sm leading-tight tabular-nums text-on-surface-variant">
                   {sourceLabel} · {getLanguageLabel(voice.language)} · 24 kHz · {durationLabel}
                 </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="font-ui text-ui-sm leading-tight text-on-surface-variant">
+                    {formatCustomVoiceProvenance(voice.createdWith)}
+                  </span>
+                  {modelMissing ? (
+                    <Badge variant="status" tone="warn">
+                      Model not installed
+                    </Badge>
+                  ) : null}
+                </div>
               </div>
             </div>
 

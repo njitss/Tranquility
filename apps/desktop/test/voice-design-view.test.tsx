@@ -2,9 +2,17 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   type AppSettings,
+  CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
+  CUSTOM_VOICE_DESIGN_MODEL_ID,
+  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  CUSTOM_VOICE_PLAYBACK_ENGINE,
   type CustomVoice,
   DEFAULT_APP_SETTINGS,
   type DesktopAppState,
+  type ModelDescriptor,
+  type ProviderDescriptor,
   type TranquilityBridge,
 } from "@tranquility/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -91,7 +99,76 @@ function makeSampleVoice(overrides?: Partial<CustomVoice>): CustomVoice {
     durationSec: 7.0,
     createdAt: "2026-12-17T10:00:00.000Z",
     updatedAt: "2026-12-17T10:00:00.000Z",
+    createdWith: {
+      providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+      modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
+    },
+    playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
     ...overrides,
+  };
+}
+
+function makeTtsModel(
+  providerId: string,
+  id: string,
+  name: string,
+  installed: boolean,
+): ModelDescriptor {
+  return {
+    id,
+    name,
+    provider_id: providerId,
+    kind: "tts",
+    installed,
+    size_bytes: null,
+    state: "unloaded",
+    supported_languages: ["en"],
+    voices: [],
+    hardware: {
+      cpu: true,
+      cuda: false,
+      mps: true,
+      estimated_ram_mb: 100,
+      compatible: true,
+      reason: null,
+    },
+    settings_schema: {
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+  };
+}
+
+function makeTtsProvider(id: string, name: string, models: ModelDescriptor[]): ProviderDescriptor {
+  return {
+    id,
+    name,
+    kind: "tts",
+    version: "1.0.0",
+    description: `${name} Speech Engine`,
+    capabilities: {
+      streaming_input: false,
+      streaming_output: true,
+      native_speed: false,
+      native_pitch: false,
+      voice_cloning: true,
+      offline: true,
+      expressiveness: false,
+    },
+    supported_languages: ["en"],
+    voices: [],
+    settings_schema: {
+      type: "object",
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+    models,
+    active_model_id: null,
+    state: "unloaded",
+    error_message: null,
   };
 }
 
@@ -181,6 +258,136 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       fireEvent.click(within(discardDialog).getByRole("button", { name: /Confirm Discard/i }));
     });
     expect(deleteCustomVoice).toHaveBeenCalledWith("voice-1");
+  });
+
+  it("shows Custom Voice provenance labels and passive missing-Model status without starting downloads", async () => {
+    const designed = makeSampleVoice({ id: "voice-designed", name: "Designed Voice" });
+    const clonedInstalled = makeSampleVoice({
+      id: "voice-cloned-installed",
+      name: "Cloned Installed",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+      },
+    });
+    const clonedMissing = makeSampleVoice({
+      id: "voice-cloned-missing",
+      name: "Cloned Missing",
+      source: "cloned",
+      createdWith: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+      },
+    });
+    const clonedWithoutModel = makeSampleVoice({
+      id: "voice-cloned-no-model",
+      name: "Cloned Without Model",
+      source: "cloned",
+      createdWith: null,
+    });
+    const clonedUnknown = makeSampleVoice({
+      id: "voice-cloned-unknown",
+      name: "Cloned Unknown",
+      source: "cloned",
+      createdWith: { providerId: "other-engine", modelId: "other/model" },
+    });
+
+    const state = makeBaseState({
+      providers: {
+        stt: [],
+        tts: [
+          makeTtsProvider(CUSTOM_VOICE_BASE_PROVIDER_ID, "Custom Voices", [
+            makeTtsModel(
+              CUSTOM_VOICE_BASE_PROVIDER_ID,
+              CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+              "Qwen3-TTS 1.7B Base",
+              true,
+            ),
+            makeTtsModel(
+              CUSTOM_VOICE_BASE_PROVIDER_ID,
+              CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+              "Qwen3-TTS 0.6B Base",
+              false,
+            ),
+          ]),
+          makeTtsProvider(CUSTOM_VOICE_DESIGN_PROVIDER_ID, "Voice Design", [
+            makeTtsModel(
+              CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+              CUSTOM_VOICE_DESIGN_MODEL_ID,
+              "Qwen3-TTS Voice Design",
+              true,
+            ),
+          ]),
+        ],
+      },
+    });
+    const loadModel = vi.fn();
+    const deleteModelCache = vi.fn();
+    const onUpdateSettings = vi.fn().mockResolvedValue(undefined);
+    const bridge = {
+      getState: vi.fn().mockResolvedValue(state),
+      onStateChanged: vi.fn().mockReturnValue(() => {}),
+      listCustomVoices: vi
+        .fn()
+        .mockResolvedValue([
+          designed,
+          clonedInstalled,
+          clonedMissing,
+          clonedWithoutModel,
+          clonedUnknown,
+        ]),
+      loadModel,
+      deleteModelCache,
+    } as unknown as TranquilityBridge;
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
+
+    const designedCard = await screen.findByRole("button", { name: /Designed Voice/i });
+    expect(
+      within(designedCard).getByText("Created with Qwen3-TTS Voice Design"),
+    ).toBeInTheDocument();
+    expect(within(designedCard).queryByText("Model not installed")).toBeNull();
+
+    const installedCard = screen.getByRole("button", { name: /Cloned Installed/i });
+    expect(within(installedCard).getByText("Created with Qwen3-TTS 1.7B Base")).toBeInTheDocument();
+    expect(within(installedCard).queryByText("Model not installed")).toBeNull();
+
+    const missingCard = screen.getByRole("button", { name: /Cloned Missing/i });
+    expect(within(missingCard).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(missingCard).getByText("Model not installed")).toBeInTheDocument();
+
+    const noModelCard = screen.getByRole("button", { name: /Cloned Without Model/i });
+    expect(within(noModelCard).getByText("Created without a Base Model")).toBeInTheDocument();
+    expect(within(noModelCard).queryByText("Model not installed")).toBeNull();
+
+    const unknownCard = screen.getByRole("button", { name: /Cloned Unknown/i });
+    expect(within(unknownCard).getByText("Created with other/model")).toBeInTheDocument();
+    expect(within(unknownCard).getByText("Model not installed")).toBeInTheDocument();
+
+    // Opening a voice with a missing Model shows the passive status and only activates through settings.
+    fireEvent.click(missingCard);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Created with Qwen3-TTS 0.6B Base")).toBeInTheDocument();
+    expect(within(dialog).getByText("Model not installed")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /Use in Read-Aloud/i }));
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      tts: {
+        providerId: CUSTOM_VOICE_BASE_PROVIDER_ID,
+        modelId: CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+        voiceId: "voice-cloned-missing",
+      },
+    });
+    expect(loadModel).not.toHaveBeenCalled();
+    expect(deleteModelCache).not.toHaveBeenCalled();
   });
 
   it("activates Custom Voice with mock-tts in mock mode and preserves 0.6B model when selected", async () => {

@@ -224,6 +224,8 @@ describe("CustomVoiceStore", () => {
     expect(created.name).toBe("Clara");
     expect(created.source).toBe("cloned");
     expect(created.refText).toBeUndefined();
+    expect(created.createdWith).toBeNull();
+    expect(created.playbackEngine).toBe("qwen3-tts-base");
     expect(created.durationSec).toBe(5);
     expect(ORB_PALETTES).toContain(created.orbPalette);
     expect(created.orbSeed).toBeGreaterThanOrEqual(1.0);
@@ -254,6 +256,11 @@ describe("CustomVoiceStore", () => {
       wavBytes: buildPcmWav({ durationSec: 3.0 }),
     });
     expect(created.orbPalette).toBe("terra");
+    expect(created.createdWith).toEqual({
+      providerId: "qwen3-tts-voice-design",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+    });
+    expect(created.playbackEngine).toBe("qwen3-tts-base");
 
     const updated = store.update({
       id: created.id,
@@ -266,6 +273,8 @@ describe("CustomVoiceStore", () => {
     expect(updated.refText).toBe("Preview sentence.");
     expect(updated.orbPalette).toBe("eucalyptus");
     expect(updated.createdAt).toBe(created.createdAt);
+    expect(updated.createdWith).toEqual(created.createdWith);
+    expect(updated.playbackEngine).toBe("qwen3-tts-base");
 
     // Corrupt / incomplete bundle and symlink escape should be ignored by list()
     const incompleteDir = join(voicesDir, "incomplete-voice");
@@ -301,5 +310,101 @@ describe("CustomVoiceStore", () => {
     rmSync(voicesDir, { recursive: true, force: true });
     expect(store.get("nonexistent")).toBeNull();
     expect(store.delete("nonexistent")).toBe(false);
+  });
+
+  it("records cloned provenance, preserves it on update, and normalizes legacy bundles without rewriting files", () => {
+    const voicesDir = makeVoicesDir();
+    const store = new CustomVoiceStore({ voicesDir });
+    const wavBytes = buildPcmWav({ durationSec: 4.0 });
+
+    const clonedWithModel = store.create({
+      name: "Base Voice",
+      language: "en",
+      source: "cloned",
+      createdWith: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+      },
+      wavBytes,
+    });
+    expect(clonedWithModel.createdWith).toEqual({
+      providerId: "qwen3-tts-base",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+    });
+    expect(clonedWithModel.playbackEngine).toBe("qwen3-tts-base");
+
+    const updatedCloned = store.update({
+      id: clonedWithModel.id,
+      name: "Renamed Base Voice",
+      language: "de",
+      refText: "Transcript.",
+    });
+    expect(updatedCloned.createdWith).toEqual(clonedWithModel.createdWith);
+    expect(updatedCloned.playbackEngine).toBe("qwen3-tts-base");
+
+    // Legacy bundles without provenance or playbackEngine normalize on read without file writes.
+    const legacyDesignedDir = join(voicesDir, "legacy-designed");
+    mkdirSync(legacyDesignedDir, { recursive: true });
+    const legacyDesignedPayload = {
+      id: "legacy-designed",
+      name: "Legacy Designed",
+      language: "en",
+      source: "designed",
+      description: "Old bundle",
+      orbPalette: "sage",
+      orbSeed: 4.2,
+      durationSec: 4,
+      createdAt: "2026-12-17T10:00:00.000Z",
+      updatedAt: "2026-12-17T10:00:00.000Z",
+    };
+    const legacyDesignedPath = join(legacyDesignedDir, "voice.json");
+    const legacyDesignedRaw = JSON.stringify(legacyDesignedPayload, null, 2);
+    writeFileSync(legacyDesignedPath, legacyDesignedRaw, "utf-8");
+    writeFileSync(join(legacyDesignedDir, "reference.wav"), wavBytes);
+
+    const legacyClonedDir = join(voicesDir, "legacy-cloned");
+    mkdirSync(legacyClonedDir, { recursive: true });
+    const legacyClonedPayload = {
+      ...legacyDesignedPayload,
+      id: "legacy-cloned",
+      name: "Legacy Cloned",
+      source: "cloned",
+    };
+    const legacyClonedPath = join(legacyClonedDir, "voice.json");
+    const legacyClonedRaw = JSON.stringify(legacyClonedPayload, null, 2);
+    writeFileSync(legacyClonedPath, legacyClonedRaw, "utf-8");
+    writeFileSync(join(legacyClonedDir, "reference.wav"), wavBytes);
+
+    const listed = store.list();
+    const designed = listed.find((voice) => voice.id === "legacy-designed");
+    const cloned = listed.find((voice) => voice.id === "legacy-cloned");
+    expect(designed?.createdWith).toEqual({
+      providerId: "qwen3-tts-voice-design",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+    });
+    expect(designed?.playbackEngine).toBe("qwen3-tts-base");
+    expect(cloned?.createdWith).toBeNull();
+    expect(cloned?.playbackEngine).toBe("qwen3-tts-base");
+    expect(readFileSync(legacyDesignedPath, "utf-8")).toBe(legacyDesignedRaw);
+    expect(readFileSync(legacyClonedPath, "utf-8")).toBe(legacyClonedRaw);
+
+    const updatedLegacy = store.update({ id: "legacy-designed", name: "Still Designed" });
+    expect(updatedLegacy.createdWith).toEqual(designed?.createdWith);
+    expect(updatedLegacy.playbackEngine).toBe("qwen3-tts-base");
+
+    // Malformed provenance shapes are ignored just like other corrupt bundles.
+    const malformedDir = join(voicesDir, "malformed-provenance");
+    mkdirSync(malformedDir, { recursive: true });
+    writeFileSync(
+      join(malformedDir, "voice.json"),
+      JSON.stringify({
+        ...legacyDesignedPayload,
+        id: "malformed-provenance",
+        createdWith: { providerId: "", modelId: "x" },
+      }),
+      "utf-8",
+    );
+    writeFileSync(join(malformedDir, "reference.wav"), wavBytes);
+    expect(store.get("malformed-provenance")).toBeNull();
   });
 });

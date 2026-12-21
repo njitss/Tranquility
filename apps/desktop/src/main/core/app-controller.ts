@@ -1,5 +1,6 @@
 import {
   type AppSettings,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
   type CancelModelDownloadRequest,
   type CancelModelDownloadResponse,
   type CreateCustomVoiceRequest,
@@ -44,6 +45,7 @@ import {
   type TTSStreamAck,
   type UnloadModelRequest,
   type UpdateCustomVoiceRequest,
+  VOICE_DESIGN_PROVENANCE,
   type VoiceDesignPreviewRequest,
   type VoiceDesignPreviewResponse,
   resolveEffectiveNarrationSettings,
@@ -776,7 +778,14 @@ export class AppController {
   }
 
   async createCustomVoice(request: CreateCustomVoiceRequest): Promise<CustomVoice> {
-    const created = this.requireCustomVoiceStore().create(request);
+    const activeTts = this.settingsStore.get().tts;
+    const createdWith =
+      request.source === "designed"
+        ? VOICE_DESIGN_PROVENANCE
+        : activeTts.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID
+          ? { providerId: CUSTOM_VOICE_BASE_PROVIDER_ID, modelId: activeTts.modelId }
+          : null;
+    const created = this.requireCustomVoiceStore().create({ ...request, createdWith });
     await this.syncWorkerVoices();
     return created;
   }

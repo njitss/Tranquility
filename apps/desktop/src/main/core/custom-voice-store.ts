@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  CUSTOM_VOICE_PLAYBACK_ENGINE,
   type CreateCustomVoiceRequest,
   CreateCustomVoiceRequestSchema,
   type CustomVoice,
@@ -20,6 +21,7 @@ import {
   CustomVoiceSchema,
   type UpdateCustomVoiceRequest,
   UpdateCustomVoiceRequestSchema,
+  VOICE_DESIGN_PROVENANCE,
   pickOrbPaletteAndSeed,
 } from "@tranquility/shared";
 
@@ -275,6 +277,9 @@ export class CustomVoiceStore {
       durationSec,
       createdAt: now,
       updatedAt: now,
+      createdWith:
+        input.source === "designed" ? VOICE_DESIGN_PROVENANCE : (input.createdWith ?? null),
+      playbackEngine: CUSTOM_VOICE_PLAYBACK_ENGINE,
     });
 
     mkdirSync(bundleDir, { recursive: true });

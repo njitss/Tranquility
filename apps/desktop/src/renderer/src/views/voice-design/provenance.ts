@@ -1,0 +1,45 @@
+import {
+  CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
+  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  type CustomVoiceProvenance,
+  type ProviderDescriptor,
+} from "@tranquility/shared";
+
+/**
+ * Returns the Saved Voices provenance label for a Custom Voice's creation Model.
+ */
+export function formatCustomVoiceProvenance(createdWith: CustomVoiceProvenance | null): string {
+  if (!createdWith) {
+    return "Created without a Base Model";
+  }
+  if (createdWith.providerId === CUSTOM_VOICE_DESIGN_PROVIDER_ID) {
+    return "Created with Qwen3-TTS Voice Design";
+  }
+  if (createdWith.providerId === CUSTOM_VOICE_BASE_PROVIDER_ID) {
+    if (createdWith.modelId === CUSTOM_VOICE_BASE_1_7B_MODEL_ID) {
+      return "Created with Qwen3-TTS 1.7B Base";
+    }
+    if (createdWith.modelId === CUSTOM_VOICE_BASE_0_6B_MODEL_ID) {
+      return "Created with Qwen3-TTS 0.6B Base";
+    }
+  }
+  return `Created with ${createdWith.modelId}`;
+}
+
+/**
+ * Returns whether the creation Model linked to a Custom Voice is installed locally.
+ * A Custom Voice without a creation Model has no linked Model to check.
+ */
+export function isCustomVoiceModelInstalled(
+  createdWith: CustomVoiceProvenance | null,
+  providers: readonly ProviderDescriptor[],
+): boolean {
+  if (!createdWith) {
+    return true;
+  }
+  const provider = providers.find((candidate) => candidate.id === createdWith.providerId);
+  const model = provider?.models.find((candidate) => candidate.id === createdWith.modelId);
+  return model?.installed === true;
+}

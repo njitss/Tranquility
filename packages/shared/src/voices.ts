@@ -7,6 +7,26 @@ export const ORB_PALETTES = OrbPaletteSchema.options;
 export const CustomVoiceSourceSchema = z.enum(["designed", "cloned"]);
 export type CustomVoiceSource = z.infer<typeof CustomVoiceSourceSchema>;
 
+export const CUSTOM_VOICE_DESIGN_PROVIDER_ID = "qwen3-tts-voice-design";
+export const CUSTOM_VOICE_DESIGN_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit";
+export const CUSTOM_VOICE_BASE_PROVIDER_ID = "qwen3-tts-base";
+export const CUSTOM_VOICE_BASE_1_7B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit";
+export const CUSTOM_VOICE_BASE_0_6B_MODEL_ID = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit";
+export const CUSTOM_VOICE_PLAYBACK_ENGINE = "qwen3-tts-base";
+
+export const CustomVoiceProvenanceSchema = z
+  .object({
+    providerId: z.string().trim().min(1),
+    modelId: z.string().trim().min(1),
+  })
+  .strict();
+export type CustomVoiceProvenance = z.infer<typeof CustomVoiceProvenanceSchema>;
+
+export const VOICE_DESIGN_PROVENANCE: CustomVoiceProvenance = {
+  providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
+};
+
 export const CustomVoiceIdSchema = z
   .string()
   .min(1)
@@ -61,7 +81,7 @@ export const WavBytesSchema = z
     return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   });
 
-export const CustomVoiceSchema = z.object({
+const CustomVoiceWireSchema = z.object({
   id: CustomVoiceIdSchema,
   name: z.string().trim().min(1),
   language: z.string().trim().min(1),
@@ -73,7 +93,15 @@ export const CustomVoiceSchema = z.object({
   durationSec: z.number().positive(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
+  createdWith: CustomVoiceProvenanceSchema.nullable().optional(),
+  playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE).optional(),
 });
+
+export const CustomVoiceSchema = CustomVoiceWireSchema.transform((voice) => ({
+  ...voice,
+  createdWith: voice.createdWith ?? (voice.source === "designed" ? VOICE_DESIGN_PROVENANCE : null),
+  playbackEngine: voice.playbackEngine ?? CUSTOM_VOICE_PLAYBACK_ENGINE,
+}));
 export type CustomVoice = z.infer<typeof CustomVoiceSchema>;
 
 export const CreateCustomVoiceRequestSchema = z.object({
@@ -84,6 +112,7 @@ export const CreateCustomVoiceRequestSchema = z.object({
   refText: OptionalNormalizedTextSchema,
   orbPalette: OrbPaletteSchema.optional(),
   wavBytes: WavBytesSchema,
+  createdWith: CustomVoiceProvenanceSchema.nullable().optional(),
 });
 export type CreateCustomVoiceRequest = z.infer<typeof CreateCustomVoiceRequestSchema>;
 

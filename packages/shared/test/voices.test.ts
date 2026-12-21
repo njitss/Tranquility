@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  CUSTOM_VOICE_BASE_1_7B_MODEL_ID,
+  CUSTOM_VOICE_BASE_PROVIDER_ID,
+  CUSTOM_VOICE_DESIGN_MODEL_ID,
+  CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+  CUSTOM_VOICE_PLAYBACK_ENGINE,
   CreateCustomVoiceRequestSchema,
   CustomVoiceSchema,
   IPC_CHANNELS,
@@ -56,6 +61,11 @@ describe("@tranquility/shared custom voices contracts", () => {
       updatedAt: "2026-12-17T12:00:00.000Z",
     });
     expect(voice.id).toBe("voice-1");
+    expect(voice.createdWith).toEqual({
+      providerId: CUSTOM_VOICE_DESIGN_PROVIDER_ID,
+      modelId: CUSTOM_VOICE_DESIGN_MODEL_ID,
+    });
+    expect(voice.playbackEngine).toBe(CUSTOM_VOICE_PLAYBACK_ENGINE);
 
     expect(() =>
       CustomVoiceSchema.parse({
@@ -69,6 +79,12 @@ describe("@tranquility/shared custom voices contracts", () => {
         id: "nested/id",
       }),
     ).toThrow();
+
+    expect(CUSTOM_VOICE_DESIGN_PROVIDER_ID).toBe("qwen3-tts-voice-design");
+    expect(CUSTOM_VOICE_DESIGN_MODEL_ID).toBe("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit");
+    expect(CUSTOM_VOICE_BASE_PROVIDER_ID).toBe("qwen3-tts-base");
+    expect(CUSTOM_VOICE_BASE_1_7B_MODEL_ID).toBe("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit");
+    expect(CUSTOM_VOICE_PLAYBACK_ENGINE).toBe("qwen3-tts-base");
 
     const clonedCreate = CreateCustomVoiceRequestSchema.parse({
       name: "  My Cloned Voice ",
@@ -111,6 +127,58 @@ describe("@tranquility/shared custom voices contracts", () => {
       duration_sec: 3.5,
     });
     expect(previewRes.sample_rate).toBe(24000);
+  });
+
+  it("normalizes legacy Custom Voice provenance and playback engine and rejects malformed provenance", () => {
+    const base = {
+      id: "voice-legacy",
+      name: "Legacy Voice",
+      language: "en",
+      orbPalette: "sage",
+      orbSeed: 4.25,
+      durationSec: 5.5,
+      createdAt: "2026-12-17T12:00:00.000Z",
+      updatedAt: "2026-12-17T12:00:00.000Z",
+    };
+
+    const legacyDesigned = CustomVoiceSchema.parse({ ...base, source: "designed" });
+    expect(legacyDesigned.createdWith).toEqual({
+      providerId: "qwen3-tts-voice-design",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+    });
+    expect(legacyDesigned.playbackEngine).toBe("qwen3-tts-base");
+
+    const legacyCloned = CustomVoiceSchema.parse({ ...base, source: "cloned" });
+    expect(legacyCloned.createdWith).toBeNull();
+    expect(legacyCloned.playbackEngine).toBe("qwen3-tts-base");
+
+    const explicitCloned = CustomVoiceSchema.parse({
+      ...base,
+      source: "cloned",
+      createdWith: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+      },
+      playbackEngine: "qwen3-tts-base",
+    });
+    expect(explicitCloned.createdWith).toEqual({
+      providerId: "qwen3-tts-base",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+    });
+
+    for (const malformed of [
+      { createdWith: "qwen3-tts-base" },
+      { createdWith: { providerId: "", modelId: "model" } },
+      { createdWith: { providerId: "provider", modelId: "   " } },
+      { createdWith: { providerId: "provider" } },
+      { createdWith: { providerId: "provider", modelId: "model", extra: true } },
+      { playbackEngine: "qwen3-tts" },
+      { playbackEngine: null },
+    ]) {
+      expect(() =>
+        CustomVoiceSchema.parse({ ...base, source: "designed", ...malformed }),
+      ).toThrow();
+    }
   });
 
   it("exposes Custom Voice and mic permission channels in Zod-free ipc-channels", () => {

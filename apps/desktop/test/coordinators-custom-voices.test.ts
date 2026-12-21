@@ -8,6 +8,102 @@ import {
 afterEach(cleanupControllerHarnessDirs);
 
 describe("Custom Voices coordination", () => {
+  it("records Custom Voice provenance from the active Speech Engine and keeps it immutable on update", async () => {
+    const buildWav = (durationSec = 3.5) => {
+      const dataSize = Math.round(24000 * durationSec) * 2;
+      const buf = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      const writeAscii = (off: number, s: string) => {
+        for (let i = 0; i < s.length; i += 1) bytes[off + i] = s.charCodeAt(i);
+      };
+      writeAscii(0, "RIFF");
+      view.setUint32(4, 36 + dataSize, true);
+      writeAscii(8, "WAVE");
+      writeAscii(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, 24000, true);
+      view.setUint32(28, 48000, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeAscii(36, "data");
+      view.setUint32(40, dataSize, true);
+      return bytes;
+    };
+
+    const { controller } = await createControllerHarness();
+    const wav = buildWav();
+
+    const designed = await controller.createCustomVoice({
+      name: "Designed Voice",
+      language: "en",
+      source: "designed",
+      refText: "Preview sentence.",
+      wavBytes: wav,
+    });
+    expect(designed.createdWith).toEqual({
+      providerId: "qwen3-tts-voice-design",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+    });
+    expect(designed.playbackEngine).toBe("qwen3-tts-base");
+
+    const updatedDesigned = await controller.updateCustomVoice({
+      id: designed.id,
+      name: "Designed Voice Updated",
+      language: "de",
+      description: "Updated description",
+      refText: "Updated transcript",
+      orbPalette: "plum",
+    });
+    expect(updatedDesigned.createdWith).toEqual(designed.createdWith);
+    expect(updatedDesigned.playbackEngine).toBe("qwen3-tts-base");
+
+    await controller.updateSettings({
+      tts: {
+        providerId: "kokoro-tts",
+        modelId: "mlx-community/Kokoro-82M-bf16",
+        voiceId: "af_heart",
+      },
+    });
+    const clonedWithoutBase = await controller.createCustomVoice({
+      name: "Cloned Without Base",
+      language: "en",
+      source: "cloned",
+      wavBytes: wav,
+    });
+    expect(clonedWithoutBase.createdWith).toBeNull();
+    expect(clonedWithoutBase.playbackEngine).toBe("qwen3-tts-base");
+
+    await controller.updateSettings({
+      tts: {
+        providerId: "qwen3-tts-base",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+        voiceId: designed.id,
+      },
+    });
+    const clonedWithBase = await controller.createCustomVoice({
+      name: "Cloned With Base",
+      language: "en",
+      source: "cloned",
+      wavBytes: wav,
+    });
+    expect(clonedWithBase.createdWith).toEqual({
+      providerId: "qwen3-tts-base",
+      modelId: "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit",
+    });
+    expect(clonedWithBase.playbackEngine).toBe("qwen3-tts-base");
+
+    const persisted = controller.listCustomVoices();
+    expect(persisted.find((voice) => voice.id === designed.id)?.createdWith).toEqual(
+      designed.createdWith,
+    );
+    expect(persisted.find((voice) => voice.id === clonedWithBase.id)?.createdWith).toEqual(
+      clonedWithBase.createdWith,
+    );
+  });
+
   it("manages Custom Voices, refreshes worker providers, falls back to Kokoro on active deletion, and requests mic permission", async () => {
     const buildWav = (durationSec = 3.5) => {
       const dataSize = Math.round(24000 * durationSec) * 2;
