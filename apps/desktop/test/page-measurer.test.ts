@@ -229,4 +229,51 @@ describe("page-measurer", () => {
     expect(result.targetPages.first).toBe(2);
     expect(result.targetPages.second).toBe(1);
   });
+
+  it("falls back safely for failed navigation, non-stale scroll errors, invalid screen counts, and missing sections", async () => {
+    const { renderer, events } = makeRenderer();
+    renderer.goTo = async (target) => {
+      const index = typeof target === "object" && target ? target.index : -1;
+      events.push(`goTo:${index}`);
+      if (index === 0) {
+        throw new Error("navigation failed");
+      }
+      const contents = renderer.getContents?.() ?? [];
+      void contents;
+    };
+    renderer.scrollToAnchor = async () => {
+      throw new Error("anchor failed");
+    };
+    const result = await measureBookWithPaginator(
+      renderer,
+      layout,
+      {
+        sections: [{ linear: "yes" }, { linear: "yes" }],
+        resolveHref: () => ({ index: 0, anchor: () => ({ kind: "href" }) }),
+      },
+      [{ key: "toc", kind: "toc", href: "ch1.xhtml" }],
+      { generation: 1 },
+    );
+    expect(result.sectionCounts).toEqual([1, 1]);
+    expect(result.targetPages.toc).toBeUndefined();
+
+    const noSections = makeRenderer();
+    const emptyResult = await measureBookWithPaginator(
+      noSections.renderer,
+      layout,
+      { sections: undefined },
+      [],
+      { generation: 1 },
+    );
+    expect(emptyResult.totalPages).toBe(1);
+
+    const failedScroll = makeRenderer();
+    const book = makeBook();
+    await expect(
+      measureBookWithPaginator(failedScroll.renderer, layout, book, targets, {
+        generation: 1,
+        isStale: () => true,
+      }),
+    ).rejects.toThrow(/stale/i);
+  });
 });

@@ -339,4 +339,43 @@ describe("foliate-helpers", () => {
       }),
     ).toBe(0.25);
   });
+
+  it("handles missing hrefs and progress fallbacks across canonical and legacy screen metrics", () => {
+    const hrefMap = new Map([["ch-1", "ch1.xhtml"]]);
+    expect(resolveChapterIdFromHref(undefined, hrefMap)).toBeNull();
+    expect(resolveChapterIdFromHref("missing.xhtml", new Map())).toBeNull();
+
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        sectionIndex: 1,
+        sectionSizes: [1000, 3000],
+        sectionSize: 3000,
+        totalBookBytes: 4000,
+      }),
+    ).toBe(0.4375);
+
+    expect(
+      computeViewportProgressFraction({
+        screenPage: 2,
+        screenTotal: 4,
+        startFraction: Number.NaN,
+      }),
+    ).toBe(0.25);
+    expect(
+      computeViewportProgressFraction({
+        rendererPage: 2,
+        rendererPages: 4,
+        fraction: Number.NaN,
+      }),
+    ).toBe(0);
+    expect(computeViewportPageMetrics({ locationCurrent: Number.NaN, locationTotal: 5 })).toEqual({
+      chapterCurrentPage: 1,
+      chapterTotalPages: 1,
+      pagesLeftInChapter: 0,
+      currentPage: 1,
+      totalPages: 5,
+    });
+  });
 });

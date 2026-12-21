@@ -1211,4 +1211,84 @@ describe("WebAudioPlaybackHost", () => {
 
     host.dispose();
   });
+
+  it("handles short-sample time stretching, idle completion, same-owner metadata, and cleanup failures", () => {
+    const stretched = timeStretchMonoPcm(new Float32Array([0.25, -0.5, 0.75]), 8000, 2);
+    expect(Array.from(stretched)).toEqual([0.25, 0.75]);
+    expect(timeStretchMonoPcm(new Float32Array(0), 8000, 2)).toHaveLength(0);
+
+    const ctx = new FakeAudioContext();
+    const controls: TTSControlRequest[] = [];
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSession: null,
+      onAck: () => {},
+      onControl: (request) => controls.push(request),
+    });
+    host.setPlaybackConfig({ speed: 1.0, volume: 1.0, nativeSpeed: true, ownerBookId: "book-a" });
+
+    host.handleFrame({
+      event: {
+        type: "completed",
+        session_id: "idle-session",
+        total_sentences: 1,
+        timestamp_ms: 1,
+      },
+    });
+    expect(host.getPlaybackState()).toBe("idle");
+
+    // Same owner keeps the live desired config while updating session capability.
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-a", total_sentences: 2, timestamp_ms: 2 },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 0.5,
+        nativeSpeed: false,
+        ownerBookId: "book-a",
+      },
+    });
+    host.handleFrame({
+      event: { type: "started", session_id: "sess-a", total_sentences: 2, timestamp_ms: 3 },
+      playbackConfig: {
+        speed: 2.0,
+        volume: 0.5,
+        nativeSpeed: false,
+        ownerBookId: "book-a",
+      },
+    });
+    expect(ctx.gainNode.gain.value).toBe(1);
+
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 2,
+        text: "Alpha.",
+        samples: Array.from({ length: 4800 }, () => 0.1),
+      }),
+    );
+    const active = ctx.sources.at(-1);
+    expect(active).toBeDefined();
+    if (active) {
+      active.stop = () => {
+        throw new Error("already stopped");
+      };
+      active.disconnect = () => {
+        throw new Error("disconnect failed");
+      };
+    }
+    host.dispose();
+    expect(controls).toEqual([]);
+
+    // Frames after disposal are ignored.
+    host.handleFrame(
+      makeSentenceFrame({
+        sessionId: "sess-a",
+        index: 0,
+        total: 2,
+        text: "Ignored.",
+        samples: [0.1],
+      }),
+    );
+  });
 });
