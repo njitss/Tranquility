@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Tranquility</title>
+  <meta name="description" content="Tranquility's privacy policy: local-first data storage, optional Cloud Sync, and limited Google Drive access.">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f4ee;
+      --surface: #fffdf9;
+      --text: #2b2925;
+      --muted: #6b655c;
+      --border: #e4ddd1;
+      --accent: #35644d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #171915;
+        --surface: #20241e;
+        --text: #f0ede5;
+        --muted: #b2ac9f;
+        --border: #363b32;
+        --accent: #9ed3b3;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 64px 24px 64px;
+    }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    .back {
+      display: inline-block;
+      margin-bottom: 28px;
+      font-size: 0.95rem;
+      text-decoration: none;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(2rem, 5vw, 2.7rem);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+    }
+    .updated { margin: 0 0 32px; color: var(--muted); font-size: 0.95rem; }
+    section {
+      padding: 24px 0;
+      border-top: 1px solid var(--border);
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 1.12rem;
+      letter-spacing: -0.01em;
+    }
+    p { margin: 0 0 12px; }
+    ul { margin: 0; padding-left: 1.2em; }
+    li + li { margin-top: 8px; }
+    code {
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.9em;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="../">← Tranquility</a>
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated: December 21, 2026</p>
+
+    <p>
+      Tranquility is a local-first desktop application. This policy explains what information the app handles and how your data is protected.
+    </p>
+
+    <section>
+      <h2>Information we collect</h2>
+      <p>
+        Tranquility does not require an account and does not include analytics, advertising, or telemetry. The developer does not operate a server that receives your books, library, recordings, or personal information.
+      </p>
+    </section>
+
+    <section>
+      <h2>Data stored on your device</h2>
+      <ul>
+        <li>Your library, EPUB files, covers, highlights, notes, bookmarks, settings, and reading history are stored locally on your computer.</li>
+        <li>Speech models and speech processing run locally on your device unless you explicitly configure another provider.</li>
+        <li>If you grant macOS permissions such as Microphone, Speech Recognition, or Accessibility, that access is used only to provide the features you enable and can be revoked at any time in System Settings.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Optional Cloud Sync</h2>
+      <p>
+        Cloud Sync is off by default. If you turn it on, Tranquility stores your library data in the sync location you choose so your own devices can stay in step:
+      </p>
+      <ul>
+        <li><strong>Another Folder:</strong> a folder on your computer or a folder you control (including a synced folder).</li>
+        <li><strong>iCloud Drive:</strong> the Tranquility folder inside your own iCloud Drive, managed by Apple under your Apple Account.</li>
+        <li><strong>Google Drive:</strong> described below.</li>
+      </ul>
+      <p>The developer does not receive copies of data synced through your chosen provider.</p>
+    </section>
+
+    <section>
+      <h2>Google Drive access</h2>
+      <p>
+        If you choose <strong>Connect Google Drive</strong>, Tranquility asks Google for the <code>drive.appdata</code> permission. This permission grants access only to a hidden application-specific folder (<code>appDataFolder</code>) owned by Tranquility in your Google Drive. Tranquility cannot see, read, modify, or delete your other Google Drive files, and it does not access your Gmail, contacts, or calendar.
+      </p>
+      <ul>
+        <li>Your Google sign-in happens in your system browser directly with Google; Tranquility never sees your Google password.</li>
+        <li>Access and refresh tokens are stored only on your device in encrypted local storage backed by macOS Keychain.</li>
+        <li>When you disconnect Google Drive, Tranquility revokes its token and removes the stored credentials from your device. Data already saved in your Google Drive app folder is not deleted automatically by disconnecting.</li>
+        <li>Google's handling of your Google Account and Drive data is governed by <a href="https://policies.google.com/privacy">Google's Privacy Policy</a> and the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>We do not sell or share your data</h2>
+      <p>
+        Tranquility does not sell, rent, or share your personal information with third parties for advertising or marketing. Data is transmitted only to the sync provider you explicitly connect or to services you configure yourself.
+      </p>
+    </section>
+
+    <section>
+      <h2>Deleting your data</h2>
+      <ul>
+        <li>You can delete books, notes, highlights, and other content inside Tranquility.</li>
+        <li>You can disconnect Cloud Sync and remove locally stored app data from your device.</li>
+        <li>To delete data Tranquility saved in Google Drive, remove the Tranquility app's access under your Google Account permissions or delete the app's hidden data in Google Drive, or contact the developer below.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Changes to this policy</h2>
+      <p>
+        If this policy changes, the updated version will be posted on this page with a new "Last updated" date.
+      </p>
+    </section>
+
+    <section>
+      <h2>Contact</h2>
+      <p>
+        Questions about privacy or your data? Open an issue at <a href="https://github.com/njitss/Tranquility/issues">github.com/njitss/Tranquility/issues</a> or email <a href="mailto:vdbergsb@gmail.com">vdbergsb@gmail.com</a>.
+      </p>
+    </section>
+
+    <footer>
+      <a href="../">Tranquility</a> · <a href="https://github.com/njitss/Tranquility/issues">Support</a>
+    </footer>
+  </main>
+</body>
+</html>
