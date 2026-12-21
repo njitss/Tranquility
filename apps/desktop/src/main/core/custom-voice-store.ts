@@ -337,7 +337,8 @@ export class CustomVoiceStore {
    * unreferenced local audio for synced tombstones. Missing audio stays pending.
    * Unchanged rows already reconciled by this store instance are skipped so
    * unrelated Library sync changes do not re-read voice projections or re-walk
-   * cleaned tombstones; a new store startup reconciles every row from disk.
+   * cleaned tombstones; a new store startup reconciles every row from disk, and
+   * failed projection recovery clears the cached signature for the next retry.
    */
   reconcileProjections(): CustomVoiceReconcileResult {
     const tombstonedVoiceIds: string[] = [];
@@ -517,18 +518,27 @@ export class CustomVoiceStore {
     }
   }
 
+  private forgetReconciledVoice(voiceId: string): void {
+    this.reconciledActiveSignatures.delete(voiceId);
+    this.reconciledTombstoneSignatures.delete(voiceId);
+  }
+
   private restorePersistedProjection(voiceId: string): void {
     try {
       const stored = this.repository.getStoredCustomVoice(voiceId);
       if (!stored || stored.deletedAt !== null) {
+        this.forgetReconciledVoice(voiceId);
         return;
       }
       this.materializeProjection(
         stored.voice,
         this.repository.readCustomVoiceAudio(stored.voice.id),
       );
+      this.rememberMaterializedProjection(stored);
     } catch {
-      // Best-effort recovery; startup reconciliation retries materializing the persisted row.
+      // Clear cached reconciliation state so the next reconciliation retries this row instead of
+      // trusting a signature whose projection recovery failed after a rolled-back transaction.
+      this.forgetReconciledVoice(voiceId);
     }
   }
 

@@ -16,6 +16,10 @@ import { CustomVoiceStore } from "../src/main/core/custom-voice-store.js";
 import { createTestVoiceWav, writeLegacyVoiceBundle } from "./helpers/custom-voice-fixtures.js";
 import { createSqliteRepositoryHarness } from "./helpers/sqlite-library-repository-fixtures.js";
 
+const expectBytesEqual = (actual: Uint8Array, expected: Uint8Array): void => {
+  expect(Buffer.from(actual).equals(Buffer.from(expected))).toBe(true);
+};
+
 describe("CustomVoiceStore", () => {
   const { openRepository, forgetRepository, cleanup } =
     createSqliteRepositoryHarness("tranquility-voices-");
@@ -278,7 +282,7 @@ describe("CustomVoiceStore", () => {
 
     const bundleDir = join(voicesDir, created.id);
     expect(JSON.parse(readFileSync(join(bundleDir, "voice.json"), "utf-8"))).toEqual(created);
-    expect(readFileSync(join(bundleDir, "reference.wav"))).toEqual(Buffer.from(wavBytes));
+    expectBytesEqual(readFileSync(join(bundleDir, "reference.wav")), wavBytes);
   });
 
   it("updates SQLite and the projection, tombstones deletes, retains shared audio, and guards unsafe paths", async () => {
@@ -344,7 +348,7 @@ describe("CustomVoiceStore", () => {
     expect(store.delete(created.id)).toBe(false);
     expect(existsSync(join(voicesDir, created.id))).toBe(false);
     expect(blobStore.hasVoice(audioSha)).toBe(true);
-    expect(Buffer.from(store.getAudio(second.id))).toEqual(Buffer.from(sharedWav));
+    expectBytesEqual(store.getAudio(second.id), sharedWav);
 
     const inspectDb = new Database(join(userDataDir, "library.db"), { readonly: true });
     try {
@@ -573,11 +577,11 @@ describe("CustomVoiceStore", () => {
       createdWith: null,
       playbackEngine: "qwen3-tts-base",
     });
-    expect(Buffer.from(store.getAudio("legacy-designed"))).toEqual(Buffer.from(designedWav));
-    expect(Buffer.from(store.getAudio("legacy-cloned"))).toEqual(Buffer.from(clonedWav));
+    expectBytesEqual(store.getAudio("legacy-designed"), designedWav);
+    expectBytesEqual(store.getAudio("legacy-cloned"), clonedWav);
     expect(blobStore.hasVoice(createHash("sha256").update(designedWav).digest("hex"))).toBe(true);
     expect(JSON.parse(readFileSync(designed.voiceJsonPath, "utf-8"))).toEqual(listedDesigned);
-    expect(readFileSync(designed.wavPath)).toEqual(Buffer.from(designedWav));
+    expectBytesEqual(readFileSync(designed.wavPath), designedWav);
     expect(existsSync(outside.voiceJsonPath)).toBe(true);
     expect(await repo.getNarrationSettings(book.id)).toMatchObject({
       voiceId: "legacy-designed",
@@ -655,17 +659,17 @@ describe("CustomVoiceStore", () => {
     corruptedWav[100] = (corruptedWav[100] ?? 0) ^ 0xff;
     writeFileSync(cloned.wavPath, corruptedWav);
     new CustomVoiceStore({ voicesDir, repository: reopened.repo });
-    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+    expectBytesEqual(readFileSync(cloned.wavPath), clonedWav);
 
     rmSync(cloned.wavPath);
     new CustomVoiceStore({ voicesDir, repository: reopened.repo });
     expect(existsSync(cloned.wavPath)).toBe(true);
-    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+    expectBytesEqual(readFileSync(cloned.wavPath), clonedWav);
 
     rmSync(cloned.bundleDir, { recursive: true, force: true });
     new CustomVoiceStore({ voicesDir, repository: reopened.repo });
     expect(JSON.parse(readFileSync(cloned.voiceJsonPath, "utf-8"))).toEqual(listedCloned);
-    expect(readFileSync(cloned.wavPath)).toEqual(Buffer.from(clonedWav));
+    expectBytesEqual(readFileSync(cloned.wavPath), clonedWav);
   });
 
   it("keeps SQLite, blob store, and projection coherent when projection writes or removals fail", async () => {
@@ -776,9 +780,130 @@ describe("CustomVoiceStore", () => {
     expect(() => store.reconcileProjections()).not.toThrow();
   });
 
+  it("invalidates the projection cache when rollback recovery fails so later reconciliation repairs", async () => {
+    const { store, repo, voicesDir } = await openStore();
+    const wavBytes = createTestVoiceWav({ durationSec: 3 });
+    const created = store.create({
+      name: "Rollback Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const projectionDir = join(voicesDir, created.id);
+    expect(existsSync(join(projectionDir, "voice.json"))).toBe(true);
+
+    const deleteSpy = vi
+      .spyOn(repo, "deleteCustomVoiceRecord")
+      .mockImplementation((voiceId, onBeforeCommit) => {
+        if (voiceId !== created.id) {
+          return false;
+        }
+        const stored = repo.getStoredCustomVoice(created.id);
+        if (!stored) {
+          throw new Error("Expected stored Custom Voice");
+        }
+        const deletedAt = new Date(Date.parse(stored.voice.updatedAt) + 1000).toISOString();
+        onBeforeCommit?.({ ...stored, deletedAt });
+        throw new Error("simulated rollback");
+      });
+    const recoveryFailureSpy = vi.spyOn(repo, "readCustomVoiceAudio").mockImplementationOnce(() => {
+      throw new Error("simulated recovery failure");
+    });
+    try {
+      expect(() => store.delete(created.id)).toThrow("simulated rollback");
+      expect(existsSync(projectionDir)).toBe(false);
+    } finally {
+      deleteSpy.mockRestore();
+      recoveryFailureSpy.mockRestore();
+    }
+
+    expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [] });
+    expect(JSON.parse(readFileSync(join(projectionDir, "voice.json"), "utf-8"))).toEqual(created);
+    expectBytesEqual(readFileSync(join(projectionDir, "reference.wav")), wavBytes);
+  });
+
+  it("reconciles tombstone to active resurrection and re-deletion with cache transitions", async () => {
+    const { store, repo, blobStore, voicesDir } = await openStore();
+    const wavBytes = createTestVoiceWav({ durationSec: 3 });
+    const created = store.create({
+      name: "Revived Voice",
+      language: "en",
+      source: "cloned",
+      wavBytes,
+    });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
+    const records = repo.exportSyncRecords();
+    const active = records.voices.find((record) => record.id === created.id);
+    if (!active) {
+      throw new Error("Expected created Custom Voice in sync records.");
+    }
+    const tombstoneAt = new Date(Date.parse(active.updatedAt) + 1000).toISOString();
+    expect(
+      repo.writeSyncMerge({
+        ...records,
+        voices: records.voices.map((record) =>
+          record.id === created.id
+            ? {
+                ...record,
+                updatedAt: tombstoneAt,
+                deletedAt: tombstoneAt,
+                deviceId: "remote-device",
+              }
+            : record,
+        ),
+      }),
+    ).toBe(true);
+    expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [created.id] });
+    expect(existsSync(join(voicesDir, created.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+
+    blobStore.putVoiceBytes(wavBytes);
+    const resurrectedAt = new Date(Date.parse(tombstoneAt) + 1000).toISOString();
+    const afterTombstone = repo.exportSyncRecords();
+    expect(
+      repo.writeSyncMerge({
+        ...afterTombstone,
+        voices: afterTombstone.voices.map((record) =>
+          record.id === created.id
+            ? {
+                ...record,
+                name: "Revived Voice Again",
+                updatedAt: resurrectedAt,
+                deletedAt: null,
+                deviceId: "remote-device",
+              }
+            : record,
+        ),
+      }),
+    ).toBe(true);
+    expect(store.get(created.id)?.name).toBe("Revived Voice Again");
+    expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [] });
+    expect(
+      JSON.parse(readFileSync(join(voicesDir, created.id, "voice.json"), "utf-8")),
+    ).toMatchObject({ id: created.id, name: "Revived Voice Again" });
+    expectBytesEqual(readFileSync(join(voicesDir, created.id, "reference.wav")), wavBytes);
+
+    const redeleteAt = new Date(Date.parse(resurrectedAt) + 1000).toISOString();
+    const afterResurrection = repo.exportSyncRecords();
+    expect(
+      repo.writeSyncMerge({
+        ...afterResurrection,
+        voices: afterResurrection.voices.map((record) =>
+          record.id === created.id
+            ? { ...record, updatedAt: redeleteAt, deletedAt: redeleteAt, deviceId: "remote-device" }
+            : record,
+        ),
+      }),
+    ).toBe(true);
+    expect(store.reconcileProjections()).toEqual({ tombstonedVoiceIds: [created.id] });
+    expect(existsSync(join(voicesDir, created.id))).toBe(false);
+    expect(blobStore.hasVoice(audioSha)).toBe(false);
+  });
+
   it("skips re-reading unchanged projections on repeated reconciliation while repairing changes, startup damage, and tombstones", async () => {
     const { store, repo, voicesDir } = await openStore();
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 3 });
+    const audioSha = createHash("sha256").update(wavBytes).digest("hex");
     const voice = store.create({
       name: "Cached Projection",
       language: "en",
@@ -792,7 +917,7 @@ describe("CustomVoiceStore", () => {
 
     // An unrelated reconciliation of the same persisted row does not rehash or rewrite the projection.
     store.reconcileProjections();
-    expect(readFileSync(wavPath)).toEqual(damagedWav);
+    expectBytesEqual(readFileSync(wavPath), damagedWav);
 
     // A synced change to the row repairs metadata and audio from authoritative storage.
     const records = repo.exportSyncRecords();
@@ -818,14 +943,14 @@ describe("CustomVoiceStore", () => {
     expect(
       JSON.parse(readFileSync(join(voicesDir, voice.id, "voice.json"), "utf-8")),
     ).toMatchObject({ name: "Synced Rename", updatedAt: syncedUpdatedAt });
-    expect(readFileSync(wavPath)).toEqual(Buffer.from(wavBytes));
+    expectBytesEqual(readFileSync(wavPath), wavBytes);
 
     // A fresh store startup verifies every projection from disk and repairs damage.
     const damagedAgain = Buffer.from(readFileSync(wavPath));
     damagedAgain[100] = (damagedAgain[100] ?? 0) ^ 0xff;
     writeFileSync(wavPath, damagedAgain);
     new CustomVoiceStore({ voicesDir, repository: repo });
-    expect(readFileSync(wavPath)).toEqual(Buffer.from(wavBytes));
+    expectBytesEqual(readFileSync(wavPath), wavBytes);
 
     const cleanupSpy = vi.spyOn(repo, "deleteUnreferencedCustomVoiceAudio");
     expect(repo.deleteCustomVoiceRecord(voice.id)).toBe(true);
@@ -833,6 +958,7 @@ describe("CustomVoiceStore", () => {
 
     expect(store.reconcileProjections().tombstonedVoiceIds).toEqual([voice.id]);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
+    expect(cleanupSpy).toHaveBeenCalledWith(audioSha);
     expect(store.reconcileProjections().tombstonedVoiceIds).toEqual([voice.id]);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
   });

@@ -1085,24 +1085,6 @@ function validateArchiveFacts(params: {
       throw new BackupValidationFailure("extra-blob", "The backup contains an unreferenced file.");
     }
   }
-  for (const blob of manifest.blobs) {
-    if (blob.kind !== "voice") {
-      continue;
-    }
-    const fact = params.blobFacts.get(blob.path);
-    if (!fact?.buffer) {
-      throw new BackupValidationFailure("corrupt-archive", GENERIC_CORRUPT_MESSAGE);
-    }
-    try {
-      validateCustomVoiceWav(fact.buffer);
-    } catch {
-      throw new BackupValidationFailure(
-        "invalid-voice-audio",
-        "The backup contains an invalid Custom Voice audio file.",
-      );
-    }
-  }
-
   return {
     manifest,
     records,
@@ -1272,8 +1254,28 @@ async function processLibraryBackupArchive(
       } else if (classification.type === "records") {
         recordsFact = fact;
       } else {
+        let blobFact: ArchiveEntryFact = fact;
+        if (classification.kind === "voice") {
+          try {
+            if (!fact.buffer) {
+              throw new Error("Missing voice audio bytes.");
+            }
+            validateCustomVoiceWav(fact.buffer);
+          } catch {
+            throw new BackupValidationFailure(
+              "invalid-voice-audio",
+              "The backup contains an invalid Custom Voice audio file.",
+            );
+          }
+          // Validate one voice entry at a time without retaining audio bytes for the whole archive.
+          blobFact = {
+            bytes: fact.bytes,
+            sha256: fact.sha256,
+            ...(fact.tempPath ? { tempPath: fact.tempPath } : {}),
+          };
+        }
         blobFacts.set(entry.fileName, {
-          ...fact,
+          ...blobFact,
           kind: classification.kind,
           sha256FromPath: classification.sha256,
           ...(classification.ext ? { ext: classification.ext } : {}),

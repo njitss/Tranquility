@@ -69,6 +69,10 @@ const emptySeed = {
   bookmarks: [],
 };
 
+const expectBytesEqual = (actual: Uint8Array, expected: Uint8Array): void => {
+  expect(Buffer.from(actual).equals(Buffer.from(expected))).toBe(true);
+};
+
 describe("Library backup Custom Voices", () => {
   const tempDirs: string[] = [];
   const repos: SqliteLibraryRepository[] = [];
@@ -146,7 +150,7 @@ describe("Library backup Custom Voices", () => {
   it("exports active Custom Voice records and deduplicated audio blobs in a format-6 archive", async () => {
     const { repo } = await openRepo();
     const sharedWav = createTestVoiceWav({ durationSec: 4, noise: true });
-    const retiredWav = createTestVoiceWav({ durationSec: 5, noise: true });
+    const retiredWav = createTestVoiceWav({ durationSec: 3 });
     const sharedSha = sha256(sharedWav);
 
     insertVoice(
@@ -207,7 +211,7 @@ describe("Library backup Custom Voices", () => {
         bytes: sharedWav.byteLength,
       },
     ]);
-    expect(voiceEntry.data).toEqual(Buffer.from(sharedWav));
+    expectBytesEqual(voiceEntry.data, sharedWav);
 
     const records = LibraryBackupRecordsSchema.parse(
       JSON.parse(recordsEntry.data.toString("utf8")),
@@ -260,12 +264,12 @@ describe("Library backup Custom Voices", () => {
     if (!stagedVoice) {
       throw new Error("Expected staged voice blob");
     }
-    expect(readFileSync(stagedVoice.path)).toEqual(Buffer.from(sharedWav));
+    expectBytesEqual(readFileSync(stagedVoice.path), sharedWav);
   });
 
   it("aborts export with pending-blobs when an active Custom Voice audio blob is missing", async () => {
     const { repo, blobStore } = await openRepo();
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const audioSha = sha256(wavBytes);
     insertVoice(repo, makeArchiveVoice("voice-missing-audio", audioSha), wavBytes);
     rmSync(blobStore.getVoicePath(audioSha));
@@ -291,7 +295,7 @@ describe("Library backup Custom Voices", () => {
 
   it("validates voice blob manifest entries and rejects missing, unreferenced, malformed, and traversal voice data", async () => {
     const dir = createTempDir();
-    const voiceWav = Buffer.from(createTestVoiceWav({ durationSec: 4, noise: true }));
+    const voiceWav = Buffer.from(createTestVoiceWav({ durationSec: 4 }));
     const voiceSha = sha256(voiceWav);
     const activeVoice = makeArchiveVoice("voice-archive", voiceSha);
     const parts = makeParts({ records: makeRecords({ voices: [activeVoice] }) });
@@ -361,7 +365,7 @@ describe("Library backup Custom Voices", () => {
       reason: "invalid-manifest",
     });
 
-    const unreferencedWav = Buffer.from("unreferenced-voice-wav-bytes");
+    const unreferencedWav = Buffer.from(createTestVoiceWav({ durationSec: 3 }));
     const unreferencedSha = sha256(unreferencedWav);
     const extraVoiceManifest = {
       ...parts.manifest,
@@ -552,8 +556,8 @@ describe("Library backup Custom Voices", () => {
       const projectionDir = join(voicesDir, voiceId);
       const projected = JSON.parse(readFileSync(join(projectionDir, "voice.json"), "utf8"));
       expect(projected).toEqual(voiceStore.get(voiceId));
-      expect(readFileSync(join(projectionDir, "reference.wav"))).toEqual(Buffer.from(sharedWav));
-      expect(Buffer.from(voiceStore.getAudio(voiceId))).toEqual(Buffer.from(sharedWav));
+      expectBytesEqual(readFileSync(join(projectionDir, "reference.wav")), sharedWav);
+      expectBytesEqual(voiceStore.getAudio(voiceId), sharedWav);
     }
 
     const retiredRestored = requireVoice(restoredRecords.voices, "voice-retired");
@@ -583,7 +587,7 @@ describe("Library backup Custom Voices", () => {
     const target = await openRepo();
     const voicesDir = join(target.userDataDir, "voices");
     const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const audioSha = sha256(wavBytes);
     const localVoice = voiceStore.create({
       name: "Surviving Voice",
@@ -675,7 +679,7 @@ describe("Library backup Custom Voices", () => {
     const target = await openRepo();
     const voicesDir = join(target.userDataDir, "voices");
     const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const localVoice = voiceStore.create({
       name: "Untouched Voice",
       language: "en",
@@ -797,7 +801,7 @@ describe("Library backup Custom Voices", () => {
       const target = await openRepo();
       const voicesDir = join(target.userDataDir, "voices");
       const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-      const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+      const wavBytes = createTestVoiceWav({ durationSec: 4 });
       const localVoice = voiceStore.create({
         name: `${scenario.label} Active Voice`,
         language: "en",
@@ -899,7 +903,7 @@ describe("Library backup Custom Voices", () => {
     const target = await openRepo();
     const voicesDir = join(target.userDataDir, "voices");
     const voiceStore = new CustomVoiceStore({ voicesDir, repository: target.repo });
-    const wavBytes = createTestVoiceWav({ durationSec: 4, noise: true });
+    const wavBytes = createTestVoiceWav({ durationSec: 4 });
     const localVoice = voiceStore.create({
       name: "Untouched Voice",
       language: "en",

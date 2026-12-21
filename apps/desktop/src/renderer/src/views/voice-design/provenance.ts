@@ -49,10 +49,10 @@ export function isCustomVoiceModelInstalled(
   if (!availability) {
     return null;
   }
+  if (availability.mockMode === true) {
+    return null;
+  }
   if (createdWith.providerId === CUSTOM_VOICE_DESIGN_PROVIDER_ID) {
-    if (availability.mockMode === true) {
-      return null;
-    }
     return availability.voiceDesignModelInstalled ?? null;
   }
   const provider = availability.providers.find(
