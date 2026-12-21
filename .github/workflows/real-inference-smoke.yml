@@ -1,0 +1,59 @@
+# Non-blocking nightly/manual real-inference smoke test.
+#
+# PR-gating E2E stays in mock mode (ci.yml). This workflow is intentionally separate and
+# runs only on a schedule or manual dispatch so real local speech engines and model setup
+# never become a required pull-request check. It uploads worker logs and result.json on
+# success or failure, and the smoke script exits nonzero with a log tail on failure.
+
+name: Real inference smoke
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-inference-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-inference-smoke:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Prepare smoke artifacts directory
+        run: mkdir -p "$GITHUB_WORKSPACE/artifacts/real-inference-smoke"
+
+      - name: Sync inference dependencies
+        run: uv sync --directory services/inference
+
+      - name: Build Apple System Voices helper
+        run: |
+          set -euo pipefail
+          mkdir -p services/inference/bin
+          swiftc -O services/inference/native/tranquility-avspeech.swift \
+            -o services/inference/bin/tranquility-avspeech
+          chmod +x services/inference/bin/tranquility-avspeech
+
+      - name: Run real-inference smoke
+        run: |
+          set -euo pipefail
+          uv run --no-sync --directory services/inference \
+            python scripts/real_inference_smoke.py \
+            --artifact-dir "$GITHUB_WORKSPACE/artifacts/real-inference-smoke" \
+            --tts-provider apple-tts
+
+      - name: Upload real-inference smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-inference-smoke
+          path: ${{ github.workspace }}/artifacts/real-inference-smoke
+          if-no-files-found: warn
