@@ -2,6 +2,7 @@ import type {
   SyncBookRecord,
   SyncBookmarkRecord,
   SyncCollectionRecord,
+  SyncCustomVoiceRecord,
   SyncHighlightPaletteRecord,
   SyncHighlightRecord,
   SyncNoteRecord,
@@ -27,6 +28,7 @@ const emptyRecords = (): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 const makeBook = (
@@ -103,6 +105,30 @@ const makePalette = (
   updatedAt: "2000-01-01T00:00:00.000Z",
   deletedAt: null,
   deviceId: "00000000-0000-0000-0000-000000000000",
+  ...overrides,
+});
+
+const makeVoice = (
+  overrides: Partial<SyncCustomVoiceRecord> & Pick<SyncCustomVoiceRecord, "id">,
+): SyncCustomVoiceRecord => ({
+  name: "Calm Clara",
+  language: "en",
+  source: "designed",
+  description: "Warm studio voice",
+  refText: "Good evening.",
+  orbPalette: "sage",
+  orbSeed: 4.2,
+  durationSec: 7,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base",
+  audioSha256: REAL_SHA,
+  updatedAt: "2026-12-17T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: "device-a",
   ...overrides,
 });
 
@@ -509,7 +535,78 @@ describe("pure sync record merge", () => {
       pronunciationEntries: [],
       narrationSettings: [],
       spokenPlaces: [],
+      voices: [],
     });
+  });
+
+  it("merges Custom Voice metadata with whole-record LWW, tombstones, and preserved provenance", () => {
+    const local = emptyRecords();
+    local.voices = [
+      makeVoice({ id: "voice-1", name: "Local Name", updatedAt: "2026-12-17T10:00:00.000Z" }),
+    ];
+    const remote = emptyRecords();
+    remote.voices = [
+      makeVoice({
+        id: "voice-1",
+        name: "Remote Tombstone",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+        deletedAt: "2026-12-18T10:00:00.000Z",
+        deviceId: "device-b",
+      }),
+      makeVoice({
+        id: "voice-2",
+        name: "Cloned Remote",
+        source: "cloned",
+        createdWith: null,
+        description: undefined,
+        refText: undefined,
+        orbPalette: "plum",
+        orbSeed: 9.5,
+        audioSha256: "c".repeat(64),
+        deviceId: "device-b",
+      }),
+    ];
+    const merged = mergeSyncRecords([local, remote]);
+    expect(merged.voices).toHaveLength(2);
+    expect(merged.voices[0]).toMatchObject({
+      id: "voice-1",
+      name: "Remote Tombstone",
+      deletedAt: "2026-12-18T10:00:00.000Z",
+      createdWith: {
+        providerId: "qwen3-tts-voice-design",
+        modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      },
+      playbackEngine: "qwen3-tts-base",
+      audioSha256: REAL_SHA,
+      deviceId: "device-b",
+    });
+    expect(merged.voices[1]).toMatchObject({
+      id: "voice-2",
+      source: "cloned",
+      createdWith: null,
+      playbackEngine: "qwen3-tts-base",
+      audioSha256: "c".repeat(64),
+    });
+
+    const equalTimeTombstone = makeVoice({
+      id: "voice-1",
+      name: "Equal Time Tombstone",
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      deletedAt: "2026-12-18T10:00:00.000Z",
+      deviceId: "device-z",
+    });
+    const equalTimeLive = makeVoice({
+      id: "voice-1",
+      name: "Equal Time Live",
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      deviceId: "device-a",
+    });
+    expect(
+      mergeSyncRecords([
+        { ...emptyRecords(), voices: [equalTimeTombstone] },
+        { ...emptyRecords(), voices: [equalTimeLive] },
+      ]).voices[0],
+    ).toEqual(equalTimeLive);
   });
 
   it("treats missing legacy v1/v2 Collection parentId as null during merge", () => {
@@ -798,6 +895,7 @@ describe("pure sync record merge", () => {
     const merged = mergeSyncRecords([orphanSet]);
     expect(merged).toEqual({
       ...orphanSet,
+      voices: [],
       bookCollections: [...orphanSet.bookCollections].sort((a, b) => (a.id < b.id ? -1 : 1)),
     });
     expect(merged.books).toEqual([]);

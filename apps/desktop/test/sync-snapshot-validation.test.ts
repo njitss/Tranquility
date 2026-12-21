@@ -16,9 +16,11 @@ import {
   createFakeStorage,
   emptyRecords,
   legacyV3SnapshotRecords,
+  legacyV5SnapshotRecords,
   makeBook,
   makeCollection,
   makeSnapshot,
+  makeVoice,
 } from "./helpers/sync-snapshot-fixtures.js";
 
 describe("sync snapshot validation", () => {
@@ -270,12 +272,60 @@ describe("sync snapshot validation", () => {
     if (parsedV4.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsedV4.snapshot.formatVersion).toBe(5);
+    expect(parsedV4.snapshot.formatVersion).toBe(6);
     expect(parsedV4.snapshot.records.collections[0]?.parentId).toBeNull();
     expect(parsedV4.snapshot.records.highlightPalette).toEqual([]);
     expect(SyncSnapshotSchema.parse(JSON.parse(JSON.stringify(parsedV4.snapshot)))).toEqual(
       parsedV4.snapshot,
     );
+  });
+
+  it("skips malformed v6 Custom Voice records safely while preserving provenance, tombstones, and v5 compatibility", () => {
+    const validVoice = makeVoice({
+      id: "voice-valid",
+      deviceId: DEVICE_B,
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      deletedAt: "2026-12-18T10:00:00.000Z",
+    });
+    const snapshot = makeSnapshot(
+      { writerDeviceId: DEVICE_B },
+      {
+        voices: [
+          validVoice,
+          { ...makeVoice({ id: "../bad", deviceId: DEVICE_B }) },
+          { ...makeVoice({ id: "voice-bad-audio", deviceId: DEVICE_B }), audioSha256: "nope" },
+          { ...makeVoice({ id: "voice-bad-engine", deviceId: DEVICE_B }), playbackEngine: "x" },
+          { ...makeVoice({ id: "voice-extra", deviceId: DEVICE_B }), extra: true },
+        ],
+      },
+    );
+    const parsed = parseSyncSnapshotText(JSON.stringify(snapshot), {
+      expectedWriterDeviceId: DEVICE_B,
+    });
+    expect(parsed.status).toBe("valid");
+    if (parsed.status !== "valid") {
+      throw new Error("Expected valid snapshot");
+    }
+    expect(parsed.snapshot.formatVersion).toBe(6);
+    expect(parsed.snapshot.records.voices).toEqual([validVoice]);
+    expect(parsed.skippedRecordCount).toBe(4);
+    expect(parsed.skippedRecordsByEntity).toEqual({ voices: 4 });
+
+    const withoutVoices = { ...snapshot, records: legacyV5SnapshotRecords() };
+    expect(parseSyncSnapshotText(JSON.stringify(withoutVoices))).toMatchObject({
+      status: "invalid",
+      reason: "invalid-schema",
+    });
+    const v5Snapshot = { ...withoutVoices, formatVersion: 5 };
+    const parsedV5 = parseSyncSnapshotText(JSON.stringify(v5Snapshot), {
+      expectedWriterDeviceId: DEVICE_B,
+    });
+    expect(parsedV5.status).toBe("valid");
+    if (parsedV5.status !== "valid") {
+      throw new Error("Expected valid v5 snapshot");
+    }
+    expect(parsedV5.snapshot.formatVersion).toBe(5);
+    expect("voices" in parsedV5.snapshot.records).toBe(false);
   });
 
   it("round-trips Collection icons in v5 snapshots and leaves legacy fixture icons unset", () => {
@@ -303,7 +353,7 @@ describe("sync snapshot validation", () => {
     if (parsed.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsed.snapshot.formatVersion).toBe(5);
+    expect(parsed.snapshot.formatVersion).toBe(6);
     expect(parsed.snapshot.records.collections.map((collection) => collection.icon)).toEqual([
       { kind: "lucide", name: "book-open", color: "#3a7d44" },
       { kind: "emoji", emoji: "📚" },
@@ -347,7 +397,7 @@ describe("sync snapshot validation", () => {
     if (parsed.status !== "valid") {
       throw new Error("Expected valid snapshot");
     }
-    expect(parsed.snapshot.formatVersion).toBe(5);
+    expect(parsed.snapshot.formatVersion).toBe(6);
     expect(
       parsed.snapshot.records.collections.map(({ id, parentId, deletedAt }) => ({
         id,
@@ -804,13 +854,13 @@ describe("sync snapshot validation", () => {
 
     const blocked = scanSyncSnapshots([
       { fileName: `${DEVICE_A}.json`, content: fileA },
-      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 6 }) },
+      { fileName: `${DEVICE_B}.json`, content: JSON.stringify({ formatVersion: 7 }) },
     ]);
     expect(blocked.status).toBe("newer-format");
     if (blocked.status !== "newer-format") {
       throw new Error("Expected newer format block");
     }
-    expect(blocked.formatVersion).toBe(6);
+    expect(blocked.formatVersion).toBe(7);
 
     const noValidFiles = scanSyncSnapshots([
       { fileName: ".hidden.json", content: fileA },

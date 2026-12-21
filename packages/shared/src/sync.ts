@@ -22,6 +22,13 @@ import {
   PronunciationRespellingSchema,
   pronunciationEntryId,
 } from "./pronunciation.js";
+import {
+  CUSTOM_VOICE_PLAYBACK_ENGINE,
+  CustomVoiceIdSchema,
+  CustomVoiceProvenanceSchema,
+  CustomVoiceSourceSchema,
+  OrbPaletteSchema,
+} from "./voices.js";
 
 export const SYNC_ENTITY_NAMES = [
   "books",
@@ -34,6 +41,7 @@ export const SYNC_ENTITY_NAMES = [
   "pronunciationEntries",
   "narrationSettings",
   "spokenPlaces",
+  "voices",
 ] as const;
 export const SyncEntityNameSchema = z.enum(SYNC_ENTITY_NAMES);
 export type SyncEntityName = z.infer<typeof SyncEntityNameSchema>;
@@ -276,6 +284,26 @@ export const SyncPronunciationEntryRecordSchema = z
   });
 export type SyncPronunciationEntryRecord = z.infer<typeof SyncPronunciationEntryRecordSchema>;
 
+export const SyncCustomVoiceRecordSchema = z
+  .object({
+    id: CustomVoiceIdSchema,
+    name: z.string().min(1),
+    language: z.string().min(1),
+    source: CustomVoiceSourceSchema,
+    description: z.string().min(1).optional(),
+    refText: z.string().min(1).optional(),
+    orbPalette: OrbPaletteSchema,
+    orbSeed: z.number().min(1.0).max(12.0),
+    durationSec: z.number().positive(),
+    createdAt: SyncTimestampSchema,
+    createdWith: CustomVoiceProvenanceSchema.nullable(),
+    playbackEngine: z.literal(CUSTOM_VOICE_PLAYBACK_ENGINE),
+    audioSha256: SyncSha256Schema,
+    ...SyncRecordMetadataSchema.shape,
+  })
+  .strict();
+export type SyncCustomVoiceRecord = z.infer<typeof SyncCustomVoiceRecordSchema>;
+
 function exceedsPronunciationScopeCap(
   entries: readonly Pick<SyncPronunciationEntryRecord, "bookId" | "deletedAt">[],
 ): boolean {
@@ -305,6 +333,7 @@ export const SyncRecordsSchema = z
     pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
     narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
     spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+    voices: z.array(SyncCustomVoiceRecordSchema).default([]),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -318,7 +347,7 @@ export const SyncRecordsSchema = z
   });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 5;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 6;
 
 const snapshotEntitySchemas = {
   books: z.array(SyncBookRecordSchema),
@@ -460,8 +489,38 @@ export const SyncSnapshotRecordsV5Schema = z
     }
   });
 export type SyncSnapshotRecordsV5 = z.infer<typeof SyncSnapshotRecordsV5Schema>;
-export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV5Schema;
-export type SyncSnapshotRecords = SyncSnapshotRecordsV5;
+
+/**
+ * Snapshot format v6 adds required Custom Voice records (active and tombstoned)
+ * to the v5 shape. Older snapshot versions remain readable without voices.
+ */
+export const SyncSnapshotRecordsV6Schema = z
+  .object({
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
+    highlightPalette: HighlightPaletteRecordsArraySchema,
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+    voices: z.array(SyncCustomVoiceRecordSchema),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
+    }
+  });
+export type SyncSnapshotRecordsV6 = z.infer<typeof SyncSnapshotRecordsV6Schema>;
+export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV6Schema;
+export type SyncSnapshotRecords = SyncSnapshotRecordsV6;
 
 export const SyncSnapshotV1Schema = z
   .object({
@@ -518,12 +577,24 @@ export const SyncSnapshotV5Schema = z
   .strict();
 export type SyncSnapshotV5 = z.infer<typeof SyncSnapshotV5Schema>;
 
+export const SyncSnapshotV6Schema = z
+  .object({
+    formatVersion: z.literal(6),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsV6Schema,
+  })
+  .strict();
+export type SyncSnapshotV6 = z.infer<typeof SyncSnapshotV6Schema>;
+
 export const SyncSnapshotSchema = z.discriminatedUnion("formatVersion", [
   SyncSnapshotV1Schema,
   SyncSnapshotV2Schema,
   SyncSnapshotV3Schema,
   SyncSnapshotV4Schema,
   SyncSnapshotV5Schema,
+  SyncSnapshotV6Schema,
 ]);
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 

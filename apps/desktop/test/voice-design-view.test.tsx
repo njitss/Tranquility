@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type AppSettings,
   CUSTOM_VOICE_BASE_0_6B_MODEL_ID,
@@ -933,5 +933,41 @@ describe("VoiceDesignView & SavedVoiceModal (Stitch Voice Design — B parity)",
       "Custom Voice delete bridge is unavailable.",
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("refreshes Saved Voices when a synced Library change arrives", async () => {
+    const syncedVoice = createTestCustomVoice({
+      id: "voice-synced",
+      name: "Synced Voice",
+    });
+    let libraryListener: ((event: { kind: string }) => void) | null = null;
+    const listCustomVoices = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([syncedVoice]);
+    const { bridge } = createTestVoiceDesignBridge({
+      overrides: {
+        listCustomVoices,
+        onLibraryChanged: vi.fn((listener) => {
+          libraryListener = listener;
+          return () => {};
+        }),
+      },
+    });
+
+    render(
+      <VoiceDesignView
+        bridge={bridge}
+        settings={DEFAULT_APP_SETTINGS}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(listCustomVoices).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole("button", { name: /Synced Voice/i })).toBeNull();
+
+    await act(async () => {
+      libraryListener?.({ kind: "library" });
+    });
+    expect(await screen.findByRole("button", { name: /Synced Voice/i })).toBeInTheDocument();
+    expect(listCustomVoices).toHaveBeenCalledTimes(2);
   });
 });

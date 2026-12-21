@@ -11,11 +11,13 @@ import {
   PartialAppSettingsSchema,
   RemoteBooksResultSchema,
   SYNC_ENTITY_NAMES,
+  SYNC_SNAPSHOT_FORMAT_VERSION,
   SyncBookCollectionRecordSchema,
   SyncBookRecordSchema,
   SyncBookmarkRecordSchema,
   SyncCollectionRecordSchema,
   SyncConnectResultSchema,
+  SyncCustomVoiceRecordSchema,
   SyncDeviceIdSchema,
   SyncErrorReasonSchema,
   SyncFolderCandidateSchema,
@@ -125,6 +127,28 @@ const baseNote = {
   deviceId: "device-local",
 };
 
+const baseVoice = {
+  id: "voice-1",
+  name: "Calm Clara",
+  language: "en",
+  source: "designed" as const,
+  description: "Warm studio voice",
+  refText: "Good evening.",
+  orbPalette: "sage" as const,
+  orbSeed: 4.2,
+  durationSec: 7,
+  createdAt: "2026-12-17T10:00:00.000Z",
+  createdWith: {
+    providerId: "qwen3-tts-voice-design",
+    modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+  },
+  playbackEngine: "qwen3-tts-base" as const,
+  audioSha256: COVER_SHA,
+  updatedAt: "2026-12-17T10:00:00.000Z",
+  deletedAt: null,
+  deviceId: "device-local",
+};
+
 const baseBookmark = {
   id: "bm-1",
   bookId: "book-1",
@@ -153,7 +177,110 @@ describe("Sync record contracts", () => {
       "pronunciationEntries",
       "narrationSettings",
       "spokenPlaces",
+      "voices",
     ]);
+  });
+
+  it("validates strict Custom Voice sync records with provenance, playback engine, audio hash, and tombstones", () => {
+    expect(SyncCustomVoiceRecordSchema.parse(baseVoice)).toEqual(baseVoice);
+    const { description: _description, ...voiceWithoutDescription } = baseVoice;
+    expect(SyncCustomVoiceRecordSchema.parse(voiceWithoutDescription)).toEqual(
+      voiceWithoutDescription,
+    );
+    expect(
+      SyncCustomVoiceRecordSchema.parse({
+        ...baseVoice,
+        createdWith: null,
+        source: "cloned",
+        updatedAt: "2026-12-18T10:00:00.000Z",
+        deletedAt: "2026-12-18T10:00:00.000Z",
+        deviceId: "device-remote",
+      }),
+    ).toMatchObject({
+      createdWith: null,
+      source: "cloned",
+      playbackEngine: "qwen3-tts-base",
+      deletedAt: "2026-12-18T10:00:00.000Z",
+    });
+    for (const invalid of [
+      { ...baseVoice, id: "../bad" },
+      { ...baseVoice, name: "" },
+      { ...baseVoice, audioSha256: "not-a-sha" },
+      { ...baseVoice, createdWith: { providerId: "qwen3-tts-base" } },
+      { ...baseVoice, createdWith: undefined },
+      { ...baseVoice, playbackEngine: "kokoro-tts" },
+      { ...baseVoice, playbackEngine: undefined },
+      { ...baseVoice, createdAt: "not-a-timestamp" },
+      { ...baseVoice, deletedAt: undefined },
+      { ...baseVoice, extra: true },
+    ]) {
+      expect(SyncCustomVoiceRecordSchema.safeParse(invalid).success).toBe(false);
+    }
+
+    const records = SyncRecordsSchema.parse({
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      voices: [baseVoice],
+    });
+    expect(records.voices).toEqual([baseVoice]);
+    expect(
+      SyncRecordsSchema.parse({
+        books: [],
+        collections: [],
+        bookCollections: [],
+        highlights: [],
+        notes: [],
+        bookmarks: [],
+      }).voices,
+    ).toEqual([]);
+  });
+
+  it("requires voices in format v6 snapshots while keeping v5 snapshots readable", () => {
+    const legacyRecords = {
+      books: [],
+      collections: [],
+      bookCollections: [],
+      highlights: [],
+      notes: [],
+      bookmarks: [],
+      highlightPalette: [],
+      narrationSettings: [],
+      pronunciationEntries: [],
+      spokenPlaces: [],
+    };
+    const v5Snapshot = {
+      formatVersion: 5,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: legacyRecords,
+    };
+    expect(SyncSnapshotSchema.parse(v5Snapshot)).toEqual(v5Snapshot);
+    expect(SYNC_SNAPSHOT_FORMAT_VERSION).toBe(6);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v5Snapshot,
+        formatVersion: 6,
+      }).success,
+    ).toBe(false);
+    const v6Snapshot = {
+      formatVersion: 6,
+      writerDeviceId: "device-local",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T05:00:00.000Z",
+      records: { ...legacyRecords, voices: [baseVoice] },
+    };
+    expect(SyncSnapshotSchema.parse(v6Snapshot)).toEqual(v6Snapshot);
+    expect(
+      SyncSnapshotSchema.safeParse({
+        ...v5Snapshot,
+        records: { ...legacyRecords, voices: [baseVoice] },
+      }).success,
+    ).toBe(false);
   });
 
   it("projects raw Highlight palette records with tombstones and caps without changing snapshot v1", () => {
@@ -745,7 +872,7 @@ describe("Sync record contracts", () => {
       ).toBe(false);
     }
 
-    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 6 }).success).toBe(false);
+    expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: 7 }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, formatVersion: "1" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, appVersion: "" }).success).toBe(false);
     expect(SyncSnapshotSchema.safeParse({ ...snapshot, exportedAt: "not-a-date" }).success).toBe(

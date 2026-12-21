@@ -325,7 +325,10 @@ describe("Library backup archive core", () => {
 
     const records = LibraryBackupRecordsSchema.parse(JSON.parse(recordsBytes.toString("utf8")));
     const repoRecords = SyncRecordsSchema.parse(repo.exportSyncRecords());
-    expect(records).toEqual(repoRecords);
+    // Format 5 backups predate Custom Voice records; format 6 adds them in its own change.
+    expect(repoRecords.voices).toEqual([]);
+    const { voices: _voices, ...repoRecordsWithoutVoices } = repoRecords;
+    expect(records).toEqual(repoRecordsWithoutVoices);
     expect(records.highlightPalette.map((record) => record.id)).toEqual([
       "botanical-sage",
       "cerulean",

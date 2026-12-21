@@ -89,7 +89,7 @@ describe("sync engine connect pause", () => {
     const remote = emptyRecords();
     remote.collections = [makeCollection("col-remote", "Remote")];
     const harness = createHarness({ folderPath: null, localRecords: local });
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 6);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, remote, 7);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",
@@ -141,7 +141,7 @@ describe("sync engine connect pause", () => {
     const previousState = harness.engine.getSyncState();
     const writesBefore = harness.world.ops("write").length;
     const blobCallsBefore = harness.blobPass.mock.calls.length;
-    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
+    harness.world.putSnapshot(OTHER_FOLDER, REMOTE_DEVICE, emptyRecords(), 7);
 
     await expect(harness.engine.connectSyncFolder(OTHER_FOLDER)).resolves.toEqual({
       status: "error",
@@ -163,7 +163,7 @@ describe("sync engine connect pause", () => {
     const harness = createHarness();
     await harness.engine.syncNow();
     const writesBefore = harness.world.ops("write").length;
-    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 6);
+    harness.world.putSnapshot(FOLDER, REMOTE_DEVICE, emptyRecords(), 7);
 
     await expect(harness.engine.connectSyncFolder(FOLDER)).resolves.toEqual({
       status: "error",

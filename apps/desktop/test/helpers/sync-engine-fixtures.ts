@@ -50,6 +50,7 @@ export const emptyRecords = (): SyncRecords => ({
   pronunciationEntries: [],
   narrationSettings: [],
   spokenPlaces: [],
+  voices: [],
 });
 
 export const makeCollection = (
@@ -109,11 +110,11 @@ export const makeBook = (id: string, title: string): SyncBookRecord => ({
 export function makeSnapshotText(
   writerDeviceId: string,
   records: SyncRecords,
-  formatVersion = 5,
+  formatVersion = 6,
   appVersion = "0.1.0",
   exportedAt = "2026-12-20T04:00:00.000Z",
 ): string {
-  if (formatVersion !== 5) {
+  if (formatVersion !== 6) {
     return JSON.stringify({
       formatVersion,
       writerDeviceId,
@@ -275,6 +276,7 @@ export class FakeTransport implements SyncTransport {
       blobsPath: `${root}/Tranquility/blobs`,
       epubsPath: `${root}/Tranquility/blobs/epubs`,
       coversPath: `${root}/Tranquility/blobs/covers`,
+      voicesPath: `${root}/Tranquility/blobs/voices`,
     };
   }
 
@@ -378,7 +380,7 @@ export class FakeSyncWorld {
     return map;
   }
 
-  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 5) {
+  putSnapshot(folderPath: string, deviceId: string, records: SyncRecords, formatVersion = 6) {
     this.folderSnapshots(folderPath).set(
       deviceId,
       makeSnapshotText(deviceId, records, formatVersion),

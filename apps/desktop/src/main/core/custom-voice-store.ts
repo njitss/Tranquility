@@ -299,6 +299,14 @@ export class CustomVoiceStore {
     }
   }
 
+  /**
+   * Materializes or updates derived worker bundles for active Custom Voices
+   * whose metadata or audio arrived through sync. Missing audio stays pending.
+   */
+  reconcileProjections(): void {
+    this.reconcileActiveProjections();
+  }
+
   private backfillLegacyBundles(): void {
     const entries = readdirSync(this.voicesDir).sort();
     for (const entry of entries) {

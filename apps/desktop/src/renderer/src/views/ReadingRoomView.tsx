@@ -736,6 +736,16 @@ export function ReadingRoomView({
             }
           })
           .catch(() => {});
+        if (typeof window.tranquility?.listCustomVoices === "function") {
+          void window.tranquility
+            .listCustomVoices()
+            .then((voices) => {
+              if (active && Array.isArray(voices)) {
+                setNarrationCustomVoiceIds(voices.map((voice) => voice.id));
+              }
+            })
+            .catch(() => {});
+        }
         return;
       }
 
