@@ -1,4 +1,4 @@
-> Historical #393 baseline. After #410–#414 coverage work the combined desktop baseline is 91.25% lines/statements, 86.38% branches, and 95.56% functions with 1,520 tests; current package and critical-module floors are recorded in `docs/testing/coverage-policy.md`.
+> Historical #393 baseline. After #410–#414 coverage work the combined desktop baseline is 91.26% lines/statements, 86.39% branches, and 95.60% functions with 1,520 tests; current package and critical-module floors are recorded in `docs/testing/coverage-policy.md`.
 
 # Desktop Coverage Baseline
 

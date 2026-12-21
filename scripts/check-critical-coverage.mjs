@@ -55,6 +55,16 @@ export function evaluateCriticalCoverage({ config, desktopSummary, pythonCoverag
         branches: Number(stats.branches?.pct),
       };
     } else if (module.runtime === "python") {
+      if (
+        pythonCoverage.meta &&
+        typeof pythonCoverage.meta === "object" &&
+        pythonCoverage.meta.branch_coverage !== true
+      ) {
+        errors.push(
+          `[python] ${module.path}: branch coverage is disabled in Python coverage JSON.`,
+        );
+        continue;
+      }
       const fileKeys = Object.keys(pythonCoverage.files ?? {});
       const entry = findPublishedEntry(fileKeys, module.path);
       if (!entry) {
@@ -62,6 +72,16 @@ export function evaluateCriticalCoverage({ config, desktopSummary, pythonCoverag
         continue;
       }
       const summary = pythonCoverage.files[entry].summary;
+      if (!(Number(summary.num_statements) > 0)) {
+        errors.push(`[python] ${module.path}: line coverage data is missing.`);
+        continue;
+      }
+      if (!(Number(summary.num_branches) > 0)) {
+        errors.push(
+          `[python] ${module.path}: branch coverage data is missing (enable coverage branch = true).`,
+        );
+        continue;
+      }
       actual = {
         lines: percent(summary.covered_lines, summary.num_statements),
         branches: percent(summary.covered_branches, summary.num_branches),

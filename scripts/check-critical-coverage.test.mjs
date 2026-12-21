@@ -126,7 +126,40 @@ test("reports missing configured modules instead of silently skipping them", () 
   assert.match(result.errors[0], /missing from desktop coverage summary/);
 });
 
-test("committed critical module floors stay at or above the agreed 85/75 targets", () => {
+test("fails when Python branch coverage data is absent instead of treating it as 100%", () => {
+  const config = {
+    modules: [
+      {
+        category: "Test",
+        runtime: "python",
+        path: "services/inference/src/tranquility_inference/example.py",
+        lines: 90,
+        branches: 80,
+      },
+    ],
+  };
+  const result = evaluateCriticalCoverage({
+    config,
+    desktopSummary: makeDesktopEntry(100, 100),
+    pythonCoverage: {
+      meta: { branch_coverage: false },
+      files: {
+        "services/inference/src/tranquility_inference/example.py": {
+          summary: {
+            covered_lines: 10,
+            num_statements: 10,
+            covered_branches: 0,
+            num_branches: 0,
+          },
+        },
+      },
+    },
+  });
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /branch coverage is disabled/);
+});
+
+test("committed critical module floors stay at or above the agreed 85/75 targets and match the documented table", () => {
   const config = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
   assert.ok(Array.isArray(config.modules) && config.modules.length > 0);
   const seen = new Set();
@@ -137,5 +170,24 @@ test("committed critical module floors stay at or above the agreed 85/75 targets
     const key = `${module.runtime}:${module.path}`;
     assert.ok(!seen.has(key), `duplicate critical module ${key}`);
     seen.add(key);
+  }
+
+  const policyPath = resolve(TEST_DIR, "../docs/testing/coverage-policy.md");
+  const documented = new Map();
+  for (const line of readFileSync(policyPath, "utf-8").split("\n")) {
+    const match = /^\| [^|]+ \| `([^`]+)` \| (\d+)% \| (\d+)% \| [\d.]+% \| [\d.]+% \|$/.exec(
+      line.trim(),
+    );
+    if (match) {
+      documented.set(match[1], { lines: Number(match[2]), branches: Number(match[3]) });
+    }
+  }
+  assert.equal(documented.size, config.modules.length);
+  for (const module of config.modules) {
+    assert.deepEqual(
+      documented.get(module.path),
+      { lines: module.lines, branches: module.branches },
+      `${module.path} must stay in sync with docs/testing/coverage-policy.md`,
+    );
   }
 });
