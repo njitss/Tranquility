@@ -1,5 +1,4 @@
 import { dirname, join } from "node:path";
-import type { SyncBookRecord, SyncCustomVoiceRecord, SyncRecords } from "@tranquility/shared";
 import { describe, expect, it } from "vitest";
 import { FolderCloudSummaryReader } from "../src/main/core/folder-cloud-summary.js";
 import {
@@ -7,8 +6,12 @@ import {
   type ProviderFileSystem,
   ProviderFsError,
 } from "../src/main/core/provider-file-system.js";
-import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
-import { makeVoice } from "./helpers/sync-snapshot-fixtures.js";
+import {
+  legacyV5SnapshotRecords,
+  makeBook,
+  makeVoice,
+  serializeSnapshotFixture,
+} from "./helpers/sync-snapshot-fixtures.js";
 
 const ROOT = "/Volumes/Sync/Tranquility";
 const DEVICES_DIR = join(ROOT, "Tranquility", "devices");
@@ -171,99 +174,29 @@ class FakeFolderFs implements ProviderFileSystem {
   }
 }
 
-function emptyRecords(): SyncRecords {
-  return {
-    books: [],
-    collections: [],
-    bookCollections: [],
-    highlights: [],
-    notes: [],
-    bookmarks: [],
-    highlightPalette: [],
-    pronunciationEntries: [],
-    narrationSettings: [],
-    spokenPlaces: [],
-    voices: [],
-  };
-}
-
-function makeBook(
-  id: string,
-  title: string,
-  author: string,
-  overrides: Partial<SyncBookRecord> = {},
-): SyncBookRecord {
-  return {
-    id,
-    title,
-    author,
-    category: "Essays",
-    coverTone: "sage",
-    epubSha256: "a".repeat(64),
-    coverSha256: null,
-    coverExt: null,
-    totalPages: 60,
-    currentPage: 12,
-    progressPercent: 20,
-    currentChapterId: "ch-1",
-    currentCfi: "epubcfi(/6/4!/4/2/1:0)",
-    chapters: [
-      {
-        id: "ch-1",
-        title: "I. Morning",
-        order: 0,
-        startPage: 1,
-        endPage: 60,
-        parentChapterId: null,
-        pages: [
-          {
-            pageNumber: 1,
-            cfi: "epubcfi(/6/2!/4/2/1:0)",
-            paragraphs: ["Early light enters the room."],
-          },
-        ],
-      },
-    ],
-    addedAt: "2026-11-16T08:00:00.000Z",
-    lastOpenedAt: "2026-12-10T09:30:00.000Z",
-    updatedAt: "2026-12-15T00:00:00.000Z",
-    deletedAt: null,
-    deviceId: "device-a",
-    ...overrides,
-  };
-}
-
-function snapshotText(
-  deviceId: string,
-  books: SyncBookRecord[],
-  voices: SyncCustomVoiceRecord[] = [],
-): string {
-  return serializeSyncSnapshot({
-    writerDeviceId: deviceId,
-    appVersion: "0.1.0",
-    exportedAt: "2026-12-20T04:00:00.000Z",
-    records: { ...emptyRecords(), books, voices },
-  });
-}
-
 describe("FolderCloudSummaryReader", () => {
   it("merges active book and voice totals without writes or internal details", async () => {
     const fs = new FakeFolderFs();
     fs.seedRoot();
     fs.seedFile(
       join(DEVICES_DIR, "device-a.json"),
-      snapshotText(
-        "device-a",
-        [
-          makeBook("book-1", "Middlemarch", "George Eliot", {
+      serializeSnapshotFixture("device-a", {
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Middlemarch",
+            author: "George Eliot",
             updatedAt: "2026-12-10T00:00:00.000Z",
           }),
-          makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
-          makeBook("book-3", "Deleted Book", "Someone", {
+          makeBook({ id: "book-2", title: "Emma", author: "Jane Austen", deviceId: "device-a" }),
+          makeBook({
+            id: "book-3",
+            title: "Deleted Book",
+            author: "Someone",
             updatedAt: "2026-12-09T00:00:00.000Z",
           }),
         ],
-        [
+        voices: [
           makeVoice({
             id: "voice-1",
             deviceId: "device-a",
@@ -276,28 +209,36 @@ describe("FolderCloudSummaryReader", () => {
             deletedAt: "2026-12-11T00:00:00.000Z",
           }),
         ],
-      ),
+      }),
     );
     fs.seedFile(
       join(DEVICES_DIR, "device-b.json"),
-      snapshotText(
-        "device-b",
-        [
-          makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
+      serializeSnapshotFixture("device-b", {
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Middlemarch: A Study",
+            author: "George Eliot",
             deviceId: "device-b",
             updatedAt: "2026-12-15T00:00:00.000Z",
           }),
-          makeBook("book-3", "Deleted Book", "Someone", {
+          makeBook({
+            id: "book-3",
+            title: "Deleted Book",
+            author: "Someone",
             deviceId: "device-b",
             updatedAt: "2026-12-11T00:00:00.000Z",
             deletedAt: "2026-12-11T00:00:00.000Z",
           }),
-          makeBook("book-4", "Emma", "Jane Austen", {
+          makeBook({
+            id: "book-4",
+            title: "Emma",
+            author: "Jane Austen",
             deviceId: "device-b",
             updatedAt: "2026-12-12T00:00:00.000Z",
           }),
         ],
-        [
+        voices: [
           makeVoice({
             id: "voice-1",
             name: "Updated Voice",
@@ -312,7 +253,7 @@ describe("FolderCloudSummaryReader", () => {
           }),
           makeVoice({ id: "voice-3", deviceId: "device-b" }),
         ],
-      ),
+      }),
     );
     fs.seedFile(join(EPUBS_DIR, `${"b".repeat(64)}.epub`), "orphan book blob");
     fs.seedFile(join(VOICES_DIR, `${"c".repeat(64)}.wav`), "orphan voice blob");
@@ -321,16 +262,23 @@ describe("FolderCloudSummaryReader", () => {
     fs.seedFile(join(DEVICES_DIR, "device-empty.json"), "{}");
     fs.seedSymlink(join(DEVICES_DIR, "device-link.json"));
     fs.seedDir(join(DEVICES_DIR, "device-dir.json"));
-    const wrongWriter = JSON.parse(snapshotText("device-other", [])) as {
-      records: SyncRecords;
-    };
-    wrongWriter.records.books = [
-      makeBook("book-wrong", "Wrong Device", "No One", { deviceId: "device-other" }),
-    ];
-    fs.seedFile(join(DEVICES_DIR, "device-c.json"), JSON.stringify(wrongWriter));
-    const future = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
-    future.formatVersion = 99;
-    fs.seedFile(join(DEVICES_DIR, "device-future.json"), JSON.stringify(future));
+    fs.seedFile(
+      join(DEVICES_DIR, "device-c.json"),
+      serializeSnapshotFixture("device-other", {
+        books: [
+          makeBook({
+            id: "book-wrong",
+            title: "Wrong Device",
+            author: "No One",
+            deviceId: "device-other",
+          }),
+        ],
+      }),
+    );
+    fs.seedFile(
+      join(DEVICES_DIR, "device-future.json"),
+      serializeSnapshotFixture("device-future", { formatVersion: 99 }),
+    );
 
     const lister = new FolderCloudSummaryReader({
       folderPath: ROOT,
@@ -432,7 +380,7 @@ describe("FolderCloudSummaryReader", () => {
     ];
     for (const testCase of cases) {
       const fs = new FakeFolderFs();
-      fs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
+      fs.seedFile(join(DEVICES_DIR, "device-a.json"), serializeSnapshotFixture("device-a"));
       fs.failNext(testCase.method, testCase.error);
       const lister = new FolderCloudSummaryReader({
         folderPath: ROOT,
@@ -448,7 +396,7 @@ describe("FolderCloudSummaryReader", () => {
 
     for (const testCase of cases) {
       const fs = new FakeFolderFs();
-      fs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
+      fs.seedFile(join(DEVICES_DIR, "device-a.json"), serializeSnapshotFixture("device-a"));
       fs.failNext("readFile", testCase.error);
       const lister = new FolderCloudSummaryReader({
         folderPath: ROOT,
@@ -489,7 +437,7 @@ describe("FolderCloudSummaryReader", () => {
     symlinkRoot.assertReadOnly();
 
     const timedOut = new FakeFolderFs();
-    timedOut.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
+    timedOut.seedFile(join(DEVICES_DIR, "device-a.json"), serializeSnapshotFixture("device-a"));
     timedOut.hooks.onReadFile = () => new Promise<void>(() => {});
     const timedOutLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
@@ -532,7 +480,7 @@ describe("FolderCloudSummaryReader", () => {
     expect(cancelledFs.calls).toEqual([]);
 
     const abortingFs = new FakeFolderFs();
-    abortingFs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
+    abortingFs.seedFile(join(DEVICES_DIR, "device-a.json"), serializeSnapshotFixture("device-a"));
     const abortController = new AbortController();
     abortingFs.hooks.onReadFile = () => {
       abortController.abort();
@@ -550,7 +498,10 @@ describe("FolderCloudSummaryReader", () => {
 
     let connected = true;
     const disconnectingFs = new FakeFolderFs();
-    disconnectingFs.seedFile(join(DEVICES_DIR, "device-a.json"), snapshotText("device-a", []));
+    disconnectingFs.seedFile(
+      join(DEVICES_DIR, "device-a.json"),
+      serializeSnapshotFixture("device-a"),
+    );
     disconnectingFs.hooks.onReadFile = () => {
       connected = false;
     };
@@ -575,7 +526,7 @@ describe("FolderCloudSummaryReader", () => {
       appVersion: "0.1.0",
       exportedAt: "2026-12-20T04:00:00.000Z",
       records: {
-        ...emptyRecords(),
+        ...legacyV5SnapshotRecords(),
         books: [{ id: "invalid" }],
       },
     });
@@ -583,9 +534,16 @@ describe("FolderCloudSummaryReader", () => {
     fs.seedFile(join(DEVICES_DIR, "device-corrupt.json"), "{not valid json");
     fs.seedFile(
       join(DEVICES_DIR, "device-b.json"),
-      snapshotText("device-b", [
-        makeBook("book-3", "Persuasion", "Jane Austen", { deviceId: "device-b" }),
-      ]),
+      serializeSnapshotFixture("device-b", {
+        books: [
+          makeBook({
+            id: "book-3",
+            title: "Persuasion",
+            author: "Jane Austen",
+            deviceId: "device-b",
+          }),
+        ],
+      }),
     );
     const lister = new FolderCloudSummaryReader({
       folderPath: ROOT,
@@ -617,12 +575,16 @@ describe("FolderCloudSummaryReader", () => {
     noReadableSnapshots.seedRoot();
     noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-a.json"), "{not valid json");
     noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-empty.json"), "{}");
-    const wrongWriter = JSON.parse(snapshotText("device-other", [])) as { records: SyncRecords };
-    wrongWriter.records.books = [makeBook("book-wrong", "Wrong Device", "No One")];
-    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-b.json"), JSON.stringify(wrongWriter));
-    const future = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
-    future.formatVersion = 99;
-    noReadableSnapshots.seedFile(join(DEVICES_DIR, "device-future.json"), JSON.stringify(future));
+    noReadableSnapshots.seedFile(
+      join(DEVICES_DIR, "device-b.json"),
+      serializeSnapshotFixture("device-other", {
+        books: [makeBook({ id: "book-wrong", title: "Wrong Device", author: "No One" })],
+      }),
+    );
+    noReadableSnapshots.seedFile(
+      join(DEVICES_DIR, "device-future.json"),
+      serializeSnapshotFixture("device-future", { formatVersion: 99 }),
+    );
     const noReadableSnapshotsLister = new FolderCloudSummaryReader({
       folderPath: ROOT,
       fs: noReadableSnapshots,

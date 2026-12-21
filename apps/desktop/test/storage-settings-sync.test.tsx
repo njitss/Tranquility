@@ -53,7 +53,9 @@ describe("StorageSettings — sync", () => {
     fireEvent.click(syncToggle);
     expect(syncToggle).toHaveAttribute("aria-expanded", "true");
     const expandedCard = within(section).getByTestId("sync-backup-card");
-    expect(within(expandedCard).getByRole("status")).toHaveTextContent("Not connected");
+    expect(within(expandedCard).getByRole("status", { name: "Sync status" })).toHaveTextContent(
+      "Not connected",
+    );
     expect(
       within(expandedCard).queryByText(
         /Sync your Library across Macs using a folder in iCloud Drive, Google Drive, or another folder/,
@@ -277,7 +279,7 @@ describe("StorageSettings — sync", () => {
     });
     expect(connectingButton).toBeDisabled();
     expect(connectingButton).toHaveAttribute("aria-busy", "true");
-    const connectingStatus = within(card).getByRole("status");
+    const connectingStatus = within(card).getByRole("status", { name: "Sync status" });
     expect(connectingStatus).toHaveTextContent("Connecting…");
     expect(connectingStatus).toHaveAttribute("aria-busy", "true");
     expect(within(card).getByRole("button", { name: "Connect Google Drive…" })).toBeDisabled();
@@ -410,7 +412,7 @@ describe("StorageSettings — sync", () => {
       within(screen.getByTestId("storage-section")).getByTestId("storage-status-badge"),
     ).toHaveTextContent("Synced");
     const card = screen.getByTestId("sync-backup-card");
-    expect(within(card).getByRole("status")).toHaveTextContent("Synced");
+    expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent("Synced");
     expect(within(card).getByText(`Last synced at ${formatted}`)).toBeVisible();
     expect(within(card).getByText("1 item still downloading")).toBeVisible();
 
@@ -488,7 +490,7 @@ describe("StorageSettings — sync", () => {
     });
 
     const card = screen.getByTestId("sync-backup-card");
-    expect(within(card).getByRole("status")).toHaveTextContent("Paused");
+    expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent("Paused");
     expect(within(card).getByText("Sync is paused on this Mac.")).toBeVisible();
     expect(within(card).getByText("2 items still downloading")).toBeVisible();
     expect(within(card).getByRole("button", { name: "Sync now" })).toBeDisabled();
@@ -513,7 +515,7 @@ describe("StorageSettings — sync", () => {
     });
 
     const card = screen.getByTestId("sync-backup-card");
-    const status = within(card).getByRole("status");
+    const status = within(card).getByRole("status", { name: "Sync status" });
     expect(status).toHaveTextContent("Syncing…");
     expect(status).toHaveAttribute("aria-busy", "true");
     const syncingButton = within(card).getByRole("button", { name: "Syncing…" });
@@ -524,7 +526,7 @@ describe("StorageSettings — sync", () => {
 
     rerender(<StorageSection {...props} connecting />);
     const connectingCard = screen.getByTestId("sync-backup-card");
-    const connectingStatus = within(connectingCard).getByRole("status");
+    const connectingStatus = within(connectingCard).getByRole("status", { name: "Sync status" });
     expect(connectingStatus).toHaveTextContent("Connecting…");
     expect(connectingStatus).toHaveAttribute("aria-busy", "true");
     expect(within(connectingCard).getByRole("button", { name: "Syncing…" })).toBeDisabled();
@@ -576,7 +578,9 @@ describe("StorageSettings — sync", () => {
         },
       });
       const card = screen.getByTestId("sync-backup-card");
-      expect(within(card).getByRole("status")).toHaveTextContent("Couldn’t sync");
+      expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent(
+        "Couldn’t sync",
+      );
       expect(within(card).getByRole("alert")).toHaveTextContent(copy);
       expect(within(card).getByRole("button", { name: "Sync now" })).toBeEnabled();
       expect(within(card).getByRole("button", { name: "Pause" })).toBeEnabled();
@@ -664,7 +668,7 @@ describe("StorageSettings — sync", () => {
       />,
     );
     expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
-    expect(within(card).getByRole("status")).toHaveTextContent("Synced");
+    expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent("Synced");
     expect(within(card).getByText(`iCloud Drive: ${iCloudPath}`)).toBeVisible();
   });
 

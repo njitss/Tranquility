@@ -36,14 +36,14 @@ export function CloudSummaryPanel({
       className="flex flex-col gap-2 border-t border-outline-variant/60 pt-2"
     >
       {state.status === "idle" || state.status === "loading" ? (
-        <div
+        <output
           aria-live="polite"
           aria-busy="true"
           className="flex items-center gap-1.5 font-ui text-ui-sm leading-snug text-on-surface-variant"
         >
           <Icon icon={LoaderCircle} size="sm" className="animate-spin" />
           <span>{CLOUD_SUMMARY_LOADING_COPY}</span>
-        </div>
+        </output>
       ) : state.status === "ready" && isEmpty ? (
         <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">{emptyCopy}</p>
       ) : state.status === "ready" ? (

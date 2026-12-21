@@ -250,7 +250,9 @@ describe("StorageSettings — integration", () => {
         errorReason: null,
       });
     });
-    await waitFor(() => expect(within(card).getByRole("status")).toHaveTextContent("Synced"));
+    await waitFor(() =>
+      expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent("Synced"),
+    );
   });
 
   it("wires Check again through SettingsView to re-detect and connect automatically", async () => {
@@ -320,9 +322,9 @@ describe("StorageSettings — integration", () => {
     await waitFor(() => expect(bridge.getSyncState).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
     expect(bridge.onSyncStateChanged).toHaveBeenCalledTimes(1);
-    expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-      "Not connected",
-    );
+    expect(
+      within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+    ).toHaveTextContent("Not connected");
 
     // Connect flow inline with live busy state and state subscription on success.
     await within(screen.getByTestId("sync-backup-card")).findByRole("button", {
@@ -333,9 +335,9 @@ describe("StorageSettings — integration", () => {
     expect(
       await screen.findByRole("button", { name: "Connecting to iCloud Drive…" }),
     ).toBeVisible();
-    expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-      "Connecting…",
-    );
+    expect(
+      within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+    ).toHaveTextContent("Connecting…");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
 
     act(() => {
@@ -343,9 +345,9 @@ describe("StorageSettings — integration", () => {
       resolveConnect({ status: "connected" });
     });
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Synced",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Synced"),
     );
     expect(
       within(screen.getByTestId("sync-backup-card")).queryByRole("list", {
@@ -358,9 +360,9 @@ describe("StorageSettings — integration", () => {
     );
     await waitFor(() => expect(bridge.setSyncPaused).toHaveBeenCalledWith(true));
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Paused",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Paused"),
     );
 
     fireEvent.click(
@@ -368,9 +370,9 @@ describe("StorageSettings — integration", () => {
     );
     await waitFor(() => expect(bridge.setSyncPaused).toHaveBeenCalledWith(false));
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Synced",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Synced"),
     );
     expect(
       within(screen.getByTestId("sync-backup-card")).getByRole("button", { name: "Sync now" }),
@@ -393,9 +395,9 @@ describe("StorageSettings — integration", () => {
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(bridge.disconnectSyncFolder).toHaveBeenCalledTimes(1));
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Not connected",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Not connected"),
     );
     expect(
       within(screen.getByTestId("sync-backup-card")).getByRole("button", {
@@ -440,9 +442,9 @@ describe("StorageSettings — integration", () => {
     );
     openStorageSettings();
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Synced",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Synced"),
     );
     const backupCard = screen.getByTestId("library-backup-card");
 
@@ -566,9 +568,9 @@ describe("StorageSettings — integration", () => {
     );
     openStorageSettings();
     await waitFor(() =>
-      expect(within(screen.getByTestId("sync-backup-card")).getByRole("status")).toHaveTextContent(
-        "Synced",
-      ),
+      expect(
+        within(screen.getByTestId("sync-backup-card")).getByRole("status", { name: "Sync status" }),
+      ).toHaveTextContent("Synced"),
     );
 
     const card = screen.getByTestId("sync-backup-card");
@@ -590,7 +592,9 @@ describe("StorageSettings — integration", () => {
     });
     await waitFor(() => {
       expect(within(card).queryByTestId("disconnect-confirm")).not.toBeInTheDocument();
-      expect(within(card).getByRole("status")).toHaveTextContent("Not connected");
+      expect(within(card).getByRole("status", { name: "Sync status" })).toHaveTextContent(
+        "Not connected",
+      );
     });
   });
 

@@ -1,9 +1,4 @@
-import {
-  type CloudSummaryResult,
-  type SyncBookRecord,
-  type SyncCustomVoiceRecord,
-  type SyncRecords,
-} from "@tranquility/shared";
+import type { CloudSummaryResult } from "@tranquility/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   GOOGLE_DRIVE_FOLDER_MIME_TYPE,
@@ -15,89 +10,18 @@ import {
   GoogleDriveAccessTokenError,
   type GoogleDriveAccessTokenErrorCode,
 } from "../src/main/core/google-drive-oauth.js";
-import { serializeSyncSnapshot } from "../src/main/core/sync-snapshot.js";
 import { FakeGoogleDriveClient } from "./helpers/fake-google-drive.js";
-import { legacyV5SnapshotRecords, makeVoice } from "./helpers/sync-snapshot-fixtures.js";
+import {
+  emptyRecords,
+  legacyV5SnapshotRecords,
+  makeBook,
+  makeVoice,
+  serializeSnapshotFixture,
+} from "./helpers/sync-snapshot-fixtures.js";
 
 const DEVICES_PATH = ["Tranquility", "devices"];
 const EPUBS_PATH = ["Tranquility", "blobs", "epubs"];
 const VOICES_PATH = ["Tranquility", "blobs", "voices"];
-
-function emptyRecords(): SyncRecords {
-  return {
-    books: [],
-    collections: [],
-    bookCollections: [],
-    highlights: [],
-    notes: [],
-    bookmarks: [],
-    highlightPalette: [],
-    pronunciationEntries: [],
-    narrationSettings: [],
-    spokenPlaces: [],
-    voices: [],
-  };
-}
-
-function makeBook(
-  id: string,
-  title: string,
-  author: string,
-  overrides: Partial<SyncBookRecord> = {},
-): SyncBookRecord {
-  return {
-    id,
-    title,
-    author,
-    category: "Essays",
-    coverTone: "sage",
-    epubSha256: "a".repeat(64),
-    coverSha256: null,
-    coverExt: null,
-    totalPages: 60,
-    currentPage: 12,
-    progressPercent: 20,
-    currentChapterId: "ch-1",
-    currentCfi: "epubcfi(/6/4!/4/2/1:0)",
-    chapters: [
-      {
-        id: "ch-1",
-        title: "I. Morning",
-        order: 0,
-        startPage: 1,
-        endPage: 60,
-        parentChapterId: null,
-        pages: [
-          {
-            pageNumber: 1,
-            cfi: "epubcfi(/6/2!/4/2/1:0)",
-            paragraphs: ["Early light enters the room."],
-          },
-        ],
-      },
-    ],
-    addedAt: "2026-11-16T08:00:00.000Z",
-    lastOpenedAt: "2026-12-10T09:30:00.000Z",
-    updatedAt: "2026-12-15T00:00:00.000Z",
-    deletedAt: null,
-    deviceId: "device-a",
-    ...overrides,
-  };
-}
-
-function snapshotText(
-  deviceId: string,
-  books: SyncBookRecord[],
-  voices: SyncCustomVoiceRecord[] = [],
-): string {
-  const records = { ...emptyRecords(), books, voices };
-  return serializeSyncSnapshot({
-    writerDeviceId: deviceId,
-    appVersion: "0.1.0",
-    exportedAt: "2026-12-20T04:00:00.000Z",
-    records,
-  });
-}
 
 describe("GoogleDriveCloudSummaryReader", () => {
   it("merges active book and voice totals across remote snapshots without writes or internal details", async () => {
@@ -105,20 +29,25 @@ describe("GoogleDriveCloudSummaryReader", () => {
     client.seedFile(
       DEVICES_PATH,
       "device-a.json",
-      snapshotText(
-        "device-a",
-        [
-          makeBook("book-1", "Middlemarch", "George Eliot", {
+      serializeSnapshotFixture("device-a", {
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Middlemarch",
+            author: "George Eliot",
             updatedAt: "2026-12-10T00:00:00.000Z",
           }),
-          makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
-          makeBook("book-3", "Deleted Book", "Someone", {
+          makeBook({ id: "book-2", title: "Emma", author: "Jane Austen", deviceId: "device-a" }),
+          makeBook({
+            id: "book-3",
+            title: "Deleted Book",
+            author: "Someone",
             deviceId: "device-a",
             updatedAt: "2026-12-11T00:00:00.000Z",
             deletedAt: "2026-12-11T00:00:00.000Z",
           }),
         ],
-        [
+        voices: [
           makeVoice({
             id: "voice-1",
             deviceId: "device-a",
@@ -131,20 +60,22 @@ describe("GoogleDriveCloudSummaryReader", () => {
             deletedAt: "2026-12-11T00:00:00.000Z",
           }),
         ],
-      ),
+      }),
     );
     client.seedFile(
       DEVICES_PATH,
       "device-b.json",
-      snapshotText(
-        "device-b",
-        [
-          makeBook("book-1", "Middlemarch: A Study", "George Eliot", {
+      serializeSnapshotFixture("device-b", {
+        books: [
+          makeBook({
+            id: "book-1",
+            title: "Middlemarch: A Study",
+            author: "George Eliot",
             deviceId: "device-b",
             updatedAt: "2026-12-15T00:00:00.000Z",
           }),
         ],
-        [
+        voices: [
           makeVoice({
             id: "voice-1",
             name: "Updated Voice",
@@ -153,7 +84,7 @@ describe("GoogleDriveCloudSummaryReader", () => {
           }),
           makeVoice({ id: "voice-3", deviceId: "device-b" }),
         ],
-      ),
+      }),
     );
     client.seedFile(EPUBS_PATH, `${"b".repeat(64)}.epub`, "orphan book blob");
     client.seedFile(VOICES_PATH, `${"c".repeat(64)}.wav`, "orphan voice blob");
@@ -193,8 +124,8 @@ describe("GoogleDriveCloudSummaryReader", () => {
   it("counts distinct active records and ignores malformed snapshots and records", async () => {
     const client = new FakeGoogleDriveClient();
     const validBooks = [
-      makeBook("book-1", "Emma", "Jane Austen", { deviceId: "device-a" }),
-      makeBook("book-2", "Emma", "Jane Austen", { deviceId: "device-a" }),
+      makeBook({ id: "book-1", title: "Emma", author: "Jane Austen", deviceId: "device-a" }),
+      makeBook({ id: "book-2", title: "Emma", author: "Jane Austen", deviceId: "device-a" }),
     ];
     const malformedSnapshot = JSON.stringify({
       formatVersion: 5,
@@ -207,28 +138,45 @@ describe("GoogleDriveCloudSummaryReader", () => {
       },
     });
     client.seedFile(DEVICES_PATH, "device-a.json", malformedSnapshot);
-    const deviceBSnapshot = JSON.parse(
-      snapshotText(
-        "device-b",
-        [makeBook("book-3", "Persuasion", "Jane Austen", { deviceId: "device-b" })],
-        [makeVoice({ id: "voice-1", deviceId: "device-b" })],
-      ),
-    ) as { records: { voices: unknown[] } };
-    deviceBSnapshot.records.voices.push({ id: "broken-voice" });
-    client.seedFile(DEVICES_PATH, "device-b.json", JSON.stringify(deviceBSnapshot));
-    const wrongWriter = JSON.parse(snapshotText("device-b", [])) as {
-      records: SyncRecords;
-    };
-    wrongWriter.records.books = [
-      makeBook("book-wrong", "Wrong Device", "No One", {
-        deviceId: "device-b",
-        updatedAt: "2026-12-20T00:00:00.000Z",
+    const deviceBSnapshot = JSON.stringify({
+      formatVersion: 6,
+      writerDeviceId: "device-b",
+      appVersion: "0.1.0",
+      exportedAt: "2026-12-20T04:00:00.000Z",
+      records: {
+        ...emptyRecords(),
+        books: [
+          makeBook({
+            id: "book-3",
+            title: "Persuasion",
+            author: "Jane Austen",
+            deviceId: "device-b",
+          }),
+        ],
+        voices: [makeVoice({ id: "voice-1", deviceId: "device-b" }), { id: "broken-voice" }],
+      },
+    });
+    client.seedFile(DEVICES_PATH, "device-b.json", deviceBSnapshot);
+    client.seedFile(
+      DEVICES_PATH,
+      "device-c.json",
+      serializeSnapshotFixture("device-b", {
+        books: [
+          makeBook({
+            id: "book-wrong",
+            title: "Wrong Device",
+            author: "No One",
+            deviceId: "device-b",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+          }),
+        ],
       }),
-    ];
-    client.seedFile(DEVICES_PATH, "device-c.json", JSON.stringify(wrongWriter));
-    const futureSnapshot = JSON.parse(snapshotText("device-future", [])) as Record<string, unknown>;
-    futureSnapshot.formatVersion = 99;
-    client.seedFile(DEVICES_PATH, "device-future.json", JSON.stringify(futureSnapshot));
+    );
+    client.seedFile(
+      DEVICES_PATH,
+      "device-future.json",
+      serializeSnapshotFixture("device-future", { formatVersion: 99 }),
+    );
     const lister = new GoogleDriveCloudSummaryReader({
       client,
       isConnected: () => true,
@@ -245,12 +193,11 @@ describe("GoogleDriveCloudSummaryReader", () => {
     const onlyCorrupt = new FakeGoogleDriveClient();
     onlyCorrupt.seedFile(DEVICES_PATH, "device-bad.json", "{not-valid-json");
     onlyCorrupt.seedFile(DEVICES_PATH, "device-empty.json", "{}");
-    const onlyCorruptFuture = JSON.parse(snapshotText("device-future", [])) as Record<
-      string,
-      unknown
-    >;
-    onlyCorruptFuture.formatVersion = 99;
-    onlyCorrupt.seedFile(DEVICES_PATH, "device-future.json", JSON.stringify(onlyCorruptFuture));
+    onlyCorrupt.seedFile(
+      DEVICES_PATH,
+      "device-future.json",
+      serializeSnapshotFixture("device-future", { formatVersion: 99 }),
+    );
     const onlyCorruptLister = new GoogleDriveCloudSummaryReader({
       client: onlyCorrupt,
       isConnected: () => true,
@@ -292,7 +239,7 @@ describe("GoogleDriveCloudSummaryReader", () => {
   });
 
   it("maps auth, permission, offline, timeout, cancelled, disconnected, and generic errors safely", async () => {
-    const cases: Array<{ error: unknown; reason: string }> = [
+    const cases: Array<{ error: Error; reason: string }> = [
       { error: new GoogleDriveApiError("auth", "REFRESH_FAILED", "auth"), reason: "auth" },
       {
         error: new GoogleDriveApiError("permission", "FORBIDDEN", "denied", 403),
@@ -309,7 +256,7 @@ describe("GoogleDriveCloudSummaryReader", () => {
     ];
     for (const { error, reason } of cases) {
       const client = new FakeGoogleDriveClient();
-      client.failNext("list", error as GoogleDriveApiError);
+      client.failNext("list", error);
       const lister = new GoogleDriveCloudSummaryReader({
         client,
         isConnected: () => true,
@@ -322,8 +269,8 @@ describe("GoogleDriveCloudSummaryReader", () => {
 
     for (const { error, reason } of cases) {
       const client = new FakeGoogleDriveClient();
-      client.seedFile(DEVICES_PATH, "device-a.json", snapshotText("device-a", []));
-      client.failNext("download", error as GoogleDriveApiError);
+      client.seedFile(DEVICES_PATH, "device-a.json", serializeSnapshotFixture("device-a"));
+      client.failNext("download", error);
       const lister = new GoogleDriveCloudSummaryReader({
         client,
         isConnected: () => true,
@@ -358,7 +305,7 @@ describe("GoogleDriveCloudSummaryReader", () => {
     expect(cancelledClient.count("list")).toBe(0);
 
     const abortingClient = new FakeGoogleDriveClient();
-    abortingClient.seedFile(DEVICES_PATH, "device-a.json", snapshotText("device-a", []));
+    abortingClient.seedFile(DEVICES_PATH, "device-a.json", serializeSnapshotFixture("device-a"));
     const abortController = new AbortController();
     abortingClient.hooks.onDownload = () => {
       abortController.abort();
@@ -374,7 +321,11 @@ describe("GoogleDriveCloudSummaryReader", () => {
 
     let connected = true;
     const disconnectingClient = new FakeGoogleDriveClient();
-    disconnectingClient.seedFile(DEVICES_PATH, "device-a.json", snapshotText("device-a", []));
+    disconnectingClient.seedFile(
+      DEVICES_PATH,
+      "device-a.json",
+      serializeSnapshotFixture("device-a"),
+    );
     disconnectingClient.hooks.onDownload = () => {
       connected = false;
     };
@@ -390,9 +341,16 @@ describe("GoogleDriveCloudSummaryReader", () => {
 
   it("uses the real Drive API client read-only and never exposes access tokens in results", async () => {
     const accessToken = "ya29.secret-access-token-never-exposed";
-    const snapshot = snapshotText("device-a", [
-      makeBook("book-1", "Middlemarch", "George Eliot", { deviceId: "device-a" }),
-    ]);
+    const snapshot = serializeSnapshotFixture("device-a", {
+      books: [
+        makeBook({
+          id: "book-1",
+          title: "Middlemarch",
+          author: "George Eliot",
+          deviceId: "device-a",
+        }),
+      ],
+    });
     const folderIdByQuery = (query: string): Array<Record<string, unknown>> => {
       if (query.includes("'appDataFolder' in parents")) {
         return [

@@ -121,6 +121,7 @@ export function ConnectedSyncPanel({
           ) : null}
           <div className="flex flex-col gap-0.5">
             <output
+              aria-label="Sync status"
               aria-live="polite"
               aria-busy={status.busy ? true : undefined}
               className="flex flex-col gap-0.5"

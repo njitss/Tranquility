@@ -705,6 +705,7 @@ export function StorageSection({
                 <>
                   {!googleDriveBusy ? (
                     <output
+                      aria-label="Sync status"
                       aria-live="polite"
                       aria-busy={status.busy ? true : undefined}
                       className="font-ui text-label-md text-on-surface"

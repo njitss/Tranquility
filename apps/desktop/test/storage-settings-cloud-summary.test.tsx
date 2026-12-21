@@ -65,10 +65,9 @@ const PROVIDERS = [
 ];
 
 function expectCloudSummaryLoading(region: HTMLElement): void {
-  const loadingText = within(region).getByText("Loading books and voices stored in the cloud…");
-  const busyRegion = loadingText.closest("[aria-busy]");
-  expect(busyRegion).not.toBeNull();
-  expect(busyRegion).toHaveAttribute("aria-busy", "true");
+  const loading = within(region).getByRole("status");
+  expect(loading).toHaveTextContent("Loading books and voices stored in the cloud…");
+  expect(loading).toHaveAttribute("aria-busy", "true");
 }
 
 describe("StorageSettings — Cloud Summary", () => {
