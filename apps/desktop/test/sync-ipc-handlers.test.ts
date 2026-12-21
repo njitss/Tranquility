@@ -86,6 +86,7 @@ function createFakeSyncPort() {
     detectSyncFolders: vi.fn(async () => [{ label: "iCloud Drive", path: "/Users/tester/iCloud" }]),
     pickSyncFolder: vi.fn(async () => ({ status: "picked" as const, path: "/Users/tester/Pick" })),
     connectSyncFolder: vi.fn(async () => ({ status: "connected" as const })),
+    openICloudSettings: vi.fn(async () => undefined),
     getGoogleDriveAvailability: vi.fn(() => true),
     connectGoogleDrive: vi.fn(async () => ({ status: "connected" as const })),
     cancelGoogleDriveConnect: vi.fn(async () => undefined),
@@ -98,9 +99,9 @@ function createFakeSyncPort() {
     disconnectSyncFolder: vi.fn(async () => notConnectedState),
     setSyncPaused: vi.fn(async (paused: boolean) => (paused ? pausedState : syncedState)),
     syncNow: vi.fn(async () => syncedState),
-    listGoogleDriveRemoteFiles: vi.fn(async () => ({
+    listRemoteBooks: vi.fn(async () => ({
       status: "listed" as const,
-      files: [{ path: "Tranquility/devices/device-a.json" }],
+      books: [{ title: "Middlemarch", author: "George Eliot" }],
     })),
   };
   return {
@@ -158,6 +159,13 @@ describe("sync IPC handlers", () => {
     });
     expect(port.connectSyncFolder).toHaveBeenCalledWith("/Users/tester/Drive");
 
+    await expect(invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS)).resolves.toBeUndefined();
+    expect(port.openICloudSettings).toHaveBeenCalledTimes(1);
+    await expect(
+      invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS, "https://example.invalid/arbitrary"),
+    ).resolves.toBeUndefined();
+    expect(port.openICloudSettings).toHaveBeenCalledTimes(2);
+
     expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET)).toBe(true);
     expect(port.getGoogleDriveAvailability).toHaveBeenCalledTimes(1);
     await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT)).resolves.toEqual({
@@ -176,11 +184,11 @@ describe("sync IPC handlers", () => {
     await expect(invoke(IPC_CHANNELS.SYNC_NOW)).resolves.toEqual(fake.syncedState);
     expect(port.syncNow).toHaveBeenCalledTimes(1);
 
-    await expect(invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES)).resolves.toEqual({
+    await expect(invoke(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS)).resolves.toEqual({
       status: "listed",
-      files: [{ path: "Tranquility/devices/device-a.json" }],
+      books: [{ title: "Middlemarch", author: "George Eliot" }],
     });
-    expect(port.listGoogleDriveRemoteFiles).toHaveBeenCalledTimes(1);
+    expect(port.listRemoteBooks).toHaveBeenCalledTimes(1);
 
     expect(() => invoke(IPC_CHANNELS.SYNC_CONNECT, "")).toThrow();
     expect(port.connectSyncFolder).toHaveBeenCalledTimes(1);
@@ -199,13 +207,14 @@ describe("sync IPC handlers", () => {
       [IPC_CHANNELS.SYNC_DETECT_FOLDERS, []],
       [IPC_CHANNELS.SYNC_PICK_FOLDER, []],
       [IPC_CHANNELS.SYNC_CONNECT, ["/Users/tester/Drive"]],
+      [IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT, []],
       [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT, []],
       [IPC_CHANNELS.SYNC_DISCONNECT, []],
       [IPC_CHANNELS.SYNC_SET_PAUSED, [false]],
       [IPC_CHANNELS.SYNC_NOW, []],
-      [IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES, []],
+      [IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS, []],
     ] as const) {
       await expect(Promise.resolve(invoke(channel, ...args))).rejects.toThrow(
         "Sync service is unavailable.",
@@ -256,10 +265,11 @@ describe("sync IPC handlers", () => {
       IPC_CHANNELS.SYNC_DETECT_FOLDERS,
       IPC_CHANNELS.SYNC_PICK_FOLDER,
       IPC_CHANNELS.SYNC_CONNECT,
+      IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT,
       IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT,
-      IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES,
+      IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS,
       IPC_CHANNELS.SYNC_DISCONNECT,
       IPC_CHANNELS.SYNC_SET_PAUSED,
       IPC_CHANNELS.SYNC_NOW,

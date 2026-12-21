@@ -42,7 +42,7 @@ import { type AppSettings, OverlayPhaseSchema, type PartialAppSettings } from ".
 import type {
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  GoogleDriveRemoteFilesResult,
+  RemoteBooksResult,
   SyncConnectResult,
   SyncFolderCandidate,
   SyncFolderPickResult,
@@ -146,6 +146,7 @@ export const DesktopAppStateSchema = z.object({
   readAloudTimer: ReadAloudSleepTimerSnapshotSchema.default(
     DEFAULT_READ_ALOUD_SLEEP_TIMER_SNAPSHOT,
   ),
+  nativeNowPlayingAvailable: z.boolean().optional(),
 });
 export type DesktopAppState = z.infer<typeof DesktopAppStateSchema>;
 
@@ -156,6 +157,14 @@ export interface TTSAudioStreamFrame {
 }
 
 export interface TranquilityBridge {
+  platform?: string;
+  /**
+   * Initial native macOS Now Playing hint. The renderer defers to the live
+   * `DesktopAppState.nativeNowPlayingAvailable` value and keeps the
+   * navigator.mediaSession fallback enabled whenever the native bridge is absent
+   * or unavailable.
+   */
+  readonly usesNativeNowPlaying?: boolean;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: PartialAppSettings): Promise<AppSettings>;
   getState(): Promise<DesktopAppState>;
@@ -215,11 +224,12 @@ export interface TranquilityBridge {
   detectSyncFolders?(): Promise<SyncFolderCandidate[]>;
   pickSyncFolder?(): Promise<SyncFolderPickResult>;
   connectSyncFolder?(path: string): Promise<SyncConnectResult>;
+  openICloudSettings?(): Promise<void>;
   getGoogleDriveAvailability?(): Promise<boolean>;
   connectGoogleDrive?(): Promise<GoogleDriveConnectResult>;
   cancelGoogleDriveConnect?(): Promise<void>;
   onGoogleDriveConnectPhaseChanged?(listener: (phase: GoogleDriveConnectPhase) => void): () => void;
-  listGoogleDriveRemoteFiles?(): Promise<GoogleDriveRemoteFilesResult>;
+  listRemoteBooks?(): Promise<RemoteBooksResult>;
   disconnectSyncFolder?(): Promise<SyncStateSnapshot>;
   setSyncPaused?(paused: boolean): Promise<SyncStateSnapshot>;
   syncNow?(): Promise<SyncStateSnapshot>;

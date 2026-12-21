@@ -17,7 +17,6 @@ import {
   type DesktopAppState,
   type GoogleDriveConnectPhase,
   type GoogleDriveConnectResult,
-  type GoogleDriveRemoteFilesResult,
   InMemoryLibraryRepository,
   type LibraryBackupExportResult,
   type LibraryBackupRestoreConfirmResult,
@@ -32,6 +31,7 @@ import {
   type PronunciationEntry,
   type ReaderFormatting,
   ReaderFormattingSchema,
+  type RemoteBooksResult,
   STOPPED_MCP_SERVER_STATUS,
   type SettingsSection,
   type SyncConnectErrorReason,
@@ -95,14 +95,19 @@ const STORAGE_SEARCH_TERMS = [
   "app data folder",
   "OAuth",
   "Connected folder",
-  "Remote files",
-  "View remote files",
-  "Google Drive remote files",
+  "Remote Books",
+  "See books stored in the cloud",
+  "Hide books stored in the cloud",
+  "books stored in the cloud",
   "Sync folder",
   "Sync providers",
   "iCloud",
   "iCloud Drive",
   "Connect iCloud Drive",
+  "Open iCloud Settings",
+  "Check again",
+  "Apple Account",
+  "System Settings → Apple Account → iCloud",
   "Google Drive",
   "Choose Another Folder",
   "Another Folder",
@@ -489,6 +494,7 @@ export function SettingsView({
   const [pendingNavFocus, setPendingNavFocus] = useState<number | null>(null);
   const [syncState, setSyncState] = useState<SyncStateSnapshot>(NOT_CONNECTED_SYNC_STATE);
   const [syncCandidates, setSyncCandidates] = useState<SyncFolderCandidate[]>([]);
+  const syncCandidatesRequestSeq = useRef(0);
   const [syncConnecting, setSyncConnecting] = useState(false);
   const [syncConnectError, setSyncConnectError] = useState<SyncConnectErrorReason | null>(null);
   const wasOpenRef = useRef(false);
@@ -496,6 +502,26 @@ export function SettingsView({
   const titleId = useId();
   const [googleDriveConnectPhase, setGoogleDriveConnectPhase] =
     useState<GoogleDriveConnectPhase | null>(null);
+
+  const refreshSyncCandidates = useCallback(async (): Promise<SyncFolderCandidate[]> => {
+    if (!bridge || typeof bridge.detectSyncFolders !== "function") {
+      return [];
+    }
+    const requestSeq = syncCandidatesRequestSeq.current + 1;
+    syncCandidatesRequestSeq.current = requestSeq;
+    try {
+      const nextCandidates = await bridge.detectSyncFolders();
+      if (!Array.isArray(nextCandidates)) {
+        return [];
+      }
+      if (requestSeq === syncCandidatesRequestSeq.current) {
+        setSyncCandidates(nextCandidates);
+      }
+      return nextCandidates;
+    } catch {
+      return [];
+    }
+  }, [bridge]);
 
   useEffect(() => {
     if (!open) {
@@ -703,19 +729,24 @@ export function SettingsView({
     if (!bridge || typeof bridge.detectSyncFolders !== "function") {
       return;
     }
-    let active = true;
-    void bridge
-      .detectSyncFolders()
-      .then((candidates) => {
-        if (active && candidates) {
-          setSyncCandidates(candidates);
-        }
-      })
-      .catch(() => {});
+    void refreshSyncCandidates();
     return () => {
-      active = false;
+      syncCandidatesRequestSeq.current += 1;
     };
-  }, [bridge]);
+  }, [bridge, refreshSyncCandidates]);
+
+  useEffect(() => {
+    if (!open || !bridge || typeof bridge.detectSyncFolders !== "function") {
+      return;
+    }
+    const handleFocus = () => {
+      void refreshSyncCandidates();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [open, bridge, refreshSyncCandidates]);
 
   useEffect(() => {
     if (!bridge || typeof bridge.onGoogleDriveConnectPhaseChanged !== "function") {
@@ -1750,6 +1781,17 @@ export function SettingsView({
     }
   };
 
+  const handleOpenICloudSettings = async (): Promise<void> => {
+    if (!bridge || typeof bridge.openICloudSettings !== "function") {
+      return;
+    }
+    try {
+      await bridge.openICloudSettings();
+    } catch {
+      // Opening System Settings is best-effort; inline guidance remains available.
+    }
+  };
+
   const handleCancelGoogleDriveConnect = async (): Promise<void> => {
     if (!bridge || typeof bridge.cancelGoogleDriveConnect !== "function") {
       return;
@@ -1761,12 +1803,12 @@ export function SettingsView({
     }
   };
 
-  const handleListGoogleDriveRemoteFiles = async (): Promise<GoogleDriveRemoteFilesResult> => {
-    if (!bridge || typeof bridge.listGoogleDriveRemoteFiles !== "function") {
+  const handleListRemoteBooks = async (): Promise<RemoteBooksResult> => {
+    if (!bridge || typeof bridge.listRemoteBooks !== "function") {
       return { status: "error", reason: "error" };
     }
     try {
-      return await bridge.listGoogleDriveRemoteFiles();
+      return await bridge.listRemoteBooks();
     } catch {
       return { status: "error", reason: "error" };
     }
@@ -1904,8 +1946,11 @@ export function SettingsView({
           onPrepareRestore={handlePrepareLibraryRestore}
           onConfirmRestore={handleConfirmLibraryRestore}
           onCancelRestore={handleCancelLibraryRestore}
-          onListGoogleDriveRemoteFiles={handleListGoogleDriveRemoteFiles}
+          onListRemoteBooks={handleListRemoteBooks}
+          onOpenICloudSettings={handleOpenICloudSettings}
+          onDetectSyncFolders={refreshSyncCandidates}
           searchQuery={searchQuery}
+          isMacOS={bridge?.platform === "darwin"}
         />
       ) : effectiveSection === "read-aloud" ? (
         <ReadAloudSection

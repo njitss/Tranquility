@@ -5,6 +5,7 @@ import type {
   HotkeyAdapter,
   PermissionAdapter,
   PlatformAdapterSet,
+  ReadAloudNowPlayingAdapter,
   SelectionCaptureAdapter,
   TextInjectorAdapter,
 } from "./adapters/interfaces.js";
@@ -12,6 +13,7 @@ import { createMockAdapters } from "./adapters/mocks.js";
 import {
   AppleDictationEngine,
   DarwinHotkeyAdapter,
+  DarwinNowPlayingAdapter,
   DarwinPermissionAdapter,
   DarwinSelectionCaptureAdapter,
   DarwinTextInjectorAdapter,
@@ -213,6 +215,26 @@ export function createAdaptersForRuntime(
   };
   registerMicrophonePermissionHandler(adapters.permissions);
   return adapters;
+}
+
+export interface CreateNowPlayingAdapterOptions {
+  headlessE2e?: boolean;
+  helperPath?: string;
+}
+
+export function createNowPlayingAdapterForRuntime(
+  mockMode: boolean,
+  platform = process.platform,
+  options: CreateNowPlayingAdapterOptions = {},
+): ReadAloudNowPlayingAdapter | null {
+  const headlessE2e = options.headlessE2e ?? process.env.TRANQUILITY_E2E_HEADLESS === "1";
+  if (!mockMode && !headlessE2e && platform === "darwin") {
+    if (!options.helperPath) {
+      throw new Error("helperPath is required for live macOS Now Playing.");
+    }
+    return new DarwinNowPlayingAdapter({ helperPath: options.helperPath });
+  }
+  return null;
 }
 
 export interface CreateDictationEngineOptions {

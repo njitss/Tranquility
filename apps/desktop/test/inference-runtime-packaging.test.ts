@@ -763,6 +763,7 @@ describe("macOS packaging configuration", () => {
       "dictation",
       "dictation-request-speech",
       "inject",
+      "now-playing",
     ]) {
       expect(helper).toMatch(new RegExp(`case "${mode}":`));
     }
@@ -839,6 +840,7 @@ describe("macOS packaging configuration", () => {
       "Speech",
       "AVFAudio",
       "AVFoundation",
+      "MediaPlayer",
     ]) {
       expect(script).toContain(`-framework ${framework}`);
     }

@@ -8,6 +8,8 @@ import {
   PronunciationDraftSchema,
   type PronunciationEntry,
   type ProviderDescriptor,
+  READ_ALOUD_NOW_PLAYING_ARTIST,
+  READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
   type ReadAloudCommand,
   type TTSAudioStreamFrame,
   type TTSControlRequest,
@@ -22,7 +24,11 @@ import {
   normalizePronunciationKey,
   resolveEffectiveNarrationSettings,
 } from "@tranquility/shared";
-import type { HotkeyAdapter, SelectionCaptureAdapter } from "../adapters/interfaces.js";
+import type {
+  HotkeyAdapter,
+  ReadAloudNowPlayingPresentation,
+  SelectionCaptureAdapter,
+} from "../adapters/interfaces.js";
 import type { ReadAloudSleepTimerPlayback } from "./read-aloud-sleep-timer.js";
 import type { SettingsStore } from "./settings-store.js";
 import type { InferenceWorkerClientPort } from "./worker-client.js";
@@ -141,6 +147,7 @@ export interface TTSQueueCoordinatorDeps {
   playbackObserver?: ReadAloudPlaybackObserver;
   onActiveOwnerChanged?: (ownerBookId: string | null) => void;
   onEffectivePlaybackConfig?: (config: TTSPlaybackConfig) => void;
+  onReadAloudPresentationChanged?: (presentation: ReadAloudNowPlayingPresentation | null) => void;
 }
 
 interface EffectiveSpeechSettings {
@@ -498,6 +505,24 @@ export class TTSQueueCoordinator {
     }
     this.deps.onOverlayUpdate(overlay);
     this.notifyPlaybackState();
+    this.notifyReadAloudPresentation();
+  }
+
+  private notifyReadAloudPresentation(): void {
+    const observer = this.deps.onReadAloudPresentationChanged;
+    if (!observer) {
+      return;
+    }
+    if (this.activeSessionId === null) {
+      observer(null);
+      return;
+    }
+    observer({
+      state: this.isPaused ? "paused" : "playing",
+      title: this.lastSubtitle ?? READ_ALOUD_NOW_PLAYING_FALLBACK_TITLE,
+      artist: READ_ALOUD_NOW_PLAYING_ARTIST,
+      ownerBookId: this.activeOwnerBookId,
+    });
   }
 
   private showTransientError(message: string): void {
@@ -1979,6 +2004,7 @@ export class TTSQueueCoordinator {
     this.activeSessionId = null;
     this.activeOwnerBookId = null;
     this.isPaused = false;
+    this.deps.onReadAloudPresentationChanged?.(null);
     this.cancelTransientErrorTimer();
     this.unsubHotkey?.();
     this.unsubHotkey = null;

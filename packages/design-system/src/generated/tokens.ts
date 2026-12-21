@@ -419,7 +419,8 @@ export const tokens = {
     "settings": {
       "shell-max-width": "61.25rem",
       "shell-height": "min(47.5rem, calc(100vh - 2rem))",
-      "theme-preview-sidebar-width": "7rem"
+      "theme-preview-sidebar-width": "7rem",
+      "remote-books-list-max-height": "min(14rem, 40vh)"
     },
     "library": {
       "max-width": "62.5rem",

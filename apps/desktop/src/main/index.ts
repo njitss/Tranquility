@@ -21,6 +21,7 @@ import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
   createAdaptersForRuntime,
   createDictationEngineForRuntime,
+  createNowPlayingAdapterForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
@@ -38,7 +39,7 @@ import {
   GoogleDriveOAuthClient,
   resolveGoogleDriveOAuthConfig,
 } from "./core/google-drive-oauth.js";
-import { GoogleDriveRemoteFilesLister } from "./core/google-drive-remote-files.js";
+import { GoogleDriveRemoteBooksLister } from "./core/google-drive-remote-books.js";
 import {
   GoogleDriveConnectionService,
   createGoogleDriveSyncTransportFactory,
@@ -47,6 +48,7 @@ import {
   GoogleDriveTokenStore,
   createElectronSafeStorageCipher,
 } from "./core/google-drive-token-store.js";
+import { openICloudSettings } from "./core/icloud-drive.js";
 import { exportLibraryBackup } from "./core/library-backup-archive.js";
 import { LibraryBackupRestoreService } from "./core/library-backup-restore.js";
 import { McpHttpServerController } from "./core/mcp-http-server.js";
@@ -54,6 +56,7 @@ import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
 import { createProviderSyncTransportFactory } from "./core/provider-sync-transport.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
+import { RemoteBooksListingService } from "./core/remote-books-listing.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
@@ -139,6 +142,10 @@ async function bootstrapApplication(): Promise<void> {
     headlessE2e: runtime.headlessE2e,
     helperPath,
     getLanguage: () => settingsStore.get().stt.language,
+  });
+  const nowPlayingAdapter = createNowPlayingAdapterForRuntime(runtime.mockMode, process.platform, {
+    headlessE2e: runtime.headlessE2e,
+    helperPath,
   });
 
   const updateService = new UpdateService({
@@ -257,6 +264,7 @@ async function bootstrapApplication(): Promise<void> {
       await mcpServer?.setEnabled(enabled);
     },
     getPronunciationEntries: (bookId) => libraryRepository.listPronunciationEntries(bookId),
+    nowPlaying: nowPlayingAdapter ?? undefined,
   });
   cleanup.add("app-controller", () => appController.dispose());
 
@@ -384,6 +392,9 @@ async function bootstrapApplication(): Promise<void> {
       requesterBookId: request.requesterBookId,
     }),
   );
+  appController.setReadAloudCommandHandler((command) =>
+    readAloudCommandDispatcher.dispatch(command),
+  );
 
   if (runtime.headlessE2e) {
     const e2eGlobal = globalThis as typeof globalThis & {
@@ -464,12 +475,22 @@ async function bootstrapApplication(): Promise<void> {
     const storage = settingsStore.get().storage;
     return storage.syncProvider === "google-drive" && storage.googleDriveConnection != null;
   };
-  const googleDriveRemoteFiles = new GoogleDriveRemoteFilesLister({
+  const googleDriveRemoteBooks = new GoogleDriveRemoteBooksLister({
     client: new GoogleDriveApiClient({
       getAccessToken: (options) => googleDriveOAuth.getAccessToken(options),
     }),
     isConnected: isGoogleDriveConnectedInSettings,
   });
+  const remoteBooksListing = new RemoteBooksListingService({
+    isGoogleDriveConnected: isGoogleDriveConnectedInSettings,
+    googleDriveLister: googleDriveRemoteBooks,
+    getConnectedFolderPath: () => settingsStore.get().storage.syncFolderPath,
+    isFolderConnected: (folderPath) => {
+      const storage = settingsStore.get().storage;
+      return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
+    },
+  });
+  cleanup.add("remote-books-listing", () => remoteBooksListing.dispose());
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
@@ -487,13 +508,14 @@ async function bootstrapApplication(): Promise<void> {
       }
       return result;
     },
+    openICloudSettings: () => openICloudSettings(shell),
     getGoogleDriveAvailability: () => true,
     connectGoogleDrive: () =>
       googleDriveService.connect((signal) => syncEngine.connectGoogleDrive({ signal })),
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listGoogleDriveRemoteFiles: () => googleDriveRemoteFiles.listFiles(),
+    listRemoteBooks: () => remoteBooksListing.listBooks(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();

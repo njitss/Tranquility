@@ -741,6 +741,107 @@ describe("WebAudioPlaybackHost", () => {
     expect(mediaSession.handlers.get("previoustrack")).toBeNull();
   });
 
+  it("toggles the default navigator.mediaSession fallback when native Now Playing availability changes", () => {
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    vi.stubGlobal("navigator", { mediaSession });
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSessionFallbackEnabled: false,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    try {
+      expect(mediaSession.handlers.size).toBe(0);
+
+      host.setMediaSessionFallbackEnabled(true);
+      expect(mediaSession.handlers.get("play")).toEqual(expect.any(Function));
+      expect(mediaSession.handlers.get("stop")).toEqual(expect.any(Function));
+      expect(mediaSession.playbackState).toBe("none");
+
+      host.setMediaSessionFallbackEnabled(false);
+      expect(mediaSession.handlers.get("play")).toBeNull();
+      expect(mediaSession.handlers.get("pause")).toBeNull();
+      expect(mediaSession.handlers.get("stop")).toBeNull();
+      expect(mediaSession.handlers.get("nexttrack")).toBeNull();
+      expect(mediaSession.handlers.get("previoustrack")).toBeNull();
+      expect(mediaSession.playbackState).toBe("none");
+      expect(mediaSession.metadata).toBeNull();
+    } finally {
+      host.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves explicit media sessions and restores playback state and metadata when the fallback is re-enabled", () => {
+    const explicitMediaSession = new FakeMediaSession();
+    const explicitHost = new WebAudioPlaybackHost({
+      createAudioContext: () => new FakeAudioContext(),
+      mediaSession: explicitMediaSession,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    explicitHost.setMediaSessionFallbackEnabled(false);
+    explicitHost.setMediaSessionFallbackEnabled(true);
+    expect(explicitMediaSession.handlers.size).toBeGreaterThan(0);
+    explicitHost.dispose();
+
+    const ctx = new FakeAudioContext();
+    const mediaSession = new FakeMediaSession();
+    vi.stubGlobal("navigator", { mediaSession });
+    const host = new WebAudioPlaybackHost({
+      createAudioContext: () => ctx,
+      mediaSessionFallbackEnabled: false,
+      createMediaMetadata: (init) => init as unknown as MediaMetadata,
+      onAck: () => {},
+      onControl: () => {},
+    });
+    try {
+      host.setMediaSessionFallbackEnabled(false);
+      expect(mediaSession.handlers.size).toBe(0);
+
+      host.handleFrame({
+        event: {
+          type: "started",
+          session_id: "sess-fallback",
+          total_sentences: 1,
+          timestamp_ms: 10,
+        },
+      });
+      host.handleFrame(
+        makeSentenceFrame({
+          sessionId: "sess-fallback",
+          index: 0,
+          total: 1,
+          text: "Fallback sentence.",
+          samples: [0.1, 0.2, 0.3, 0.4],
+        }),
+      );
+
+      host.setMediaSessionFallbackEnabled(true);
+      expect(mediaSession.playbackState).toBe("playing");
+      expect(mediaSession.metadata?.title).toBe("Fallback sentence.");
+      expect(mediaSession.handlers.get("play")).toEqual(expect.any(Function));
+
+      host.handleFrame({
+        event: {
+          type: "paused",
+          session_id: "sess-fallback",
+          sentence_index: 0,
+          timestamp_ms: 20,
+        },
+      });
+      host.setMediaSessionFallbackEnabled(false);
+      host.setMediaSessionFallbackEnabled(true);
+      expect(mediaSession.playbackState).toBe("paused");
+    } finally {
+      host.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("routes mediaSession stop through the owner-aware onStop callback with the active session", () => {
     const ctx = new FakeAudioContext();
     const mediaSession = new FakeMediaSession();

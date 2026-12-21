@@ -7,7 +7,6 @@ import type {
   DesktopAppState,
   GoogleDriveConnectPhase,
   GoogleDriveConnectResult,
-  GoogleDriveRemoteFilesResult,
   LibraryChangeEvent,
   LibraryRpcRequest,
   LoadModelRequest,
@@ -18,6 +17,7 @@ import type {
   ReadAloudChapterBoundaryRequest,
   ReadAloudCommandMessage,
   ReadAloudStopRequest,
+  RemoteBooksResult,
   SetReadAloudSleepTimerRequest,
   SettingsSection,
   SyncStateSnapshot,
@@ -45,6 +45,8 @@ function subscribeChannel<T>(channel: string, listener: (payload: T) => void): (
 }
 
 const bridge: TranquilityBridge = {
+  platform: process.platform,
+  usesNativeNowPlaying: process.platform === "darwin",
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
   updateSettings: (patch: PartialAppSettings) =>
     ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch),
@@ -136,6 +138,7 @@ const bridge: TranquilityBridge = {
   detectSyncFolders: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DETECT_FOLDERS),
   pickSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_PICK_FOLDER),
   connectSyncFolder: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_CONNECT, path),
+  openICloudSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS),
   getGoogleDriveAvailability: (): Promise<boolean> =>
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_AVAILABILITY_GET),
   connectGoogleDrive: (): Promise<GoogleDriveConnectResult> =>
@@ -144,8 +147,8 @@ const bridge: TranquilityBridge = {
     ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CANCEL_CONNECT),
   onGoogleDriveConnectPhaseChanged: (listener: (phase: GoogleDriveConnectPhase) => void) =>
     subscribeChannel(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_CONNECT_PHASE_CHANGED, listener),
-  listGoogleDriveRemoteFiles: (): Promise<GoogleDriveRemoteFilesResult> =>
-    ipcRenderer.invoke(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES),
+  listRemoteBooks: (): Promise<RemoteBooksResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS),
   disconnectSyncFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DISCONNECT),
   setSyncPaused: (paused: boolean) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_SET_PAUSED, paused),
   syncNow: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW),

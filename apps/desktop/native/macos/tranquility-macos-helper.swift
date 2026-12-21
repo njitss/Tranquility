@@ -6,6 +6,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import MachO
+import MediaPlayer
 import Speech
 
 let copyKeyCode: CGKeyCode = 0x08 // kVK_ANSI_C
@@ -13,6 +14,7 @@ let pasteKeyCode: CGKeyCode = 0x09 // kVK_ANSI_V
 let fnKeyCode: CGKeyCode = 0x3F // kVK_Function
 let kAXManualAccessibilityAttribute = "AXManualAccessibility"
 let helperProtocolVersion = 1
+let nowPlayingProtocolVersion = 1
 let maxProtocolLineBytes = 64 * 1024
 let injectionSettleMicroseconds: useconds_t = 250_000
 
@@ -2176,6 +2178,209 @@ func runDictationPrepare(_ args: [String]) -> Never {
     }
 }
 
+// MARK: - Read-Aloud Now Playing mode
+
+struct NowPlayingProtocolCommand: Decodable {
+    let type: String
+    let protocolVersion: Int?
+    let state: String?
+    let title: String?
+    let artist: String?
+    let ownerBookId: String?
+}
+
+final class NowPlayingController {
+    private let infoCenter = MPNowPlayingInfoCenter.default()
+    private let commandCenter = MPRemoteCommandCenter.shared()
+    private var commandTargets: [(MPRemoteCommand, Any)] = []
+    private var active = false
+    private var terminated = false
+
+    init() {
+        registerRemoteCommands()
+        setRemoteCommandsEnabled(false)
+    }
+
+    private func emitEvent(_ payload: [String: Any]) {
+        var event = payload
+        event["protocolVersion"] = nowPlayingProtocolVersion
+        emitJSON(event)
+    }
+
+    private func registerRemoteCommands() {
+        let play = commandCenter.playCommand
+        let pause = commandCenter.pauseCommand
+        let toggle = commandCenter.togglePlayPauseCommand
+        let next = commandCenter.nextTrackCommand
+        let previous = commandCenter.previousTrackCommand
+        let stop = commandCenter.stopCommand
+        let playTarget = play.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("play") ?? .commandFailed
+        }
+        let pauseTarget = pause.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("pause") ?? .commandFailed
+        }
+        let toggleTarget = toggle.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("toggle") ?? .commandFailed
+        }
+        let nextTarget = next.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("next") ?? .commandFailed
+        }
+        let previousTarget = previous.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("previous") ?? .commandFailed
+        }
+        let stopTarget = stop.addTarget { [weak self] _ in
+            self?.handleRemoteCommand("stop") ?? .commandFailed
+        }
+        commandTargets = [
+            (play, playTarget),
+            (pause, pauseTarget),
+            (toggle, toggleTarget),
+            (next, nextTarget),
+            (previous, previousTarget),
+            (stop, stopTarget),
+        ]
+    }
+
+    private func setRemoteCommandsEnabled(_ enabled: Bool) {
+        commandCenter.playCommand.isEnabled = enabled
+        commandCenter.pauseCommand.isEnabled = enabled
+        commandCenter.togglePlayPauseCommand.isEnabled = enabled
+        commandCenter.nextTrackCommand.isEnabled = enabled
+        commandCenter.previousTrackCommand.isEnabled = enabled
+        commandCenter.stopCommand.isEnabled = enabled
+    }
+
+    private func handleRemoteCommand(_ command: String) -> MPRemoteCommandHandlerStatus {
+        guard active, !terminated else {
+            return .noActionableNowPlayingItem
+        }
+        emitEvent(["type": "remote-command", "command": command])
+        return .success
+    }
+
+    func emitReady() {
+        emitEvent([
+            "type": "ready",
+            "mode": "now-playing",
+        ])
+    }
+
+    func emitBadRequest() {
+        emitEvent([
+            "type": "error",
+            "code": "bad-request",
+        ])
+    }
+
+    func update(state: String, title: String, artist: String, ownerBookId: String?) {
+        guard !terminated, state == "playing" || state == "paused", !title.isEmpty, !artist.isEmpty else {
+            emitBadRequest()
+            return
+        }
+        let playing = state == "playing"
+        var info = infoCenter.nowPlayingInfo ?? [:]
+        info[MPMediaItemPropertyTitle] = title
+        info[MPMediaItemPropertyArtist] = artist
+        if let ownerBookId, !ownerBookId.isEmpty {
+            info[MPMediaItemPropertyAlbumTitle] = ownerBookId
+            info[MPNowPlayingInfoPropertyExternalContentIdentifier] = ownerBookId
+        } else {
+            info.removeValue(forKey: MPMediaItemPropertyAlbumTitle)
+            info.removeValue(forKey: MPNowPlayingInfoPropertyExternalContentIdentifier)
+        }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = NSNumber(value: playing ? 1.0 : 0.0)
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = NSNumber(value: 1.0)
+        infoCenter.nowPlayingInfo = info
+        infoCenter.playbackState = playing ? .playing : .paused
+        active = true
+        setRemoteCommandsEnabled(true)
+    }
+
+    func clear() {
+        active = false
+        infoCenter.nowPlayingInfo = nil
+        infoCenter.playbackState = .stopped
+        setRemoteCommandsEnabled(false)
+    }
+
+    func handleLine(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let command = try? JSONDecoder().decode(NowPlayingProtocolCommand.self, from: data) else {
+            emitBadRequest()
+            return
+        }
+        guard command.protocolVersion == nowPlayingProtocolVersion else {
+            emitBadRequest()
+            return
+        }
+        switch command.type {
+        case "update":
+            guard let state = command.state,
+                  let title = command.title,
+                  let artist = command.artist else {
+                emitBadRequest()
+                return
+            }
+            update(
+                state: state,
+                title: title,
+                artist: artist,
+                ownerBookId: command.ownerBookId
+            )
+        case "clear":
+            clear()
+        default:
+            emitBadRequest()
+        }
+    }
+
+    func handleOversizedLine() {
+        emitBadRequest()
+    }
+
+    func shutdown() {
+        guard !terminated else {
+            return
+        }
+        terminated = true
+        clear()
+        for (command, target) in commandTargets {
+            command.removeTarget(target)
+        }
+        commandTargets = []
+    }
+
+    func shutdownAndExit() -> Never {
+        shutdown()
+        exit(0)
+    }
+}
+
+var nowPlayingSignalSources: [DispatchSourceSignal] = []
+
+func runNowPlaying() -> Never {
+    let controller = NowPlayingController()
+    startStdinLineReader(
+        onLine: { line in controller.handleLine(line) },
+        onEOF: { controller.shutdownAndExit() },
+        onOversized: { controller.handleOversizedLine() }
+    )
+    for sig in [SIGTERM, SIGINT] {
+        signal(sig, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler {
+            controller.shutdownAndExit()
+        }
+        source.resume()
+        nowPlayingSignalSources.append(source)
+    }
+    controller.emitReady()
+    withExtendedLifetime((controller, nowPlayingSignalSources)) {
+        dispatchMain()
+    }
+}
+
 // MARK: - Entry point
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -2201,6 +2406,8 @@ case "dictation-prepare":
     runDictationPrepare(Array(arguments.dropFirst()))
 case "inject":
     runInject()
+case "now-playing":
+    runNowPlaying()
 default:
     emitJSON(["status": "capture-failed", "message": "Unknown helper mode: \(mode)"])
     exit(2)

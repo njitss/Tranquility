@@ -38,6 +38,8 @@ function workflowStep(lines, name) {
 const readme = read("README.md");
 const glossary = read("GLOSSARY.md");
 const cloudSyncDoc = read("docs/cloud-sync-google-drive.md");
+const sharedCloudSyncDoc = read("docs/cloud-sync.md");
+const pipelineDoc = read("docs/agents/pipeline.md");
 const releasePrelude = read("docs/releases/v0.1.0.md");
 const releaseAdr = read("docs/adr/0005-notify-only-public-releases-ad-hoc-macos-builds.md");
 const nativeReadme = read("apps/desktop/native/macos/README.md");
@@ -71,9 +73,16 @@ for (const mode of [
   "dictation",
   "dictation-request-speech",
   "inject",
+  "now-playing",
 ]) {
   if (!nativeReadme.includes(mode)) {
     errors.push(`apps/desktop/native/macos/README.md is missing helper mode: ${mode}`);
+  }
+}
+
+for (const topic of ["MediaPlayer", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter"]) {
+  if (!nativeReadme.includes(topic)) {
+    errors.push(`apps/desktop/native/macos/README.md is missing Now Playing topic: ${topic}`);
   }
 }
 
@@ -87,18 +96,64 @@ if (/[ \t]+$/m.test(releasePrelude)) {
   errors.push("docs/releases/v0.1.0.md contains trailing whitespace");
 }
 
-for (const token of ["PKCE", "appDataFolder", "safeStorage"]) {
+for (const token of [
+  "PKCE",
+  "appDataFolder",
+  "safeStorage",
+  "Remote Books",
+  "Title — Author",
+  "iCloud Drive",
+  "Another Folder",
+  "manual verification gate",
+]) {
   if (!cloudSyncDoc.includes(token)) {
     errors.push(`docs/cloud-sync-google-drive.md is missing required contract topic: ${token}`);
+  }
+}
+for (const token of [
+  "Remote Books",
+  "Title — Author",
+  "iCloud Drive",
+  "Another Folder",
+  "manual verification gate",
+  "TRANQUILITY_REAL_PROVIDER_CHECK=1",
+  "In production",
+  "basic/brand verification",
+  "tombstone",
+  "File Provider",
+  "dataless",
+  "Tranquility/devices",
+  "Tranquility/blobs",
+]) {
+  if (!sharedCloudSyncDoc.includes(token)) {
+    errors.push(`docs/cloud-sync.md is missing required contract topic: ${token}`);
+  }
+}
+if (!sharedCloudSyncDoc.toLowerCase().includes("read-only")) {
+  errors.push("docs/cloud-sync.md must document read-only Remote Books");
+}
+for (const token of ["docs/cloud-sync.md", "In production", "basic/brand verification"]) {
+  if (!pipelineDoc.includes(token)) {
+    errors.push(`docs/agents/pipeline.md is missing required cloud sync topic: ${token}`);
   }
 }
 if (!readme.includes("docs/cloud-sync-google-drive.md")) {
   errors.push("README.md must link docs/cloud-sync-google-drive.md");
 }
+if (!readme.includes("docs/cloud-sync.md")) {
+  errors.push("README.md must link docs/cloud-sync.md");
+}
+for (const token of ["Remote Books", "Title — Author", "iCloud Drive"]) {
+  if (!readme.includes(token)) {
+    errors.push(`README.md is missing required cloud sync topic: ${token}`);
+  }
+}
 
 const secretScannedFiles = [
   "README.md",
   "docs/cloud-sync-google-drive.md",
+  "docs/cloud-sync.md",
+  "docs/agents/pipeline.md",
   "apps/desktop/.env.example",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/vitest.config.ts",
@@ -108,14 +163,25 @@ const secretScannedFiles = [
 ];
 for (const relativePath of secretScannedFiles) {
   const content = read(relativePath);
-  if (/GOCSPX/.test(content)) {
-    errors.push(`Committed OAuth client secret prefix found in ${relativePath}`);
+  if (/GOCSPX|ya29\./.test(content)) {
+    errors.push(`Committed OAuth secret token found in ${relativePath}`);
   }
 }
 
 const viteConfig = read("apps/desktop/electron.vite.config.ts");
 if (!viteConfig.includes("__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__")) {
   errors.push("electron.vite.config.ts must define the injected OAuth client secret global");
+}
+const vitestConfig = read("apps/desktop/vitest.config.ts");
+if (
+  !vitestConfig.includes("__TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET__") ||
+  !vitestConfig.includes("test-installed-app-client-secret")
+) {
+  errors.push("vitest.config.ts must define the deterministic test OAuth client secret global");
+}
+const envExample = read("apps/desktop/.env.example");
+if (!envExample.includes("TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET=")) {
+  errors.push("apps/desktop/.env.example must document TRANQUILITY_GOOGLE_OAUTH_CLIENT_SECRET");
 }
 
 const releaseWorkflow = read(".github/workflows/release.yml");
