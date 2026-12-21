@@ -9,7 +9,7 @@ export const ruleViaFactoryRule = defineRule({
   reason: "consistency",
   why: "Every custom Tranquility lint rule must go through the local defineRule factory so its contract cases, bypasses, scoped file kinds, and good example stay type-checked and self-testing.",
   description:
-    "Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules.",
+    "Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and JavaScript (.js/.jsx/.mjs/.cjs) rule modules.",
   file: "scripts/oxlint/example-rule.ts",
   fileKinds: ["oxlint-rule"],
   goodExample: {

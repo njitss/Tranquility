@@ -16,7 +16,7 @@ Custom `tranquility/*` rules run at `error` under `oxlint --max-warnings 0`. Eve
 | [`tranquility/no-zod-in-ipc-preload`](#tranquilityno-zod-in-ipc-preload) | architecture | desktop-preload, shared | Forbid `zod` imports in the shared IPC channel definitions and preload bridge production source. |
 | [`tranquility/prefer-dvh`](#tranquilityprefer-dvh) | bug | desktop-renderer, design-system | Use dynamic viewport height utilities and 100dvh instead of h-screen/min-h-screen/max-h-screen or 100vh in production renderer and design-system code. |
 | [`tranquility/required-dialog-title`](#tranquilityrequired-dialog-title) | bug | desktop-renderer, design-system | Require every <dialog>, role='dialog'/'alertdialog', and Modal/Dialog component to expose a non-empty accessible title via aria-label or aria-labelledby. |
-| [`tranquility/rule-via-factory`](#tranquilityrule-via-factory) | consistency | oxlint-rule | Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules. |
+| [`tranquility/rule-via-factory`](#tranquilityrule-via-factory) | consistency | oxlint-rule | Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and JavaScript (.js/.jsx/.mjs/.cjs) rule modules. |
 | [`tranquility/test-determinism`](#tranquilitytest-determinism) | bug | test | Forbid fixed sleeps (promise-wrapped setTimeout delays and Playwright waitForTimeout) in test files, and forbid wall-clock reads (Date.now() and argument-less new Date()) unless the file configures fake timers or fixed system time. |
 | [`tranquility/typed-suppression`](#tranquilitytyped-suppression) | consistency | all non-generated files | Require every lint-disable comment to name a specific rule and include `-- <reason>`; reject bare disables and production @ts-ignore/@ts-expect-error/@ts-nocheck directives. |
 
@@ -253,7 +253,7 @@ export const dialog = <Modal open onOpenChange={() => {}} aria-labelledby="edit-
 
 ### tranquility/rule-via-factory
 
-Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and .mjs rule modules.
+Require custom lint rules under scripts/oxlint to be created with defineRule from the local factory; reject raw rule objects, direct @oxlint/plugins defineRule calls, and JavaScript (.js/.jsx/.mjs/.cjs) rule modules.
 
 - Reason: consistency
 - Why: Every custom Tranquility lint rule must go through the local defineRule factory so its contract cases, bypasses, scoped file kinds, and good example stay type-checked and self-testing.
