@@ -22,8 +22,25 @@ const TOKEN_FILES = [
   "radii.tokens.json",
   "motion.tokens.json",
   "fab.tokens.json",
+  "layout.tokens.json",
   "voice-orb.tokens.json",
 ];
+
+function flattenLayoutTokens(group, prefix = []) {
+  const entries = [];
+  for (const [key, node] of Object.entries(group)) {
+    if (key.startsWith("$")) {
+      continue;
+    }
+    const path = [...prefix, key];
+    if (isPlainObject(node) && "value" in node && "type" in node) {
+      entries.push({ key: path.join("-"), value: node.value, type: node.type });
+    } else if (isPlainObject(node)) {
+      entries.push(...flattenLayoutTokens(node, path));
+    }
+  }
+  return entries;
+}
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -201,6 +218,11 @@ function buildPrimitivesCss(resolved) {
     lines.push(`  --tq-fab-${name}: ${token.value};`);
   }
 
+  lines.push("", "  /* Shared Responsive Layout & Geometry */");
+  for (const token of flattenLayoutTokens(resolved.layout)) {
+    lines.push(`  --tq-layout-${token.key}: ${token.value};`);
+  }
+
   lines.push("", "  /* Damped Motion Timings */");
   for (const [name, motionToken] of Object.entries(resolved.motion)) {
     lines.push(`  --tq-duration-${name}: ${motionToken.duration.value};`);
@@ -283,6 +305,7 @@ function buildTailwindThemeCss(resolved) {
   lines.push("  --shadow-ambient: var(--tq-shadow-ambient);");
   lines.push("  --shadow-glass: var(--tq-glass-shadow);");
   lines.push("  --shadow-card: var(--tq-card-shadow);");
+  lines.push("  --shadow-control: var(--tq-control-shadow);");
 
   lines.push("", "  /* Font Families */");
   lines.push("  --font-display: var(--tq-font-serif);");
@@ -305,6 +328,11 @@ function buildTailwindThemeCss(resolved) {
   lines.push("", "  /* Spacing Scale */");
   for (const name of Object.keys(resolved.spacing)) {
     lines.push(`  --spacing-${name}: var(--tq-space-${name});`);
+  }
+
+  lines.push("", "  /* Responsive Layout & Geometry Utilities */");
+  for (const token of flattenLayoutTokens(resolved.layout)) {
+    lines.push(`  --spacing-layout-${token.key}: var(--tq-layout-${token.key});`);
   }
 
   lines.push("", "  /* Squircle & Pill Radii */");
@@ -332,6 +360,7 @@ function buildTokensTs(resolved) {
     radii: unwrapValues(resolved.radii),
     motion: unwrapValues(resolved.motion),
     fab: unwrapValues(resolved.fab),
+    layout: unwrapValues(resolved.layout),
     voiceOrb: unwrapValues(resolved.voiceOrb),
   };
 
@@ -352,6 +381,7 @@ function syncOutputs(checkOnly) {
     radii: resolveGroup(tree, "radii"),
     motion: resolveGroup(tree, "motion"),
     fab: resolveGroup(tree, "fab"),
+    layout: resolveGroup(tree, "layout"),
     voiceOrb: resolveGroup(tree, "voiceOrb"),
   };
 

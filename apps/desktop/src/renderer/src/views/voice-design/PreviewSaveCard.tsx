@@ -3,6 +3,8 @@ import {
   Button,
   Headphones,
   Icon,
+  IconButton,
+  Input,
   Pause,
   Play,
   ProgressBar,
@@ -67,32 +69,36 @@ export function PreviewSaveCard({
     >
       <div className="rounded-control bg-transparent border border-outline-variant/80 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          <button
+          <IconButton
+            variant="ghost"
+            size="md"
             type="button"
             disabled={!activeTake}
             onClick={onToggleTakePlayback}
             aria-label={takePlaying ? "Pause audition take" : "Play audition take"}
-            className="w-7 h-7 bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary rounded-sm"
+            className="bg-transparent border-0 text-on-surface-variant hover:text-primary inline-flex items-center justify-center shrink-0 transition-colors duration-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
           >
             <Icon icon={takePlaying ? Pause : Play} size="sm" />
-          </button>
+          </IconButton>
 
           <WaveformBars count={12} playing={takePlaying} muted={!activeTake} />
 
-          <span className="font-mono text-[11px] leading-none tabular-nums text-on-surface-variant shrink-0">
+          <span className="font-mono text-mono-sm leading-none tabular-nums text-on-surface-variant shrink-0">
             {formatDurationClock(activeTake?.durationSec ?? 0)}
           </span>
         </div>
 
-        <button
+        <Button
+          size="unstyled"
+          variant="tertiary"
           type="button"
           disabled={!canPreview || designBusy}
           onClick={onGeneratePreview}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-low/70 dark:hover:bg-surface-container/70 font-label text-[12px] leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-control bg-transparent border-0 hover:bg-surface-container font-label text-label-md leading-tight font-medium text-on-surface hover:text-primary transition-colors duration-state-change shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Icon icon={AudioLines} size="xs" />
           <span>{designBusy ? "Synthesizing…" : "Generate Preview"}</span>
-        </button>
+        </Button>
       </div>
 
       {showDownloadBar ? (
@@ -123,20 +129,20 @@ export function PreviewSaveCard({
       <div className="flex flex-col gap-1">
         <label
           htmlFor="voice-name-input"
-          className="inline-flex items-center gap-1 font-label text-[12px] leading-tight font-semibold text-on-surface"
+          className="inline-flex items-center gap-1 font-label text-label-md leading-tight font-semibold text-on-surface"
         >
           <Icon icon={Tag} size="xs" className="text-on-surface-variant" />
           <span>Voice Name</span>
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex-1 min-w-0 rounded-control bg-surface-card dark:bg-surface-container border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
-            <input
+          <div className="flex-1 min-w-0 rounded-control bg-surface-container-low border border-outline-variant/80 focus-within:border-primary px-3 py-2 transition-colors duration-state-change">
+            <Input
               id="voice-name-input"
               type="text"
               value={voiceName}
               placeholder="What should the voice be called?"
               onChange={(event) => onVoiceNameChange(event.target.value)}
-              className="w-full border-0 bg-transparent p-0 font-ui text-[13px] leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none"
+              className="w-full border-0 bg-transparent p-0 font-ui text-ui-sm leading-snug text-on-surface placeholder:text-on-surface-variant/75 focus:outline-none"
             />
           </div>
           <Button
@@ -144,7 +150,7 @@ export function PreviewSaveCard({
             size="sm"
             disabled={!canSaveVoice}
             onClick={onSave}
-            className="rounded-control px-3 py-2 text-[12px] leading-tight font-semibold shrink-0"
+            className="rounded-control px-3 py-2 text-ui-sm leading-tight font-semibold shrink-0"
           >
             <Icon icon={Save} size="xs" />
             <span>{saving ? "Saving…" : savedFlash ? "Saved" : "Save"}</span>
@@ -153,7 +159,7 @@ export function PreviewSaveCard({
       </div>
 
       {workspaceError ? (
-        <p role="alert" className="font-ui text-[13px] leading-snug text-error m-0">
+        <p role="alert" className="font-ui text-ui-sm leading-snug text-error m-0">
           {workspaceError}
         </p>
       ) : null}

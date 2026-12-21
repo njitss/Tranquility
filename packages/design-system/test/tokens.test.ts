@@ -97,19 +97,19 @@ describe("@tranquility/design-system tokens", () => {
       resolve(pkgRoot, "src/styles/generated/primitives.css"),
       "utf-8",
     );
-    expect(primitivesCss).toContain("--tq-radius-control: 12px;");
-    expect(primitivesCss).toContain("--tq-radius-card: 16px;");
-    expect(primitivesCss).toContain("--tq-radius-shell: 22px;");
+    expect(primitivesCss).toContain("--tq-radius-control: 0.75rem;");
+    expect(primitivesCss).toContain("--tq-radius-card: 1rem;");
+    expect(primitivesCss).toContain("--tq-radius-shell: 1.375rem;");
     expect(primitivesCss).toContain("--tq-radius-pill: 9999px;");
-    expect(primitivesCss).toContain("--tq-fab-rest-size: 46px;");
-    expect(primitivesCss).toContain("--tq-fab-open-width: 304px;");
-    expect(primitivesCss).toContain("--tq-fab-open-width-wide: 340px;");
-    expect(primitivesCss).toContain("--tq-fab-open-width-wider: 368px;");
-    expect(primitivesCss).toContain("--tq-fab-open-width-widest: 404px;");
-    expect(primitivesCss).toContain("--tq-fab-open-height: 50px;");
+    expect(primitivesCss).toContain("--tq-fab-rest-size: 2.875rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width: 19rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-wide: 21.25rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-wider: 23rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-width-widest: 25.25rem;");
+    expect(primitivesCss).toContain("--tq-fab-open-height: 3.125rem;");
     const utilitiesCss = readFileSync(resolve(pkgRoot, "src/styles/utilities.css"), "utf-8");
-    expect(utilitiesCss).toContain("width: min(var(--tq-fab-open-width), calc(100vw - 40px));");
-    expect(utilitiesCss).toContain("max-width: calc(100vw - 40px);");
+    expect(utilitiesCss).toContain("width: min(var(--tq-fab-open-width), calc(100vw - 2.5rem));");
+    expect(utilitiesCss).toContain("max-width: calc(100vw - 2.5rem);");
   });
 
   it("exposes Warm reader surface tokens aligned with the canonical palette", () => {
@@ -131,23 +131,26 @@ describe("@tranquility/design-system tokens", () => {
   });
 
   it("defines typography, spacing, radii, fab, voiceOrb, and motion token scales", () => {
-    expect(Object.keys(tokens.typography)).toHaveLength(14);
+    expect(Object.keys(tokens.typography)).toHaveLength(15);
     expect(Object.keys(tokens.spacing)).toHaveLength(7);
     expect(Object.keys(tokens.radii)).toHaveLength(10);
-    expect(Object.keys(tokens.motion)).toHaveLength(4);
-    expect(tokens.typography["body-lg"].fontSize).toBe("18px");
+    expect(Object.keys(tokens.motion)).toHaveLength(5);
+    expect(tokens.typography["body-lg"].fontSize).toBe("1.125rem");
+    expect(tokens.typography["ui-sm"].fontSize).toBe("0.75rem");
+    expect(tokens.layout.reader["breakpoint-single-column"]).toBe("60rem");
+    expect(tokens.layout.window["titlebar-height"]).toBe("38px");
     expect(tokens.radii.full).toBe("9999px");
-    expect(tokens.radii.control).toBe("12px");
-    expect(tokens.radii.card).toBe("16px");
-    expect(tokens.radii.shell).toBe("22px");
+    expect(tokens.radii.control).toBe("0.75rem");
+    expect(tokens.radii.card).toBe("1rem");
+    expect(tokens.radii.shell).toBe("1.375rem");
     expect(tokens.radii.pill).toBe("9999px");
     expect(tokens.fab).toEqual({
-      "rest-size": "46px",
-      "open-width": "304px",
-      "open-width-wide": "340px",
-      "open-width-wider": "368px",
-      "open-width-widest": "404px",
-      "open-height": "50px",
+      "rest-size": "2.875rem",
+      "open-width": "19rem",
+      "open-width-wide": "21.25rem",
+      "open-width-wider": "23rem",
+      "open-width-widest": "25.25rem",
+      "open-height": "3.125rem",
     });
     expect(Object.keys(tokens.voiceOrb)).toEqual(["sage", "slate", "terra", "plum", "eucalyptus"]);
     for (const palette of Object.values(tokens.voiceOrb)) {

@@ -51,7 +51,12 @@ const DEFAULT_TIMEOUT_MS = 5000;
 
 function defaultWorkerFactory(): ProviderFsWorker {
   const scriptPath = join(dirname(fileURLToPath(import.meta.url)), "provider-fs-worker.mjs");
-  return new Worker(pathToFileURL(scriptPath)) as unknown as ProviderFsWorker;
+  const worker = new Worker(pathToFileURL(scriptPath));
+  return {
+    postMessage: (message) => worker.postMessage(message),
+    on: (event, listener) => worker.on(event, listener),
+    terminate: () => worker.terminate(),
+  };
 }
 
 function isWorkerResponse(value: unknown): value is WorkerResponse {
@@ -176,7 +181,7 @@ export class WorkerProviderFileSystem implements ProviderFileSystem {
     let worker: ProviderFsWorker;
     try {
       worker = this.workerFactory();
-    } catch (error) {
+    } catch {
       return null;
     }
     this.worker = worker;

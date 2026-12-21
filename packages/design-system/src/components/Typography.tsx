@@ -14,6 +14,7 @@ export const textVariants = cva("m-0", {
       "title-md": "font-title text-title-md text-on-surface",
       "body-lg": "font-body text-body-lg text-on-surface",
       "ui-md": "font-ui text-ui-md text-on-surface",
+      "ui-sm": "font-ui text-ui-sm text-on-surface",
       "label-lg": "font-label text-label-lg text-on-surface",
       "label-md": "font-label text-label-md text-on-surface",
       "label-sm": "font-label text-label-sm uppercase text-on-surface-variant",

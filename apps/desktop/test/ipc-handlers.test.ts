@@ -588,20 +588,29 @@ describe("registerIpcHandlers", () => {
     });
 
     const renamedCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
-      method: "renameCollection",
+      method: "updateCollection",
       collectionId: "col-alpha",
-      input: { name: "Renamed Notes" },
-    })) as { name: string };
+      input: {
+        name: "Renamed Notes",
+        icon: { kind: "lucide", name: "book-open", color: null },
+      },
+    })) as { name: string; icon: unknown };
     expect(renamedCollection.name).toBe("Renamed Notes");
+    expect(renamedCollection.icon).toEqual({ kind: "lucide", name: "book-open", color: null });
     expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
       kind: "library",
     });
 
     const childCollection = (await invoke(IPC_CHANNELS.LIBRARY_CALL, {
       method: "createCollection",
-      input: { name: "Nested Notes", parentId: "col-alpha" },
-    })) as { id: string; parentId: string | null };
+      input: {
+        name: "Nested Notes",
+        parentId: "col-alpha",
+        icon: { kind: "emoji", emoji: "📚" },
+      },
+    })) as { id: string; parentId: string | null; icon: unknown };
     expect(childCollection.parentId).toBe("col-alpha");
+    expect(childCollection.icon).toEqual({ kind: "emoji", emoji: "📚" });
     expect(aliveWin.webContents.send).toHaveBeenLastCalledWith(IPC_CHANNELS.LIBRARY_CHANGED, {
       kind: "library",
     });

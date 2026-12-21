@@ -127,6 +127,7 @@ describe("Library database migrations and pre-migration backups", () => {
         id: "legacy-collection",
         name: "Legacy Collection",
         parentId: null,
+        icon: null,
         createdAt: "2025-01-01T00:00:00.000Z",
       },
     ]);
@@ -142,10 +143,17 @@ describe("Library database migrations and pre-migration backups", () => {
         name: "parent_id",
         notnull: 0,
       });
+      expect(columns.find((column) => column.name === "icon_json")).toMatchObject({
+        name: "icon_json",
+        notnull: 0,
+      });
       const legacyRow = inspectDb
-        .prepare("SELECT parent_id FROM collections WHERE id = ?")
-        .get("legacy-collection") as { parent_id: string | null } | undefined;
+        .prepare("SELECT parent_id, icon_json FROM collections WHERE id = ?")
+        .get("legacy-collection") as
+        | { parent_id: string | null; icon_json: string | null }
+        | undefined;
       expect(legacyRow?.parent_id).toBeNull();
+      expect(legacyRow?.icon_json).toBeNull();
     } finally {
       inspectDb.close();
     }
@@ -166,6 +174,7 @@ describe("Library database migrations and pre-migration backups", () => {
         name: string;
       }>;
       expect(backupCols.map((column) => column.name)).not.toContain("parent_id");
+      expect(backupCols.map((column) => column.name)).not.toContain("icon_json");
       const legacyBackupRow = backupDb
         .prepare("SELECT name FROM collections WHERE id = ?")
         .get("legacy-collection") as { name: string } | undefined;

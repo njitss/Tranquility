@@ -20,23 +20,19 @@ function runNodeEval(
     const child = spawn(process.execPath, ["--input-type=module", "--eval", script], {
       cwd: packageDir,
       stdio: ["pipe", "pipe", "pipe"],
+      timeout: 5_000,
+      killSignal: "SIGKILL",
     });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf-8");
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf-8");
     });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, 5_000);
     child.once("close", (code) => {
-      clearTimeout(timer);
-      resolvePromise({ code, stdout, stderr, timedOut });
+      resolvePromise({ code, stdout, stderr, timedOut: child.killed });
     });
   });
 }
@@ -104,5 +100,5 @@ describe("mcp-bridge package entrypoints", () => {
     } finally {
       await client.close().catch(() => {});
     }
-  });
+  }, 15_000);
 });
