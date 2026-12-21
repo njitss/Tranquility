@@ -34,7 +34,6 @@ import { CloudFolderDetector, createNativeSyncFolderPicker } from "./core/cloud-
 import { CustomVoiceStore } from "./core/custom-voice-store.js";
 import { DockPolicyController } from "./core/dock-policy.js";
 import { createNativeEpubPicker } from "./core/epub-import-dialog.js";
-import { FolderRemoteBooksLister } from "./core/folder-remote-books.js";
 import { GoogleDriveApiClient } from "./core/google-drive-api.js";
 import {
   GoogleDriveOAuthClient,
@@ -57,6 +56,7 @@ import { AppControllerSpeechAdapter } from "./core/mcp-speech-adapter.js";
 import { WorkerProviderFileSystem } from "./core/provider-fs-worker-client.js";
 import { createProviderSyncTransportFactory } from "./core/provider-sync-transport.js";
 import { ReadAloudCommandDispatcher } from "./core/read-aloud-command-dispatcher.js";
+import { RemoteBooksListingService } from "./core/remote-books-listing.js";
 import { SettingsStore } from "./core/settings-store.js";
 import { SqliteLibraryRepository } from "./core/sqlite-library-repository.js";
 import { SyncEngine } from "./core/sync-engine.js";
@@ -481,6 +481,16 @@ async function bootstrapApplication(): Promise<void> {
     }),
     isConnected: isGoogleDriveConnectedInSettings,
   });
+  const remoteBooksListing = new RemoteBooksListingService({
+    isGoogleDriveConnected: isGoogleDriveConnectedInSettings,
+    googleDriveLister: googleDriveRemoteBooks,
+    getConnectedFolderPath: () => settingsStore.get().storage.syncFolderPath,
+    isFolderConnected: (folderPath) => {
+      const storage = settingsStore.get().storage;
+      return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
+    },
+  });
+  cleanup.add("remote-books-listing", () => remoteBooksListing.dispose());
   const storageSyncPort: StorageSyncIpcPort = {
     getSyncState: () => syncEngine.getSyncState(),
     onSyncStateChanged: (listener) => syncEngine.onSyncStateChanged(listener),
@@ -505,33 +515,7 @@ async function bootstrapApplication(): Promise<void> {
     cancelGoogleDriveConnect: () => googleDriveService.cancelConnect(),
     onGoogleDriveConnectPhaseChanged: (listener) =>
       googleDriveService.onConnectPhaseChanged(listener),
-    listRemoteBooks: async () => {
-      if (isGoogleDriveConnectedInSettings()) {
-        return googleDriveRemoteBooks.listBooks();
-      }
-      const folderPath = settingsStore.get().storage.syncFolderPath;
-      if (!folderPath) {
-        return { status: "error", reason: "disconnected" };
-      }
-      const fs = new WorkerProviderFileSystem();
-      try {
-        const folderRemoteBooks = new FolderRemoteBooksLister({
-          folderPath,
-          fs,
-          isConnected: () => {
-            const storage = settingsStore.get().storage;
-            return storage.syncProvider !== "google-drive" && storage.syncFolderPath === folderPath;
-          },
-        });
-        return await folderRemoteBooks.listBooks();
-      } finally {
-        try {
-          await fs.dispose();
-        } catch {
-          // Disposing the read-only listing worker is best-effort.
-        }
-      }
-    },
+    listRemoteBooks: () => remoteBooksListing.listBooks(),
     disconnectSyncFolder: async () => {
       if (isGoogleDriveConnectedInSettings()) {
         await googleDriveService.disconnect();
