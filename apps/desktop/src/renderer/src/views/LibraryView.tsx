@@ -9,6 +9,7 @@ import type {
 } from "@tranquility/shared";
 import { resolveEffectiveCollectionParentIds } from "@tranquility/shared";
 import { type DragEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CollectionIcon as CollectionIconRenderer } from "../components/CollectionIcon.js";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
 import { BookCollection } from "./library/BookCollection.js";
 import { BookSelectionBar } from "./library/BookSelectionBar.js";
@@ -936,8 +937,15 @@ export function LibraryView({
       ) : null}
       <header className="flex flex-col gap-2">
         <CollectionBreadcrumb breadcrumb={breadcrumb} onSelectCollection={onSelectCollection} />
-        <Text as="h1" variant="headline-md">
-          {activeCollectionName}
+        <Text
+          as="h1"
+          variant="headline-md"
+          className={activeCollection?.icon ? "flex items-center gap-gutter-sm" : undefined}
+        >
+          {activeCollection?.icon ? (
+            <CollectionIconRenderer icon={activeCollection.icon} size="md" />
+          ) : null}
+          <span>{activeCollectionName}</span>
         </Text>
       </header>
 

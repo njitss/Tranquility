@@ -1,6 +1,7 @@
-import { Card, Text } from "@tranquility/design-system";
+import { Card, Text, cn } from "@tranquility/design-system";
 import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
 import type { DragEvent } from "react";
+import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
 import { BookCollection } from "./BookCollection.js";
 import type { LibraryViewMode } from "./LibraryToolbar.js";
 
@@ -57,8 +58,12 @@ export function ChildCollectionSection({
           <button
             type="button"
             onClick={() => onSelectCollection?.(child.id)}
-            className="px-2.5 py-0.5 rounded-full bg-transparent border border-outline-variant/60 hover:bg-surface-container font-label text-label-md font-normal text-on-surface-variant hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+            className={cn(
+              "px-2.5 py-0.5 rounded-full bg-transparent border border-outline-variant/60 hover:bg-surface-container font-label text-label-md font-normal text-on-surface-variant hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
+              child.icon && "inline-flex items-center gap-1.5",
+            )}
           >
+            {child.icon ? <CollectionIconRenderer icon={child.icon} size="xs" /> : null}
             {child.name}
           </button>{" "}
           <span className="font-label text-label-md font-normal text-on-surface-variant">
