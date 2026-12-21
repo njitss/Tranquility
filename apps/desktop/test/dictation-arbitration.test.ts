@@ -271,6 +271,8 @@ describe("Dictation AppController arbitration and status", () => {
       dictationEngine: engine,
     });
     await controller.initialize();
+    // Exercise the underlying Dictation coordinator directly; production AppController keeps it gated off.
+    controller.dictation.start();
     return { controller, settingsStore, workerClient, adapters, engine, dir };
   };
 
@@ -289,7 +291,7 @@ describe("Dictation AppController arbitration and status", () => {
       ...engine.status,
       requestedLanguage: DEFAULT_APP_SETTINGS.stt.language,
       shortcut: {
-        status: "registered",
+        status: "unavailable",
         accelerator: "Alt+Space",
         unavailableReason: null,
       },
@@ -323,7 +325,7 @@ describe("Dictation AppController arbitration and status", () => {
     expect(controller.getState().dictation.shortcut).toEqual({
       status: "unavailable",
       accelerator: "Alt+Space",
-      unavailableReason: "input-monitoring",
+      unavailableReason: null,
     });
     await controller.dispose();
   });
@@ -377,48 +379,49 @@ describe("Dictation AppController arbitration and status", () => {
     await controller.dispose();
   });
 
-  it("re-registers dictation hotkeys on activation mode changes and keeps Toggle available without helper or Input Monitoring", async () => {
-    const { controller, adapters } = await createHarness({
-      configureAdapters: (mockAdapters) => {
-        mockAdapters.hotkeys.unavailableReasons.dictate = "input-monitoring";
-      },
+  it("keeps Dictation gated off: no dictate hotkey binding, no coordinator hotkey listeners, and no download IPC action", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tranquility-dictation-gated-"));
+    dirs.push(dir);
+    const settingsStore = new SettingsStore({ storageDir: dir });
+    settingsStore.update(createMockProviderSettings());
+    const workerClient = new FakeWorkerClient();
+    const adapters = createMockAdapters();
+    const engine = new FakeEngine();
+    const controller = new AppController({
+      settingsStore,
+      workerClient,
+      adapters,
+      dictationEngine: engine,
     });
+    await controller.initialize();
+
+    expect(adapters.hotkeys.registeredBindings).toEqual([
+      { id: "speak-selection", accelerator: "Option+Fn", action: "speak_selection" },
+      { id: "speak-selection-fallback", accelerator: "Alt+S", action: "speak_selection" },
+    ]);
     expect(controller.getState().dictation.shortcut).toEqual({
       status: "unavailable",
-      accelerator: "Alt+Space",
-      unavailableReason: "input-monitoring",
-    });
-    expect(
-      adapters.hotkeys.registeredBindings.find((binding) => binding.action === "dictate"),
-    ).toEqual({ id: "dictate", accelerator: "Alt+Space", action: "dictate" });
-
-    await controller.updateSettings({ stt: { activationMode: "toggle" } });
-    expect(
-      adapters.hotkeys.registeredBindings.find((binding) => binding.action === "dictate"),
-    ).toEqual({
-      id: "dictate",
-      accelerator: "Alt+Space",
-      action: "dictate",
-      requiresRelease: false,
-    });
-    expect(controller.getState().dictation.shortcut).toEqual({
-      status: "registered",
       accelerator: "Alt+Space",
       unavailableReason: null,
     });
 
-    await controller.updateSettings({ stt: { activationMode: "hold" } });
-    expect(controller.getState().dictation.shortcut).toEqual({
-      status: "unavailable",
-      accelerator: "Alt+Space",
-      unavailableReason: "input-monitoring",
-    });
+    adapters.hotkeys.triggerDown("dictate");
+    adapters.hotkeys.triggerUp("dictate");
+    await Promise.resolve();
+    expect(engine.startCalls).toEqual([]);
+    expect(engine.stopCalls).toBe(0);
+    expect(controller.getState().overlay.phase).toBe("idle");
+
+    await controller.updateSettings({ stt: { activationMode: "toggle", language: "de-DE" } });
+    expect(
+      adapters.hotkeys.registeredBindings.some((binding) => binding.action === "dictate"),
+    ).toBe(false);
     await controller.dispose();
   });
 
   it("updates shortcut status when hotkey registration results change after helper failure", async () => {
     const { controller, adapters } = await createHarness();
-    expect(controller.getState().dictation.shortcut.status).toBe("registered");
+    expect(controller.getState().dictation.shortcut.status).toBe("unavailable");
     adapters.hotkeys.setRegistrationResults([
       {
         id: "dictate",
