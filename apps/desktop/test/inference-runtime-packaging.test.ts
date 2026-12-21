@@ -618,7 +618,7 @@ describe("development macOS helper freshness", () => {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts.dev).toBe(
-      "node scripts/ensure-macos-helper.cjs && node scripts/dev-supervisor.mjs",
+      "node scripts/ensure-macos-helper.cjs && node scripts/ensure-dev-electron-identity.cjs && node scripts/dev-supervisor.mjs",
     );
   });
 });

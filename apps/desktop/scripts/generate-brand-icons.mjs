@@ -25,6 +25,8 @@ const INK = "#17181B";
 const TILE = "#F6F4EE";
 const LINUX_ICON_SIZES = [16, 32, 48, 64, 128, 256, 512, 1024];
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const APP_ICON_TILE = { x: 9.8, y: 9.8, width: 80.4, height: 80.4, rx: 18.1, markScale: 0.58 };
+const TRAY_TILE = { x: 0, y: 0, width: 100, height: 100, rx: 22, markScale: 0.72 };
 
 function wrapSvg(size, body) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100">${body}</svg>`;
@@ -34,12 +36,20 @@ function templateSvg(size) {
   return wrapSvg(size, markBody.replaceAll("currentColor", "#000000"));
 }
 
-function tileSvg(size) {
+function tileSvg(size, tile) {
   const mark = markBody.replaceAll("currentColor", INK);
   return wrapSvg(
     size,
-    `<rect width="100" height="100" rx="22" fill="${TILE}"/><g transform="translate(50 50) scale(0.72) translate(-50 -50)">${mark}</g>`,
+    `<rect x="${tile.x}" y="${tile.y}" width="${tile.width}" height="${tile.height}" rx="${tile.rx}" fill="${TILE}"/><g transform="translate(50 50) scale(${tile.markScale}) translate(-50 -50)">${mark}</g>`,
   );
+}
+
+function appIconSvg(size) {
+  return tileSvg(size, APP_ICON_TILE);
+}
+
+function trayTileSvg(size) {
+  return tileSvg(size, TRAY_TILE);
 }
 
 const tempDir = mkdtempSync(join(tmpdir(), "tranquility-brand-icons-"));
@@ -77,9 +87,13 @@ function buildIco(images) {
 
 try {
   for (const size of LINUX_ICON_SIZES) {
-    renderPng(`icon-${size}`, tileSvg(size), join(desktopDir, `build/icons/${size}x${size}.png`));
+    renderPng(
+      `icon-${size}`,
+      appIconSvg(size),
+      join(desktopDir, `build/icons/${size}x${size}.png`),
+    );
   }
-  renderPng("app-icon-1024", tileSvg(1024), join(desktopDir, "resources/icon.png"));
+  renderPng("app-icon-1024", appIconSvg(1024), join(desktopDir, "resources/icon.png"));
 
   const iconsetDir = join(tempDir, "icon.iconset");
   mkdirSync(iconsetDir, { recursive: true });
@@ -96,7 +110,7 @@ try {
     ["icon_512x512@2x.png", 1024],
   ];
   for (const [fileName, size] of iconsetEntries) {
-    renderPng(`icns-${size}`, tileSvg(size), join(iconsetDir, fileName));
+    renderPng(`icns-${size}`, appIconSvg(size), join(iconsetDir, fileName));
   }
   execFileSync("iconutil", ["-c", "icns", iconsetDir, "-o", join(desktopDir, "build/icon.icns")], {
     stdio: "ignore",
@@ -104,7 +118,7 @@ try {
 
   const icoImages = ICO_SIZES.map((size) => {
     const filePath = join(tempDir, `ico-${size}.png`);
-    renderPng(`ico-${size}`, tileSvg(size), filePath);
+    renderPng(`ico-${size}`, appIconSvg(size), filePath);
     return { size, data: readFileSync(filePath) };
   });
   writeFileSync(join(desktopDir, "build/icon.ico"), buildIco(icoImages));
@@ -112,8 +126,8 @@ try {
   const trayDir = join(desktopDir, "resources/tray");
   renderPng("appTemplate-16", templateSvg(16), join(trayDir, "appTemplate.png"));
   renderPng("appTemplate-32", templateSvg(32), join(trayDir, "appTemplate@2x.png"));
-  renderPng("appTile-16", tileSvg(16), join(trayDir, "appTile.png"));
-  renderPng("appTile-32", tileSvg(32), join(trayDir, "appTile@2x.png"));
+  renderPng("appTile-16", trayTileSvg(16), join(trayDir, "appTile.png"));
+  renderPng("appTile-32", trayTileSvg(32), join(trayDir, "appTile@2x.png"));
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
