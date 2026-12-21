@@ -210,6 +210,7 @@ export function resolveAppTheme({
   systemPrefersDark = false,
 }: ResolveAppThemeInput): ResolvedAppTheme {
   const activeSelection = resolveActiveThemeSelection(appearance.appTheme, {
+    mode: preset,
     systemPrefersDark,
   });
   if (activeSelection.kind === "default") {
@@ -283,7 +284,24 @@ export function resolveReaderTheme({
   formatting,
   systemPrefersDark = false,
 }: ResolveReaderThemeInput): ResolvedReaderTheme {
+  if (!formatting.matchSystemTheme && formatting.surfaceTheme === "warm") {
+    const colors = readerWarmColors();
+    return {
+      surface: "warm",
+      dataTheme: undefined,
+      scheme: "light",
+      activeCustomTheme: null,
+      colors,
+      overrides: readerOverridesForColors(colors, "light"),
+    };
+  }
+  const mode = formatting.matchSystemTheme
+    ? "system"
+    : formatting.surfaceTheme === "obsidian"
+      ? "dark"
+      : "light";
   const activeSelection = resolveActiveThemeSelection(appearance.readerTheme, {
+    mode,
     systemPrefersDark,
   });
   if (activeSelection.kind === "default") {
@@ -331,39 +349,24 @@ export function resolveReaderTheme({
     };
   }
 
-  switch (formatting.surfaceTheme) {
-    case "warm": {
-      const colors = readerWarmColors();
-      return {
-        surface: "warm",
-        dataTheme: undefined,
-        scheme: "light",
-        activeCustomTheme: null,
-        colors,
-        overrides: readerOverridesForColors(colors, "light"),
-      };
-    }
-    case "obsidian": {
-      const colors = readerDarkColors();
-      return {
-        surface: "obsidian",
-        dataTheme: "dark",
-        scheme: "dark",
-        activeCustomTheme: null,
-        colors,
-        overrides: readerOverridesForColors(colors, "dark"),
-      };
-    }
-    default: {
-      const colors = readerPaperColors();
-      return {
-        surface: "paper",
-        dataTheme: "light",
-        scheme: "light",
-        activeCustomTheme: null,
-        colors,
-        overrides: readerOverridesForColors(colors, "light"),
-      };
-    }
+  if (formatting.surfaceTheme === "obsidian") {
+    const colors = readerDarkColors();
+    return {
+      surface: "obsidian",
+      dataTheme: "dark",
+      scheme: "dark",
+      activeCustomTheme: null,
+      colors,
+      overrides: readerOverridesForColors(colors, "dark"),
+    };
   }
+  const colors = readerPaperColors();
+  return {
+    surface: "paper",
+    dataTheme: "light",
+    scheme: "light",
+    activeCustomTheme: null,
+    colors,
+    overrides: readerOverridesForColors(colors, "light"),
+  };
 }

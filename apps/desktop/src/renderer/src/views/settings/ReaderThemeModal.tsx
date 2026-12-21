@@ -176,9 +176,9 @@ export function readerFormattingPresetLabel(formatting: ReaderFormatting): strin
     case "warm":
       return "Warm";
     case "obsidian":
-      return "Obsidian";
+      return "Dark";
     default:
-      return "Paper";
+      return "Light";
   }
 }
 
@@ -189,10 +189,7 @@ export interface ReaderThemeModalProps {
   readerFormatting?: ReaderFormatting;
   onClose: () => void;
   onSaveReaderTheme: (library: ReaderThemeLibrary) => Promise<void> | void;
-  onDeleteReaderTheme: (
-    library: ReaderThemeLibrary,
-    fallbackToPaper: boolean,
-  ) => Promise<void> | void;
+  onDeleteReaderTheme: (library: ReaderThemeLibrary) => Promise<void> | void;
 }
 
 export function ReaderThemeModal(props: ReaderThemeModalProps) {
@@ -222,6 +219,11 @@ function ReaderThemeModalContent({
     ? tokens.fontFamily.serif
     : PREVIEW_FONT_FAMILIES[previewFormatting.fontFamily];
   const systemPrefersDark = useSystemPrefersDark();
+  const previewMode = previewFormatting.matchSystemTheme
+    ? "system"
+    : previewFormatting.surfaceTheme === "obsidian"
+      ? "dark"
+      : "light";
   const initialThemes = library.customThemes;
   const selectionMode: ThemeSelectionMode = library.selectionMode ?? "single";
   const initialLightId = library.lightCustomThemeId ?? null;
@@ -229,7 +231,10 @@ function ReaderThemeModalContent({
   const initialActiveId = initialThemes.some((theme) => theme.id === library.activeCustomThemeId)
     ? library.activeCustomThemeId
     : null;
-  const initialResolvedActive = resolveActiveCustomTheme(library, { systemPrefersDark });
+  const initialResolvedActive = resolveActiveCustomTheme(library, {
+    mode: previewMode,
+    systemPrefersDark,
+  });
   const initialSelectedId =
     (selectionMode === "pair" ? initialResolvedActive?.id : initialActiveId) ??
     initialResolvedActive?.id ??
@@ -304,7 +309,7 @@ function ReaderThemeModalContent({
         lightCustomThemeId: lightId,
         darkCustomThemeId: darkId,
       },
-      { systemPrefersDark },
+      { mode: previewMode, systemPrefersDark },
     );
     if (!active || active.id === selectedId) {
       return;
@@ -317,6 +322,7 @@ function ReaderThemeModalContent({
     setSaveError(null);
   }, [
     selectionMode,
+    previewMode,
     systemPrefersDark,
     lightId,
     darkId,
@@ -333,27 +339,22 @@ function ReaderThemeModalContent({
     nextLightId: string | null = lightId,
     nextDarkId: string | null = darkId,
   ): ReaderThemeLibrary => {
-    if (selectionMode === "pair") {
-      return {
-        ...library,
-        selectionMode: "pair",
-        activeCustomThemeId: null,
-        lightCustomThemeId: nextLightId,
-        darkCustomThemeId: nextDarkId,
-        customThemes: nextThemes,
-      };
-    }
     const next: ReaderThemeLibrary = {
       ...library,
       activeCustomThemeId: nextActiveId,
       customThemes: nextThemes,
     };
-    if (library.selectionMode !== undefined || "lightCustomThemeId" in library) {
+    if (
+      selectionMode === "pair" ||
+      library.selectionMode !== undefined ||
+      "lightCustomThemeId" in library ||
+      "darkCustomThemeId" in library
+    ) {
       return {
         ...next,
-        selectionMode: "single",
-        lightCustomThemeId: null,
-        darkCustomThemeId: null,
+        selectionMode,
+        lightCustomThemeId: nextLightId,
+        darkCustomThemeId: nextDarkId,
       };
     }
     return next;
@@ -463,7 +464,6 @@ function ReaderThemeModalContent({
     let nextLightId = lightId;
     let nextDarkId = darkId;
     if (selectionMode === "pair") {
-      nextActiveId = null;
       if (createBase === "dark") {
         nextLightId =
           lightId ?? nextThemes.find((theme) => theme.baseMode !== "dark")?.id ?? newTheme.id;
@@ -525,8 +525,7 @@ function ReaderThemeModalContent({
           : (darkId ?? themes.find((item) => item.baseMode === "dark")?.id ?? theme.id);
       setLightId(nextLightId);
       setDarkId(nextDarkId);
-      setActiveId(null);
-      void runSave(buildLibrary(themes, null, nextLightId, nextDarkId));
+      void runSave(buildLibrary(themes, activeId, nextLightId, nextDarkId));
       return;
     }
     if (activeId !== theme.id) {
@@ -660,40 +659,16 @@ function ReaderThemeModalContent({
     }
     const deletedId = selectedTheme.id;
     const deletedIndex = themes.findIndex((theme) => theme.id === deletedId);
-    const deletedWasActive = isThemeActive(selectedTheme);
-    const pairHasDefaultSlot =
-      selectionMode === "pair" &&
-      (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
-    const fallbackToPaper = deletedWasActive && themes.length === 1 && !pairHasDefaultSlot;
     const nextThemes = themes.filter((theme) => theme.id !== deletedId);
-    let nextActiveId = activeId;
-    let nextLightId =
-      lightId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : lightId;
-    let nextDarkId =
-      darkId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : darkId;
-    if (selectionMode === "pair") {
-      if (deletedWasActive) {
-        nextActiveId = null;
-        if (pairHasDefaultSlot) {
-          nextLightId = DEFAULT_THEME_SLOT_ID;
-          nextDarkId = DEFAULT_THEME_SLOT_ID;
-        } else {
-          nextLightId = null;
-          nextDarkId = null;
-        }
-      }
-    } else if (deletedWasActive) {
-      nextActiveId = null;
-    }
+    const nextActiveId = activeId === deletedId ? null : activeId;
+    const nextLightId = lightId === deletedId ? DEFAULT_THEME_SLOT_ID : lightId;
+    const nextDarkId = darkId === deletedId ? DEFAULT_THEME_SLOT_ID : darkId;
     const nextSelectedIndex = Math.min(deletedIndex, nextThemes.length - 1);
     const nextSelectedTheme = nextSelectedIndex >= 0 ? nextThemes[nextSelectedIndex] : null;
     setDeleting(true);
     setDeleteError(null);
     try {
-      await onDeleteReaderTheme(
-        buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId),
-        fallbackToPaper,
-      );
+      await onDeleteReaderTheme(buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId));
       if (!mountedRef.current) {
         return;
       }
@@ -761,26 +736,31 @@ function ReaderThemeModalContent({
     ? "max-w-sm gap-gutter-sm"
     : "max-w-lg rounded-card gap-gutter-sm";
 
-  const deletePresetLabel =
-    selectedTheme && isThemeActive(selectedTheme) && themes.length === 1
-      ? "Paper"
-      : readerFormattingPresetLabel(previewFormatting);
-  const pairHasDefaultSlot =
-    selectionMode === "pair" &&
-    (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
-  const deleteConfirmDescription =
-    selectedTheme === null
-      ? ""
-      : !isThemeActive(selectedTheme)
-        ? `This removes “${selectedTheme.name}” from your saved Reader Themes. Your current Reader Theme stays the same.`
-        : pairHasDefaultSlot
-          ? `This removes “${selectedTheme.name}” from your saved Reader Themes and switches the Light & Dark pair to Default Light and Default Dark.`
-          : `This removes “${selectedTheme.name}” from your saved Reader Themes and switches the Reading Room back to the ${deletePresetLabel} Reader Theme.`;
-  const pairSlotLabel = (slot: "light" | "dark", id: string | null): string => {
-    if (id === DEFAULT_THEME_SLOT_ID) {
-      return slot === "light" ? "Default Light" : "Default Dark";
+  const deleteConfirmDescription = (() => {
+    if (selectedTheme === null || !isThemeActive(selectedTheme)) {
+      return selectedTheme === null
+        ? ""
+        : `This removes “${selectedTheme.name}” from your saved Reader Themes. Your current Reader Theme stays the same.`;
     }
-    return themes.find((theme) => theme.id === id)?.name ?? "None";
+    if (selectionMode === "single") {
+      return `This removes “${selectedTheme.name}” from your saved Reader Themes and returns the Reading Room to your ${readerFormattingPresetLabel(previewFormatting)} Reader Theme.`;
+    }
+    const resetsLight = lightId === selectedTheme.id;
+    const resetsDark = darkId === selectedTheme.id;
+    if (resetsLight && resetsDark) {
+      return `This removes “${selectedTheme.name}” from your saved Reader Themes and resets the Light Theme and Dark Theme slots to Paper and Obsidian.`;
+    }
+    if (resetsLight) {
+      return `This removes “${selectedTheme.name}” from your saved Reader Themes and resets the Light Theme slot to Paper.`;
+    }
+    return `This removes “${selectedTheme.name}” from your saved Reader Themes and resets the Dark Theme slot to Obsidian.`;
+  })();
+  const pairSlotLabel = (slot: "light" | "dark", id: string | null): string => {
+    const defaultLabel = slot === "light" ? "Paper" : "Obsidian";
+    if (!id || id === DEFAULT_THEME_SLOT_ID) {
+      return defaultLabel;
+    }
+    return themes.find((theme) => theme.id === id)?.name ?? defaultLabel;
   };
   const pairLightThemeName = pairSlotLabel("light", lightId);
   const pairDarkThemeName = pairSlotLabel("dark", darkId);

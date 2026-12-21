@@ -91,7 +91,7 @@ describe("reader theme settings roles actions", () => {
       customThemes: [first, second],
     };
     const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings, {
-      initialFormatting: { surfaceTheme: "warm" },
+      initialFormatting: { surfaceTheme: "warm", matchSystemTheme: false },
     });
     await waitFor(() => {
       expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
@@ -104,7 +104,7 @@ describe("reader theme settings roles actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
     const fallbackCopy =
-      "This removes “Cozy Evening” from your saved Reader Themes and switches the Reading Room back to the Warm Reader Theme.";
+      "This removes “Cozy Evening” from your saved Reader Themes and returns the Reading Room to your Warm Reader Theme.";
     expect(confirmDialog).toHaveTextContent(fallbackCopy);
     expect(confirmDialog).toHaveAccessibleDescription(fallbackCopy);
 
@@ -155,14 +155,14 @@ describe("reader theme settings roles actions", () => {
     });
   });
 
-  it("allows deleting the last custom Reader Theme, falling back to built-in Paper and returning focus to the brush on Done", async () => {
+  it("allows deleting the last custom Reader Theme and falls back to the active Mode without resetting it", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const theme = createReaderTheme("theme-reader-1", "Cozy Evening", {
       colors: { pageBackground: "#123456" },
     });
     settings.appearance.readerTheme = { activeCustomThemeId: theme.id, customThemes: [theme] };
     const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings, {
-      initialFormatting: { surfaceTheme: "obsidian" },
+      initialFormatting: { surfaceTheme: "obsidian", matchSystemTheme: false },
     });
     await waitFor(() => {
       expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
@@ -175,7 +175,7 @@ describe("reader theme settings roles actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
     const fallbackCopy =
-      "This removes “Cozy Evening” from your saved Reader Themes and switches the Reading Room back to the Paper Reader Theme.";
+      "This removes “Cozy Evening” from your saved Reader Themes and returns the Reading Room to your Dark Reader Theme.";
     expect(confirmDialog).toHaveTextContent(fallbackCopy);
 
     await act(async () => {
@@ -187,17 +187,16 @@ describe("reader theme settings roles actions", () => {
         readerTheme: { activeCustomThemeId: null, customThemes: [] },
       },
     });
-    expect(libraryCall).toHaveBeenCalledWith({
-      method: "updateReaderFormatting",
-      patch: { surfaceTheme: "paper", matchSystemTheme: false },
-    });
+    expect(
+      libraryCall.mock.calls.filter(([request]) => request.method === "updateReaderFormatting"),
+    ).toHaveLength(0);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(within(dialog).getByText("No custom Reader Themes yet.")).toBeInTheDocument();
     expect(within(dialog).queryByTestId("reader-theme-editor")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Reset" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "New Theme" })).toHaveFocus();
-    expect(screen.getByLabelText("Mode")).toHaveValue("light");
+    expect(screen.getByLabelText("Mode")).toHaveValue("dark");
 
     const brush = screen.getByRole("button", { name: "Manage E-Reader Themes" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));

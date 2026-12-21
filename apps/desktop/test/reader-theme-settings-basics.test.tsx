@@ -51,8 +51,8 @@ describe("reader theme settings basics", () => {
     expect(select.tagName).toBe("SELECT");
     expect(
       Array.from(select.querySelectorAll("option")).map((option) => option.textContent),
-    ).toEqual(["Light", "Dark", "System", "Custom"]);
-    expect(select).toHaveValue("light");
+    ).toEqual(["Light", "Dark", "System"]);
+    expect(select).toHaveValue("system");
 
     const brush = within(modeRow).getByRole("button", { name: "Manage E-Reader Themes" });
     expect(brush).toHaveAttribute("title", "Manage E-Reader Themes");
@@ -71,7 +71,10 @@ describe("reader theme settings basics", () => {
     const { onUpdateSettings } = renderSettingsWithFormatting(settings);
     expandReaderAppearance();
 
-    expect(screen.getByLabelText("Mode")).toHaveValue("custom");
+    expect(screen.getByLabelText("Mode")).toHaveValue("system");
+    expect(screen.getByTestId("reader-single-theme-override-note")).toHaveTextContent(
+      "Single Theme overrides Light, Dark, and System.",
+    );
     const customThemeSelect = screen.getByLabelText("Custom Theme");
     expect(customThemeSelect.tagName).toBe("SELECT");
     expect(
@@ -94,7 +97,7 @@ describe("reader theme settings basics", () => {
     expect(screen.getByRole("dialog", { name: "E-Reader Themes" })).toBeInTheDocument();
   });
 
-  it("maps built-in E-Reader select values to Reader Formatting presets and clears the active custom Reader Theme", async () => {
+  it("maps Mode values to Reader Formatting presets without clearing custom Reader Theme selections", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const theme = createReaderTheme("theme-reader-1", "Cozy Evening", {
       colors: { pageBackground: "#f6efe0", pageText: "#2a2620" },
@@ -105,19 +108,16 @@ describe("reader theme settings basics", () => {
       expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
     });
     expandReaderAppearance();
-    expect(screen.getByLabelText("Mode")).toHaveValue("custom");
+    expect(screen.getByLabelText("Mode")).toHaveValue("system");
 
     fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "light" } });
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      appearance: {
-        readerTheme: { activeCustomThemeId: null, customThemes: [theme] },
-      },
-    });
     expect(libraryCall).toHaveBeenCalledWith({
       method: "updateReaderFormatting",
       patch: { surfaceTheme: "paper", matchSystemTheme: false },
     });
     expect(screen.getByLabelText("Mode")).toHaveValue("light");
+    expect(screen.getByLabelText("Custom Theme")).toHaveValue(theme.id);
+    expect(onUpdateSettings).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "dark" } });
     expect(libraryCall).toHaveBeenCalledWith({
@@ -125,6 +125,7 @@ describe("reader theme settings basics", () => {
       patch: { surfaceTheme: "obsidian", matchSystemTheme: false },
     });
     expect(screen.getByLabelText("Mode")).toHaveValue("dark");
+    expect(screen.getByLabelText("Custom Theme")).toHaveValue(theme.id);
 
     fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "system" } });
     expect(libraryCall).toHaveBeenCalledWith({
@@ -132,9 +133,10 @@ describe("reader theme settings basics", () => {
       patch: { matchSystemTheme: true },
     });
     expect(screen.getByLabelText("Mode")).toHaveValue("system");
+    expect(onUpdateSettings).not.toHaveBeenCalled();
   });
 
-  it("selecting Custom activates a saved custom Reader Theme or opens the creation flow when none exists", async () => {
+  it("keeps the custom Reader Theme editor visible for saved themes and hides it when the library is empty", async () => {
     const withCustom = structuredClone(DEFAULT_APP_SETTINGS);
     const first = createReaderTheme("theme-reader-1", "Cozy Evening");
     const second = createReaderTheme("theme-reader-2", "Warm Sepia", { baseMode: "light" });
@@ -144,26 +146,73 @@ describe("reader theme settings basics", () => {
     };
     const firstRender = renderSettingsWithFormatting(withCustom);
     expandReaderAppearance();
-    fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "custom" } });
+    const customThemeSelect = screen.getByLabelText("Custom Theme");
+    expect(customThemeSelect).toHaveValue("");
+    expect(
+      Array.from(customThemeSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Select a theme", "Cozy Evening", "Warm Sepia"]);
+    fireEvent.change(customThemeSelect, { target: { value: first.id } });
     expect(firstRender.onUpdateSettings).toHaveBeenCalledWith({
       appearance: {
         readerTheme: { activeCustomThemeId: first.id, customThemes: [first, second] },
       },
     });
-    expect(screen.getByLabelText("Mode")).toHaveValue("custom");
-    expect(screen.queryByRole("dialog", { name: "E-Reader Themes" })).not.toBeInTheDocument();
+    expect(customThemeSelect).toHaveValue(first.id);
+    fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "dark" } });
+    expect(firstRender.onUpdateSettings).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Custom Theme")).toBeVisible();
     cleanup();
 
-    const { onUpdateSettings } = renderSettingsWithFormatting(
-      structuredClone(DEFAULT_APP_SETTINGS),
-    );
+    renderSettingsWithFormatting(structuredClone(DEFAULT_APP_SETTINGS));
     expandReaderAppearance();
-    fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "custom" } });
-    const dialog = screen.getByRole("dialog", { name: "E-Reader Themes" });
-    const createInput = within(dialog).getByPlaceholderText("Theme name");
-    expect(createInput).toHaveFocus();
-    expect(createInput).toHaveAttribute("aria-label", "New Reader Theme name");
+    expect(screen.queryByLabelText("Custom Theme")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Custom Reader Theme Mode" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Warm as an active override in E-Reader Appearance and clears it by choosing a mode without resetting custom selections", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const theme = createReaderTheme("theme-reader-1", "Cozy Evening", {
+      colors: { pageBackground: "#f6efe0", pageText: "#2a2620" },
+    });
+    settings.appearance.readerTheme = { activeCustomThemeId: theme.id, customThemes: [theme] };
+    const { onUpdateSettings, libraryCall } = renderSettingsWithFormatting(settings, {
+      initialFormatting: { surfaceTheme: "warm", matchSystemTheme: false },
+    });
+    await waitFor(() => {
+      expect(libraryCall).toHaveBeenCalledWith({ method: "getReaderFormatting" });
+    });
+    expandReaderAppearance();
+
+    const mode = screen.getByLabelText("Mode");
+    expect(mode).toHaveValue("");
+    expect(Array.from(mode.querySelectorAll("option")).map((option) => option.textContent)).toEqual(
+      ["Choose mode", "Light", "Dark", "System"],
+    );
+    expect(screen.getByTestId("reader-warm-override-badge")).toHaveTextContent("Warm override");
+    expect(screen.getByTestId("reader-warm-override-note")).toHaveTextContent(
+      "Warm overrides your Reader Theme slots and Single Theme. Choose Light, Dark, or System to leave Warm.",
+    );
+
+    fireEvent.change(mode, { target: { value: "dark" } });
+    expect(libraryCall).toHaveBeenCalledWith({
+      method: "updateReaderFormatting",
+      patch: { surfaceTheme: "obsidian", matchSystemTheme: false },
+    });
+    expect(mode).toHaveValue("dark");
+    expect(screen.queryByTestId("reader-warm-override-badge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("reader-warm-override-note")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Custom Theme")).toHaveValue(theme.id);
     expect(onUpdateSettings).not.toHaveBeenCalled();
+
+    const updateCallsBefore = libraryCall.mock.calls.filter(
+      ([request]) => request.method === "updateReaderFormatting",
+    ).length;
+    fireEvent.change(mode, { target: { value: "warm" } });
+    expect(
+      libraryCall.mock.calls.filter(([request]) => request.method === "updateReaderFormatting"),
+    ).toHaveLength(updateCallsBefore);
   });
 
   it("opens the E-Reader Themes modal from the brush button, shows the empty state, and returns focus on Done", () => {

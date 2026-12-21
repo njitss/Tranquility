@@ -436,11 +436,11 @@ describe("ReadingRoomView", () => {
     );
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     await within(region).findByText(/A quiet desk by a north window/i);
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
+    expect(region).toHaveAttribute("data-reader-surface", "system");
     expect(region).toHaveAttribute("data-theme", "light");
     expect(region.style.getPropertyValue("--tq-primary")).toBe("#123456");
     expect(region.style.getPropertyValue("--tq-surface-card")).toBe("#fafafa");
-    // Built-in Paper emits baseline page roles that override App page-role overrides in-surface.
+    // Default System Reader Theme resolves built-in light page roles that override App page-role overrides in-surface.
     expect(region.style.getPropertyValue("--tq-background")).toBe(tokens.light.background);
     expect(region.style.getPropertyValue("--tq-surface")).toBe(tokens.light.background);
     expect(region.style.getPropertyValue("--tq-on-surface")).toBe(tokens.light["on-surface"]);

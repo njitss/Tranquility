@@ -35,12 +35,9 @@ import {
   type ReadAloudSleepTimerSnapshot,
   type ReaderFormatting,
   type ReaderMargins,
-  type ReaderThemeLibrary,
   type TTSSettings,
   type UpdateNarrationSettingsInput,
   createDefaultHighlightPaletteEntries,
-  getThemeSelectionMode,
-  resolveActiveThemeSelection,
   resolveEffectiveNarrationSettings,
   resolveLastHighlightColor,
 } from "@tranquility/shared";
@@ -186,23 +183,12 @@ const DEFAULT_HIGHLIGHT_PALETTE_ENTRIES = sortActivePaletteEntries(
   createDefaultHighlightPaletteEntries(),
 );
 
-function clearReaderThemeSelection(library: ReaderThemeLibrary): ReaderThemeLibrary {
-  const cleared: ReaderThemeLibrary = { ...library, activeCustomThemeId: null };
-  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
-    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
-  }
-  return cleared;
-}
-
-function hasCustomReaderThemeSelection(library: ReaderThemeLibrary): boolean {
-  return getThemeSelectionMode(library) === "pair"
-    ? Boolean(library.lightCustomThemeId || library.darkCustomThemeId)
-    : Boolean(library.activeCustomThemeId);
-}
-
-function readerThemeSelectionKey(library: ReaderThemeLibrary): string {
-  return `${library.activeCustomThemeId ?? ""}|${library.lightCustomThemeId ?? ""}|${library.darkCustomThemeId ?? ""}`;
-}
+const READER_FORMATTING_DEFAULTS_WITHOUT_THEME: PartialReaderFormatting = (() => {
+  const patch: PartialReaderFormatting = { ...DEFAULT_READER_FORMATTING };
+  delete patch.surfaceTheme;
+  delete patch.matchSystemTheme;
+  return patch;
+})();
 
 function resolveNarrationReadiness(
   providers: readonly ProviderDescriptor[],
@@ -513,7 +499,6 @@ export function ReadingRoomView({
   const [notes, setNotes] = useState<Note[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [formatting, setFormatting] = useState<ReaderFormatting>(DEFAULT_READER_FORMATTING);
-  const [clearedReaderThemeKey, setClearedReaderThemeKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [activePopover, setActivePopover] = useState<ReadingRoomPopover>(null);
@@ -1652,34 +1637,21 @@ export function ReadingRoomView({
     setHeaderFocused(false);
   }, [formatting.zenMode]);
 
-  const handleClearCustomReaderTheme = useCallback(() => {
-    const readerTheme = appearance?.readerTheme;
-    if (!readerTheme || !hasCustomReaderThemeSelection(readerTheme)) {
-      return;
-    }
-    setClearedReaderThemeKey(readerThemeSelectionKey(readerTheme));
-    const result = window.tranquility?.updateSettings?.({
-      appearance: {
-        readerTheme: clearReaderThemeSelection(readerTheme),
-      },
-    });
-    if (result && typeof result.catch === "function") {
-      void result.catch(() => {});
-    }
-  }, [appearance]);
-
   const handleResetFormatting = () => {
-    setFormatting(DEFAULT_READER_FORMATTING);
+    setFormatting((prev) => ({
+      ...DEFAULT_READER_FORMATTING,
+      surfaceTheme: prev.surfaceTheme,
+      matchSystemTheme: prev.matchSystemTheme,
+    }));
     const seq = ++formattingSeqRef.current;
     void repository
-      .resetReaderFormatting()
-      .then((reset) => {
-        if (formattingSeqRef.current === seq && reset) {
-          setFormatting(reset);
+      .updateReaderFormatting(READER_FORMATTING_DEFAULTS_WITHOUT_THEME)
+      .then((updated) => {
+        if (formattingSeqRef.current === seq && updated) {
+          setFormatting(updated);
         }
       })
       .catch(() => {});
-    handleClearCustomReaderTheme();
   };
 
   const handleFoliateRelocate = useCallback(
@@ -1744,27 +1716,6 @@ export function ReadingRoomView({
     [book?.chapters, book?.title, foliateChapters, foliateLocation?.chapterTitle],
   );
 
-  const currentReaderThemeKey = appearance ? readerThemeSelectionKey(appearance.readerTheme) : "";
-
-  useEffect(() => {
-    if (clearedReaderThemeKey === null || currentReaderThemeKey !== clearedReaderThemeKey) {
-      setClearedReaderThemeKey(null);
-    }
-  }, [clearedReaderThemeKey, currentReaderThemeKey]);
-
-  const effectiveAppearance = useMemo(() => {
-    if (!appearance) {
-      return appearance;
-    }
-    if (clearedReaderThemeKey === null || currentReaderThemeKey !== clearedReaderThemeKey) {
-      return appearance;
-    }
-    return {
-      ...appearance,
-      readerTheme: clearReaderThemeSelection(appearance.readerTheme),
-    };
-  }, [appearance, clearedReaderThemeKey, currentReaderThemeKey]);
-
   const systemPrefersDark = useSystemPrefersDark();
   const resolvedAppTheme = useMemo(
     () =>
@@ -1778,23 +1729,13 @@ export function ReadingRoomView({
   const resolvedReaderTheme = useMemo(
     () =>
       resolveReaderTheme({
-        appearance: effectiveAppearance,
+        appearance,
         formatting,
         systemPrefersDark,
       }),
-    [effectiveAppearance, formatting, systemPrefersDark],
+    [appearance, formatting, systemPrefersDark],
   );
-  const activeReaderThemeSelection = useMemo(
-    () => resolveActiveThemeSelection(effectiveAppearance?.readerTheme, { systemPrefersDark }),
-    [effectiveAppearance?.readerTheme, systemPrefersDark],
-  );
-  const customReaderThemeName =
-    resolvedReaderTheme.activeCustomTheme?.name ??
-    (activeReaderThemeSelection.kind === "default"
-      ? activeReaderThemeSelection.slot === "light"
-        ? "Default Light"
-        : "Default Dark"
-      : null);
+  const customReaderThemeName = resolvedReaderTheme.activeCustomTheme?.name ?? null;
   const resolvedFoliateTheme = resolvedReaderTheme.scheme;
   const readerSurface = resolvedReaderTheme.surface;
   const readerThemeOverride = resolvedReaderTheme.dataTheme;
@@ -2195,10 +2136,10 @@ export function ReadingRoomView({
           livePageNumbers={isFoliateBook ? (foliatePageCounter?.targetPages ?? {}) : null}
           pageNumbersMeasuring={pageCounterIsMeasuring}
           formatting={formatting}
+          appearance={appearance}
           onUpdateFormatting={handleUpdateFormatting}
           onResetFormatting={handleResetFormatting}
           customReaderThemeName={customReaderThemeName}
-          onClearCustomReaderTheme={handleClearCustomReaderTheme}
           isFoliateBook={isFoliateBook}
           highlights={highlights}
           notes={notes}

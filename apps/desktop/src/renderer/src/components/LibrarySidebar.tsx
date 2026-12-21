@@ -11,8 +11,8 @@ import {
   IconButton,
   Library,
   Mic,
+  Monitor,
   Moon,
-  Palette,
   Plus,
   Settings,
   Sun,
@@ -48,7 +48,7 @@ const THEME_LABELS: Record<AppTheme, string> = {
 };
 
 const THEME_ICONS = {
-  system: Palette,
+  system: Monitor,
   light: Sun,
   dark: Moon,
 } as const;
@@ -86,7 +86,6 @@ export interface LibrarySidebarProps {
   activeCollectionId: string | null;
   theme: AppTheme;
   primaryColor: string;
-  customThemeActive?: boolean;
   collapsed: boolean;
   hasUpdateAvailable?: boolean;
   onToggleCollapsed: () => void;
@@ -134,7 +133,6 @@ export function LibrarySidebar({
   activeCollectionId,
   theme,
   primaryColor,
-  customThemeActive = false,
   collapsed,
   hasUpdateAvailable = false,
   onToggleCollapsed,
@@ -1017,23 +1015,17 @@ export function LibrarySidebar({
           variant="utility"
           type="button"
           onClick={onCycleTheme}
-          aria-label={
-            collapsed
-              ? `Appearance (${customThemeActive ? "Custom" : THEME_LABELS[theme]})`
-              : undefined
-          }
+          aria-label={collapsed ? `Appearance (${THEME_LABELS[theme]})` : undefined}
           className={cn(
             "flex items-center gap-gutter-sm rounded-default text-left font-label text-label-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-2 focus-visible:outline-primary",
             collapsed ? "h-9 w-9 justify-center p-0" : "w-full justify-between px-gutter-sm py-2",
           )}
         >
           <span className="inline-flex items-center gap-gutter-sm min-w-0">
-            <Icon icon={customThemeActive ? Palette : THEME_ICONS[theme]} size="md" />
+            <Icon icon={THEME_ICONS[theme]} size="md" />
             {!collapsed && <span className="truncate">Appearance</span>}
           </span>
-          {!collapsed && (
-            <Badge variant="status">{customThemeActive ? "Custom" : THEME_LABELS[theme]}</Badge>
-          )}
+          {!collapsed && <Badge variant="status">{THEME_LABELS[theme]}</Badge>}
         </Button>
 
         <Button

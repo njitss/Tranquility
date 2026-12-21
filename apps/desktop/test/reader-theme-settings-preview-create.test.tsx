@@ -54,7 +54,8 @@ describe("reader theme settings preview create", () => {
     );
     expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Night Garden");
     expect(within(dialog).getByLabelText("Theme name")).toHaveFocus();
-    expect(screen.getByLabelText("Mode")).toHaveValue("custom");
+    expect(screen.getByLabelText("Mode")).toHaveValue("system");
+    expect(screen.getByTestId("reader-single-theme-override-note")).toBeVisible();
     expect(within(dialog).getByTestId("reader-theme-preview")).toHaveStyle({
       backgroundColor: tokens.dark.background,
     });

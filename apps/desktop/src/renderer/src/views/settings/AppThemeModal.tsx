@@ -190,7 +190,7 @@ export interface AppThemeModalProps {
   presetTheme: AppTheme;
   onClose: () => void;
   onSaveAppTheme: (library: AppThemeLibrary) => Promise<void> | void;
-  onDeleteAppTheme: (library: AppThemeLibrary, fallbackToSystem: boolean) => Promise<void> | void;
+  onDeleteAppTheme: (library: AppThemeLibrary) => Promise<void> | void;
 }
 
 export function AppThemeModal(props: AppThemeModalProps) {
@@ -223,7 +223,10 @@ function AppThemeModalContent({
   const initialActiveId = initialThemes.some((theme) => theme.id === library.activeCustomThemeId)
     ? library.activeCustomThemeId
     : null;
-  const initialResolvedActive = resolveActiveCustomTheme(library, { systemPrefersDark });
+  const initialResolvedActive = resolveActiveCustomTheme(library, {
+    mode: presetTheme,
+    systemPrefersDark,
+  });
   const initialSelectedId =
     (selectionMode === "pair" ? initialResolvedActive?.id : initialActiveId) ??
     initialResolvedActive?.id ??
@@ -298,7 +301,7 @@ function AppThemeModalContent({
         lightCustomThemeId: lightId,
         darkCustomThemeId: darkId,
       },
-      { systemPrefersDark },
+      { mode: presetTheme, systemPrefersDark },
     );
     if (!active || active.id === selectedId) {
       return;
@@ -311,6 +314,7 @@ function AppThemeModalContent({
     setSaveError(null);
   }, [
     selectionMode,
+    presetTheme,
     systemPrefersDark,
     lightId,
     darkId,
@@ -327,27 +331,22 @@ function AppThemeModalContent({
     nextLightId: string | null = lightId,
     nextDarkId: string | null = darkId,
   ): AppThemeLibrary => {
-    if (selectionMode === "pair") {
-      return {
-        ...library,
-        selectionMode: "pair",
-        activeCustomThemeId: null,
-        lightCustomThemeId: nextLightId,
-        darkCustomThemeId: nextDarkId,
-        customThemes: nextThemes,
-      };
-    }
     const next: AppThemeLibrary = {
       ...library,
       activeCustomThemeId: nextActiveId,
       customThemes: nextThemes,
     };
-    if (library.selectionMode !== undefined || "lightCustomThemeId" in library) {
+    if (
+      selectionMode === "pair" ||
+      library.selectionMode !== undefined ||
+      "lightCustomThemeId" in library ||
+      "darkCustomThemeId" in library
+    ) {
       return {
         ...next,
-        selectionMode: "single",
-        lightCustomThemeId: null,
-        darkCustomThemeId: null,
+        selectionMode,
+        lightCustomThemeId: nextLightId,
+        darkCustomThemeId: nextDarkId,
       };
     }
     return next;
@@ -457,7 +456,6 @@ function AppThemeModalContent({
     let nextLightId = lightId;
     let nextDarkId = darkId;
     if (selectionMode === "pair") {
-      nextActiveId = null;
       if (createBase === "dark") {
         nextLightId =
           lightId ?? nextThemes.find((theme) => theme.baseMode !== "dark")?.id ?? newTheme.id;
@@ -519,8 +517,7 @@ function AppThemeModalContent({
           : (darkId ?? themes.find((item) => item.baseMode === "dark")?.id ?? theme.id);
       setLightId(nextLightId);
       setDarkId(nextDarkId);
-      setActiveId(null);
-      void runSave(buildLibrary(themes, null, nextLightId, nextDarkId));
+      void runSave(buildLibrary(themes, activeId, nextLightId, nextDarkId));
       return;
     }
     if (activeId !== theme.id) {
@@ -654,40 +651,16 @@ function AppThemeModalContent({
     }
     const deletedId = selectedTheme.id;
     const deletedIndex = themes.findIndex((theme) => theme.id === deletedId);
-    const deletedWasActive = isThemeActive(selectedTheme);
-    const pairHasDefaultSlot =
-      selectionMode === "pair" &&
-      (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
-    const fallbackToSystem = deletedWasActive && themes.length === 1 && !pairHasDefaultSlot;
     const nextThemes = themes.filter((theme) => theme.id !== deletedId);
-    let nextActiveId = activeId;
-    let nextLightId =
-      lightId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : lightId;
-    let nextDarkId =
-      darkId === deletedId ? (pairHasDefaultSlot ? DEFAULT_THEME_SLOT_ID : null) : darkId;
-    if (selectionMode === "pair") {
-      if (deletedWasActive) {
-        nextActiveId = null;
-        if (pairHasDefaultSlot) {
-          nextLightId = DEFAULT_THEME_SLOT_ID;
-          nextDarkId = DEFAULT_THEME_SLOT_ID;
-        } else {
-          nextLightId = null;
-          nextDarkId = null;
-        }
-      }
-    } else if (deletedWasActive) {
-      nextActiveId = null;
-    }
+    const nextActiveId = activeId === deletedId ? null : activeId;
+    const nextLightId = lightId === deletedId ? DEFAULT_THEME_SLOT_ID : lightId;
+    const nextDarkId = darkId === deletedId ? DEFAULT_THEME_SLOT_ID : darkId;
     const nextSelectedIndex = Math.min(deletedIndex, nextThemes.length - 1);
     const nextSelectedTheme = nextSelectedIndex >= 0 ? nextThemes[nextSelectedIndex] : null;
     setDeleting(true);
     setDeleteError(null);
     try {
-      await onDeleteAppTheme(
-        buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId),
-        fallbackToSystem,
-      );
+      await onDeleteAppTheme(buildLibrary(nextThemes, nextActiveId, nextLightId, nextDarkId));
       if (!mountedRef.current) {
         return;
       }
@@ -755,26 +728,31 @@ function AppThemeModalContent({
     ? "max-w-sm gap-gutter-sm"
     : "max-w-lg rounded-card gap-gutter-sm";
 
-  const deletePresetLabel =
-    selectedTheme && isThemeActive(selectedTheme) && themes.length === 1
-      ? "System"
-      : THEME_PRESET_LABELS[presetTheme];
-  const pairHasDefaultSlot =
-    selectionMode === "pair" &&
-    (lightId === DEFAULT_THEME_SLOT_ID || darkId === DEFAULT_THEME_SLOT_ID);
-  const deleteConfirmDescription =
-    selectedTheme === null
-      ? ""
-      : !isThemeActive(selectedTheme)
-        ? `This removes “${selectedTheme.name}” from your saved App Themes. Your current app theme stays the same.`
-        : pairHasDefaultSlot
-          ? `This removes “${selectedTheme.name}” from your saved App Themes and switches the Light & Dark pair to Default Light and Default Dark.`
-          : `This removes “${selectedTheme.name}” from your saved App Themes and switches the app back to the ${deletePresetLabel} app theme.`;
-  const pairSlotLabel = (slot: "light" | "dark", id: string | null): string => {
-    if (id === DEFAULT_THEME_SLOT_ID) {
-      return slot === "light" ? "Default Light" : "Default Dark";
+  const deleteConfirmDescription = (() => {
+    if (selectedTheme === null || !isThemeActive(selectedTheme)) {
+      return selectedTheme === null
+        ? ""
+        : `This removes “${selectedTheme.name}” from your saved App Themes. Your current app theme stays the same.`;
     }
-    return themes.find((theme) => theme.id === id)?.name ?? "None";
+    if (selectionMode === "single") {
+      return `This removes “${selectedTheme.name}” from your saved App Themes and returns the app to your ${THEME_PRESET_LABELS[presetTheme]} app theme.`;
+    }
+    const resetsLight = lightId === selectedTheme.id;
+    const resetsDark = darkId === selectedTheme.id;
+    if (resetsLight && resetsDark) {
+      return `This removes “${selectedTheme.name}” from your saved App Themes and resets the Light Theme and Dark Theme slots to Default Light and Default Dark.`;
+    }
+    if (resetsLight) {
+      return `This removes “${selectedTheme.name}” from your saved App Themes and resets the Light Theme slot to Default Light.`;
+    }
+    return `This removes “${selectedTheme.name}” from your saved App Themes and resets the Dark Theme slot to Default Dark.`;
+  })();
+  const pairSlotLabel = (slot: "light" | "dark", id: string | null): string => {
+    const defaultLabel = slot === "light" ? "Default Light" : "Default Dark";
+    if (!id || id === DEFAULT_THEME_SLOT_ID) {
+      return defaultLabel;
+    }
+    return themes.find((theme) => theme.id === id)?.name ?? defaultLabel;
   };
   const pairLightThemeName = pairSlotLabel("light", lightId);
   const pairDarkThemeName = pairSlotLabel("dark", darkId);

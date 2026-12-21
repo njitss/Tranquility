@@ -109,7 +109,7 @@ describe("AppShell — settings theme", () => {
     }
   });
 
-  it("applies active custom App Theme overrides on the document root, updates live, and clears on preset switch", async () => {
+  it("applies active custom App Theme overrides on the document root, updates live, and restores them when returning to the custom selection", async () => {
     const repository = createTestLibraryRepository();
     const customSettings = structuredClone(DEFAULT_APP_SETTINGS);
     customSettings.appearance.appTheme = {
@@ -240,7 +240,7 @@ describe("AppShell — settings theme", () => {
       });
       const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
       const appearanceButton = within(sidebar).getByRole("button", { name: /Appearance/i });
-      expect(within(appearanceButton).getByText("Custom")).toBeInTheDocument();
+      expect(within(appearanceButton).getByText("System")).toBeInTheDocument();
 
       act(() => {
         prefersDark = true;
@@ -271,7 +271,7 @@ describe("AppShell — settings theme", () => {
     }
   });
 
-  it("switches default App Theme pair slots live with OS appearance and shows Custom on the sidebar", async () => {
+  it("switches default App Theme pair slots live with OS appearance and shows System on the sidebar", async () => {
     const repository = createTestLibraryRepository();
     const originalMatchMedia = window.matchMedia;
     let prefersDark = false;
@@ -333,7 +333,7 @@ describe("AppShell — settings theme", () => {
       expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
       const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
       const appearanceButton = within(sidebar).getByRole("button", { name: /Appearance/i });
-      expect(within(appearanceButton).getByText("Custom")).toBeInTheDocument();
+      expect(within(appearanceButton).getByText("System")).toBeInTheDocument();
 
       act(() => {
         prefersDark = true;
@@ -364,7 +364,7 @@ describe("AppShell — settings theme", () => {
     }
   });
 
-  it("shows Custom on the sidebar Appearance control and clears active custom App Theme while cycling presets", async () => {
+  it("shows the active Mode on the sidebar and preserves custom App Theme selections while cycling", async () => {
     const repository = createTestLibraryRepository();
     const initial = structuredClone(DEFAULT_APP_SETTINGS);
     initial.general.theme = "system";
@@ -381,7 +381,6 @@ describe("AppShell — settings theme", () => {
     };
     const updated = structuredClone(initial);
     updated.general.theme = "light";
-    updated.appearance.appTheme.activeCustomThemeId = null;
     const updateSettingsMock = vi.fn().mockResolvedValue(updated);
 
     const { restore } = installBridgeMock({
@@ -396,32 +395,24 @@ describe("AppShell — settings theme", () => {
       const sidebar = screen.getByRole("complementary", { name: /library sidebar/i });
 
       const expandedAppearance = within(sidebar).getByRole("button", { name: /Appearance/i });
-      expect(within(expandedAppearance).getByText("Custom")).toBeInTheDocument();
+      expect(within(expandedAppearance).getByText("System")).toBeInTheDocument();
 
       fireEvent.click(within(sidebar).getByRole("button", { name: /Collapse sidebar/i }));
       expect(
-        within(sidebar).getByRole("button", { name: "Appearance (Custom)" }),
+        within(sidebar).getByRole("button", { name: "Appearance (System)" }),
       ).toBeInTheDocument();
       fireEvent.click(within(sidebar).getByRole("button", { name: /Expand sidebar/i }));
 
       await act(async () => {
         fireEvent.click(within(sidebar).getByRole("button", { name: /Appearance/i }));
       });
-      expect(updateSettingsMock).toHaveBeenCalledWith({
-        general: { theme: "light" },
-        appearance: {
-          appTheme: {
-            activeCustomThemeId: null,
-            customThemes: initial.appearance.appTheme.customThemes,
-          },
-        },
-      });
+      expect(updateSettingsMock).toHaveBeenCalledWith({ general: { theme: "light" } });
       expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("#123456");
       await vi.waitFor(() => {
         const updatedAppearance = within(sidebar).getByRole("button", { name: /Appearance/i });
         expect(within(updatedAppearance).getByText("Light")).toBeInTheDocument();
       });
-      expect(document.documentElement.style.getPropertyValue("--tq-primary")).toBe("");
     } finally {
       restore();
     }

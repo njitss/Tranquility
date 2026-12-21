@@ -78,7 +78,8 @@ describe("appearance settings create pills", () => {
     );
     expect(within(dialog).getByLabelText("Theme name")).toHaveValue("Night Garden");
     expect(within(dialog).getByLabelText("Theme name")).toHaveFocus();
-    expect(screen.getByLabelText("App Appearance")).toHaveValue("custom");
+    expect(screen.getByLabelText("App Appearance")).toHaveValue("system");
+    expect(screen.getByTestId("app-single-theme-override-note")).toBeVisible();
     expect(within(dialog).getByText("Edit Theme")).toBeInTheDocument();
   });
 

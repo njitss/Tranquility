@@ -2,7 +2,6 @@ import {
   type AppRoute,
   type AppSettings,
   type AppTheme,
-  type AppThemeLibrary,
   type Book,
   type Collection,
   type CollectionIcon,
@@ -42,14 +41,6 @@ function isEditableShortcutTarget(target: EventTarget | null): boolean {
 
 function hasOpenOverlayDialog(): boolean {
   return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
-}
-
-function clearActiveCustomThemeSelection(library: AppThemeLibrary): AppThemeLibrary {
-  const cleared: AppThemeLibrary = { ...library, activeCustomThemeId: null };
-  if (library.selectionMode === "pair" || "lightCustomThemeId" in library) {
-    return { ...cleared, lightCustomThemeId: null, darkCustomThemeId: null };
-  }
-  return cleared;
 }
 
 export interface AppShellProps {
@@ -318,18 +309,9 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
     }
   };
 
-  const handleCycleTheme = (currentTheme: AppTheme, customAppThemeActive: boolean) => {
+  const handleCycleTheme = (currentTheme: AppTheme) => {
     const index = THEME_CYCLE.indexOf(currentTheme);
     const nextTheme = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? "system";
-    if (settings && customAppThemeActive) {
-      void handleUpdateSettings({
-        general: { theme: nextTheme },
-        appearance: {
-          appTheme: clearActiveCustomThemeSelection(settings.appearance.appTheme),
-        },
-      }).catch(() => {});
-      return;
-    }
     void handleUpdateSettings({ general: { theme: nextTheme } }).catch(() => {});
   };
 
@@ -597,7 +579,6 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             activeCollectionId={activeCollectionId}
             theme={theme.currentTheme}
             primaryColor={theme.resolvedAppTheme.colors.accent}
-            customThemeActive={theme.customAppThemeActive}
             collapsed={sidebarCollapsed}
             hasUpdateAvailable={updateState?.phase === "update-available"}
             onToggleCollapsed={() => setSidebarCollapsed((prev) => !prev)}
@@ -612,7 +593,7 @@ export function AppShell({ repository, onOpenBook }: AppShellProps) {
             onCancelBookDrag={handleBookDragEnd}
             onDropBooksOnCollection={handleDropBooksOnCollection}
             onOpenVoiceDesign={handleOpenVoiceDesign}
-            onCycleTheme={() => handleCycleTheme(theme.currentTheme, theme.customAppThemeActive)}
+            onCycleTheme={() => handleCycleTheme(theme.currentTheme)}
             onOpenSettings={() => {
               setLibraryFeedback(null);
               setSettingsFocusRequest(null);

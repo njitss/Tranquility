@@ -307,10 +307,10 @@ describe("appearance settings roles actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
     expect(confirmDialog).toHaveTextContent(
-      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the Dark app theme.",
+      "This removes “Cozy Evening” from your saved App Themes and returns the app to your Dark app theme.",
     );
     expect(confirmDialog).toHaveAccessibleDescription(
-      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the Dark app theme.",
+      "This removes “Cozy Evening” from your saved App Themes and returns the app to your Dark app theme.",
     );
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
@@ -344,7 +344,41 @@ describe("appearance settings roles actions", () => {
     expect(within(dialog).getByLabelText("Theme name")).toHaveFocus();
   });
 
-  it("allows deleting the last custom App Theme and falls back to the built-in System preset", async () => {
+  it("shows an unselected Single Theme placeholder after deleting the active theme and lets another theme be activated", async () => {
+    const settings = structuredClone(DEFAULT_APP_SETTINGS);
+    const first = createCustomTheme("theme-app-1", "Cozy Evening");
+    const second = createCustomTheme("theme-app-2", "Forest", { baseMode: "dark" });
+    settings.general.theme = "dark";
+    settings.appearance.appTheme = { activeCustomThemeId: first.id, customThemes: [first, second] };
+    const { onUpdateSettings } = renderSettings(settings);
+    const dialog = openThemeModal();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
+    await act(async () => {
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Delete" }));
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    const customThemeSelect = screen.getByLabelText("Custom Theme");
+    expect(customThemeSelect).toHaveValue("");
+    expect(
+      Array.from(customThemeSelect.querySelectorAll("option")).map((option) => option.textContent),
+    ).toEqual(["Select a theme", "Forest"]);
+    expect(screen.queryByTestId("app-single-theme-override-note")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("App Appearance")).toHaveValue("dark");
+
+    fireEvent.change(customThemeSelect, { target: { value: second.id } });
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      appearance: {
+        appTheme: { activeCustomThemeId: second.id, customThemes: [second] },
+      },
+    });
+    expect(customThemeSelect).toHaveValue(second.id);
+    expect(screen.getByTestId("app-single-theme-override-note")).toBeVisible();
+  });
+
+  it("allows deleting the last custom App Theme and falls back to the active Mode without resetting it", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const theme = createCustomTheme("theme-app-1", "Cozy Evening", {
       colors: { accent: "#123456" },
@@ -357,10 +391,10 @@ describe("appearance settings roles actions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     const confirmDialog = screen.getByRole("alertdialog", { name: "Delete “Cozy Evening”?" });
     expect(confirmDialog).toHaveTextContent(
-      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the System app theme.",
+      "This removes “Cozy Evening” from your saved App Themes and returns the app to your Dark app theme.",
     );
     expect(confirmDialog).toHaveAccessibleDescription(
-      "This removes “Cozy Evening” from your saved App Themes and switches the app back to the System app theme.",
+      "This removes “Cozy Evening” from your saved App Themes and returns the app to your Dark app theme.",
     );
 
     await act(async () => {
@@ -368,7 +402,6 @@ describe("appearance settings roles actions", () => {
     });
 
     expect(onUpdateSettings).toHaveBeenCalledWith({
-      general: { theme: "system" },
       appearance: {
         appTheme: {
           activeCustomThemeId: null,
@@ -376,7 +409,7 @@ describe("appearance settings roles actions", () => {
         },
       },
     });
-    expect(screen.getByLabelText("App Appearance")).toHaveValue("system");
+    expect(screen.getByLabelText("App Appearance")).toHaveValue("dark");
     expect(within(dialog).getByText("No custom App Themes yet.")).toBeInTheDocument();
     expect(within(dialog).queryByTestId("app-theme-editor")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
@@ -460,7 +493,7 @@ describe("appearance settings roles actions", () => {
     expect(brush).toHaveFocus();
   });
 
-  it("switches custom App Themes between a single theme and a light/dark pair and preserves libraries on built-in presets", async () => {
+  it("switches custom App Themes between a single theme and a light/dark pair while preserving both selections and Mode", async () => {
     const settings = structuredClone(DEFAULT_APP_SETTINGS);
     const day = createCustomTheme("theme-app-day", "Day", {
       baseMode: "light",
@@ -487,7 +520,7 @@ describe("appearance settings roles actions", () => {
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
       appearance: {
         appTheme: {
-          activeCustomThemeId: null,
+          activeCustomThemeId: day.id,
           selectionMode: "pair",
           lightCustomThemeId: day.id,
           darkCustomThemeId: night.id,
@@ -510,7 +543,7 @@ describe("appearance settings roles actions", () => {
     expect(onUpdateSettings).toHaveBeenLastCalledWith({
       appearance: {
         appTheme: {
-          activeCustomThemeId: null,
+          activeCustomThemeId: day.id,
           selectionMode: "pair",
           lightCustomThemeId: day.id,
           darkCustomThemeId: day.id,
@@ -530,8 +563,8 @@ describe("appearance settings roles actions", () => {
         appTheme: {
           activeCustomThemeId: day.id,
           selectionMode: "single",
-          lightCustomThemeId: null,
-          darkCustomThemeId: null,
+          lightCustomThemeId: day.id,
+          darkCustomThemeId: day.id,
           customThemes: [day, night],
         },
       },
@@ -558,18 +591,8 @@ describe("appearance settings roles actions", () => {
     fireEvent.change(within(appSubsection).getByLabelText("App Appearance"), {
       target: { value: "light" },
     });
-    expect(onUpdateSettings).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        general: { theme: "light" },
-        appearance: {
-          appTheme: expect.objectContaining({
-            activeCustomThemeId: null,
-            lightCustomThemeId: null,
-            darkCustomThemeId: null,
-            customThemes: [day, night],
-          }),
-        },
-      }),
-    );
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ general: { theme: "light" } });
+    expect(within(appSubsection).getByLabelText("Light Theme")).toHaveValue(day.id);
+    expect(within(appSubsection).getByLabelText("Dark Theme")).toHaveValue(day.id);
   });
 });

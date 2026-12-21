@@ -58,7 +58,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     const region = await screen.findByRole("region", { name: /Reading Room/i });
     expect(await within(region).findByText(/A quiet desk by a north window/i)).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("system");
-    expect(region).toHaveAttribute("data-reader-surface", "paper");
+    expect(region).toHaveAttribute("data-reader-surface", "system");
 
     // Theme sync via onSettingsChanged
     act(() => {
@@ -67,7 +67,10 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
 
     // Formatting sync from another Reading Room window
-    await backendRepo.updateReaderFormatting({ surfaceTheme: "obsidian" });
+    await backendRepo.updateReaderFormatting({
+      surfaceTheme: "obsidian",
+      matchSystemTheme: false,
+    });
     await act(async () => {
       libraryListener?.({ kind: "formatting" });
     });

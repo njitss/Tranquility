@@ -342,7 +342,7 @@ describe("SettingsStore", () => {
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
   });
 
-  it("repairs dangling persisted light/dark pair IDs to matching saved themes without quarantining settings", () => {
+  it("repairs dangling persisted light/dark pair IDs to default slots without quarantining settings", () => {
     const dir = makeTempDir();
     const validTts = { ...DEFAULT_APP_SETTINGS.tts, speed: 1.3 };
     writeFileSync(
@@ -378,13 +378,13 @@ describe("SettingsStore", () => {
     expect(store.get().tts.speed).toBe(1.3);
     expect(store.get().appearance.appTheme).toMatchObject({
       selectionMode: "pair",
-      lightCustomThemeId: "day",
-      darkCustomThemeId: "night",
+      lightCustomThemeId: "default",
+      darkCustomThemeId: "default",
       customThemes: [{ id: "day" }, { id: "night" }],
     });
     expect(store.get().appearance.readerTheme).toMatchObject({
       selectionMode: "pair",
-      lightCustomThemeId: "night",
+      lightCustomThemeId: "default",
       darkCustomThemeId: "night",
     });
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
@@ -427,7 +427,7 @@ describe("SettingsStore", () => {
     expect(store.get().appearance.readerTheme).toMatchObject({
       selectionMode: "pair",
       lightCustomThemeId: "default",
-      darkCustomThemeId: "night",
+      darkCustomThemeId: "default",
     });
     expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf-8"))).toEqual(store.get());
 
