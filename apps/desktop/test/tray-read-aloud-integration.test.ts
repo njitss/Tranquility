@@ -101,6 +101,7 @@ import { ReadAloudCommandDispatcher } from "../src/main/core/read-aloud-command-
 import { SettingsStore } from "../src/main/core/settings-store.js";
 import type { InferenceWorkerClientPort } from "../src/main/core/worker-client.js";
 import { TrayController } from "../src/main/windows/tray-controller.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 class FakeWorkerClient implements InferenceWorkerClientPort {
   public speakCalls: TTSSpeakRequest[] = [];
@@ -242,6 +243,7 @@ const cleanupTasks: Array<() => Promise<void> | void> = [];
 function createHarness() {
   const dir = mkdtempSync(join(tmpdir(), "tranquility-tray-integration-"));
   const settingsStore = new SettingsStore({ storageDir: dir });
+  settingsStore.update(createMockProviderSettings());
   const workerClient = new FakeWorkerClient();
   const adapters = createMockAdapters();
   const appController = new AppController({

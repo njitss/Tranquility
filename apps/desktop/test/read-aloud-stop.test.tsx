@@ -16,7 +16,7 @@ import type {
   TTSStreamEvent,
   UnloadModelRequest,
 } from "@tranquility/shared";
-import { DEFAULT_APP_SETTINGS, IPC_CHANNELS } from "@tranquility/shared";
+import { IPC_CHANNELS } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMocks = vi.hoisted(() => {
@@ -54,6 +54,7 @@ import {
   type ReadAloudSnapshot,
   ReadingRoomReadAloudController,
 } from "../src/renderer/src/views/reading-room/read-aloud-controller.js";
+import { createMockProviderSettings } from "./helpers/mock-provider-settings.js";
 
 async function flushPromises(): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
@@ -256,7 +257,7 @@ async function createStopHarness(options: { openBooks?: string[]; chapterPauseMs
 
   const coordinator = new TTSQueueCoordinator({
     settingsStore: {
-      get: () => structuredClone(DEFAULT_APP_SETTINGS),
+      get: () => createMockProviderSettings(),
     } as unknown as SettingsStore,
     workerClient,
     hotkeys: adapters.hotkeys,

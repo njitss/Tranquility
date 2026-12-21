@@ -1,5 +1,6 @@
+import { existsSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type ElectronApplication,
@@ -52,6 +53,17 @@ export async function launchTranquilityApp(userDataDir: string): Promise<{
   mainPage: Page;
   overlayPage: Page;
 }> {
+  const settingsPath = join(userDataDir, "settings.json");
+  if (!existsSync(settingsPath)) {
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        stt: { providerId: "mock-stt", modelId: "mock-stt-base" },
+        tts: { providerId: "mock-tts", modelId: "mock-tts-qwen-warm", voiceId: "alba-en" },
+      }),
+      "utf-8",
+    );
+  }
   const electronApp = await electron.launch({
     executablePath: electronExecutablePath,
     args: ["--mute-audio", mainEntry],

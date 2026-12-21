@@ -154,8 +154,8 @@ describe("TranquilityWorkerSpeechClient hardening", () => {
           return new Response(
             JSON.stringify({
               kind: "tts",
-              provider_id: "mock-tts",
-              model_id: "mock-tts-qwen-warm",
+              provider_id: "kokoro-tts",
+              model_id: "mlx-community/Kokoro-82M-bf16",
               state: "ready",
               error_message: null,
             }),
