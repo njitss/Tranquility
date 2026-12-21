@@ -127,65 +127,78 @@ describe("dev supervisor", () => {
   });
 
   it("forwards termination signals to the dev process group, stays alive until the group exits, escalates to SIGKILL, and never restarts", async () => {
-    let groupAlive = true;
-    const harness = createHarness({
-      terminationTimeoutMs: 15,
-      groupPollIntervalMs: 5,
-      isProcessGroupAlive: () => groupAlive,
-    });
-    harness.supervisor.start();
-    const child = harness.children[0];
-    if (!child) {
-      throw new Error("Expected a child process");
+    vi.useFakeTimers();
+    try {
+      let groupAlive = true;
+      const harness = createHarness({
+        terminationTimeoutMs: 15,
+        groupPollIntervalMs: 5,
+        isProcessGroupAlive: () => groupAlive,
+      });
+      harness.supervisor.start();
+      const child = harness.children[0];
+      if (!child) {
+        throw new Error("Expected a child process");
+      }
+      harness.supervisor.stop("SIGINT");
+      expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGINT", true);
+
+      // electron-vite exits first, but Electron is still in the process group.
+      child.emit("close", null, "SIGINT");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(harness.exit).not.toHaveBeenCalled();
+      expect(harness.signalProcess).not.toHaveBeenCalledWith(child, "SIGKILL", true);
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGKILL", true);
+      expect(harness.exit).not.toHaveBeenCalled();
+
+      groupAlive = false;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(harness.exit).toHaveBeenCalledWith(0);
+      expect(harness.spawnFn).toHaveBeenCalledTimes(1);
+      expect(harness.supervisor.restarts).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
-    harness.supervisor.stop("SIGINT");
-    expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGINT", true);
-
-    // electron-vite exits first, but Electron is still in the process group.
-    child.emit("close", null, "SIGINT");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(harness.exit).not.toHaveBeenCalled();
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGKILL", true);
-    expect(harness.exit).not.toHaveBeenCalled();
-
-    groupAlive = false;
-    await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(0));
-    expect(harness.spawnFn).toHaveBeenCalledTimes(1);
-    expect(harness.supervisor.restarts).toBe(0);
   });
 
   it("signals and escalates a surviving detached worker process group alongside the dev group on stop", async () => {
-    let devAlive = true;
-    let workerAlive = true;
-    const harness = createHarness({
-      terminationTimeoutMs: 15,
-      groupPollIntervalMs: 5,
-      isProcessGroupAlive: () => devAlive,
-      isWorkerGroupAlive: () => workerAlive,
-      workerPid: 7777,
-    });
-    harness.supervisor.start();
-    const child = harness.children[0];
-    if (!child) {
-      throw new Error("Expected a child process");
+    vi.useFakeTimers();
+    try {
+      let devAlive = true;
+      let workerAlive = true;
+      const harness = createHarness({
+        terminationTimeoutMs: 15,
+        groupPollIntervalMs: 5,
+        isProcessGroupAlive: () => devAlive,
+        isWorkerGroupAlive: () => workerAlive,
+        workerPid: 7777,
+      });
+      harness.supervisor.start();
+      const child = harness.children[0];
+      if (!child) {
+        throw new Error("Expected a child process");
+      }
+      harness.supervisor.stop("SIGTERM");
+      expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGTERM", true);
+      expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGTERM", true);
+
+      child.emit("close", null, "SIGTERM");
+      devAlive = false;
+      await vi.advanceTimersByTimeAsync(25);
+      expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGKILL", true);
+      expect(harness.exit).not.toHaveBeenCalled();
+
+      workerAlive = false;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(harness.exit).toHaveBeenCalledWith(0);
+      expect(harness.removeWorkerPidFile).toHaveBeenCalled();
+      expect(harness.spawnFn).toHaveBeenCalledTimes(1);
+      expect(harness.supervisor.restarts).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
-    harness.supervisor.stop("SIGTERM");
-    expect(harness.signalProcess).toHaveBeenCalledWith(child, "SIGTERM", true);
-    expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGTERM", true);
-
-    child.emit("close", null, "SIGTERM");
-    devAlive = false;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(harness.signalProcess).toHaveBeenCalledWith({ pid: 7777 }, "SIGKILL", true);
-    expect(harness.exit).not.toHaveBeenCalled();
-
-    workerAlive = false;
-    await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(0));
-    expect(harness.removeWorkerPidFile).toHaveBeenCalled();
-    expect(harness.spawnFn).toHaveBeenCalledTimes(1);
-    expect(harness.supervisor.restarts).toBe(0);
   });
 
   it("reaps a surviving detached worker group before restarting on the reload exit code", async () => {

@@ -13,6 +13,7 @@ import {
   BookCoverToneSchema,
   ChapterSchema,
   EpubCfiSchema,
+  StoredCollectionIconSchema,
 } from "./library.js";
 import {
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
@@ -103,27 +104,49 @@ export const SyncBookRecordSchema = z
   });
 export type SyncBookRecord = z.infer<typeof SyncBookRecordSchema>;
 
+const syncCollectionRecordBaseShape = {
+  id: z.string().min(1),
+  name: z.string().min(1),
+  createdAt: SyncTimestampSchema,
+  ...SyncRecordMetadataSchema.shape,
+};
+
 export const SyncCollectionRecordSchema = z
   .object({
-    id: z.string().min(1),
-    name: z.string().min(1),
+    ...syncCollectionRecordBaseShape,
     parentId: z.string().min(1).nullable(),
-    createdAt: SyncTimestampSchema,
-    ...SyncRecordMetadataSchema.shape,
+    icon: StoredCollectionIconSchema,
   })
   .strict();
 export type SyncCollectionRecord = z.infer<typeof SyncCollectionRecordSchema>;
 
 /**
  * Legacy v1/v2 Collection record projection: those formats predate nested
- * Collections, so a missing parentId reads as a top-level Collection.
+ * Collections and Collection icons, so a missing parentId reads as a top-level
+ * Collection and records read with an unset icon.
  */
 export const SyncCollectionRecordV1Schema = z
   .object({
-    ...SyncCollectionRecordSchema.shape,
+    ...syncCollectionRecordBaseShape,
     parentId: z.string().min(1).nullable().default(null),
+    icon: z.null().optional(),
   })
-  .strict();
+  .strict()
+  .transform((record): SyncCollectionRecord => ({ ...record, icon: null }));
+
+/**
+ * Legacy v3/v4 Collection record projection (also used by v3 snapshots):
+ * those formats predate Collection icons, so stored records reject non-null
+ * icons and read with an unset icon.
+ */
+export const SyncCollectionRecordV4Schema = z
+  .object({
+    ...syncCollectionRecordBaseShape,
+    parentId: z.string().min(1).nullable(),
+    icon: z.null().optional(),
+  })
+  .strict()
+  .transform((record): SyncCollectionRecord => ({ ...record, icon: null }));
 
 export const SyncBookCollectionRecordSchema = z
   .object({
@@ -295,7 +318,7 @@ export const SyncRecordsSchema = z
   });
 export type SyncRecords = z.infer<typeof SyncRecordsSchema>;
 
-export const SYNC_SNAPSHOT_FORMAT_VERSION = 4;
+export const SYNC_SNAPSHOT_FORMAT_VERSION = 5;
 
 const snapshotEntitySchemas = {
   books: z.array(SyncBookRecordSchema),
@@ -358,7 +381,7 @@ export type SyncSnapshotRecordsV2 = z.infer<typeof SyncSnapshotRecordsV2Schema>;
 export const SyncSnapshotRecordsV3Schema = z
   .object({
     books: snapshotEntitySchemas.books,
-    collections: z.array(SyncCollectionRecordSchema),
+    collections: z.array(SyncCollectionRecordV4Schema),
     bookCollections: snapshotEntitySchemas.bookCollections,
     highlights: snapshotEntitySchemas.highlights,
     notes: snapshotEntitySchemas.notes,
@@ -386,7 +409,7 @@ export type SyncSnapshotRecordsV3 = z.infer<typeof SyncSnapshotRecordsV3Schema>;
 export const SyncSnapshotRecordsV4Schema = z
   .object({
     books: snapshotEntitySchemas.books,
-    collections: z.array(SyncCollectionRecordSchema),
+    collections: z.array(SyncCollectionRecordV4Schema),
     bookCollections: snapshotEntitySchemas.bookCollections,
     highlights: snapshotEntitySchemas.highlights,
     notes: snapshotEntitySchemas.notes,
@@ -407,8 +430,38 @@ export const SyncSnapshotRecordsV4Schema = z
     }
   });
 export type SyncSnapshotRecordsV4 = z.infer<typeof SyncSnapshotRecordsV4Schema>;
-export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV4Schema;
-export type SyncSnapshotRecords = SyncSnapshotRecordsV4;
+
+/**
+ * Snapshot format v5 adds optional Collection icons to the v4 record shape.
+ * Collections without an icon parse with a null icon so legacy v1–v4 records
+ * remain readable.
+ */
+export const SyncSnapshotRecordsV5Schema = z
+  .object({
+    books: snapshotEntitySchemas.books,
+    collections: z.array(SyncCollectionRecordSchema),
+    bookCollections: snapshotEntitySchemas.bookCollections,
+    highlights: snapshotEntitySchemas.highlights,
+    notes: snapshotEntitySchemas.notes,
+    bookmarks: snapshotEntitySchemas.bookmarks,
+    highlightPalette: HighlightPaletteRecordsArraySchema,
+    narrationSettings: z.array(SyncNarrationSettingsRecordSchema).default([]),
+    pronunciationEntries: z.array(SyncPronunciationEntryRecordSchema).default([]),
+    spokenPlaces: z.array(SyncSpokenPlaceRecordSchema).default([]),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (exceedsPronunciationScopeCap(value.pronunciationEntries)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: PRONUNCIATION_ERROR_COPY.limit,
+        path: ["pronunciationEntries"],
+      });
+    }
+  });
+export type SyncSnapshotRecordsV5 = z.infer<typeof SyncSnapshotRecordsV5Schema>;
+export const SyncSnapshotRecordsSchema = SyncSnapshotRecordsV5Schema;
+export type SyncSnapshotRecords = SyncSnapshotRecordsV5;
 
 export const SyncSnapshotV1Schema = z
   .object({
@@ -454,11 +507,23 @@ export const SyncSnapshotV4Schema = z
   .strict();
 export type SyncSnapshotV4 = z.infer<typeof SyncSnapshotV4Schema>;
 
+export const SyncSnapshotV5Schema = z
+  .object({
+    formatVersion: z.literal(5),
+    writerDeviceId: SyncDeviceIdSchema,
+    appVersion: z.string().min(1),
+    exportedAt: SyncTimestampSchema,
+    records: SyncSnapshotRecordsV5Schema,
+  })
+  .strict();
+export type SyncSnapshotV5 = z.infer<typeof SyncSnapshotV5Schema>;
+
 export const SyncSnapshotSchema = z.discriminatedUnion("formatVersion", [
   SyncSnapshotV1Schema,
   SyncSnapshotV2Schema,
   SyncSnapshotV3Schema,
   SyncSnapshotV4Schema,
+  SyncSnapshotV5Schema,
 ]);
 export type SyncSnapshot = z.infer<typeof SyncSnapshotSchema>;
 

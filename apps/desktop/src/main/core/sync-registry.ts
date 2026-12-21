@@ -29,6 +29,7 @@ export const SYNC_ENTITY_REGISTRY: readonly SyncEntityRegistration[] = Object.fr
       "id",
       "created_at",
       "parent_id",
+      "icon_json",
       "updated_at",
       "deleted_at",
       "device_id",

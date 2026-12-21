@@ -1,7 +1,6 @@
-import { Button, SegmentedControl } from "@tranquility/design-system";
+import { Button, Input, SegmentedControl } from "@tranquility/design-system";
 import type { ThemeBaseMode } from "@tranquility/shared";
 import type { FormEvent, RefObject } from "react";
-import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
   { value: "standard", label: "Standard" },
@@ -42,7 +41,7 @@ export function CreateThemeForm({
       className="rounded-default bg-surface-container-low border border-outline-variant p-2.5 flex flex-col gap-2"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <input
+        <Input
           ref={createNameRef}
           type="text"
           placeholder="Theme name"
@@ -51,7 +50,7 @@ export function CreateThemeForm({
           aria-describedby={createError ? createErrorId : undefined}
           value={createName}
           onChange={(event) => onNameChange(event.target.value)}
-          className="flex-1 min-w-[140px] rounded-default border border-outline-variant bg-surface-container-low px-2.5 py-1 font-ui text-label-md text-on-surface placeholder:text-outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+          className="flex-1 min-w-(--tq-layout-dialog-theme-create-name-min-width) py-1 text-label-md"
         />
         <SegmentedControl
           aria-label={`New ${kindLabel} Theme base`}
@@ -62,14 +61,15 @@ export function CreateThemeForm({
           className="rounded-default"
         />
         <div className="flex items-center gap-1 shrink-0">
-          <button
+          <Button
+            variant="utility"
+            size="sm"
             type="button"
             onClick={onCancel}
             disabled={createBusy}
-            className={themeGhostButtonClass}
           >
             Cancel
-          </button>
+          </Button>
           <Button type="submit" variant="primary" size="sm" disabled={createBusy}>
             Create
           </Button>

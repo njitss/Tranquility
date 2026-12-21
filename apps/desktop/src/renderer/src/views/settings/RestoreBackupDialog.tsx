@@ -1,8 +1,7 @@
-import { Button, History, Icon, Modal, X } from "@tranquility/design-system";
+import { Button, History, Icon, IconButton, Modal, X } from "@tranquility/design-system";
 import type { LibraryBackupPreview } from "@tranquility/shared";
 import { useId } from "react";
 import {
-  ICON_ACTION_CLASS,
   RESTORE_LIBRARY_BACKUP_WARNING,
   formatBackupCounts,
   formatLastSynced,
@@ -36,7 +35,7 @@ export function RestoreBackupDialog({
       aria-busy={confirmingRestore ? true : undefined}
       closeOnEscape={!confirmingRestore}
       closeOnBackdropClick={!confirmingRestore}
-      className="max-w-[440px]"
+      className="max-w-(--tq-layout-dialog-restore-max-width)"
     >
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/60">
         <div className="flex items-center gap-2">
@@ -48,16 +47,16 @@ export function RestoreBackupDialog({
             Restore Library Backup?
           </h2>
         </div>
-        <button
-          type="button"
+        <IconButton
+          variant="ghost"
+          size="md"
           aria-label="Close Restore Library Backup"
           title="Close Restore Library Backup"
           disabled={confirmingRestore}
           onClick={onDismiss}
-          className={ICON_ACTION_CLASS}
         >
           <Icon icon={X} size="sm" />
-        </button>
+        </IconButton>
       </div>
 
       {restoreSession ? (
@@ -70,7 +69,7 @@ export function RestoreBackupDialog({
               <p className="m-0 font-ui text-ui-md text-on-surface">
                 Backup from {formatLastSynced(restoreSession.summary.createdAt)}
               </p>
-              <p className="m-0 font-mono text-[11px] text-on-surface-variant">
+              <p className="m-0 font-mono text-mono-sm text-on-surface-variant">
                 {formatBackupCounts(restoreSession.summary)}
               </p>
             </div>
