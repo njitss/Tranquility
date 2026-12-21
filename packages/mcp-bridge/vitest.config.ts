@@ -6,9 +6,10 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     coverage: {
       provider: "v8",
-      reporter: ["text", "json-summary"],
+      reporter: ["text", "text-summary", "html", "lcov", "json-summary"],
       include: ["src/**/*.ts"],
-      exclude: ["src/index.ts"],
+      exclude: ["src/index.ts", // CLI composition entrypoint; server, client, and discovery are measured],
+      thresholds: { lines: 93, branches: 78, functions: 99, statements: 93 },
     },
   },
 });

@@ -48,3 +48,6 @@ ignore = ["B008"]
 [tool.coverage.run]
 source = ["src/tranquility_inference"]
 omit = ["src/tranquility_inference/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 87

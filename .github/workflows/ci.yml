@@ -45,5 +45,19 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            apps/desktop/coverage
+            packages/design-system/coverage
+            packages/shared/coverage
+            packages/mcp-bridge/coverage
+            services/inference/coverage.xml
+            services/inference/htmlcov
+          if-no-files-found: warn
+
       - name: E2E
         run: pnpm test:e2e

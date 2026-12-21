@@ -6,8 +6,9 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     coverage: {
       provider: "v8",
-      reporter: ["text", "json-summary"],
+      reporter: ["text", "text-summary", "html", "lcov", "json-summary"],
       include: ["src/**/*.ts"],
+      thresholds: { lines: 95, branches: 86, functions: 93, statements: 95 },
     },
   },
 });

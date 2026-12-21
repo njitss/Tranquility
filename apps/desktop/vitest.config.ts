@@ -13,6 +13,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "text-summary", "html", "lcov", "json-summary"],
+      thresholds: { lines: 89, branches: 84, functions: 93, statements: 89 },
       // Measure all non-vendor desktop TS/TSX logic by default. Keep exclusions limited to
       // generated/type-only declarations and minimal composition-root entrypoints.
       include: ["src/**/*.{ts,tsx}"],
