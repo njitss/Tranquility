@@ -39,6 +39,7 @@ import {
   UpdateCustomVoiceRequestSchema,
   type UpdateStateSnapshot,
   VoiceDesignPreviewRequestSchema,
+  customVoiceImportApplied,
 } from "@tranquility/shared";
 import { BrowserWindow, type WebContents, ipcMain } from "electron";
 import { z } from "zod";
@@ -103,8 +104,48 @@ export interface IpcHandlerOptions {
   onLibraryMutated?: (event: LibraryChangeEvent) => void;
 }
 
+export type IpcHandlerController = Pick<
+  AppController,
+  | "getSettings"
+  | "updateSettings"
+  | "getState"
+  | "refreshWorker"
+  | "listProviders"
+  | "loadModel"
+  | "unloadModel"
+  | "cancelModelDownload"
+  | "deleteModelCache"
+  | "speak"
+  | "controlSpeech"
+  | "setReadAloudSleepTimer"
+  | "reportReadAloudActiveChapter"
+  | "reportReadAloudChapterBoundary"
+  | "setAudioHostConnected"
+  | "subscribeToTtsAudioStream"
+  | "sendTtsAck"
+  | "getTtsPlaybackConfig"
+  | "reportTtsPlaybackProgress"
+  | "invalidatePronunciationLexiconCache"
+  | "refreshTtsPlaybackConfig"
+  | "listCustomVoices"
+  | "createCustomVoice"
+  | "updateCustomVoice"
+  | "deleteCustomVoice"
+  | "getCustomVoiceAudio"
+  | "previewVoiceDesign"
+  | "requestMicrophonePermission"
+  | "requestAccessibilityPermission"
+  | "requestInputMonitoringPermission"
+  | "requestSpeechRecognitionPermission"
+  | "refreshPermissions"
+  | "downloadDictationLanguage"
+  | "onSettingsChanged"
+  | "onTtsPlaybackConfigChanged"
+  | "onStateChanged"
+>;
+
 export function registerIpcHandlers(
-  controller: AppController,
+  controller: IpcHandlerController,
   onToggleOverlay: (visible?: boolean) => Promise<boolean>,
   libraryRepository: LibraryRepository = new InMemoryLibraryRepository(),
   onOpenBookWindow?: (bookId: string) => Promise<void>,
@@ -354,12 +395,7 @@ export function registerIpcHandlers(
       return unavailableVoiceTransfer();
     }
     return options.voiceTransfer.importCustomVoices().then((result) => {
-      if (
-        result.status === "completed" &&
-        result.outcomes.some(
-          (outcome) => outcome.status === "imported" || outcome.status === "imported-copy",
-        )
-      ) {
+      if (customVoiceImportApplied(result)) {
         notifyVoiceMutation();
       }
       return result;

@@ -39,7 +39,7 @@ export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
 
 export const CLOUD_SUMMARY_LOADING_COPY = "Loading books and voices stored in the cloud…";
 export const GOOGLE_DRIVE_CLOUD_SUMMARY_EMPTY_COPY =
-  "No books or voices stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books and Custom Voices appear here.";
+  "No books or voices stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books and Custom Voices are counted here.";
 export const GOOGLE_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
   disconnected:
     "Google Drive isn’t connected. Connect Google Drive to view books and voices stored in the cloud.",
@@ -55,7 +55,7 @@ export const GOOGLE_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReas
 };
 
 export const ICLOUD_DRIVE_CLOUD_SUMMARY_EMPTY_COPY =
-  "No books or voices stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books and Custom Voices appear here.";
+  "No books or voices stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books and Custom Voices are counted here.";
 export const ICLOUD_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
   disconnected:
     "iCloud Drive isn’t connected. Connect iCloud Drive to view books and voices stored in the cloud.",
@@ -72,7 +72,7 @@ export const ICLOUD_DRIVE_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReas
 };
 
 export const FOLDER_CLOUD_SUMMARY_EMPTY_COPY =
-  "No books or voices stored in the cloud yet. After Tranquility syncs with this folder, your Library books and Custom Voices appear here.";
+  "No books or voices stored in the cloud yet. After Tranquility syncs with this folder, your Library books and Custom Voices are counted here.";
 export const FOLDER_CLOUD_SUMMARY_ERROR_COPY: Record<CloudSummaryErrorReason, string> = {
   disconnected:
     "This folder isn’t connected. Connect a folder to view books and voices stored in the cloud.",

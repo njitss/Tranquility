@@ -49,7 +49,7 @@ A contiguous span of text selected by the user inside the **Reading Room**.
 _Avoid_: Selection, excerpt, snippet
 
 **Cloud Sync**:
-Keeping the **Library** and its EPUB and cover files consistent across Macs through a connected **Sync Provider**.
+Keeping the **Library**, including its **Custom Voices** and its EPUB, cover, and reference audio files, consistent across Macs through a connected **Sync Provider**.
 _Avoid_: Cloud storage, remote cloud server, iCloud storage
 
 **Sync Provider**:

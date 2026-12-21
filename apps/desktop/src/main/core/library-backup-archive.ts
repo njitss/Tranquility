@@ -34,6 +34,7 @@ import {
 } from "@tranquility/shared";
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 import { ZipFile as YazlZipFile } from "yazl";
+import { MAX_CUSTOM_VOICE_WAV_BYTES, validateCustomVoiceWav } from "./custom-voice-store.js";
 import type {
   LibraryBackupBlobKind,
   LibraryBackupStoragePort,
@@ -85,7 +86,8 @@ export type LibraryBackupInvalidReason =
   | "limit-exceeded"
   | "compression-ratio"
   | "missing-blob"
-  | "extra-blob";
+  | "extra-blob"
+  | "invalid-voice-audio";
 
 export type LibraryBackupValidationFailure =
   | {
@@ -1083,6 +1085,23 @@ function validateArchiveFacts(params: {
       throw new BackupValidationFailure("extra-blob", "The backup contains an unreferenced file.");
     }
   }
+  for (const blob of manifest.blobs) {
+    if (blob.kind !== "voice") {
+      continue;
+    }
+    const fact = params.blobFacts.get(blob.path);
+    if (!fact?.buffer) {
+      throw new BackupValidationFailure("corrupt-archive", GENERIC_CORRUPT_MESSAGE);
+    }
+    try {
+      validateCustomVoiceWav(fact.buffer);
+    } catch {
+      throw new BackupValidationFailure(
+        "invalid-voice-audio",
+        "The backup contains an invalid Custom Voice audio file.",
+      );
+    }
+  }
 
   return {
     manifest,
@@ -1199,7 +1218,9 @@ async function processLibraryBackupArchive(
           ? limits.maxManifestBytes
           : classification.type === "records"
             ? limits.maxRecordsBytes
-            : limits.maxBlobBytes;
+            : classification.kind === "voice"
+              ? Math.min(limits.maxBlobBytes, MAX_CUSTOM_VOICE_WAV_BYTES)
+              : limits.maxBlobBytes;
       if (uncompressedSize > entryCap) {
         throw new BackupValidationFailure(
           "limit-exceeded",
@@ -1236,7 +1257,7 @@ async function processLibraryBackupArchive(
 
       const fact = await readEntryData(zip, entry, {
         maxBytes: entryCap,
-        collect: classification.type !== "blob",
+        collect: classification.type !== "blob" || classification.kind === "voice",
         ...(tempPath ? { tempPath } : {}),
       });
 

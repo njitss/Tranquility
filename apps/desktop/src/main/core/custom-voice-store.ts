@@ -173,6 +173,10 @@ function toUint8Array(buffer: Buffer): Uint8Array {
   return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 }
 
+function storedVoiceReconcileSignature(stored: StoredCustomVoice): string {
+  return `${stored.voice.updatedAt}\u0000${stored.audioSha256}\u0000${stored.deletedAt ?? ""}\u0000${JSON.stringify(stored.voice)}`;
+}
+
 /**
  * Authoritative Custom Voice operations backed by SQLite and the voice blob
  * store, plus materialization of the derived worker bundle projection under
@@ -182,6 +186,8 @@ export class CustomVoiceStore {
   readonly voicesDir: string;
 
   private readonly repository: SqliteLibraryRepository;
+  private readonly reconciledActiveSignatures = new Map<string, string>();
+  private readonly reconciledTombstoneSignatures = new Map<string, string>();
 
   constructor(options: CustomVoiceStoreOptions) {
     this.voicesDir = options.voicesDir;
@@ -287,47 +293,91 @@ export class CustomVoiceStore {
     }
   }
 
-  private reconcileActiveProjection(stored: StoredCustomVoice): void {
+  private reconcileActiveProjection(stored: StoredCustomVoice): boolean {
     try {
       if (this.projectionMatches(stored)) {
-        return;
+        return true;
       }
       this.materializeProjection(
         stored.voice,
         this.repository.readCustomVoiceAudio(stored.voice.id),
       );
+      return true;
     } catch {
       // Leave the projection absent when its persisted metadata or audio cannot be materialized.
+      return false;
     }
   }
 
-  private reconcileTombstonedVoice(stored: StoredCustomVoice): void {
+  private reconcileTombstonedVoice(stored: StoredCustomVoice): boolean {
+    let cleaned = true;
     try {
       this.removeProjection(stored.voice.id);
     } catch {
       // Projection cleanup is best-effort; sync must keep the merged Library data.
+      cleaned = false;
     }
     try {
       this.repository.deleteUnreferencedCustomVoiceAudio(stored.audioSha256);
     } catch {
       // Best-effort local blob cleanup; an unreferenced blob can be left for later GC.
+      cleaned = false;
     }
+    return cleaned;
+  }
+
+  private rememberMaterializedProjection(stored: StoredCustomVoice): void {
+    this.reconciledActiveSignatures.set(stored.voice.id, storedVoiceReconcileSignature(stored));
+    this.reconciledTombstoneSignatures.delete(stored.voice.id);
   }
 
   /**
    * Materializes or updates derived worker bundles for active Custom Voices
    * whose metadata or audio arrived through sync, and removes projections and
    * unreferenced local audio for synced tombstones. Missing audio stays pending.
+   * Unchanged rows already reconciled by this store instance are skipped so
+   * unrelated Library sync changes do not re-read voice projections or re-walk
+   * cleaned tombstones; a new store startup reconciles every row from disk.
    */
   reconcileProjections(): CustomVoiceReconcileResult {
     const tombstonedVoiceIds: string[] = [];
+    const seenVoiceIds = new Set<string>();
     for (const stored of this.repository.listStoredCustomVoices()) {
+      const voiceId = stored.voice.id;
+      seenVoiceIds.add(voiceId);
+      const signature = storedVoiceReconcileSignature(stored);
       if (stored.deletedAt === null) {
-        this.reconcileActiveProjection(stored);
+        this.reconciledTombstoneSignatures.delete(voiceId);
+        if (this.reconciledActiveSignatures.get(voiceId) === signature) {
+          continue;
+        }
+        if (this.reconcileActiveProjection(stored)) {
+          this.reconciledActiveSignatures.set(voiceId, signature);
+        } else {
+          this.reconciledActiveSignatures.delete(voiceId);
+        }
         continue;
       }
-      tombstonedVoiceIds.push(stored.voice.id);
-      this.reconcileTombstonedVoice(stored);
+      tombstonedVoiceIds.push(voiceId);
+      this.reconciledActiveSignatures.delete(voiceId);
+      if (this.reconciledTombstoneSignatures.get(voiceId) === signature) {
+        continue;
+      }
+      if (this.reconcileTombstonedVoice(stored)) {
+        this.reconciledTombstoneSignatures.set(voiceId, signature);
+      } else {
+        this.reconciledTombstoneSignatures.delete(voiceId);
+      }
+    }
+    for (const voiceId of this.reconciledActiveSignatures.keys()) {
+      if (!seenVoiceIds.has(voiceId)) {
+        this.reconciledActiveSignatures.delete(voiceId);
+      }
+    }
+    for (const voiceId of this.reconciledTombstoneSignatures.keys()) {
+      if (!seenVoiceIds.has(voiceId)) {
+        this.reconciledTombstoneSignatures.delete(voiceId);
+      }
     }
     return { tombstonedVoiceIds };
   }
@@ -422,6 +472,7 @@ export class CustomVoiceStore {
           this.materializeProjection(inserted.voice, input.wavBytes);
         },
       );
+      this.rememberMaterializedProjection(stored);
       return stored.voice;
     } catch (error) {
       if (attemptedId !== null) {
@@ -450,6 +501,9 @@ export class CustomVoiceStore {
         attemptedId = inserted.voice.id;
         this.materializeProjection(inserted.voice, audioBytes);
       });
+      if (result.status !== "skipped-identical") {
+        this.rememberMaterializedProjection(result.stored);
+      }
       return { status: result.status, voice: result.stored.voice };
     } catch (error) {
       if (attemptedId !== null) {
@@ -504,6 +558,7 @@ export class CustomVoiceStore {
       if (!updated) {
         throw new Error(`Custom Voice '${input.id}' was not found.`);
       }
+      this.rememberMaterializedProjection(updated);
       return updated.voice;
     } catch (error) {
       // If commit fails after the callback wrote the projection, restore it from the persisted row.
