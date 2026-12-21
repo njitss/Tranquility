@@ -906,8 +906,9 @@ describe("GoogleDriveApiClient", () => {
       code: "TOKEN_UNAVAILABLE",
     });
 
+    const futureRetryDate = new Date(Date.now() + 5 * 60_000).toUTCString();
     const retryCases: Array<{ header: string; expectedDelays: number[] }> = [
-      { header: "Wed, 21 Oct 2037 07:28:00 GMT", expectedDelays: [60_000] },
+      { header: futureRetryDate, expectedDelays: [60_000] },
       { header: "5", expectedDelays: [5_000] },
       { header: "not-a-date", expectedDelays: [] },
     ];

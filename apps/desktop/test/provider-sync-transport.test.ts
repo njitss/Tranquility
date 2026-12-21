@@ -335,6 +335,7 @@ describe("provider sync transport temp cleanup", () => {
     const abortedTransport = abortedFactory(join(root, "Folder"), {
       signal: abortedController.signal,
     });
+    expect(failingFs.dispose).toHaveBeenCalledTimes(1);
     await expect(abortedTransport.dispose?.()).resolves.toBeUndefined();
     expect(failingFs.dispose).toHaveBeenCalledTimes(1);
   });
