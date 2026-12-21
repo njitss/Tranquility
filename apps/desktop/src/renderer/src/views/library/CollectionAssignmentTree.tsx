@@ -32,6 +32,7 @@ export function CollectionAssignmentTree({
         return (
           <li key={collection.id} className="min-w-0">
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               aria-disabled={pendingCollectionId !== null || submittingCollection}

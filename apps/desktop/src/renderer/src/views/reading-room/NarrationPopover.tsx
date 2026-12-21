@@ -506,6 +506,7 @@ export function NarrationPopover({
             const selected = sleepTimer.mode === option.mode;
             return (
               <Button
+                size="unstyled"
                 variant="utility"
                 key={option.mode}
                 type="button"

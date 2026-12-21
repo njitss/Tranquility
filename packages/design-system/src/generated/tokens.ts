@@ -361,7 +361,6 @@ export const tokens = {
       "margin-ratio-wide": 0.16,
       "breakpoint-single-column": "60rem",
       "breakpoint-single-height": "36.25rem",
-      "canvas-vertical-clearance": "3.5rem",
       "pagination-viewport-offset": "7.25rem",
       "min-content-width": "15rem",
       "min-column-width": "12.5rem",
@@ -391,19 +390,10 @@ export const tokens = {
       "transient-highlight-padding-y": "0.1875rem"
     },
     "popover": {
-      "compact-width": "20rem",
-      "medium-width": "24rem",
       "narration-width": "min(38.75rem, calc(100vw - 2.5rem))",
-      "max-height-sm": "24rem",
       "max-height-md": "32rem",
       "max-height-search": "28rem",
-      "viewport-gutter": "2rem",
-      "viewport-gutter-lg": "2.5rem",
-      "top-offset": "5rem",
-      "search-top-offset": "6rem",
       "max-width-viewport": "calc(100vw - 2rem)",
-      "max-width-viewport-lg": "calc(100vw - 2.5rem)",
-      "info-width": "18rem",
       "selection-width": "16rem",
       "selection-tooltip-max-width": "12rem",
       "formatting-slider-width": "9rem"
@@ -424,8 +414,7 @@ export const tokens = {
     },
     "overlay": {
       "pill-max-width": "23rem",
-      "pill-min-height": "3.375rem",
-      "control-size": "2rem"
+      "pill-min-height": "3.375rem"
     },
     "settings": {
       "shell-max-width": "61.25rem",

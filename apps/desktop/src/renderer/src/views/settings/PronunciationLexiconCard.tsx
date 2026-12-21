@@ -570,6 +570,7 @@ export function PronunciationLexiconCard({
         <div className="flex flex-col gap-0.5 px-1.5 py-1">
           <div className="flex items-center gap-1.5 min-w-0 self-start">
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               aria-expanded={isOpen}

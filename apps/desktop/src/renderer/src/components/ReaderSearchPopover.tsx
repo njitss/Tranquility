@@ -388,6 +388,7 @@ export function ReaderSearchPopover({
                         const pageNumber = resolvePageNumber(pageNumbersByCfi, match.cfi);
                         return (
                           <Button
+                            size="unstyled"
                             variant="utility"
                             key={match.id}
                             type="button"

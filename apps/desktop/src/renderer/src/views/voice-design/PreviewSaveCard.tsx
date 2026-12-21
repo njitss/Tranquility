@@ -89,6 +89,7 @@ export function PreviewSaveCard({
         </div>
 
         <Button
+          size="unstyled"
           variant="tertiary"
           type="button"
           disabled={!canPreview || designBusy}

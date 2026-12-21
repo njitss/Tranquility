@@ -7,6 +7,7 @@ export interface ZenShowUiButtonProps {
 export function ZenShowUiButton({ onExitZenMode }: ZenShowUiButtonProps) {
   return (
     <Button
+      size="unstyled"
       variant="utility"
       type="button"
       onClick={onExitZenMode}

@@ -559,6 +559,7 @@ export function StorageSection({
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 min-w-0">
                   <Button
+                    size="unstyled"
                     variant="utility"
                     type="button"
                     aria-expanded={syncBackupExpanded}

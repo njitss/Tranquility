@@ -331,6 +331,7 @@ export function SavedVoiceModal({
                 </>
               ) : (
                 <Button
+                  size="unstyled"
                   variant="utility"
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -435,6 +436,7 @@ export function SavedVoiceModal({
             >
               {ORB_PALETTES.map((palette) => (
                 <Button
+                  size="unstyled"
                   variant="utility"
                   key={palette}
                   type="button"

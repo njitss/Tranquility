@@ -24,6 +24,7 @@ export function SavedVoicesSection({
       className="flex flex-col gap-1.5"
     >
       <Button
+        size="unstyled"
         variant="utility"
         type="button"
         onClick={onToggle}
@@ -75,6 +76,7 @@ export interface SavedVoiceCardProps {
 export function SavedVoiceCard({ voice, active, onSelect }: SavedVoiceCardProps) {
   return (
     <Button
+      size="unstyled"
       variant="utility"
       type="button"
       onClick={onSelect}

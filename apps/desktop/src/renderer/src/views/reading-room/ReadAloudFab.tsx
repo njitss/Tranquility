@@ -334,6 +334,7 @@ export function ReadAloudFab({
         <span aria-hidden="true" className="w-px h-4 bg-outline-variant/80 shrink-0" />
 
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           aria-label="Read-Aloud playback speed"
@@ -345,6 +346,7 @@ export function ReadAloudFab({
 
         {timerArmed ? (
           <Button
+            size="unstyled"
             variant="utility"
             type="button"
             aria-label={timerLabel}

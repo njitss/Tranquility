@@ -96,6 +96,7 @@ export function GoogleDriveRemoteFilesPanel({
     >
       <div className="flex flex-col gap-0.5">
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           aria-expanded={remoteFilesOpen}

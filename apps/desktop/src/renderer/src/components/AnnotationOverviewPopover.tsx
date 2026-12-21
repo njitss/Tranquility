@@ -367,6 +367,7 @@ export function AnnotationOverviewPopover({
                   return (
                     <li key={item.id}>
                       <Button
+                        size="unstyled"
                         variant="utility"
                         type="button"
                         aria-label={accessibleRowLabel}
@@ -425,6 +426,7 @@ export function AnnotationOverviewPopover({
                 return (
                   <li key={item.id}>
                     <Button
+                      size="unstyled"
                       variant="utility"
                       type="button"
                       onClick={() => {
@@ -538,6 +540,7 @@ export function AnnotationOverviewPopover({
             const isSelected = activeSelectedColor === entry.id;
             return (
               <Button
+                size="unstyled"
                 variant="utility"
                 key={entry.id}
                 type="button"

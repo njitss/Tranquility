@@ -32,10 +32,76 @@ function splitFunctionArgs(body: string): string[] {
   return args.map((arg) => arg.trim());
 }
 
+function splitTopLevel(expression: string, operators: readonly string[]): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let quote: string | null = null;
+  for (let index = 0; index < expression.length; index += 1) {
+    const char = expression[index] ?? "";
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (depth === 0 && operators.includes(char)) {
+      if ((char === "+" || char === "-") && expression.slice(start, index).trim().length === 0) {
+        continue;
+      }
+      const previous = expression[index - 1] ?? "";
+      const next = expression[index + 1] ?? "";
+      if ((char === "+" || char === "-") && !/\s/.test(previous) && !/\s/.test(next)) {
+        continue;
+      }
+      parts.push(expression.slice(start, index));
+      parts.push(char);
+      start = index + 1;
+    }
+  }
+  parts.push(expression.slice(start));
+  return parts.map((part) => part.trim()).filter((part) => part.length > 0);
+}
+
+function resolveCalc(inner: string, context: Required<LengthResolutionContext>): number {
+  const additive = splitTopLevel(inner, ["+", "-"]);
+  if (additive.length === 1) {
+    const multiplicative = splitTopLevel(inner, ["*", "/"]);
+    if (multiplicative.length === 1) {
+      return resolveExpression(inner, context);
+    }
+    let value = resolveExpression(multiplicative[0] ?? "", context);
+    for (let index = 1; index < multiplicative.length; index += 2) {
+      const operator = multiplicative[index];
+      const operand = resolveExpression(multiplicative[index + 1] ?? "", context);
+      value = operator === "*" ? value * operand : value / operand;
+    }
+    return value;
+  }
+  if (additive.length % 2 === 0) {
+    throw new Error(`Malformed calc expression: "${inner}"`);
+  }
+  let value = resolveCalc(additive[0] ?? "", context);
+  for (let index = 1; index < additive.length; index += 2) {
+    const operator = additive[index];
+    const operand = resolveCalc(additive[index + 1] ?? "", context);
+    value = operator === "+" ? value + operand : value - operand;
+  }
+  return value;
+}
+
 function resolveExpression(value: string, context: Required<LengthResolutionContext>): number {
   const expression = value.trim();
   if (expression.length === 0) {
     throw new Error("Length expression cannot be empty.");
+  }
+
+  if (expression.startsWith("calc(") && expression.endsWith(")")) {
+    return resolveCalc(expression.slice(5, -1), context);
   }
 
   for (const fn of ["min", "max", "clamp"] as const) {

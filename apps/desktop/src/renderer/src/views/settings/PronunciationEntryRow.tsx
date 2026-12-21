@@ -152,6 +152,7 @@ export function PronunciationEntryRow({
               ) : null}
               <div className="flex items-center gap-1.5">
                 <Button
+                  size="unstyled"
                   variant="utility"
                   ref={cancelRef}
                   type="button"
@@ -162,6 +163,7 @@ export function PronunciationEntryRow({
                   Cancel
                 </Button>
                 <Button
+                  size="unstyled"
                   variant="utility"
                   type="button"
                   aria-busy={isDeleting || undefined}

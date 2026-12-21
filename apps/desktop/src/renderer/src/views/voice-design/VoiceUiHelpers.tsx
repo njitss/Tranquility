@@ -220,6 +220,7 @@ export function VoiceCollapsibleCard({
       className="p-gutter-md flex flex-col gap-gutter-sm"
     >
       <Button
+        size="unstyled"
         variant="utility"
         id={triggerId}
         type="button"

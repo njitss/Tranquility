@@ -88,6 +88,7 @@ export function VoicePromptCard({
             <div className="flex flex-wrap items-center gap-1 pt-0.5">
               {VOICE_PROMPT_PRESETS.map((preset) => (
                 <Button
+                  size="unstyled"
                   variant="utility"
                   key={preset.label}
                   type="button"

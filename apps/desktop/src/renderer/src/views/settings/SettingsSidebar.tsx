@@ -71,6 +71,7 @@ export function SettingsSidebar({
           const NavIcon = entry.icon;
           return (
             <Button
+              size="unstyled"
               variant="utility"
               key={entry.section}
               id={`settings-nav-${entry.section}`}

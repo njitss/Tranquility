@@ -98,7 +98,7 @@ describe("check-ui-tokens guardrail CLI", () => {
       join(ws.root, "apps/desktop/src/renderer/src/Bad.tsx"),
       `export function Bad() {
         return (
-          <div className="text-ink-muted bg-surface-hover text-[11px] h-[38px] rounded shadow-sm dark:bg-surface-container" style={{ width: "12px", color: "#ff00aa" }}><span style={dynamicStyle} /></div>
+          <div className="text-ink-muted bg-surface-hover text-[11px] h-[38px] rounded shadow-sm dark:bg-surface-container" style={{ width: "12px", color: "#ff00aa" }}><span style={dynamicStyle} /><span className="w-[22rem] pt-(--tq-layout-window-titlebar-heigth)" /></div>
             <button className="text-on-surface">Click</button>
             <input />
           </div>
@@ -107,7 +107,7 @@ describe("check-ui-tokens guardrail CLI", () => {
     );
     writeFileSync(
       join(ws.root, "packages/design-system/src/components/Bad.css"),
-      ".x { padding: 12px; color: #fff; }",
+      ".x { padding: 12px; color: #fff; background: rgb(0 0 0 / 0.5); }",
     );
 
     const result = runGuardrailStatus(ws.root, ws.allowlistPath);
@@ -117,6 +117,7 @@ describe("check-ui-tokens guardrail CLI", () => {
     expect(result.stderr).toContain("inline-pixel-style");
     expect(result.stderr).toContain("dynamic-style-expression");
     expect(result.stderr).toContain("raw-hex-color");
+    expect(result.stderr).toContain("unknown-css-token-var");
     expect(result.stderr).toContain("dark-variant-swap");
     expect(result.stderr).toContain("raw-interactive-control");
     expect(result.stderr).toContain("css-raw-pixel-literal");

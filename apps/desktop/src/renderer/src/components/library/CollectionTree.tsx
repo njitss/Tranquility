@@ -208,6 +208,7 @@ export function CollectionTree({
                     <span aria-hidden="true" className="w-5 h-6 shrink-0" />
                   )}
                   <Button
+                    size="unstyled"
                     variant="utility"
                     type="button"
                     onClick={() => onSelectCollection(collection.id)}

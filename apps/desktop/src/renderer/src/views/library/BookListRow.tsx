@@ -58,6 +58,7 @@ export function BookListRow({
       )}
     >
       <Button
+        size="unstyled"
         variant="utility"
         type="button"
         onClick={(event) => {

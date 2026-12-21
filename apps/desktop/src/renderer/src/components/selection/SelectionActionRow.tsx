@@ -62,6 +62,7 @@ export function SelectionActionRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1">
       <Button
+        size="unstyled"
         variant="tertiary"
         ref={annotateButtonRef}
         type="button"

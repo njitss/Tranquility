@@ -21,7 +21,7 @@ export function BookStatusBadge({ book }: BookStatusBadgeProps) {
     return (
       <span
         aria-label="100% Completed"
-        className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-on-primary-container text-primary"
+        className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
       >
         <Icon icon={Check} size="xs" />
         <span>100%</span>

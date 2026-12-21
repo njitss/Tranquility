@@ -34,6 +34,7 @@ export function SettingsSubsectionHeader({
     <div className="flex flex-col gap-0.5">
       <div className={rowClassName}>
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           data-testid={buttonTestId}

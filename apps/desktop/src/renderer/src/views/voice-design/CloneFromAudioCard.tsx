@@ -109,6 +109,7 @@ export function CloneFromAudioCard({
               onChange={onUploadFile}
             />
             <Button
+              size="unstyled"
               variant="tertiary"
               type="button"
               disabled={recording}
@@ -119,6 +120,7 @@ export function CloneFromAudioCard({
               <span>Upload</span>
             </Button>
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               onClick={onToggleRecording}

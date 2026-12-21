@@ -548,6 +548,7 @@ export function HighlightColorsSection({
       <div className="flex flex-col gap-0.5">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <Button
+            size="unstyled"
             variant="utility"
             id={triggerId}
             type="button"

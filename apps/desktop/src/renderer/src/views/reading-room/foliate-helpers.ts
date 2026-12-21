@@ -166,12 +166,19 @@ export function buildFoliateStyles(
  * Note: foliate-paginator parses `--_gap` as a percentage (`5%`), not pixels; `renderer.page` is
  * section-relative while `renderer.atStart`/`atEnd` and `location` are book-wide.
  */
+let cachedRootFontSizePx: number | null = null;
+
 export function readDocumentRootFontSizePx(): number {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return resolveTokenLength("1rem");
+  if (cachedRootFontSizePx !== null) {
+    return cachedRootFontSizePx;
   }
-  const parsed = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : resolveTokenLength("1rem");
+  let parsed = Number.NaN;
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    parsed = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+  }
+  cachedRootFontSizePx =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : resolveTokenLength("1rem");
+  return cachedRootFontSizePx;
 }
 
 export function buildFoliatePaginatorAttributes(

@@ -42,6 +42,7 @@ export function LibraryBackupCard({
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex min-w-0 items-center gap-1.5">
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               aria-expanded={expanded}
@@ -82,6 +83,7 @@ export function LibraryBackupCard({
         ) : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
           <Button
+            size="unstyled"
             variant="utility"
             type="button"
             disabled={backupBusy}
@@ -93,6 +95,7 @@ export function LibraryBackupCard({
             <span>{exportingBackup ? "Backing up…" : "Back Up Now…"}</span>
           </Button>
           <Button
+            size="unstyled"
             variant="utility"
             type="button"
             disabled={backupBusy}

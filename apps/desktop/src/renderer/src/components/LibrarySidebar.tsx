@@ -651,6 +651,7 @@ export function LibrarySidebar({
         {!collapsed ? (
           <div className="flex flex-col gap-gutter-xs">
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               onClick={() => setLibraryOpen((prev) => !prev)}
@@ -672,6 +673,7 @@ export function LibrarySidebar({
             {libraryOpen ? (
               <div className="pl-gutter-md pt-gutter-xs pb-gutter-xs flex flex-col gap-gutter-xs">
                 <Button
+                  size="unstyled"
                   variant="utility"
                   type="button"
                   onClick={() => onSelectCollection(null)}
@@ -725,6 +727,7 @@ export function LibrarySidebar({
                         No collections yet
                       </span>
                       <Button
+                        size="unstyled"
                         variant="utility"
                         type="button"
                         onClick={() => openCreationForm(null)}
@@ -819,6 +822,7 @@ export function LibrarySidebar({
               </div>
             ) : null}
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               onClick={onOpenVoiceDesign}
@@ -867,6 +871,7 @@ export function LibrarySidebar({
         )}
       >
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           onClick={onCycleTheme}
@@ -890,6 +895,7 @@ export function LibrarySidebar({
         </Button>
 
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           onClick={onOpenSettings}

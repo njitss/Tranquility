@@ -14,6 +14,7 @@ const RULES = [
   "inline-pixel-style",
   "dynamic-style-expression",
   "raw-hex-color",
+  "unknown-css-token-var",
   "dark-variant-swap",
   "raw-interactive-control",
   "css-raw-pixel-literal",
@@ -103,8 +104,10 @@ function lineAt(source, index) {
 function loadTokenKnowledge(root) {
   const tailwindPath = join(root, "packages/design-system/src/styles/generated/tailwind-theme.css");
   const primitivesPath = join(root, "packages/design-system/src/styles/generated/primitives.css");
+  const themesPath = join(root, "packages/design-system/src/styles/generated/themes.css");
   const tailwind = existsSync(tailwindPath) ? readFileSync(tailwindPath, "utf-8") : "";
   const primitives = existsSync(primitivesPath) ? readFileSync(primitivesPath, "utf-8") : "";
+  const themes = existsSync(themesPath) ? readFileSync(themesPath, "utf-8") : "";
   const collect = (source, pattern) => {
     const values = new Set();
     for (const match of source.matchAll(pattern)) {
@@ -117,7 +120,7 @@ function loadTokenKnowledge(root) {
     radii: collect(tailwind, /--radius-([a-z0-9-]+):/g),
     typography: collect(tailwind, /--text-([a-z0-9-]+):/g),
     fonts: collect(tailwind, /--font-([a-z0-9-]+):/g),
-    cssVars: collect(`${primitives}\n${tailwind}`, /(--tq-[a-z0-9-]+)\s*:/g),
+    cssVars: collect(`${primitives}\n${themes}\n${tailwind}`, /(--tq-[a-z0-9-]+)\s*:/g),
   };
 }
 
@@ -267,9 +270,18 @@ function scanFile(relativePath, absolutePath, kinds, knowledge) {
   for (const match of source.matchAll(hexRegex)) {
     push("raw-hex-color", match.index ?? 0, match[0]);
   }
-  const rgbaRegex = /\brgba?\(\s*\d{1,3}\s*,/g;
+  const rgbaRegex = /\b(?:rgba?|hsla?)\([^)]*\)/g;
   for (const match of source.matchAll(rgbaRegex)) {
     push("raw-hex-color", match.index ?? 0, match[0]);
+  }
+
+  // Validate design-token CSS variable references.
+  const cssVarRefRegex = /\(\s*(--tq-[a-z0-9-]+)\s*\)/g;
+  for (const match of source.matchAll(cssVarRefRegex)) {
+    const name = match[1];
+    if (name && !knowledge.cssVars.has(name)) {
+      push("unknown-css-token-var", match.index ?? 0, name);
+    }
   }
 
   if (!isCss) {
@@ -355,16 +367,30 @@ function scanFile(relativePath, absolutePath, kinds, knowledge) {
 
 function collectFindings(root, knowledge) {
   const all = [];
+  const scanFiles = [];
+  const localVars = new Set();
   for (const target of SCAN_TARGETS) {
     const base = join(root, target.root);
-    const files = walkFiles(base, target.extensions);
-    for (const file of files) {
+    for (const file of walkFiles(base, target.extensions)) {
       const rel = relative(root, file).split("\\").join("/");
       if ([...EXCLUDED_RELATIVE_PATHS].some((excluded) => rel.startsWith(excluded))) {
         continue;
       }
-      all.push(...scanFile(rel, file, target.kinds, knowledge));
+      const source = readFileSync(file, "utf-8");
+      for (const match of source.matchAll(/["'`]?(--tq-[a-z0-9-]+)["'`]?\s*:/g)) {
+        if (match[1]) {
+          localVars.add(match[1]);
+        }
+      }
+      scanFiles.push({ rel, file, kinds: target.kinds });
     }
+  }
+  const enrichedKnowledge = {
+    ...knowledge,
+    cssVars: new Set([...knowledge.cssVars, ...localVars]),
+  };
+  for (const entry of scanFiles) {
+    all.push(...scanFile(entry.rel, entry.file, entry.kinds, enrichedKnowledge));
   }
   return all;
 }

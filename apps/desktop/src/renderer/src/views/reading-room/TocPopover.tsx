@@ -124,6 +124,7 @@ export function TocPopover({
             return (
               <li key={chapter.id}>
                 <Button
+                  size="unstyled"
                   variant="utility"
                   type="button"
                   data-toc-level={level}

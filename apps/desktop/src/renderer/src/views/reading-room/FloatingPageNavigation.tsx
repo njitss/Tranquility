@@ -55,6 +55,7 @@ export function FloatingPageNavigation({
             className={cn("absolute inset-y-14 w-16 sm:w-20 z-20 flex items-center", zoneClass)}
           >
             <Button
+              size="unstyled"
               variant="utility"
               type="button"
               aria-label={label}

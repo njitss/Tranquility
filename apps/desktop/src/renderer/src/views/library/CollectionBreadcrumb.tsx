@@ -27,6 +27,7 @@ export function CollectionBreadcrumb({
               ) : (
                 <>
                   <Button
+                    size="unstyled"
                     variant="utility"
                     type="button"
                     onClick={() => onSelectCollection?.(collection.id)}

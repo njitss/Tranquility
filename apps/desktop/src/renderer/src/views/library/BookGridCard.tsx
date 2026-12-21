@@ -51,6 +51,7 @@ export function BookGridCard({
       className="w-full max-w-(--tq-layout-library-cover-card-max-width) mx-auto flex flex-col gap-gutter-xs group"
     >
       <Button
+        size="unstyled"
         variant="utility"
         type="button"
         onClick={(event) => {

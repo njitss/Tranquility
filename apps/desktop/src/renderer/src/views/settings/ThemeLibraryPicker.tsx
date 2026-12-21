@@ -40,6 +40,7 @@ export function ThemeLibraryPicker<Theme extends { id: string; name: string }>({
             const pressed = isPressed(theme);
             return (
               <Button
+                size="unstyled"
                 variant="utility"
                 key={theme.id}
                 type="button"
@@ -64,6 +65,7 @@ export function ThemeLibraryPicker<Theme extends { id: string; name: string }>({
         )}
       </fieldset>
       <Button
+        size="unstyled"
         variant="utility"
         ref={newThemeButtonRef}
         type="button"

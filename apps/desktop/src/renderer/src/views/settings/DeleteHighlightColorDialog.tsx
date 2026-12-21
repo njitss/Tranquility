@@ -96,7 +96,7 @@ export function DeleteHighlightColorDialog({
                       onReassignTargetChange(entry.id);
                       onClearDeleteError();
                     }}
-                    className="accent-primary"
+                    className="h-4 w-4 shrink-0 border-0 bg-transparent p-0 accent-primary"
                   />
                   <span
                     className="w-3.5 h-3.5 rounded-full shrink-0"
@@ -115,6 +115,7 @@ export function DeleteHighlightColorDialog({
           ) : null}
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button
+              size="unstyled"
               variant="secondary"
               ref={deleteCancelRef}
               type="button"

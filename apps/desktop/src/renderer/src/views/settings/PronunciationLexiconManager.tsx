@@ -316,6 +316,7 @@ export function PronunciationLexiconManager({
       {!formOpen && supportsEntries ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
+            size="unstyled"
             variant="secondary"
             ref={addButtonRef}
             type="button"

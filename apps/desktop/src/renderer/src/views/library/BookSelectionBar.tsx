@@ -242,6 +242,7 @@ export function BookSelectionBar({
       <div className="flex items-center gap-gutter-sm">
         <div className="relative">
           <Button
+            size="unstyled"
             variant="utility"
             ref={collectionMenuAnchorRef}
             type="button"
@@ -339,6 +340,7 @@ export function BookSelectionBar({
                 </form>
               ) : (
                 <Button
+                  size="unstyled"
                   variant="utility"
                   ref={newCollectionButtonRef}
                   type="button"
@@ -361,6 +363,7 @@ export function BookSelectionBar({
         </div>
 
         <Button
+          size="unstyled"
           variant="utility"
           type="button"
           aria-label={`Clear selection of ${selectedBookLabel}`}

@@ -44,9 +44,6 @@
       "breakpoint-single-height": {
         "$value": "36.25rem"
       },
-      "canvas-vertical-clearance": {
-        "$value": "3.5rem"
-      },
       "pagination-viewport-offset": {
         "$value": "7.25rem"
       },
@@ -138,17 +135,8 @@
       }
     },
     "popover": {
-      "compact-width": {
-        "$value": "20rem"
-      },
-      "medium-width": {
-        "$value": "24rem"
-      },
       "narration-width": {
         "$value": "min(38.75rem, calc(100vw - 2.5rem))"
-      },
-      "max-height-sm": {
-        "$value": "24rem"
       },
       "max-height-md": {
         "$value": "32rem"
@@ -156,26 +144,8 @@
       "max-height-search": {
         "$value": "28rem"
       },
-      "viewport-gutter": {
-        "$value": "2rem"
-      },
-      "viewport-gutter-lg": {
-        "$value": "2.5rem"
-      },
-      "top-offset": {
-        "$value": "5rem"
-      },
-      "search-top-offset": {
-        "$value": "6rem"
-      },
       "max-width-viewport": {
         "$value": "calc(100vw - 2rem)"
-      },
-      "max-width-viewport-lg": {
-        "$value": "calc(100vw - 2.5rem)"
-      },
-      "info-width": {
-        "$value": "18rem"
       },
       "selection-width": {
         "$value": "16rem"
@@ -231,9 +201,6 @@
       },
       "pill-min-height": {
         "$value": "3.375rem"
-      },
-      "control-size": {
-        "$value": "2rem"
       }
     },
     "settings": {

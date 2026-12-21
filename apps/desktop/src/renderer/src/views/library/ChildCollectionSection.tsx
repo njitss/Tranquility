@@ -50,6 +50,7 @@ export function ChildCollectionSection({
           className="flex flex-wrap items-center gap-gutter-sm"
         >
           <Button
+            size="unstyled"
             variant="utility"
             type="button"
             onClick={() => onSelectCollection?.(child.id)}

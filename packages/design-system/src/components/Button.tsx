@@ -22,6 +22,7 @@ export const buttonVariants = cva(
         danger: "bg-error text-on-error hover:opacity-90",
       },
       size: {
+        unstyled: "",
         sm: "px-3 py-1.5 text-label-md",
         md: "px-gutter-md py-gutter-sm text-label-lg",
         lg: "px-gutter-lg py-2.5 text-label-lg",

@@ -16,7 +16,6 @@ export const iconButtonVariants = cva(
         danger: "text-error hover:bg-error-container/40 hover:text-error",
         soft: "bg-surface-container-high border border-outline-variant text-on-surface hover:bg-surface-container-highest",
         primary: "bg-primary text-on-primary hover:opacity-90",
-        selected: "bg-surface-container text-on-surface",
       },
       size: {
         xs: "h-(--tq-layout-control-icon-xs) w-(--tq-layout-control-icon-xs) rounded-full",

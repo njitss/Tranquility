@@ -2142,6 +2142,8 @@ export function ReadingRoomView({
   const spreadUsesTwoColumns =
     canvasSize.width >= resolveLayoutPx(tokens.layout.reader["breakpoint-single-column"]) &&
     canvasSize.height >= resolveLayoutPx(tokens.layout.reader["breakpoint-single-height"]);
+  const headerZoneHeight = resolveLayoutPx(tokens.layout.reader["header-zone-height"]);
+  const headerZoneWidth = resolveLayoutPx(tokens.layout.reader["header-zone-width"]);
 
   return (
     <section
@@ -2151,8 +2153,6 @@ export function ReadingRoomView({
       data-theme={readerThemeOverride}
       data-zen-mode={formatting.zenMode ? "true" : undefined}
       onMouseMove={(event) => {
-        const headerZoneHeight = resolveLayoutPx(tokens.layout.reader["header-zone-height"]);
-        const headerZoneWidth = resolveLayoutPx(tokens.layout.reader["header-zone-width"]);
         const inHeaderZone =
           event.clientY <= headerZoneHeight && event.clientX >= window.innerWidth - headerZoneWidth;
         setHeaderHovered((prev) => (prev === inHeaderZone ? prev : inHeaderZone));

@@ -184,6 +184,7 @@ export function ReaderFormattingPopover({
             {`Custom Reader Theme: ${customReaderThemeName}`}
           </span>
           <Button
+            size="unstyled"
             variant="utility"
             type="button"
             onClick={clearCustomReaderTheme}
