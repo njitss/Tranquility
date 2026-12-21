@@ -189,7 +189,7 @@ describe("Custom Voice audio blob propagation", () => {
   const createPassContext = (
     blobStore: BookBlobStore,
     storage: SyncStoragePort,
-    transport: FakeVoiceBlobTransport,
+    transport: SyncTransport,
   ) => {
     const onLibraryChanged = vi.fn();
     const context: SyncBlobPassContext = {
