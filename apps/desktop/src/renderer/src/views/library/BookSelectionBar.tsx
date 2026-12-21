@@ -5,17 +5,22 @@ import {
   Folder,
   FolderOpen,
   Icon,
+  IconButton,
   Input,
   Minus,
   Plus,
   Popover,
   Text,
+  Trash2,
   X,
-  buttonVariants,
   cn,
+  tokens,
 } from "@tranquility/design-system";
-import type { Book, Collection } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon } from "@tranquility/shared";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { CollectionIcon as CollectionIconRenderer } from "../../components/CollectionIcon.js";
+import { CollectionIconFormButton } from "../../components/CollectionIconFormButton.js";
+import { CollectionIconPickerModal } from "../../components/CollectionIconPickerModal.js";
 import {
   type CollectionTreeNode,
   MAX_COLLECTION_INDENT_STEPS,
@@ -26,9 +31,14 @@ export interface BookSelectionBarProps {
   selectedBooks: readonly Book[];
   collections: readonly Collection[];
   onClear: () => void;
+  onDeleteBooks: () => void;
   onAssignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
   onUnassignCollection: (bookIds: readonly string[], collectionId: string) => Promise<void> | void;
-  onCreateCollection: (name: string) => Promise<Collection> | Collection;
+  onCreateCollection: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
+  primaryColor?: string;
 }
 
 type MembershipState = "all" | "some" | "none";
@@ -40,13 +50,17 @@ export function BookSelectionBar({
   selectedBooks,
   collections,
   onClear,
+  onDeleteBooks,
   onAssignCollection,
   onUnassignCollection,
   onCreateCollection,
+  primaryColor = tokens.light.primary,
 }: BookSelectionBarProps) {
   const [collectionMenuOpen, setCollectionMenuOpen] = useState(false);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
+  const [newCollectionIcon, setNewCollectionIcon] = useState<CollectionIcon | null>(null);
+  const [newCollectionIconPickerOpen, setNewCollectionIconPickerOpen] = useState(false);
   const [submittingCollection, setSubmittingCollection] = useState(false);
   const [pendingCollectionId, setPendingCollectionId] = useState<string | null>(null);
   const collectionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -57,6 +71,7 @@ export function BookSelectionBar({
 
   const selectedCount = selectedBooks.length;
   const selectedBookLabel = `${selectedCount} selected ${selectedCount === 1 ? "book" : "books"}`;
+  const deleteLabel = selectedCount === 1 ? "Delete Book" : "Delete Books";
 
   useEffect(() => {
     if (!creatingCollection && !submittingCollection && restoreNewCollectionFocusRef.current) {
@@ -76,12 +91,16 @@ export function BookSelectionBar({
     setCollectionMenuOpen(false);
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const closeCollectionCreation = () => {
     restoreNewCollectionFocusRef.current = true;
     setCreatingCollection(false);
     setNewCollectionName("");
+    setNewCollectionIcon(null);
+    setNewCollectionIconPickerOpen(false);
   };
 
   const cancelCollectionCreation = () => {
@@ -142,7 +161,7 @@ export function BookSelectionBar({
     setSubmittingCollection(true);
     let collectionCreated = false;
     try {
-      const created = await onCreateCollection(trimmed);
+      const created = await onCreateCollection(trimmed, newCollectionIcon);
       collectionCreated = true;
       closeCollectionCreation();
       await onAssignCollection(bookIds, created.id);
@@ -182,12 +201,14 @@ export function BookSelectionBar({
         return (
           <li key={collection.id} className="min-w-0">
             <label
+              htmlFor={`book-selection-collection-${collection.id}`}
               className={cn(
                 "w-full flex items-center justify-between gap-gutter-sm rounded-default px-gutter-sm py-1.5 text-left font-ui text-ui-md text-on-surface hover:bg-surface-container cursor-pointer focus-within:outline-2 focus-within:outline-primary",
                 collectionBusy && "opacity-55 cursor-not-allowed",
               )}
             >
-              <input
+              <Input
+                id={`book-selection-collection-${collection.id}`}
                 type="checkbox"
                 checked={membership === "all"}
                 aria-checked={checked}
@@ -201,11 +222,15 @@ export function BookSelectionBar({
                 className="sr-only"
               />
               <span className="inline-flex items-center gap-gutter-sm min-w-0">
-                <Icon
-                  icon={depth === 0 ? FolderOpen : ArrowRight}
-                  size="xs"
-                  className={depth === 0 ? undefined : "text-on-surface-variant"}
-                />
+                {collection.icon ? (
+                  <CollectionIconRenderer icon={collection.icon} size="xs" />
+                ) : (
+                  <Icon
+                    icon={depth === 0 ? FolderOpen : ArrowRight}
+                    size="xs"
+                    className={depth === 0 ? undefined : "text-on-surface-variant"}
+                  />
+                )}
                 <span className="truncate">{collection.name}</span>
               </span>
               <span
@@ -217,8 +242,8 @@ export function BookSelectionBar({
                     : "border-primary bg-primary text-on-primary",
                 )}
               >
-                {membership === "all" ? <Icon icon={Check} size={12} /> : null}
-                {membership === "some" ? <Icon icon={Minus} size={12} /> : null}
+                {membership === "all" ? <Icon icon={Check} size="xs" /> : null}
+                {membership === "some" ? <Icon icon={Minus} size="xs" /> : null}
               </span>
             </label>
             {children.length > 0 ? renderCollectionOptions(children, depth + 1) : null}
@@ -238,18 +263,19 @@ export function BookSelectionBar({
       <span className="font-label text-label-md text-on-surface">{selectedCount} selected</span>
       <div className="flex items-center gap-gutter-sm">
         <div className="relative">
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             ref={collectionMenuAnchorRef}
             type="button"
             aria-label={`Add to Collection for ${selectedBookLabel}`}
             aria-haspopup="dialog"
             aria-expanded={collectionMenuOpen}
             onClick={() => setCollectionMenuOpen(true)}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
           >
             <Icon icon={Folder} size="sm" />
             <span>Add to Collection</span>
-          </button>
+          </Button>
 
           <Popover
             open={collectionMenuOpen}
@@ -262,13 +288,17 @@ export function BookSelectionBar({
             }}
             anchorRef={collectionMenuAnchorRef}
             aria-label={`Add to Collection for ${selectedBookLabel}`}
+            closeOnEscape={!newCollectionIconPickerOpen}
+            closeOnOutsideClick={!newCollectionIconPickerOpen}
             className="absolute right-0 top-full mt-2 z-30 w-64 p-gutter-sm flex flex-col gap-gutter-xs"
           >
             <div className="px-gutter-sm py-0.5 flex items-center justify-between gap-gutter-xs">
               <Text as="p" variant="label-sm" tone="muted">
                 Add to Collection
               </Text>
-              <button
+              <IconButton
+                variant="ghost"
+                size="xs"
                 type="button"
                 aria-label="Close Add to Collection menu"
                 title="Close Add to Collection menu"
@@ -276,10 +306,10 @@ export function BookSelectionBar({
                   resetMenu();
                   collectionMenuAnchorRef.current?.focus();
                 }}
-                className="w-5 h-5 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                className="inline-flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <Icon icon={X} size="xs" />
-              </button>
+              </IconButton>
             </div>
 
             {collections.length === 0 ? (
@@ -302,15 +332,24 @@ export function BookSelectionBar({
                   }}
                   className="flex flex-col gap-gutter-xs px-gutter-xs pb-1"
                 >
-                  <Input
-                    ref={newCollectionInputRef}
-                    aria-label="New Collection name"
-                    placeholder="Collection name"
-                    value={newCollectionName}
-                    onChange={(event) => setNewCollectionName(event.target.value)}
-                    autoFocus
-                    disabled={submittingCollection}
-                  />
+                  <div className="flex items-center gap-gutter-xs">
+                    <div className="min-w-0 flex-1">
+                      <Input
+                        ref={newCollectionInputRef}
+                        aria-label="New Collection name"
+                        placeholder="Collection name"
+                        value={newCollectionName}
+                        onChange={(event) => setNewCollectionName(event.target.value)}
+                        autoFocus
+                        disabled={submittingCollection}
+                      />
+                    </div>
+                    <CollectionIconFormButton
+                      icon={newCollectionIcon}
+                      disabled={submittingCollection}
+                      onClick={() => setNewCollectionIconPickerOpen(true)}
+                    />
+                  </div>
                   <div className="flex items-center justify-end gap-gutter-xs">
                     <Button
                       type="button"
@@ -332,7 +371,9 @@ export function BookSelectionBar({
                   </div>
                 </form>
               ) : (
-                <button
+                <Button
+                  size="unstyled"
+                  variant="utility"
                   ref={newCollectionButtonRef}
                   type="button"
                   aria-label="New Collection for selected books"
@@ -347,21 +388,44 @@ export function BookSelectionBar({
                 >
                   <Icon icon={Plus} size="xs" />
                   <span>New Collection</span>
-                </button>
+                </Button>
               )}
             </div>
           </Popover>
         </div>
 
-        <button
+        <Button
+          variant="utility"
+          size="sm"
+          type="button"
+          aria-label={`${deleteLabel} for ${selectedBookLabel}`}
+          onClick={onDeleteBooks}
+          className="text-error hover:bg-error-container/40"
+        >
+          <Icon icon={Trash2} size="sm" />
+          <span>{deleteLabel}</span>
+        </Button>
+
+        <Button
+          variant="utility"
+          size="sm"
           type="button"
           aria-label={`Clear selection of ${selectedBookLabel}`}
           onClick={onClear}
-          className={buttonVariants({ variant: "utility", size: "sm" })}
         >
           Clear
-        </button>
+        </Button>
       </div>
+
+      {newCollectionIconPickerOpen && creatingCollection ? (
+        <CollectionIconPickerModal
+          collectionName={newCollectionName.trim() || "New Collection"}
+          icon={newCollectionIcon}
+          primaryColor={primaryColor}
+          onApply={setNewCollectionIcon}
+          onClose={() => setNewCollectionIconPickerOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

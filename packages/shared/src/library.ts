@@ -64,10 +64,7 @@ export type {
   PronunciationValidationErrors,
   UpdatePronunciationEntryInput,
 } from "./pronunciation.js";
-import type {
-  CreatePronunciationEntryInput,
-  PronunciationValidationErrors,
-} from "./pronunciation.js";
+import type { CreatePronunciationEntryInput } from "./pronunciation.js";
 import {
   type SaveSpokenPlaceInput,
   SaveSpokenPlaceInputSchema,
@@ -182,10 +179,90 @@ export const DEFAULT_READER_FORMATTING: ReaderFormatting = ReaderFormattingSchem
 
 export const MAX_COLLECTION_DEPTH = 3;
 
+const COLLECTION_ICON_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+// biome-ignore lint/complexity/useRegexLiterals: ES2022 target does not accept the v-flag literal required for RGI_Emoji.
+const SINGLE_EMOJI_PATTERN = new RegExp("^\\p{RGI_Emoji}$", "v");
+
+function isSingleGrapheme(value: string): boolean {
+  if (value.length === 0) {
+    return false;
+  }
+  if (typeof Intl.Segmenter === "function") {
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value);
+    return Array.from(segments).length === 1;
+  }
+  return Array.from(value).length === 1;
+}
+
+function isSingleEmoji(value: string): boolean {
+  return SINGLE_EMOJI_PATTERN.test(value);
+}
+
+export const CollectionLucideIconSchema = z
+  .object({
+    kind: z.literal("lucide"),
+    name: z.string().trim().min(1),
+    color: z
+      .string()
+      .regex(COLLECTION_ICON_HEX_PATTERN, "Color must be a 6-digit hex color")
+      .transform((value) => value.toLowerCase())
+      .nullable()
+      .default(null),
+  })
+  .strict();
+
+export const CollectionEmojiIconSchema = z
+  .object({
+    kind: z.literal("emoji"),
+    emoji: z.string().trim().min(1).refine(isSingleEmoji, "Emoji icon must be a single emoji"),
+  })
+  .strict();
+
+export const CollectionIconSchema = z.discriminatedUnion("kind", [
+  CollectionLucideIconSchema,
+  CollectionEmojiIconSchema,
+]);
+export type CollectionIcon = z.infer<typeof CollectionIconSchema>;
+export type CollectionLucideIcon = z.infer<typeof CollectionLucideIconSchema>;
+export type CollectionEmojiIcon = z.infer<typeof CollectionEmojiIconSchema>;
+
+function isLegacyGraphemeEmojiIcon(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 2 || record.kind !== "emoji") {
+    return false;
+  }
+  if (typeof record.emoji !== "string") {
+    return false;
+  }
+  const trimmed = record.emoji.trim();
+  return trimmed.length > 0 && isSingleGrapheme(trimmed) && !isSingleEmoji(trimmed);
+}
+
+export function parseStoredCollectionIcon(value: unknown): CollectionIcon | null {
+  const parsed = CollectionIconSchema.safeParse(value);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  if (isLegacyGraphemeEmojiIcon(value)) {
+    return null;
+  }
+  return CollectionIconSchema.parse(value);
+}
+
+export const StoredCollectionIconSchema = z.preprocess(
+  (value) => (value === null || value === undefined ? null : parseStoredCollectionIcon(value)),
+  CollectionIconSchema.nullable(),
+);
+
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
   parentId: z.string().min(1).nullable(),
+  icon: StoredCollectionIconSchema,
   createdAt: z.string().min(1),
 });
 export type Collection = z.infer<typeof CollectionSchema>;
@@ -358,12 +435,18 @@ export type ListBooksQuery = z.infer<typeof ListBooksQuerySchema>;
 export const CreateCollectionInputSchema = z.object({
   name: z.string().trim().min(1),
   parentId: z.string().min(1).nullable().optional(),
+  icon: CollectionIconSchema.nullable().optional(),
 });
 export type CreateCollectionInput = z.infer<typeof CreateCollectionInputSchema>;
 
-export const UpdateCollectionInputSchema = z.object({
-  name: z.string().trim().min(1),
-});
+export const UpdateCollectionInputSchema = z
+  .object({
+    name: z.string().trim().min(1).optional(),
+    icon: CollectionIconSchema.nullable().optional(),
+  })
+  .refine((value) => value.name !== undefined || value.icon !== undefined, {
+    message: "At least one Collection field must be provided",
+  });
 export type UpdateCollectionInput = z.infer<typeof UpdateCollectionInputSchema>;
 
 export const MoveCollectionInputSchema = z.object({
@@ -669,7 +752,7 @@ export interface LibraryRepository {
   getBook(bookId: string): Promise<Book | null>;
   listCollections(): Promise<Collection[]>;
   createCollection(input: CreateCollectionInput): Promise<Collection>;
-  renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
+  updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection>;
   moveCollection(collectionId: string, input: MoveCollectionInput): Promise<Collection>;
   deleteCollection(collectionId: string): Promise<void>;
   assignBookToCollection(bookId: string, collectionId: string): Promise<Book>;
@@ -678,6 +761,8 @@ export interface LibraryRepository {
   unassignBooksFromCollection(bookIds: readonly string[], collectionId: string): Promise<Book[]>;
   updateBook(bookId: string, patch: UpdateBookInput): Promise<Book>;
   removeBook(bookId: string): Promise<void>;
+  removeBooks(bookIds: readonly string[]): Promise<void>;
+  undoLastBookRemoval(): Promise<Book[]>;
   updateReadingProgress(bookId: string, progress: UpdateReadingProgressInput): Promise<Book>;
   getReaderFormatting(): Promise<ReaderFormatting>;
   updateReaderFormatting(patch: PartialReaderFormatting): Promise<ReaderFormatting>;
@@ -742,7 +827,7 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("listCollections") }),
   z.object({ method: z.literal("createCollection"), input: CreateCollectionInputSchema }),
   z.object({
-    method: z.literal("renameCollection"),
+    method: z.literal("updateCollection"),
     collectionId: NonEmptyIdSchema,
     input: UpdateCollectionInputSchema,
   }),
@@ -778,6 +863,8 @@ export const LibraryRpcRequestSchema = z.discriminatedUnion("method", [
     patch: UpdateBookInputSchema,
   }),
   z.object({ method: z.literal("removeBook"), bookId: NonEmptyIdSchema }),
+  z.object({ method: z.literal("removeBooks"), bookIds: z.array(NonEmptyIdSchema).min(1) }),
+  z.object({ method: z.literal("undoLastBookRemoval") }),
   z.object({
     method: z.literal("updateReadingProgress"),
     bookId: NonEmptyIdSchema,
@@ -950,6 +1037,17 @@ export class InMemoryLibraryRepository implements LibraryRepository {
   private formatting: ReaderFormatting = { ...DEFAULT_READER_FORMATTING };
   private narrationSettings = new Map<string, NarrationSettings>();
   private spokenPlaces = new Map<string, SpokenPlace>();
+  private pendingBookRemovalUndo: {
+    books: Book[];
+    highlights: Highlight[];
+    notes: Note[];
+    bookmarks: Bookmark[];
+    pronunciationEntries: Array<
+      PronunciationEntry & { deletedAt: string | null; deviceId: string }
+    >;
+    narrationSettings: Array<[string, NarrationSettings]>;
+    spokenPlaces: Array<[string, SpokenPlace]>;
+  } | null = null;
   private readonly dictionary: DefinitionDictionary;
   private nextId = 1;
   private lastTimestampMs = Date.parse("2026-12-10T10:00:00.000Z");
@@ -1035,6 +1133,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       id: collection.id,
       name: collection.name,
       parentId: effectiveParents.get(collection.id) ?? null,
+      icon: collection.icon ? structuredClone(collection.icon) : null,
       createdAt: collection.createdAt,
     };
   }
@@ -1063,16 +1162,22 @@ export class InMemoryLibraryRepository implements LibraryRepository {
       id: this.createId("col", this.collections),
       name: parsed.name,
       parentId,
+      icon: parsed.icon ?? null,
       createdAt: this.nowIso(),
     });
     this.collections.push(collection);
     return this.snapshotCollection(collection);
   }
 
-  async renameCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
+  async updateCollection(collectionId: string, input: UpdateCollectionInput): Promise<Collection> {
     const parsed = UpdateCollectionInputSchema.parse(input);
     const collection = requireById(this.collections, collectionId, "Collection");
-    collection.name = parsed.name;
+    if (parsed.name !== undefined) {
+      collection.name = parsed.name;
+    }
+    if (parsed.icon !== undefined) {
+      collection.icon = parsed.icon;
+    }
     return this.snapshotCollection(collection);
   }
 
@@ -1666,6 +1771,7 @@ export class InMemoryLibraryRepository implements LibraryRepository {
 
   async removeBook(bookId: string): Promise<void> {
     deleteById(this.books, bookId, "Book");
+    this.pendingBookRemovalUndo = null;
     this.highlights = this.highlights.filter((item) => item.bookId !== bookId);
     this.notes = this.notes.filter((item) => item.bookId !== bookId);
     this.bookmarks = this.bookmarks.filter((item) => item.bookId !== bookId);
@@ -1674,6 +1780,90 @@ export class InMemoryLibraryRepository implements LibraryRepository {
     );
     this.narrationSettings.delete(bookId);
     this.spokenPlaces.delete(bookId);
+  }
+
+  async removeBooks(bookIds: readonly string[]): Promise<void> {
+    const uniqueBookIds = [...new Set(bookIds)];
+    if (uniqueBookIds.length === 0) {
+      return;
+    }
+    const targets = uniqueBookIds.map((bookId) => requireById(this.books, bookId, "Book"));
+    const targetIds = new Set(uniqueBookIds);
+    this.pendingBookRemovalUndo = {
+      books: targets.map((book) => structuredClone(book)),
+      highlights: this.highlights
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      notes: this.notes
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      bookmarks: this.bookmarks
+        .filter((item) => targetIds.has(item.bookId))
+        .map((item) => structuredClone(item)),
+      pronunciationEntries: this.pronunciationEntries
+        .filter(
+          (entry) =>
+            entry.bookId !== null && targetIds.has(entry.bookId) && entry.deletedAt === null,
+        )
+        .map((entry) => structuredClone(entry)),
+      narrationSettings: uniqueBookIds.flatMap((bookId) => {
+        const settings = this.narrationSettings.get(bookId);
+        return settings ? [[bookId, structuredClone(settings)] as [string, NarrationSettings]] : [];
+      }),
+      spokenPlaces: uniqueBookIds.flatMap((bookId) => {
+        const place = this.spokenPlaces.get(bookId);
+        return place ? [[bookId, structuredClone(place)] as [string, SpokenPlace]] : [];
+      }),
+    };
+    this.books = this.books.filter((book) => !targetIds.has(book.id));
+    this.highlights = this.highlights.filter((item) => !targetIds.has(item.bookId));
+    this.notes = this.notes.filter((item) => !targetIds.has(item.bookId));
+    this.bookmarks = this.bookmarks.filter((item) => !targetIds.has(item.bookId));
+    this.pronunciationEntries = this.pronunciationEntries.filter(
+      (entry) => entry.bookId === null || !targetIds.has(entry.bookId) || entry.deletedAt !== null,
+    );
+    for (const bookId of uniqueBookIds) {
+      this.narrationSettings.delete(bookId);
+      this.spokenPlaces.delete(bookId);
+    }
+  }
+
+  async undoLastBookRemoval(): Promise<Book[]> {
+    const pending = this.pendingBookRemovalUndo;
+    if (!pending) {
+      return [];
+    }
+    const timestamp = this.nowIso();
+    const restoredBooks = pending.books.map((book) => structuredClone(book));
+    const restoredIds = restoredBooks.map((book) => book.id);
+    this.books.push(...restoredBooks);
+    for (const highlight of pending.highlights) {
+      this.highlights.push({ ...structuredClone(highlight), updatedAt: timestamp });
+    }
+    for (const note of pending.notes) {
+      this.notes.push({ ...structuredClone(note), updatedAt: timestamp });
+    }
+    for (const bookmark of pending.bookmarks) {
+      this.bookmarks.push(structuredClone(bookmark));
+    }
+    for (const entry of pending.pronunciationEntries) {
+      this.pronunciationEntries.push({
+        ...structuredClone(entry),
+        updatedAt: timestamp,
+        deletedAt: null,
+        deviceId: "in-memory",
+      });
+    }
+    for (const [bookId, settings] of pending.narrationSettings) {
+      this.narrationSettings.set(bookId, structuredClone(settings));
+    }
+    for (const [bookId, place] of pending.spokenPlaces) {
+      this.spokenPlaces.set(bookId, structuredClone(place));
+    }
+    this.pendingBookRemovalUndo = null;
+    return restoredIds.map((bookId) =>
+      this.toBookSnapshot(requireById(this.books, bookId, "Book")),
+    );
   }
 
   async getSpokenPlace(bookId: string): Promise<SpokenPlace | null> {

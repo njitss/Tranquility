@@ -1,5 +1,6 @@
-import { Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import { Button, Check, Icon, LoaderCircle, PenLine, cn } from "@tranquility/design-system";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent, MouseEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -14,13 +15,29 @@ export interface BookGridCardProps {
   book: Book;
   collections: readonly Collection[];
   selected?: boolean;
+  selectedBooks?: readonly Book[];
   onToggleSelected?: (bookId: string) => void;
+  onBookContextMenu?: (book: Book, event: MouseEvent<HTMLElement>) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onAssignBooksToCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onUnassignBooksFromCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onCreateCollection?: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
-  onRemoveBook?: (bookId: string) => Promise<void> | void;
+  onDeleteBooks?: (bookIds: readonly string[]) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
+  primaryColor?: string;
 }
 
 /**
@@ -30,13 +47,20 @@ export function BookGridCard({
   book,
   collections,
   selected = false,
+  selectedBooks = [],
   onToggleSelected,
+  onBookContextMenu,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onAssignBooksToCollection,
+  onUnassignBooksFromCollection,
   onCreateCollection,
   onUpdateBook,
-  onRemoveBook,
+  onDeleteBooks,
+  onDragStart,
+  onDragEnd,
+  primaryColor,
 }: BookGridCardProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
@@ -48,9 +72,15 @@ export function BookGridCard({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
-      className="w-full max-w-[152px] mx-auto flex flex-col gap-gutter-xs group"
+      draggable
+      onContextMenu={(event) => onBookContextMenu?.(book, event)}
+      onDragStart={(event) => onDragStart?.(book, event)}
+      onDragEnd={onDragEnd}
+      className="w-full max-w-(--tq-layout-library-cover-card-max-width) mx-auto flex flex-col gap-gutter-xs group"
     >
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         type="button"
         onClick={(event) => {
           if (event.shiftKey) {
@@ -74,12 +104,10 @@ export function BookGridCard({
           "relative aspect-[2/3] w-full rounded-sm overflow-hidden flex flex-col justify-between text-left border cursor-pointer",
           selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
           pending
-            ? "p-gutter-md bg-surface-container-low/75 dark:bg-surface-container/60 border-dashed border-outline-variant"
+            ? "p-gutter-md bg-surface-container-low/75 border-dashed border-outline-variant"
             : [
                 coverUrl ? "p-0" : "p-gutter-md",
-                tone.isLight
-                  ? "border-outline-variant/60 dark:border-outline-variant/40"
-                  : "border-outline-variant/40",
+                tone.isLight ? "border-outline-variant/60" : "border-outline-variant/40",
                 BOOK_SPINE_SHADOW_CLASS,
               ],
           "group-hover:-translate-y-0.5 transition-transform duration-state-change ease-state-change",
@@ -95,7 +123,7 @@ export function BookGridCard({
               </span>
               <Icon
                 icon={LoaderCircle}
-                size={15}
+                size="xs"
                 className="animate-spin text-primary"
                 aria-hidden="true"
               />
@@ -126,12 +154,12 @@ export function BookGridCard({
           <span
             role="img"
             aria-label="Selected"
-            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm"
+            className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-on-primary shadow-control"
           >
             <Icon icon={Check} size="xs" />
           </span>
         ) : null}
-      </button>
+      </Button>
 
       <div className="flex items-center justify-between px-0.5">
         <div className="flex items-center gap-gutter-sm">
@@ -145,7 +173,7 @@ export function BookGridCard({
               aria-label={annotationLabel}
               className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
             >
-              <Icon icon={PenLine} size={13} />
+              <Icon icon={PenLine} size="xs" />
               <span>{book.annotationCount}</span>
             </span>
           ) : null}
@@ -153,12 +181,17 @@ export function BookGridCard({
         <BookOptionsMenu
           book={book}
           collections={collections}
+          selected={selected}
+          selectedBooks={selectedBooks}
           onOpenBook={onOpenBook}
           onAssignCollection={onAssignCollection}
           onUnassignCollection={onUnassignCollection}
+          onAssignBooksToCollection={onAssignBooksToCollection}
+          onUnassignBooksFromCollection={onUnassignBooksFromCollection}
           onCreateCollection={onCreateCollection}
           onUpdateBook={onUpdateBook}
-          onRemoveBook={onRemoveBook}
+          onDeleteBooks={onDeleteBooks}
+          primaryColor={primaryColor}
         />
       </div>
     </article>

@@ -6,14 +6,27 @@ export interface LibraryNotice {
   message: string;
 }
 
+export interface LibraryNoticeBannerAction {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
 export interface LibraryNoticeBannerProps extends LibraryNotice {
   onDismiss: () => void;
+  action?: LibraryNoticeBannerAction;
 }
 
 /**
  * Non-blocking Library notice banner shared by the Library view and AppShell.
  */
-export function LibraryNoticeBanner({ tone, badge, message, onDismiss }: LibraryNoticeBannerProps) {
+export function LibraryNoticeBanner({
+  tone,
+  badge,
+  message,
+  onDismiss,
+  action,
+}: LibraryNoticeBannerProps) {
   return (
     <Card
       as="div"
@@ -29,15 +42,22 @@ export function LibraryNoticeBanner({ tone, badge, message, onDismiss }: Library
           {message}
         </Text>
       </div>
-      <Button
-        variant="tertiary"
-        size="icon"
-        aria-label="Dismiss Library notice"
-        onClick={onDismiss}
-        className="h-8 w-8 shrink-0"
-      >
-        <Icon icon={X} size="sm" />
-      </Button>
+      <div className="flex items-center gap-gutter-sm shrink-0">
+        {action ? (
+          <Button variant="secondary" size="sm" disabled={action.disabled} onClick={action.onClick}>
+            {action.label}
+          </Button>
+        ) : null}
+        <Button
+          variant="tertiary"
+          size="icon"
+          aria-label="Dismiss Library notice"
+          onClick={onDismiss}
+          className="h-8 w-8 shrink-0"
+        >
+          <Icon icon={X} size="sm" />
+        </Button>
+      </div>
     </Card>
   );
 }

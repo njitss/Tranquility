@@ -27,7 +27,7 @@ export function ReadAloudStatusBadge({ slotState }: ReadAloudStatusBadgeProps) {
       data-testid="tts-status-badge"
       variant="status"
       tone="neutral"
-      className="gap-1 px-2 py-0.5 font-mono text-[11px] font-normal leading-tight text-on-surface"
+      className="gap-1 px-2 py-0.5 font-mono text-mono-sm font-normal leading-tight text-on-surface"
     >
       <Icon
         icon={icon}

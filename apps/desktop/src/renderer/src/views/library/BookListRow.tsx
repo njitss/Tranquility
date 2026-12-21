@@ -1,12 +1,14 @@
 import {
   Book as BookIcon,
+  Button,
   Check,
   Icon,
   LoaderCircle,
   PenLine,
   cn,
 } from "@tranquility/design-system";
-import type { Book, Collection, UpdateBookInput } from "@tranquility/shared";
+import type { Book, Collection, CollectionIcon, UpdateBookInput } from "@tranquility/shared";
+import type { DragEvent, MouseEvent } from "react";
 import { BookCoverImage } from "./BookCoverImage.js";
 import { BookOptionsMenu } from "./BookOptionsMenu.js";
 import { BookStatusBadge } from "./BookStatusBadge.js";
@@ -16,13 +18,29 @@ export interface BookListRowProps {
   book: Book;
   collections: readonly Collection[];
   selected?: boolean;
+  selectedBooks?: readonly Book[];
   onToggleSelected?: (bookId: string) => void;
+  onBookContextMenu?: (book: Book, event: MouseEvent<HTMLElement>) => void;
   onOpenBook: (bookId: string) => void;
   onAssignCollection: (bookId: string, collectionId: string) => Promise<void> | void;
   onUnassignCollection?: (bookId: string, collectionId: string) => Promise<void> | void;
-  onCreateCollection?: (name: string) => Promise<Collection> | Collection;
+  onAssignBooksToCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onUnassignBooksFromCollection?: (
+    bookIds: readonly string[],
+    collectionId: string,
+  ) => Promise<void> | void;
+  onCreateCollection?: (
+    name: string,
+    icon?: CollectionIcon | null,
+  ) => Promise<Collection> | Collection;
   onUpdateBook?: (bookId: string, patch: UpdateBookInput) => Promise<Book> | Book;
-  onRemoveBook?: (bookId: string) => Promise<void> | void;
+  onDeleteBooks?: (bookIds: readonly string[]) => Promise<void> | void;
+  onDragStart?: (book: Book, event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
+  primaryColor?: string;
 }
 
 /**
@@ -32,13 +50,20 @@ export function BookListRow({
   book,
   collections,
   selected = false,
+  selectedBooks = [],
   onToggleSelected,
+  onBookContextMenu,
   onOpenBook,
   onAssignCollection,
   onUnassignCollection,
+  onAssignBooksToCollection,
+  onUnassignBooksFromCollection,
   onCreateCollection,
   onUpdateBook,
-  onRemoveBook,
+  onDeleteBooks,
+  onDragStart,
+  onDragEnd,
+  primaryColor,
 }: BookListRowProps) {
   const tone = COVER_TONE_STYLES[book.coverTone];
   const coverUrl = getBookCoverUrl(book);
@@ -50,13 +75,19 @@ export function BookListRow({
       aria-label={book.title}
       aria-busy={pending || undefined}
       data-book-item="true"
+      draggable
+      onContextMenu={(event) => onBookContextMenu?.(book, event)}
+      onDragStart={(event) => onDragStart?.(book, event)}
+      onDragEnd={onDragEnd}
       className={cn(
-        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low dark:hover:bg-surface-container/60 transition-colors duration-state-change ease-state-change",
-        pending && "bg-surface-container-low/40 dark:bg-surface-container/40",
+        "px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md hover:bg-surface-container-low transition-colors duration-state-change ease-state-change",
+        pending && "bg-surface-container-low/40",
         selected && "bg-primary/10 ring-1 ring-inset ring-primary",
       )}
     >
-      <button
+      <Button
+        size="unstyled"
+        variant="utility"
         type="button"
         onClick={(event) => {
           if (event.shiftKey) {
@@ -79,7 +110,7 @@ export function BookListRow({
             className={cn(
               "h-10 w-8 rounded-sm overflow-hidden flex items-center justify-center shrink-0 border",
               pending
-                ? "border-outline-variant/60 bg-surface-container-low/75 dark:bg-surface-container/60 text-primary"
+                ? "border-outline-variant/60 bg-surface-container-low/75 text-primary"
                 : "border-outline-variant/40",
             )}
             style={
@@ -110,7 +141,7 @@ export function BookListRow({
               aria-label={annotationLabel}
               className="inline-flex items-center gap-0.5 font-mono text-mono-sm tabular-nums text-primary"
             >
-              <Icon icon={PenLine} size={13} />
+              <Icon icon={PenLine} size="xs" />
               <span>{book.annotationCount}</span>
             </span>
           ) : null}
@@ -129,17 +160,22 @@ export function BookListRow({
             </span>
           ) : null}
         </div>
-      </button>
+      </Button>
 
       <BookOptionsMenu
         book={book}
         collections={collections}
+        selected={selected}
+        selectedBooks={selectedBooks}
         onOpenBook={onOpenBook}
         onAssignCollection={onAssignCollection}
         onUnassignCollection={onUnassignCollection}
+        onAssignBooksToCollection={onAssignBooksToCollection}
+        onUnassignBooksFromCollection={onUnassignBooksFromCollection}
         onCreateCollection={onCreateCollection}
         onUpdateBook={onUpdateBook}
-        onRemoveBook={onRemoveBook}
+        onDeleteBooks={onDeleteBooks}
+        primaryColor={primaryColor}
       />
     </li>
   );

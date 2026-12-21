@@ -1,13 +1,5 @@
 import {
-  AlertCircle,
-  Button,
-  Icon,
   Modal,
-  Plus,
-  SegmentedControl,
-  Text,
-  X,
-  cn,
   resolveReaderTheme,
   tokens,
   useSystemPrefersDark,
@@ -38,7 +30,6 @@ import { ThemeLibraryPicker } from "./ThemeLibraryPicker.js";
 import { ThemeModalHeader } from "./ThemeModalHeader.js";
 import { ThemeNameBaseEditor } from "./ThemeNameBaseEditor.js";
 import { ThemeRoleColorList } from "./ThemeRoleColorList.js";
-import { themeGhostButtonClass } from "./themeEditorClasses.js";
 
 export const READER_THEME_NAME_ERRORS = {
   empty: "Enter a theme name.",
@@ -49,12 +40,6 @@ export const READER_THEME_NAME_ERRORS = {
 export const READER_THEME_HEX_ERROR = "Enter a 6-digit hex color like #3A7D44.";
 export const READER_THEME_SAVE_ERROR = "Couldn’t save this theme. Try again.";
 export const READER_THEME_DELETE_ERROR = "Couldn’t delete this theme. Try again.";
-
-const THEME_BASE_OPTIONS: ReadonlyArray<{ value: ThemeBaseMode; label: string }> = [
-  { value: "standard", label: "Standard" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 const READER_ROLE_ROWS: ReadonlyArray<{
   key: ReaderThemeRole;
@@ -185,7 +170,7 @@ function resolvePreviewFormatting(formatting: ReaderFormatting | null | undefine
 
 export function readerFormattingPresetLabel(formatting: ReaderFormatting): string {
   if (formatting.matchSystemTheme) {
-    return "Match macOS";
+    return "System";
   }
   switch (formatting.surfaceTheme) {
     case "warm":
@@ -920,14 +905,14 @@ function ReaderThemeModalContent({
                 <div className="flex items-baseline justify-between gap-2">
                   <h4
                     data-testid="reader-preview-heading"
-                    className="m-0 text-[15px] font-semibold"
+                    className="m-0 text-ui-md font-semibold"
                     style={{ fontFamily: previewFontFamily }}
                   >
                     Chapter IV · Quiet Rooms
                   </h4>
                   <span
                     data-testid="reader-preview-page"
-                    className="font-mono text-[11px] tabular-nums"
+                    className="font-mono text-mono-sm tabular-nums"
                     style={{ color: resolvedColors.mutedText }}
                   >
                     Page 142

@@ -34,7 +34,7 @@ export function DictationStatusDetails({
   }
   if (dictation.state === "ready" && dictation.engine === "mock") {
     return (
-      <p className="m-0 font-ui text-[11px] leading-snug text-on-surface-variant">
+      <p className="m-0 font-ui text-ui-sm leading-snug text-on-surface-variant">
         Test builds use a deterministic mock transcript.
       </p>
     );
@@ -43,7 +43,7 @@ export function DictationStatusDetails({
     return (
       <div
         data-testid="dictation-engine-status"
-        className="flex flex-wrap items-center gap-1.5 font-ui text-[12px] leading-snug text-on-surface"
+        className="flex flex-wrap items-center gap-1.5 font-ui text-ui-sm leading-snug text-on-surface"
       >
         <Icon icon={CircleCheck} size="xs" className="text-primary" />
         <span>Apple Speech · On-device · Ready</span>
@@ -58,7 +58,7 @@ export function DictationStatusDetails({
     return (
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-ui text-[11px] leading-snug text-on-surface-variant">
+          <span className="font-ui text-ui-sm leading-snug text-on-surface-variant">
             Downloading on-device speech for {languageName}…
           </span>
           <Button
@@ -86,7 +86,7 @@ export function DictationStatusDetails({
       return (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] leading-snug text-status-err"
+          className="flex flex-wrap items-center justify-between gap-2 font-ui text-ui-sm leading-snug text-status-err"
         >
           <span className="inline-flex items-start gap-1.5">
             <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0" />
@@ -106,7 +106,7 @@ export function DictationStatusDetails({
       );
     }
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] leading-snug text-on-surface-variant">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-ui text-ui-sm leading-snug text-on-surface-variant">
         <span className="inline-flex items-start gap-1.5">
           <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
           <span>On-device speech for {requestedLanguageName(dictation)} isn’t installed yet.</span>
@@ -126,7 +126,7 @@ export function DictationStatusDetails({
   }
   if (reason === "helper-unavailable" || reason === "helper-crashed") {
     return (
-      <div className="flex items-start gap-1.5 font-ui text-[11px] leading-snug text-status-err">
+      <div className="flex items-start gap-1.5 font-ui text-ui-sm leading-snug text-status-err">
         <Icon icon={AlertCircle} size="xs" className="mt-0.5 shrink-0" />
         <span>On-device Dictation is unavailable. Restart Tranquility to try again.</span>
       </div>
@@ -141,7 +141,7 @@ export function DictationStatusDetails({
         ? "On-device Dictation isn’t available on this Mac."
         : "On-device Dictation isn’t available on this version of macOS.";
   return (
-    <div className="flex items-start gap-1.5 font-ui text-[11px] leading-snug text-on-surface-variant">
+    <div className="flex items-start gap-1.5 font-ui text-ui-sm leading-snug text-on-surface-variant">
       <Icon icon={Info} size="xs" className="mt-0.5 shrink-0" />
       <span>{copy}</span>
     </div>

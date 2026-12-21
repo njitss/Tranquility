@@ -59,8 +59,8 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     listCollections: () => call<Collection[]>({ method: "listCollections" }),
     createCollection: (input: CreateCollectionInput) =>
       call<Collection>({ method: "createCollection", input }),
-    renameCollection: (collectionId: string, input: UpdateCollectionInput) =>
-      call<Collection>({ method: "renameCollection", collectionId, input }),
+    updateCollection: (collectionId: string, input: UpdateCollectionInput) =>
+      call<Collection>({ method: "updateCollection", collectionId, input }),
     moveCollection: (collectionId: string, input: MoveCollectionInput) =>
       call<Collection>({ method: "moveCollection", collectionId, input }),
     deleteCollection: (collectionId: string) =>
@@ -76,6 +76,9 @@ export function createIpcLibraryRepository(bridge: LibraryIpcBridge): LibraryRep
     updateBook: (bookId: string, patch: UpdateBookInput) =>
       call<Book>({ method: "updateBook", bookId, patch }),
     removeBook: (bookId: string) => call<void>({ method: "removeBook", bookId }),
+    removeBooks: (bookIds: readonly string[]) =>
+      call<void>({ method: "removeBooks", bookIds: [...bookIds] }),
+    undoLastBookRemoval: () => call<Book[]>({ method: "undoLastBookRemoval" }),
     updateReadingProgress: (bookId: string, progress: UpdateReadingProgressInput) =>
       call<Book>({ method: "updateReadingProgress", bookId, progress }),
     getReaderFormatting: () => call<ReaderFormatting>({ method: "getReaderFormatting" }),
