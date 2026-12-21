@@ -21,6 +21,7 @@ import {
 } from "react";
 import { CollectionIcon as CollectionIconRenderer } from "../components/CollectionIcon.js";
 import { type LibraryNotice, LibraryNoticeBanner } from "../components/LibraryNoticeBanner.js";
+import { pickContinueReadingBook } from "../lib/continue-reading.js";
 import { BookCollection } from "./library/BookCollection.js";
 import { BookDetailsModal } from "./library/BookDetailsModal.js";
 import { BookOptionsMenu } from "./library/BookOptionsMenu.js";
@@ -73,27 +74,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function hasOpenLibraryOverlay(): boolean {
   return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
-}
-
-function pickMostRecentlyReadBook(books: readonly Book[]): Book | null {
-  let latest: Book | null = null;
-  let latestOpenedAt = "";
-  for (const book of books) {
-    if (!book.lastOpenedAt) {
-      continue;
-    }
-    if (!latest) {
-      latest = book;
-      latestOpenedAt = book.lastOpenedAt;
-      continue;
-    }
-    const cmp = book.lastOpenedAt.localeCompare(latestOpenedAt);
-    if (cmp > 0 || (cmp === 0 && book.addedAt.localeCompare(latest.addedAt) > 0)) {
-      latest = book;
-      latestOpenedAt = book.lastOpenedAt;
-    }
-  }
-  return latest;
 }
 
 /**
@@ -733,7 +713,7 @@ export function LibraryView({
   );
 
   const continueBook = useMemo(
-    () => (activeCollectionId === null ? pickMostRecentlyReadBook(books) : null),
+    () => (activeCollectionId === null ? pickContinueReadingBook(books) : null),
     [activeCollectionId, books],
   );
 
