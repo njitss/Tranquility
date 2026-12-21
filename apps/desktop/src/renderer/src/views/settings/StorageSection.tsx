@@ -44,6 +44,8 @@ import {
   BACKUP_EXPORT_FAILED_COPY,
   BACKUP_EXPORT_PENDING_COPY,
   BACKUP_SAVED_COPY,
+  FOLDER_REMOTE_BOOKS_EMPTY_COPY,
+  FOLDER_REMOTE_BOOKS_ERROR_COPY,
   GOOGLE_DRIVE_CANCELLED_COPY,
   GOOGLE_DRIVE_CONNECTING_COPY,
   GOOGLE_DRIVE_CONNECT_ERROR_COPY,
@@ -55,6 +57,8 @@ import {
   GOOGLE_DRIVE_TIMEOUT_COPY,
   GOOGLE_DRIVE_WAITING_COPY,
   ICLOUD_DRIVE_OPTION_DESCRIPTION,
+  ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+  ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
   ICLOUD_DRIVE_SYNC_ERROR_COPY,
   ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY,
   LIBRARY_RESTORED_COPY,
@@ -239,6 +243,30 @@ export function StorageSection({
   const iCloudConnecting =
     effectiveConnecting &&
     (connectingPath === iCloudCandidate?.path || isICloudDriveFolderPath(connectingPath));
+  const remoteBooksProvider = !isConnected
+    ? null
+    : googleDriveConnected
+      ? "google-drive"
+      : connectedFolderUsesICloud
+        ? "icloud-drive"
+        : "another-folder";
+  const remoteBooksConnectionKey = !isConnected
+    ? null
+    : googleDriveConnected
+      ? "google-drive"
+      : `local-folder:${syncState.connectedFolderPath ?? ""}`;
+  const remoteBooksEmptyCopy =
+    remoteBooksProvider === "google-drive"
+      ? GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY
+      : remoteBooksProvider === "icloud-drive"
+        ? ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY
+        : FOLDER_REMOTE_BOOKS_EMPTY_COPY;
+  const remoteBooksErrorCopy =
+    remoteBooksProvider === "google-drive"
+      ? GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY
+      : remoteBooksProvider === "icloud-drive"
+        ? ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY
+        : FOLDER_REMOTE_BOOKS_ERROR_COPY;
   const googleDriveOutcome = googleDriveConnecting || isConnected ? null : googleDriveOutcomeState;
   const statusBadgeIcon = status.busy
     ? LoaderCircle
@@ -267,12 +295,10 @@ export function StorageSection({
   }, [isConnected]);
 
   useEffect(() => {
-    if (!googleDriveConnected) {
-      remoteBooksRequestSeq.current += 1;
-      setRemoteBooksOpen(false);
-      setRemoteBooksState({ status: "idle" });
-    }
-  }, [googleDriveConnected]);
+    remoteBooksRequestSeq.current += 1;
+    setRemoteBooksOpen(false);
+    setRemoteBooksState({ status: "idle" });
+  }, [remoteBooksConnectionKey]);
 
   useEffect(
     () => () => {
@@ -850,12 +876,12 @@ export function StorageSection({
                   onOpenDisconnectConfirm={openDisconnectConfirm}
                   onCancelDisconnectConfirm={cancelDisconnectConfirm}
                   onConfirmDisconnect={() => void handleConfirmDisconnect()}
-                  showRemoteBooks={googleDriveConnected}
+                  showRemoteBooks={remoteBooksProvider !== null}
                   remoteBooksOpen={remoteBooksOpen}
                   remoteBooksPanelId={remoteBooksPanelId}
                   remoteBooksState={remoteBooksState}
-                  remoteBooksEmptyCopy={GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY}
-                  remoteBooksErrorCopy={GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY}
+                  remoteBooksEmptyCopy={remoteBooksEmptyCopy}
+                  remoteBooksErrorCopy={remoteBooksErrorCopy}
                   onToggleRemoteBooks={handleToggleRemoteBooks}
                   onRetryRemoteBooks={() => void loadRemoteBooks()}
                   onOpenICloudSettings={handleOpenICloudSettings}

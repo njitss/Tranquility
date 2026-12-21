@@ -34,6 +34,13 @@ import {
   StorageSection,
   type StorageSectionProps,
 } from "../src/renderer/src/views/settings/StorageSection.js";
+import {
+  FOLDER_REMOTE_BOOKS_EMPTY_COPY,
+  FOLDER_REMOTE_BOOKS_ERROR_COPY,
+  GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+  ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+  ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+} from "../src/renderer/src/views/settings/storageCopy.js";
 
 const NOT_CONNECTED: SyncStateSnapshot = {
   phase: "not-connected",
@@ -1451,35 +1458,216 @@ describe("StorageSection", () => {
     );
   });
 
-  it("hides the Remote Books disclosure unless Google Drive is connected", () => {
-    const states: SyncStateSnapshot[] = [
-      NOT_CONNECTED,
+  it("shows the Remote Books disclosure for every connected Sync Provider and hides it when disconnected", async () => {
+    const disconnected = renderStorage({ syncState: NOT_CONNECTED });
+    const disconnectedCard = within(disconnected.container).getByTestId("sync-backup-card");
+    expect(
+      within(disconnectedCard).queryByRole("button", {
+        name: "See books stored in the cloud",
+      }),
+    ).not.toBeInTheDocument();
+    expect(within(disconnectedCard).queryByTestId("remote-books")).not.toBeInTheDocument();
+    disconnected.unmount();
+
+    const providers = [
       {
-        phase: "synced",
-        connectedFolderPath: "/Users/reader/Drive/Tranquility",
-        lastSyncedAt: "2026-12-20T17:14:00.000Z",
-        pendingCount: 0,
-        errorReason: null,
+        name: "Google Drive",
+        syncState: {
+          phase: "synced" as const,
+          connectedFolderPath: null,
+          connectedProvider: "google-drive" as const,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        },
+        candidates: [] as SyncFolderCandidate[],
+        emptyCopy: GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
       },
       {
-        phase: "synced",
-        connectedFolderPath: "/Users/reader/iCloud/Tranquility",
-        connectedProvider: "local-folder",
-        lastSyncedAt: "2026-12-20T17:14:00.000Z",
-        pendingCount: 0,
-        errorReason: null,
+        name: "iCloud Drive",
+        syncState: {
+          phase: "synced" as const,
+          connectedFolderPath: CANDIDATES[0].path,
+          connectedProvider: "local-folder" as const,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        },
+        candidates: CANDIDATES,
+        emptyCopy: ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY,
+      },
+      {
+        name: "Another Folder",
+        syncState: {
+          phase: "synced" as const,
+          connectedFolderPath: "/Users/reader/Dropbox/Tranquility",
+          connectedProvider: "local-folder" as const,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        },
+        candidates: CANDIDATES,
+        emptyCopy: FOLDER_REMOTE_BOOKS_EMPTY_COPY,
       },
     ];
-    for (const syncState of states) {
-      const { unmount } = renderStorage({ syncState });
-      const card = screen.getByTestId("sync-backup-card");
-      expect(
-        within(card).queryByRole("button", { name: "See books stored in the cloud" }),
-      ).not.toBeInTheDocument();
-      expect(within(card).queryByTestId("remote-books")).not.toBeInTheDocument();
-      unmount();
+    for (const provider of providers) {
+      const onListRemoteBooks = vi.fn(
+        async (): Promise<RemoteBooksResult> => ({ status: "listed", books: [] }),
+      );
+      const result = renderStorage({
+        syncState: provider.syncState,
+        candidates: provider.candidates,
+        onListRemoteBooks,
+      });
+      const card = within(result.container).getByTestId("sync-backup-card");
+      const trigger = within(card).getByRole("button", {
+        name: "See books stored in the cloud",
+      });
+      expect(trigger, provider.name).toBeVisible();
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(trigger);
+      const panel = within(card).getByTestId("remote-books-panel");
+      expect(await within(panel).findByText(provider.emptyCopy)).toBeVisible();
+      expect(onListRemoteBooks).toHaveBeenCalledTimes(1);
+      result.unmount();
     }
   });
+
+  it("supports Remote Books loading, list, search, no-match, bounded scroll, and provider-specific errors for both folder-backed providers", async () => {
+    const providers = [
+      {
+        name: "iCloud Drive",
+        syncState: {
+          phase: "synced" as const,
+          connectedFolderPath: CANDIDATES[0].path,
+          connectedProvider: "local-folder" as const,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        },
+        errorCopy: ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY,
+      },
+      {
+        name: "Another Folder",
+        syncState: {
+          phase: "synced" as const,
+          connectedFolderPath: "/Users/reader/Dropbox/Tranquility",
+          connectedProvider: "local-folder" as const,
+          lastSyncedAt: "2026-12-20T17:14:00.000Z",
+          pendingCount: 0,
+          errorReason: null,
+        },
+        errorCopy: FOLDER_REMOTE_BOOKS_ERROR_COPY,
+      },
+    ];
+    for (const provider of providers) {
+      let resolveList!: (result: RemoteBooksResult) => void;
+      const onListRemoteBooks = vi.fn(
+        () =>
+          new Promise<RemoteBooksResult>((resolve) => {
+            resolveList = resolve;
+          }),
+      );
+      const loaded = renderStorage({
+        syncState: provider.syncState,
+        candidates: CANDIDATES,
+        onListRemoteBooks,
+      });
+      const card = within(loaded.container).getByTestId("sync-backup-card");
+      fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+      const panel = within(card).getByTestId("remote-books-panel");
+      expect(within(panel).getByRole("status")).toHaveTextContent(
+        "Loading books stored in the cloud…",
+      );
+      await act(async () => {
+        resolveList({
+          status: "listed",
+          books: [
+            { title: "Emma", author: "Jane Austen" },
+            { title: "Middlemarch", author: "George Eliot" },
+          ],
+        });
+      });
+      expect(panel).toHaveTextContent("2 books stored in the cloud");
+      const list = within(panel).getByRole("list", { name: "Books stored in the cloud" });
+      expect(list.className).toContain("max-h-(--tq-layout-settings-remote-books-list-max-height)");
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Emma — Jane Austen", "Middlemarch — George Eliot"]);
+      const search = within(panel).getByRole("searchbox", {
+        name: "Search books stored in the cloud",
+      });
+      fireEvent.change(search, { target: { value: "eliot" } });
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Middlemarch — George Eliot"]);
+      fireEvent.change(search, { target: { value: "missing" } });
+      expect(within(panel).getByRole("status")).toHaveTextContent("No books match your search.");
+      for (const hidden of ["Tranquility/devices", ".json", "device-", "blobs", "sha256"]) {
+        expect(panel).not.toHaveTextContent(hidden);
+      }
+      loaded.unmount();
+
+      const errorCases: Array<{
+        reason:
+          | "disconnected"
+          | "cancelled"
+          | "auth"
+          | "permission"
+          | "offline"
+          | "timeout"
+          | "error";
+        role: "status" | "alert";
+      }> = [
+        { reason: "permission", role: "alert" },
+        { reason: "offline", role: "alert" },
+        { reason: "timeout", role: "alert" },
+        { reason: "error", role: "alert" },
+        { reason: "auth", role: "alert" },
+        { reason: "cancelled", role: "status" },
+        { reason: "disconnected", role: "status" },
+      ];
+      for (const errorCase of errorCases) {
+        const retrying = vi
+          .fn<() => Promise<RemoteBooksResult>>()
+          .mockResolvedValueOnce({ status: "error", reason: errorCase.reason })
+          .mockResolvedValueOnce({
+            status: "listed",
+            books: [{ title: "Middlemarch", author: "George Eliot" }],
+          });
+        const errorRender = renderStorage({
+          syncState: provider.syncState,
+          candidates: CANDIDATES,
+          onListRemoteBooks: retrying,
+        });
+        const errorCard = within(errorRender.container).getByTestId("sync-backup-card");
+        fireEvent.click(
+          within(errorCard).getByRole("button", { name: "See books stored in the cloud" }),
+        );
+        const errorPanel = within(errorCard).getByTestId("remote-books-panel");
+        await waitFor(() => {
+          expect(within(errorPanel).getByRole(errorCase.role)).toHaveTextContent(
+            provider.errorCopy[errorCase.reason],
+          );
+        });
+        if (errorCase.reason === "disconnected") {
+          expect(
+            within(errorPanel).queryByRole("button", { name: "Retry" }),
+          ).not.toBeInTheDocument();
+        } else {
+          fireEvent.click(within(errorPanel).getByRole("button", { name: "Retry" }));
+          expect(await within(errorPanel).findByText("Middlemarch — George Eliot")).toBeVisible();
+          expect(errorPanel).toHaveTextContent("1 book stored in the cloud");
+          expect(retrying).toHaveBeenCalledTimes(2);
+        }
+        errorRender.unmount();
+      }
+    }
+  }, 30000);
 
   it("collapsed-by-default Remote Books loads lazily on expand, lists Title — Author rows, filters, and bounds scrolling", async () => {
     let resolveList!: (result: RemoteBooksResult) => void;
@@ -1760,6 +1948,18 @@ describe("StorageSection", () => {
         }}
       />,
     );
+    const folderTrigger = within(card).getByRole("button", {
+      name: "See books stored in the cloud",
+    });
+    expect(folderTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).getByTestId("remote-books-panel")).not.toBeVisible();
+    expect(onListRemoteBooks).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(folderTrigger);
+    await waitFor(() => expect(onListRemoteBooks).toHaveBeenCalledTimes(2));
+    expect(await within(card).findByText("Emma — Jane Austen")).toBeVisible();
+
+    rerender(<StorageSection {...props} syncState={NOT_CONNECTED} />);
     expect(within(card).queryByTestId("remote-books")).not.toBeInTheDocument();
 
     rerender(<StorageSection {...props} syncState={connectedState} />);
@@ -1769,7 +1969,8 @@ describe("StorageSection", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(within(card).getByTestId("remote-books-panel")).not.toBeVisible();
     fireEvent.click(trigger);
-    await waitFor(() => expect(onListRemoteBooks).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onListRemoteBooks).toHaveBeenCalledTimes(3));
+    expect(await within(card).findByText("Emma — Jane Austen")).toBeVisible();
   });
 });
 

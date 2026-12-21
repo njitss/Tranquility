@@ -1,4 +1,4 @@
-import type { RemoteBook, RemoteBooksResult } from "@tranquility/shared";
+import type { RemoteBooksResult } from "@tranquility/shared";
 import { parseSnapshotFilename } from "./connected-folder-transport.js";
 import {
   GOOGLE_DRIVE_FOLDER_MIME_TYPE,
@@ -12,7 +12,8 @@ import {
   GOOGLE_DRIVE_DEVICES_FOLDER_NAME,
   GOOGLE_DRIVE_TRANQUILITY_FOLDER_NAME,
 } from "./google-drive-transport.js";
-import { type SyncMergeRecordSet, mergeSyncRecords } from "./sync-merge.js";
+import { activeRemoteBooks } from "./remote-books.js";
+import type { SyncMergeRecordSet } from "./sync-merge.js";
 import { parseSyncSnapshotText } from "./sync-snapshot.js";
 
 export interface GoogleDriveRemoteBooksListerOptions {
@@ -74,37 +75,6 @@ function mapError(error: unknown): RemoteBooksResult {
     }
   }
   return { status: "error", reason: "error" };
-}
-
-function compareRemoteBooks(a: RemoteBook, b: RemoteBook): number {
-  const byTitle = compareStrings(a.title.toLowerCase(), b.title.toLowerCase());
-  if (byTitle !== 0) {
-    return byTitle;
-  }
-  const byAuthor = compareStrings(a.author.toLowerCase(), b.author.toLowerCase());
-  if (byAuthor !== 0) {
-    return byAuthor;
-  }
-  const byExactTitle = compareStrings(a.title, b.title);
-  return byExactTitle !== 0 ? byExactTitle : compareStrings(a.author, b.author);
-}
-
-function activeRemoteBooks(recordSets: readonly SyncMergeRecordSet[]): RemoteBook[] {
-  const merged = mergeSyncRecords(recordSets);
-  const books: RemoteBook[] = [];
-  const seen = new Set<string>();
-  for (const book of merged.books) {
-    if (book.deletedAt !== null) {
-      continue;
-    }
-    const key = JSON.stringify([book.title, book.author]);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    books.push({ title: book.title, author: book.author });
-  }
-  return books.sort(compareRemoteBooks);
 }
 
 /**
