@@ -93,13 +93,9 @@ export function createFakeTimers(): FakeTimers {
   };
 }
 
-export function createFakeSettingsStore(
-  initial: Partial<AppSettings["storage"]> = {},
-  extras: Partial<Omit<AppSettings, "storage">> = {},
-) {
+export function createFakeSettingsStore(initial: Partial<AppSettings["storage"]> = {}) {
   let settings = AppSettingsSchema.parse({
     ...DEFAULT_APP_SETTINGS,
-    ...extras,
     storage: {
       ...DEFAULT_APP_SETTINGS.storage,
       ...initial,

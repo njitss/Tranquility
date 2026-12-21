@@ -32,6 +32,7 @@ import {
 import { createTestVoiceWav } from "./helpers/custom-voice-fixtures.js";
 import { FakeGoogleDriveClient } from "./helpers/fake-google-drive.js";
 import { createTestProviders } from "./helpers/provider-fixtures.js";
+import { createTestWorkerHealth } from "./helpers/voice-design-fixtures.js";
 
 const PROVIDERS: readonly CloudSyncProviderKind[] = ["icloud-folder", "google-drive"];
 
@@ -118,11 +119,13 @@ describe("Cloud Sync Custom Voice deletions", () => {
       expect(deviceB.localVoiceBytes(audioSha)).toEqual(new Uint8Array(wavBytes));
 
       deviceB.writeRemoteVoice(unreferencedSha, unreferencedWav);
+      deviceB.workerRefreshes.mockClear();
       deviceA.voiceStore.delete(created.id);
       await syncMutation(deviceA);
 
       const afterDelete = await deviceB.engine.syncNow();
       expect(afterDelete).toMatchObject({ phase: "synced", pendingCount: 0, errorReason: null });
+      expect(deviceB.workerRefreshes).toHaveBeenCalled();
       expect(deviceB.voiceStore.list()).toEqual([]);
       expect(existsSync(join(deviceB.voicesDir, created.id))).toBe(false);
       expect(deviceB.localVoiceBytes(audioSha)).toBeNull();
@@ -186,6 +189,7 @@ describe("Cloud Sync Custom Voice deletions", () => {
       const deviceA = await openHarness(kind, shared);
       const deviceB = await openHarness(kind, shared);
       const wavBytes = createTestVoiceWav({ durationSec: 4 });
+      const audioSha = sha256(wavBytes);
 
       const created = deviceA.voiceStore.create(
         {
@@ -220,12 +224,14 @@ describe("Cloud Sync Custom Voice deletions", () => {
         throw new Error("Expected Narration Settings to be stored.");
       }
       deviceB.libraryChanged.mockClear();
+      deviceB.workerRefreshes.mockClear();
 
       deviceA.voiceStore.delete(created.id);
       await syncMutation(deviceA);
 
       const afterDelete = await deviceB.engine.syncNow();
       expect(afterDelete).toMatchObject({ phase: "synced", pendingCount: 0, errorReason: null });
+      expect(deviceB.workerRefreshes).toHaveBeenCalled();
       expect(deviceB.settings.get().tts).toMatchObject({
         providerId: "kokoro-tts",
         modelId: "mlx-community/Kokoro-82M-bf16",
@@ -251,6 +257,72 @@ describe("Cloud Sync Custom Voice deletions", () => {
           resolved: "alba-en",
           resolvedLabel: "Alba (English)",
         },
+      });
+
+      const storedTombstone = deviceB.repo.getStoredCustomVoice(created.id);
+      if (!storedTombstone) {
+        throw new Error("Expected the synced tombstone to be stored.");
+      }
+      const settingsSnapshot = deviceB.settings.get();
+      const ttsUpdatesBeforeRepeat = deviceB.settings.updates.filter(
+        (update) => update.tts !== undefined,
+      ).length;
+      deviceB.libraryChanged.mockClear();
+      deviceB.workerRefreshes.mockClear();
+
+      const repeatSync = await deviceB.engine.syncNow();
+      expect(repeatSync).toMatchObject({ phase: "synced", pendingCount: 0, errorReason: null });
+      expect(deviceB.repo.getStoredCustomVoice(created.id)).toEqual(storedTombstone);
+      expect(deviceB.settings.get()).toEqual(settingsSnapshot);
+      expect(deviceB.settings.updates.filter((update) => update.tts !== undefined)).toHaveLength(
+        ttsUpdatesBeforeRepeat,
+      );
+      expect(deviceB.libraryChanged).not.toHaveBeenCalled();
+      expect(deviceB.workerRefreshes).not.toHaveBeenCalled();
+      expect(existsSync(join(deviceB.voicesDir, created.id))).toBe(false);
+      expect(deviceB.localVoiceBytes(audioSha)).toBeNull();
+      expect(deviceB.remoteVoiceBytes(audioSha)).toEqual(new Uint8Array(wavBytes));
+    });
+
+    it(`applies the mock-mode active Read-Aloud fallback through ${kind}`, async () => {
+      const shared = sharedLocationFor(kind);
+      const deviceA = await openHarness(kind, shared);
+      const deviceB = await openHarness(kind, shared);
+      const wavBytes = createTestVoiceWav({ durationSec: 4 });
+
+      const created = deviceA.voiceStore.create(
+        {
+          name: "Mock Active Voice",
+          language: "en",
+          source: "designed",
+          wavBytes,
+        },
+        { createdWith: VOICE_DESIGN_PROVENANCE },
+      );
+      await syncMutation(deviceA);
+      await deviceB.engine.syncNow();
+
+      deviceB.fallbackRuntimeState = {
+        workerHealth: createTestWorkerHealth({ mock_mode: true }),
+        providers: createTestProviders(),
+      };
+      deviceB.settings.store.update({
+        tts: {
+          providerId: "qwen3-tts-base",
+          modelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+          voiceId: created.id,
+        },
+      });
+
+      deviceA.voiceStore.delete(created.id);
+      await syncMutation(deviceA);
+
+      const afterDelete = await deviceB.engine.syncNow();
+      expect(afterDelete).toMatchObject({ phase: "synced", pendingCount: 0, errorReason: null });
+      expect(deviceB.settings.get().tts).toMatchObject({
+        providerId: "mock-tts",
+        modelId: "mock-tts-qwen-warm",
+        voiceId: "alba-en",
       });
     });
   }
