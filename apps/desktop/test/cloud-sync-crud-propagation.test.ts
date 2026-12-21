@@ -715,6 +715,19 @@ describe("Library CRUD Cloud Sync propagation", () => {
         method: "createHighlight",
         input: { bookId: DEFAULT_BOOK_ID, color: "seafoam-teal", anchor },
       });
+      const noteToCascade = await harness.mutateAndSync<Note>({
+        method: "createNote",
+        input: {
+          bookId: DEFAULT_BOOK_ID,
+          highlightId: highlightToDelete.id,
+          body: "Cascade note",
+        },
+      });
+      snapshot = harness.readOwnSnapshot();
+      expect(snapshot.notes.find((record) => record.id === noteToCascade.id)).toMatchObject({
+        body: "Cascade note",
+        deletedAt: null,
+      });
       await harness.mutateAndSync({
         method: "deleteHighlight",
         highlightId: highlightToDelete.id,
@@ -723,6 +736,13 @@ describe("Library CRUD Cloud Sync propagation", () => {
       expect(
         snapshot.highlights.find((record) => record.id === highlightToDelete.id)?.deletedAt,
       ).not.toBeNull();
+      expect(
+        snapshot.notes.find((record) => record.id === noteToCascade.id)?.deletedAt,
+      ).not.toBeNull();
+      expect(
+        snapshot.highlights.find((record) => record.id === highlight.id)?.deletedAt,
+      ).toBeNull();
+      expect(snapshot.notes.find((record) => record.id === note.id)?.deletedAt).toBeNull();
 
       const globalPronunciation = await harness.mutateAndSync<PronunciationEntry>({
         method: "createPronunciationEntry",
@@ -737,13 +757,34 @@ describe("Library CRUD Cloud Sync propagation", () => {
       expect(
         snapshot.pronunciationEntries.find((record) => record.id === globalPronunciation.id),
       ).toMatchObject({ respelling: "Shiv-awn-n", deletedAt: null });
-      await harness.mutateAndSync({
-        method: "deletePronunciationEntry",
+      const renamedPronunciation = await harness.mutateAndSync<PronunciationEntry>({
+        method: "updatePronunciationEntry",
         entryId: globalPronunciation.id,
+        patch: {
+          phrase: "Siobhan Ní Bhriain",
+          respelling: "Shiv-awn nee vree-an",
+        },
       });
+      expect(renamedPronunciation.id).not.toBe(globalPronunciation.id);
       snapshot = harness.readOwnSnapshot();
       expect(
         snapshot.pronunciationEntries.find((record) => record.id === globalPronunciation.id)
+          ?.deletedAt,
+      ).not.toBeNull();
+      expect(
+        snapshot.pronunciationEntries.find((record) => record.id === renamedPronunciation.id),
+      ).toMatchObject({
+        phrase: "Siobhan Ní Bhriain",
+        respelling: "Shiv-awn nee vree-an",
+        deletedAt: null,
+      });
+      await harness.mutateAndSync({
+        method: "deletePronunciationEntry",
+        entryId: renamedPronunciation.id,
+      });
+      snapshot = harness.readOwnSnapshot();
+      expect(
+        snapshot.pronunciationEntries.find((record) => record.id === renamedPronunciation.id)
           ?.deletedAt,
       ).not.toBeNull();
       const bookPronunciation = await harness.mutateAndSync<PronunciationEntry>({
@@ -793,6 +834,26 @@ describe("Library CRUD Cloud Sync propagation", () => {
       ).not.toBeNull();
 
       await harness.mutateAndSync({
+        method: "updateNarrationSettings",
+        bookId: DEFAULT_BOOK_ID,
+        patch: {
+          providerId: "kokoro-tts",
+          modelId: "mlx-community/Kokoro-82M-bf16",
+          voiceId: "af_heart",
+          speed: 1.15,
+        },
+      });
+      snapshot = harness.readOwnSnapshot();
+      expect(
+        snapshot.narrationSettings.find((record) => record.id === DEFAULT_BOOK_ID),
+      ).toMatchObject({
+        providerId: "kokoro-tts",
+        voiceId: "af_heart",
+        speed: 1.15,
+        deletedAt: null,
+      });
+
+      await harness.mutateAndSync({
         method: "saveSpokenPlace",
         bookId: DEFAULT_BOOK_ID,
         input: {
@@ -815,6 +876,36 @@ describe("Library CRUD Cloud Sync propagation", () => {
       expect(
         snapshot.spokenPlaces.find((record) => record.id === DEFAULT_BOOK_ID)?.deletedAt,
       ).not.toBeNull();
+
+      const retainedSpokenCfi = "epubcfi(/6/4!/4/6/1:0)";
+      await harness.mutateAndSync({
+        method: "updateNarrationSettings",
+        bookId: DEFAULT_BOOK_ID,
+        patch: {
+          providerId: "kokoro-tts",
+          modelId: "mlx-community/Kokoro-82M-bf16",
+          voiceId: "af_heart",
+          speed: 1.2,
+        },
+      });
+      await harness.mutateAndSync({
+        method: "saveSpokenPlace",
+        bookId: DEFAULT_BOOK_ID,
+        input: {
+          cfi: retainedSpokenCfi,
+          quote: "Retained spoken place.",
+          sectionIndex: 2,
+        },
+      });
+      snapshot = harness.readOwnSnapshot();
+      expect(
+        snapshot.narrationSettings.find((record) => record.id === DEFAULT_BOOK_ID),
+      ).toMatchObject({ voiceId: "af_heart", speed: 1.2, deletedAt: null });
+      expect(snapshot.spokenPlaces.find((record) => record.id === DEFAULT_BOOK_ID)).toMatchObject({
+        cfi: retainedSpokenCfi,
+        sectionIndex: 2,
+        deletedAt: null,
+      });
 
       const snapshotBeforeFormatting = harness.readRemoteSnapshot(harness.repo.deviceId);
       await callLibraryRpc({ method: "updateReaderFormatting", patch: { fontSizePx: 22 } });
@@ -847,8 +938,8 @@ describe("Library CRUD Cloud Sync propagation", () => {
         "png",
       );
       await harness.mutateAndSync({
-        method: "removeBook",
-        bookId: DEFAULT_BOOK_ID,
+        method: "removeBooks",
+        bookIds: [DEFAULT_BOOK_ID],
       });
       snapshot = harness.readOwnSnapshot();
       const removedBook = snapshot.books.find((record) => record.id === DEFAULT_BOOK_ID);
@@ -866,6 +957,12 @@ describe("Library CRUD Cloud Sync propagation", () => {
         snapshot.pronunciationEntries.find((record) => record.id === bookPronunciation.id)
           ?.deletedAt,
       ).not.toBeNull();
+      expect(
+        snapshot.narrationSettings.find((record) => record.id === DEFAULT_BOOK_ID)?.deletedAt,
+      ).not.toBeNull();
+      expect(
+        snapshot.spokenPlaces.find((record) => record.id === DEFAULT_BOOK_ID)?.deletedAt,
+      ).not.toBeNull();
       expect(snapshot.collections.find((record) => record.id === colA.id)).toMatchObject({
         deletedAt: null,
       });
@@ -880,6 +977,40 @@ describe("Library CRUD Cloud Sync propagation", () => {
       if (harness.driveClient) {
         expect(harness.driveClient.items.size).toBeGreaterThan(0);
       }
+
+      const restoredBooks = await harness.mutateAndSync<Book[]>({
+        method: "undoLastBookRemoval",
+      });
+      expect(restoredBooks.map((book) => book.id)).toEqual([DEFAULT_BOOK_ID]);
+      snapshot = harness.readOwnSnapshot();
+      expect(snapshot.books.find((record) => record.id === DEFAULT_BOOK_ID)).toMatchObject({
+        title: updatedTitle,
+        deletedAt: null,
+      });
+      expect(
+        snapshot.bookCollections.find((record) => record.id === `${DEFAULT_BOOK_ID}::${colA.id}`)
+          ?.deletedAt,
+      ).toBeNull();
+      expect(
+        snapshot.highlights.find((record) => record.id === highlight.id)?.deletedAt,
+      ).toBeNull();
+      expect(snapshot.notes.find((record) => record.id === note.id)?.deletedAt).toBeNull();
+      expect(
+        snapshot.pronunciationEntries.find((record) => record.id === bookPronunciation.id)
+          ?.deletedAt,
+      ).toBeNull();
+      expect(
+        snapshot.narrationSettings.find((record) => record.id === DEFAULT_BOOK_ID),
+      ).toMatchObject({ voiceId: "af_heart", speed: 1.2, deletedAt: null });
+      expect(snapshot.spokenPlaces.find((record) => record.id === DEFAULT_BOOK_ID)).toMatchObject({
+        cfi: retainedSpokenCfi,
+        sectionIndex: 2,
+        deletedAt: null,
+      });
+      expect(harness.remoteEpubBytes(initialEpubSha)).toEqual(remoteEpubBeforeRemove);
+      expect(harness.remoteCoverBytes(replacementCoverSha, "png")).toEqual(
+        remoteReplacementCoverBeforeRemove,
+      );
     },
   );
 
