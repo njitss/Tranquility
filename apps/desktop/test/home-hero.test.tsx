@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { tokens } from "@tranquility/design-system";
 import { DEFAULT_APP_SETTINGS } from "@tranquility/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../src/renderer/src/components/ThemeProvider.js";
@@ -102,6 +103,12 @@ describe("Home hero artwork components", () => {
     const canvas = screen.getByTestId("aurelius-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(canvas).toHaveClass(
+      "max-w-(--tq-layout-home-hero-aurelius-width)",
+      "max-h-(--tq-layout-home-hero-aurelius-height)",
+    );
+    expect(tokens.layout.home["hero-aurelius-width"]).toBe("22.96875rem");
+    expect(tokens.layout.home["hero-aurelius-height"]).toBe("26.796875rem");
     expect(context.arc).toHaveBeenCalled();
     expect(context.stroke).toHaveBeenCalled();
     expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
@@ -205,6 +212,8 @@ describe("Home hero artwork components", () => {
     const canvas = screen.getByTestId("voice-wave-hero");
     expect(canvas.tagName).toBe("CANVAS");
     expect(canvas).toHaveAttribute("aria-hidden", "true");
+    expect(canvas).toHaveClass("max-w-(--tq-layout-home-hero-voice-wave-max-width)");
+    expect(tokens.layout.home["hero-voice-wave-max-width"]).toBe("22.12rem");
     expect(context.stroke).toHaveBeenCalledTimes(7);
     expect(context.moveTo).toHaveBeenCalledTimes(7);
     expect(context.lineTo.mock.calls.length).toBeGreaterThan(35);
@@ -233,5 +242,43 @@ describe("Home hero artwork components", () => {
     renderWithTheme(<VoiceWaveHero active />);
     expect(context.stroke).toHaveBeenCalledTimes(7);
     expect(requestAnimationFrameSpy).not.toHaveBeenCalled();
+  });
+
+  it("pauses the Voice Wave for visibility changes and runtime reduced-motion changes", () => {
+    let reducedMotionListener: ((event: MediaQueryListEvent) => void) | null = null;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn((event: string, listener: (event: MediaQueryListEvent) => void) => {
+          if (query === "(prefers-reduced-motion: reduce)" && event === "change") {
+            reducedMotionListener = listener;
+          }
+        }),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    const { unmount } = renderWithTheme(<VoiceWaveHero active />);
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledWith(7);
+
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(requestAnimationFrameSpy).toHaveBeenCalledTimes(2);
+
+    reducedMotionListener?.({ matches: true } as MediaQueryListEvent);
+    expect(cancelAnimationFrameSpy).toHaveBeenCalledTimes(2);
+
+    unmount();
   });
 });

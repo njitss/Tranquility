@@ -185,7 +185,8 @@ export interface AureliusHeroProps {
 
 /**
  * Stitch Aurelius Landing Page constellation sculpture, faithfully ported into its own canvas layer.
- * The artwork renders at 25% below Stitch's 420x490 landing display and uses the shared hero ink.
+ * The artwork renders at the midpoint 367.5x428.75 size (12.5% below Stitch's 420x490 display) and
+ * uses the shared hero ink.
  */
 export function AureliusHero({ active = true }: AureliusHeroProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
