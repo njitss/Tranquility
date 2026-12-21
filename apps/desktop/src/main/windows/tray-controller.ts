@@ -89,7 +89,8 @@ export class TrayController {
   constructor(actions: TrayControllerActions, options: TrayControllerOptions = {}) {
     this.actions = actions;
     this.platform = options.platform ?? process.platform;
-    this.iconFactory = options.iconFactory ?? createTrayIconFactory(options.assetDir ?? "");
+    this.iconFactory =
+      options.iconFactory ?? createTrayIconFactory(options.assetDir ?? "", this.platform);
     this.stateStream = options.stateStream;
   }
 
@@ -218,8 +219,8 @@ export class TrayController {
       },
       { type: "separator" },
       {
-        label: "Reload App",
-        click: () => this.dispatchAsync("Reload App", () => this.actions.onReloadApp()),
+        label: "Reload Tranquility",
+        click: () => this.dispatchAsync("Reload Tranquility", () => this.actions.onReloadApp()),
       },
       {
         label: "Quit Tranquility",

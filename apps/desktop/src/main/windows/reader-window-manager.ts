@@ -10,6 +10,7 @@ export interface ReaderWindowManagerOptions {
   rendererHtmlPath: string;
   rendererDevUrl?: string;
   libraryRepository: LibraryRepository;
+  appIconPath?: string;
   headlessE2e?: boolean;
   onWindowCountChange?: (count: number) => void;
   onBookWindowClosed?: (bookId: string) => void;
@@ -122,6 +123,7 @@ export class ReaderWindowManager {
       show: false,
       ...(this.options.headlessE2e ? { opacity: 0, skipTaskbar: true } : {}),
       title: book.title,
+      ...(this.options.appIconPath ? { icon: this.options.appIconPath } : {}),
       titleBarStyle: "hiddenInset",
       webPreferences: {
         preload: this.options.preloadPath,

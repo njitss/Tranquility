@@ -164,7 +164,7 @@ export class AppLifecycleController {
             return;
           }
           this.logError(
-            "Tranquility Reload App requires the pnpm dev supervisor; exiting without relaunch.",
+            "Tranquility Reload Tranquility requires the pnpm dev supervisor; exiting without relaunch.",
           );
           this.exit(0);
           return;
