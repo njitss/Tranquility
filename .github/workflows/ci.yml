@@ -56,6 +56,7 @@ jobs:
             packages/shared/coverage
             packages/mcp-bridge/coverage
             services/inference/coverage.xml
+            services/inference/coverage.json
             services/inference/htmlcov
           if-no-files-found: warn
 

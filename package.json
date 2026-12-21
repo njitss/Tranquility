@@ -9,8 +9,10 @@
     "build": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm --filter @tranquility/desktop build",
     "typecheck": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/mcp-bridge build && pnpm -r typecheck",
     "lint": "biome check . && uv run --no-sync --directory services/inference ruff check . && uv run --no-sync --directory services/inference ruff format --check .",
-    "test": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system check:tokens && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/design-system test && pnpm --filter @tranquility/shared test && pnpm --filter @tranquility/mcp-bridge test && pnpm --filter @tranquility/desktop test && uv run --no-sync --directory services/inference pytest --cov=tranquility_inference --cov-report=term-missing --cov-report=xml --cov-report=html",
-    "test:e2e": "pnpm build && playwright test"
+    "test": "pnpm --filter @tranquility/shared build && pnpm --filter @tranquility/design-system check:tokens && pnpm --filter @tranquility/design-system build && pnpm --filter @tranquility/design-system test && pnpm --filter @tranquility/shared test && pnpm --filter @tranquility/mcp-bridge test && pnpm --filter @tranquility/desktop test && uv run --no-sync --directory services/inference pytest --cov=tranquility_inference --cov-report=term-missing --cov-report=xml --cov-report=html --cov-report=json && pnpm test:critical-coverage-policy && pnpm check:critical-coverage",
+    "test:e2e": "pnpm build && playwright test",
+    "test:critical-coverage-policy": "node --test scripts/check-critical-coverage.test.mjs",
+    "check:critical-coverage": "node scripts/check-critical-coverage.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
