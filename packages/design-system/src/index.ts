@@ -189,6 +189,7 @@ export {
   type TextVariantProps,
   textVariants,
 } from "./components/Typography.js";
+export { Tooltip, type TooltipProps } from "./components/Tooltip.js";
 export {
   VOICE_ORB_PALETTES,
   VoiceOrb,
