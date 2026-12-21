@@ -12,12 +12,9 @@ import {
   RefreshCw,
   cn,
 } from "@tranquility/design-system";
-import type { SyncStateSnapshot } from "@tranquility/shared";
+import type { RemoteBooksErrorReason, SyncStateSnapshot } from "@tranquility/shared";
 import type { RefObject } from "react";
-import {
-  GoogleDriveRemoteFilesPanel,
-  type RemoteFilesState,
-} from "./GoogleDriveRemoteFilesPanel.js";
+import { RemoteBooksPanel, type RemoteBooksState } from "./RemoteBooksPanel.js";
 
 export interface SyncStatusPresentation {
   label: string;
@@ -46,12 +43,15 @@ export interface ConnectedSyncPanelProps {
   onOpenDisconnectConfirm: () => void;
   onCancelDisconnectConfirm: () => void;
   onConfirmDisconnect: () => void;
-  googleDriveConnected: boolean;
-  remoteFilesOpen: boolean;
-  remoteFilesPanelId: string;
-  remoteFilesState: RemoteFilesState;
-  onToggleRemoteFiles: () => void;
-  onRetryRemoteFiles: () => void;
+  showRemoteBooks: boolean;
+  remoteBooksOpen: boolean;
+  remoteBooksPanelId: string;
+  remoteBooksState: RemoteBooksState;
+  remoteBooksEmptyCopy: string;
+  remoteBooksErrorCopy: Record<RemoteBooksErrorReason, string>;
+  onToggleRemoteBooks: () => void;
+  onRetryRemoteBooks: () => void;
+  onOpenICloudSettings?: () => void;
 }
 
 export function ConnectedSyncPanel({
@@ -75,13 +75,21 @@ export function ConnectedSyncPanel({
   onOpenDisconnectConfirm,
   onCancelDisconnectConfirm,
   onConfirmDisconnect,
-  googleDriveConnected,
-  remoteFilesOpen,
-  remoteFilesPanelId,
-  remoteFilesState,
-  onToggleRemoteFiles,
-  onRetryRemoteFiles,
+  showRemoteBooks,
+  remoteBooksOpen,
+  remoteBooksPanelId,
+  remoteBooksState,
+  remoteBooksEmptyCopy,
+  remoteBooksErrorCopy,
+  onToggleRemoteBooks,
+  onRetryRemoteBooks,
+  onOpenICloudSettings,
 }: ConnectedSyncPanelProps) {
+  const iCloudUnavailable =
+    connectedFolderUsesICloud &&
+    syncState.phase === "error" &&
+    (syncState.errorReason === "folder-unavailable" ||
+      syncState.errorReason === "provider-timeout");
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -106,10 +114,16 @@ export function ConnectedSyncPanel({
               />
               <span
                 title={syncState.connectedFolderPath}
-                aria-label={`Sync folder: ${syncState.connectedFolderPath}`}
+                aria-label={
+                  connectedFolderUsesICloud
+                    ? `iCloud Drive sync folder: ${syncState.connectedFolderPath}`
+                    : `Sync folder: ${syncState.connectedFolderPath}`
+                }
                 className="font-mono text-mono-sm leading-snug text-on-surface-variant truncate"
               >
-                Sync folder: {syncState.connectedFolderPath}
+                {connectedFolderUsesICloud
+                  ? `iCloud Drive: ${syncState.connectedFolderPath}`
+                  : `Sync folder: ${syncState.connectedFolderPath}`}
               </span>
             </span>
           ) : null}
@@ -141,9 +155,16 @@ export function ConnectedSyncPanel({
               ) : null}
             </output>
             {status.detail && syncState.phase === "error" ? (
-              <p role="alert" className="m-0 font-ui text-ui-sm leading-snug text-status-err">
-                {status.detail}
-              </p>
+              <div className="flex flex-col items-start gap-1.5">
+                <p role="alert" className="m-0 font-ui text-ui-sm leading-snug text-status-err">
+                  {status.detail}
+                </p>
+                {iCloudUnavailable ? (
+                  <Button variant="secondary" size="sm" onClick={onOpenICloudSettings}>
+                    Open iCloud Settings
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>
@@ -246,13 +267,15 @@ export function ConnectedSyncPanel({
         </fieldset>
       ) : null}
 
-      {googleDriveConnected ? (
-        <GoogleDriveRemoteFilesPanel
-          remoteFilesOpen={remoteFilesOpen}
-          panelId={remoteFilesPanelId}
-          remoteFilesState={remoteFilesState}
-          onToggle={onToggleRemoteFiles}
-          onRetry={onRetryRemoteFiles}
+      {showRemoteBooks ? (
+        <RemoteBooksPanel
+          open={remoteBooksOpen}
+          panelId={remoteBooksPanelId}
+          state={remoteBooksState}
+          emptyCopy={remoteBooksEmptyCopy}
+          errorCopy={remoteBooksErrorCopy}
+          onToggle={onToggleRemoteBooks}
+          onRetry={onRetryRemoteBooks}
         />
       ) : null}
     </div>

@@ -1,7 +1,7 @@
 import type {
   GoogleDriveConnectErrorReason,
-  GoogleDriveRemoteFilesErrorReason,
   LibraryBackupPreview,
+  RemoteBooksErrorReason,
   SyncConnectErrorReason,
   SyncStateSnapshot,
 } from "@tranquility/shared";
@@ -28,6 +28,8 @@ export const LIBRARY_RESTORED_COPY = "Library restored.";
 
 export const ICLOUD_DRIVE_OPTION_DESCRIPTION =
   "Sync with a folder in iCloud Drive. Tranquility creates the folder for you.";
+export const ICLOUD_DRIVE_UNAVAILABLE_GUIDANCE_COPY =
+  "iCloud Drive isn’t available on this Mac. Turn on iCloud Drive in System Settings → Apple Account → iCloud, then check again.";
 
 export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
   "Sign in with Google to sync directly to Tranquility’s app data folder. No Google Drive for desktop required.";
@@ -35,23 +37,54 @@ export const GOOGLE_DRIVE_OPTION_DESCRIPTION =
 export const ANOTHER_FOLDER_OPTION_DESCRIPTION =
   "Choose a local or synced folder on this Mac, such as Dropbox. Tranquility creates the folder for you.";
 
-export const GOOGLE_DRIVE_REMOTE_FILES_DESCRIPTION =
-  "Read-only list of Library snapshots and book files Tranquility saved in Google Drive’s hidden app data folder.";
-export const GOOGLE_DRIVE_REMOTE_FILES_LOADING_COPY = "Loading remote files…";
-export const GOOGLE_DRIVE_REMOTE_FILES_EMPTY_COPY =
-  "No remote files yet. After Tranquility syncs, your Library snapshots and book files appear here from Google Drive’s hidden app data folder.";
-export const GOOGLE_DRIVE_REMOTE_FILES_ERROR_COPY: Record<
-  GoogleDriveRemoteFilesErrorReason,
-  string
-> = {
-  disconnected: "Google Drive isn’t connected. Connect Google Drive to view remote files.",
-  cancelled: "Loading remote files was cancelled. Try again.",
+export const REMOTE_BOOKS_LOADING_COPY = "Loading books stored in the cloud…";
+export const GOOGLE_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with Google Drive, your Library books appear here.";
+export const GOOGLE_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected:
+    "Google Drive isn’t connected. Connect Google Drive to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
   auth: "Google Drive sign-in is no longer valid. Disconnect and reconnect Google Drive, then try again.",
   permission:
     "Tranquility can’t access Google Drive. Check that Google Drive access wasn’t revoked, then try again.",
   offline: "Can’t reach Google Drive right now. Check your internet connection and try again.",
   timeout: "Google Drive took too long to respond. Try again.",
-  error: "Couldn’t load remote files from Google Drive. Try again.",
+  corrupt:
+    "Books stored in Google Drive couldn’t be read because the remote files may be damaged. Try again.",
+  error: "Couldn’t load books stored in the cloud from Google Drive. Try again.",
+};
+
+export const ICLOUD_DRIVE_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with iCloud Drive, your Library books appear here.";
+export const ICLOUD_DRIVE_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected:
+    "iCloud Drive isn’t connected. Connect iCloud Drive to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+  auth: "iCloud Drive needs to be reconnected. Disconnect and reconnect iCloud Drive, then try again.",
+  permission:
+    "Tranquility can’t access iCloud Drive. Check Files and Folders permission in System Settings, then try again.",
+  offline:
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on, then try again.",
+  timeout: "iCloud Drive took too long to respond. Try again.",
+  corrupt:
+    "Books stored in iCloud Drive couldn’t be read because the remote files may be damaged. Try again.",
+  error: "Couldn’t load books stored in the cloud from iCloud Drive. Try again.",
+};
+
+export const FOLDER_REMOTE_BOOKS_EMPTY_COPY =
+  "No books stored in the cloud yet. After Tranquility syncs with this folder, your Library books appear here.";
+export const FOLDER_REMOTE_BOOKS_ERROR_COPY: Record<RemoteBooksErrorReason, string> = {
+  disconnected: "This folder isn’t connected. Connect a folder to view books stored in the cloud.",
+  cancelled: "Loading books stored in the cloud was cancelled. Try again.",
+  auth: "Reconnect this folder to view books stored in the cloud.",
+  permission:
+    "Tranquility can’t access this folder. Check Files and Folders permission in System Settings, then try again.",
+  offline:
+    "This folder isn’t available right now. Check that the sync folder is available, then try again.",
+  timeout: "Reading this folder took too long. Try again.",
+  corrupt:
+    "Books stored in this folder couldn’t be read because the remote files may be damaged. Try again.",
+  error: "Couldn’t load books stored in the cloud from this folder. Try again.",
 };
 
 export const GOOGLE_DRIVE_CONNECT_ERROR_COPY: Record<GoogleDriveConnectErrorReason, string> = {
@@ -101,6 +134,24 @@ export const SYNC_ERROR_COPY: Record<NonNullable<SyncStateSnapshot["errorReason"
   "corrupt-remote":
     "Some files in the sync folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
   "write-failed": "Couldn’t save changes to the sync folder. Your Library is safe on this Mac.",
+};
+
+export const ICLOUD_DRIVE_SYNC_ERROR_COPY: Record<
+  NonNullable<SyncStateSnapshot["errorReason"]>,
+  string
+> = {
+  "folder-unavailable":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "provider-timeout":
+    "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
+  "permission-denied":
+    "Tranquility can’t access the iCloud Drive folder. Check Files and Folders permission in System Settings.",
+  "newer-format":
+    "This iCloud Drive sync folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+  "corrupt-remote":
+    "Some files in the iCloud Drive folder couldn’t be read, so Tranquility skipped them. Your Library is safe on this Mac.",
+  "write-failed":
+    "Couldn’t save changes to the iCloud Drive folder. Your Library is safe on this Mac.",
 };
 
 export const GOOGLE_DRIVE_SYNC_ERROR_COPY: Record<

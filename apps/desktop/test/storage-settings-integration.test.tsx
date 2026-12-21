@@ -69,6 +69,9 @@ describe("StorageSettings — integration", () => {
       "iCloud",
       "iCloud Drive",
       "Connect iCloud Drive",
+      "Open iCloud Settings",
+      "Check again",
+      "Apple Account",
       "Google Drive",
       "Choose Another Folder",
       "Another Folder",
@@ -117,6 +120,164 @@ describe("StorageSettings — integration", () => {
     fireEvent.change(searchInput, { target: { value: "nonexistent-storage-xyz" } });
     expect(screen.queryByTestId("storage-section")).not.toBeInTheDocument();
     expect(screen.getByText(/No settings match/i)).toBeInTheDocument();
+  });
+
+  it("wires the platform from the bridge so macOS always shows the iCloud Drive row", async () => {
+    const mac = createSyncBridgeMock({
+      platform: "darwin",
+      detectSyncFolders: vi.fn().mockResolvedValue([]),
+    });
+    const macRender = render(
+      <SettingsView
+        bridge={mac.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(mac.bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    expect(
+      within(screen.getByTestId("sync-backup-card")).getByRole("region", {
+        name: "iCloud Drive sync option",
+      }),
+    ).toBeVisible();
+    macRender.unmount();
+
+    const nonMac = createSyncBridgeMock({
+      platform: "linux",
+      detectSyncFolders: vi.fn().mockResolvedValue([]),
+    });
+    render(
+      <SettingsView
+        bridge={nonMac.bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(nonMac.bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    expect(
+      within(screen.getByTestId("sync-backup-card")).queryByRole("region", {
+        name: "iCloud Drive sync option",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("wires Open iCloud Settings from missing-drive guidance through the bridge", async () => {
+    const openICloudSettings = vi.fn(async () => undefined);
+    const { bridge } = createSyncBridgeMock({
+      platform: "darwin",
+      detectSyncFolders: vi.fn().mockResolvedValue([]),
+      openICloudSettings,
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(bridge.detectSyncFolders).toHaveBeenCalledTimes(1));
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    fireEvent.click(within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }));
+    fireEvent.click(within(iCloudOption).getByRole("button", { name: "Open iCloud Settings" }));
+    await waitFor(() => expect(openICloudSettings).toHaveBeenCalledTimes(1));
+  });
+
+  it("re-checks iCloud availability on Settings focus and auto-connects once the folder appears", async () => {
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs";
+    let resolveConnect!: (result: SyncConnectResult) => void;
+    const connectSyncFolder = vi.fn(
+      () =>
+        new Promise<SyncConnectResult>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const detectSyncFolders = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ label: "iCloud Drive", path: iCloudPath }]);
+    const { bridge, emitSyncState } = createSyncBridgeMock({
+      platform: "darwin",
+      detectSyncFolders,
+      connectSyncFolder,
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(detectSyncFolders).toHaveBeenCalledTimes(1));
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    fireEvent.click(within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }));
+    expect(within(iCloudOption).getByRole("button", { name: "Check again" })).toBeEnabled();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(detectSyncFolders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(connectSyncFolder).toHaveBeenCalledWith(iCloudPath));
+    expect(connectSyncFolder).toHaveBeenCalledTimes(1);
+    expect(
+      await within(card).findByRole("button", { name: "Connecting to iCloud Drive…" }),
+    ).toBeDisabled();
+    expect(
+      within(card).queryByText(/iCloud Drive isn’t available on this Mac/),
+    ).not.toBeInTheDocument();
+
+    act(() => {
+      resolveConnect({ status: "connected" });
+      emitSyncState({
+        phase: "synced",
+        connectedFolderPath: iCloudPath,
+        lastSyncedAt: "2026-12-20T17:14:00.000Z",
+        pendingCount: 0,
+        errorReason: null,
+      });
+    });
+    await waitFor(() => expect(within(card).getByRole("status")).toHaveTextContent("Synced"));
+  });
+
+  it("wires Check again through SettingsView to re-detect and connect automatically", async () => {
+    const iCloudPath = "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs";
+    const detectSyncFolders = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ label: "iCloud Drive", path: iCloudPath }]);
+    const connectSyncFolder = vi.fn(async () => ({ status: "connected" as const }));
+    const { bridge } = createSyncBridgeMock({
+      platform: "darwin",
+      detectSyncFolders,
+      connectSyncFolder,
+    });
+    render(
+      <SettingsView
+        bridge={bridge}
+        settings={structuredClone(DEFAULT_APP_SETTINGS) as AppSettings}
+        onUpdateSettings={vi.fn()}
+      />,
+    );
+    openStorageSettings();
+    await waitFor(() => expect(detectSyncFolders).toHaveBeenCalledTimes(1));
+    const card = screen.getByTestId("sync-backup-card");
+    const iCloudOption = within(card).getByRole("region", {
+      name: "iCloud Drive sync option",
+    });
+    fireEvent.click(within(iCloudOption).getByRole("button", { name: "Connect iCloud Drive" }));
+    fireEvent.click(within(iCloudOption).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(detectSyncFolders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(connectSyncFolder).toHaveBeenCalledWith(iCloudPath));
+    expect(connectSyncFolder).toHaveBeenCalledTimes(1);
   });
 
   it("owns the sync bridge subscription and wires connect, pause, resume, sync now, disconnect, and candidates", async () => {
@@ -322,7 +483,7 @@ describe("StorageSettings — integration", () => {
       });
     });
     expect(within(screen.getByTestId("sync-backup-card")).getByRole("alert")).toHaveTextContent(
-      "Can’t reach the sync folder right now. Your Library is safe on this Mac.",
+      "iCloud Drive isn’t available right now. Check that iCloud Drive is turned on in System Settings.",
     );
     expect(within(backupCard).getByRole("status")).toHaveTextContent("Library restored.");
     expect(within(backupCard).queryByRole("alert")).not.toBeInTheDocument();
@@ -367,9 +528,9 @@ describe("StorageSettings — integration", () => {
       });
     });
     expect(within(card).getByRole("alert")).toHaveTextContent(
-      "This folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
+      "This iCloud Drive sync folder was saved by a newer version of Tranquility. Update Tranquility before syncing.",
     );
-    expect(within(card).queryByText(/Sync folder:/)).toBeInTheDocument();
+    expect(within(card).queryByText(/iCloud Drive:/)).toBeInTheDocument();
   });
 
   it("keeps the inline disconnect confirmation busy and open until bridge disconnect resolves", async () => {
@@ -511,7 +672,7 @@ describe("StorageSettings — integration", () => {
     expect(unsubPhase).toHaveBeenCalledTimes(1);
   });
 
-  it("wires Google Drive remote files bridge loading and Storage search terms through SettingsView", async () => {
+  it("wires Remote Books bridge loading and Storage search terms through SettingsView", async () => {
     const connectedState: SyncStateSnapshot = {
       phase: "synced",
       connectedFolderPath: null,
@@ -520,13 +681,13 @@ describe("StorageSettings — integration", () => {
       pendingCount: 0,
       errorReason: null,
     };
-    const listGoogleDriveRemoteFiles = vi.fn(async () => ({
+    const listRemoteBooks = vi.fn(async () => ({
       status: "listed" as const,
-      files: [{ path: "Tranquility/devices/device-a.json" }],
+      books: [{ title: "Middlemarch", author: "George Eliot" }],
     }));
     const { bridge } = createSyncBridgeMock({
       getSyncState: vi.fn().mockResolvedValue(connectedState),
-      listGoogleDriveRemoteFiles,
+      listRemoteBooks,
     });
     render(
       <SettingsView
@@ -541,7 +702,11 @@ describe("StorageSettings — integration", () => {
       expect(within(storage).getByText("Sync provider: Google Drive")).toBeVisible();
     });
     const searchInput = screen.getByLabelText("Search settings");
-    for (const term of ["Remote files", "View remote files", "Google Drive remote files"]) {
+    for (const term of [
+      "Remote Books",
+      "See books stored in the cloud",
+      "Hide books stored in the cloud",
+    ]) {
       fireEvent.change(searchInput, { target: { value: term } });
       expect(screen.getByTestId("storage-section")).toBeVisible();
       expect(
@@ -551,11 +716,9 @@ describe("StorageSettings — integration", () => {
     fireEvent.change(searchInput, { target: { value: "" } });
 
     const card = within(storage).getByTestId("sync-backup-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View remote files" }));
-    expect(
-      await within(card).findByRole("region", { name: "Snapshots: Tranquility/devices" }),
-    ).toBeVisible();
-    expect(listGoogleDriveRemoteFiles).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(card).getByRole("button", { name: "See books stored in the cloud" }));
+    expect(await within(card).findByText("Middlemarch — George Eliot")).toBeVisible();
+    expect(listRemoteBooks).toHaveBeenCalledTimes(1);
   });
 
   it("enables Google Drive out of the box and starts OAuth connect without a not-configured path", async () => {

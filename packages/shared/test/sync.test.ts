@@ -5,11 +5,11 @@ import {
   GoogleDriveConnectErrorReasonSchema,
   GoogleDriveConnectPhaseSchema,
   GoogleDriveConnectResultSchema,
-  GoogleDriveRemoteFilesResultSchema,
   MAX_HIGHLIGHT_PALETTE_SYNC_RECORDS,
   MAX_PRONUNCIATION_ENTRIES_PER_SCOPE,
   PRONUNCIATION_ERROR_COPY,
   PartialAppSettingsSchema,
+  RemoteBooksResultSchema,
   SYNC_ENTITY_NAMES,
   SyncBookCollectionRecordSchema,
   SyncBookRecordSchema,
@@ -30,6 +30,7 @@ import {
   SyncSpokenPlaceRecordSchema,
   SyncStateSnapshotSchema,
   SyncStorageProviderSchema,
+  isICloudDriveFolderPath,
   pronunciationEntryId,
 } from "../src/index.js";
 import { IPC_CHANNELS } from "../src/ipc-channels.js";
@@ -950,15 +951,15 @@ describe("Sync state, folder, and storage settings contracts", () => {
     );
   });
 
-  it("validates read-only Google Drive remote files results and error reasons", () => {
+  it("validates read-only Remote Books results and error reasons", () => {
     expect(
-      GoogleDriveRemoteFilesResultSchema.parse({
+      RemoteBooksResultSchema.parse({
         status: "listed",
-        files: [{ path: "Tranquility/devices/device-a.json" }],
+        books: [{ title: "Middlemarch", author: "George Eliot" }],
       }),
     ).toEqual({
       status: "listed",
-      files: [{ path: "Tranquility/devices/device-a.json" }],
+      books: [{ title: "Middlemarch", author: "George Eliot" }],
     });
     for (const reason of [
       "disconnected",
@@ -967,25 +968,47 @@ describe("Sync state, folder, and storage settings contracts", () => {
       "permission",
       "offline",
       "timeout",
+      "corrupt",
       "error",
     ] as const) {
-      expect(GoogleDriveRemoteFilesResultSchema.parse({ status: "error", reason })).toEqual({
+      expect(RemoteBooksResultSchema.parse({ status: "error", reason })).toEqual({
         status: "error",
         reason,
       });
     }
     expect(
-      GoogleDriveRemoteFilesResultSchema.safeParse({
+      RemoteBooksResultSchema.safeParse({
         status: "listed",
-        files: [{ path: "" }],
+        books: [{ title: "", author: "George Eliot" }],
       }).success,
     ).toBe(false);
     expect(
-      GoogleDriveRemoteFilesResultSchema.safeParse({
+      RemoteBooksResultSchema.safeParse({
         status: "listed",
-        files: [{ path: "Tranquility/devices/a.json", accessToken: "secret" }],
+        books: [
+          {
+            title: "Middlemarch",
+            author: "George Eliot",
+            path: "Tranquility/devices/device-a.json",
+          },
+        ],
       }).success,
     ).toBe(false);
+  });
+
+  it("recognizes connected iCloud Drive folder paths by the CloudDocs container", () => {
+    expect(
+      isICloudDriveFolderPath("/Users/reader/Library/Mobile Documents/com~apple~CloudDocs"),
+    ).toBe(true);
+    expect(
+      isICloudDriveFolderPath(
+        "/Users/reader/Library/Mobile Documents/com~apple~CloudDocs/Tranquility",
+      ),
+    ).toBe(true);
+    expect(isICloudDriveFolderPath("/Users/reader/Dropbox/Tranquility")).toBe(false);
+    expect(isICloudDriveFolderPath("/Users/reader/com~apple~CloudDocs-backup")).toBe(false);
+    expect(isICloudDriveFolderPath(null)).toBe(false);
+    expect(isICloudDriveFolderPath("")).toBe(false);
   });
 
   it("declares dedicated sync IPC channels", () => {
@@ -997,8 +1020,7 @@ describe("Sync state, folder, and storage settings contracts", () => {
     expect(IPC_CHANNELS.SYNC_DISCONNECT).toBe("tranquility:sync:disconnect");
     expect(IPC_CHANNELS.SYNC_SET_PAUSED).toBe("tranquility:sync:set-paused");
     expect(IPC_CHANNELS.SYNC_NOW).toBe("tranquility:sync:now");
-    expect(IPC_CHANNELS.SYNC_GOOGLE_DRIVE_LIST_FILES).toBe(
-      "tranquility:sync:google-drive-list-files",
-    );
+    expect(IPC_CHANNELS.SYNC_LIST_REMOTE_BOOKS).toBe("tranquility:sync:list-remote-books");
+    expect(IPC_CHANNELS.SYNC_OPEN_ICLOUD_SETTINGS).toBe("tranquility:sync:open-icloud-settings");
   });
 });

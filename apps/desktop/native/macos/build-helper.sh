@@ -35,6 +35,7 @@ swiftc \
   -framework Speech \
   -framework AVFAudio \
   -framework AVFoundation \
+  -framework MediaPlayer \
   "$SCRIPT_DIR/tranquility-macos-helper.swift" \
   -Xlinker -sectcreate \
   -Xlinker __DATA \

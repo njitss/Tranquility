@@ -25,6 +25,7 @@ import type {
 } from "@tranquility/shared";
 
 import { vi } from "vitest";
+import type { ReadAloudNowPlayingAdapter } from "../../src/main/adapters/interfaces.js";
 import { createMockAdapters } from "../../src/main/adapters/mocks.js";
 import { AppController } from "../../src/main/core/app-controller.js";
 import { CustomVoiceStore } from "../../src/main/core/custom-voice-store.js";
@@ -231,12 +232,14 @@ export async function createControllerHarness(
         configureWorker?: (workerClient: FakeWorkerClient) => void;
         dictationEngine?: DictationEngine;
         narrationSettingsReader?: NarrationSettingsReader;
+        nowPlaying?: ReadAloudNowPlayingAdapter;
       },
   options?: {
     preloadReadAloudModel?: boolean;
     configureWorker?: (workerClient: FakeWorkerClient) => void;
     dictationEngine?: DictationEngine;
     narrationSettingsReader?: NarrationSettingsReader;
+    nowPlaying?: ReadAloudNowPlayingAdapter;
   },
 ) {
   const configureAdapters =
@@ -280,6 +283,7 @@ export async function createControllerHarness(
     onThemeChange: themeChangeSpy,
     onMcpServerEnabledChange: resolvedOptions.onMcpServerEnabledChange,
     narrationSettingsReader: resolvedOptions.narrationSettingsReader,
+    nowPlaying: resolvedOptions.nowPlaying,
   });
   await controller.initialize();
   // Exercise the underlying Dictation coordinator directly; production AppController keeps it gated off.

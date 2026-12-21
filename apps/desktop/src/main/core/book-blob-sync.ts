@@ -93,8 +93,22 @@ export function createBookBlobPass(blobStore: BookBlobStore): SyncBlobPassHook {
     const { transport, storage, folderPath, signal } = context;
     const records = storage.exportSyncRecords();
     const activeBooks = records.books.filter(isActiveRealBook);
+    const failedUploadKeys = new Set<string>();
+    const hasFailedUpload = (book: SyncBookRecord): boolean => {
+      if (failedUploadKeys.has(`epub:${book.epubSha256}`)) {
+        return true;
+      }
+      if (book.coverSha256 === null || book.coverExt === null) {
+        return false;
+      }
+      return failedUploadKeys.has(`cover:${book.coverSha256}.${book.coverExt}`);
+    };
     const countPending = (): number =>
-      activeBooks.reduce((count, book) => count + (bookHasPendingBlob(book, blobStore) ? 1 : 0), 0);
+      activeBooks.reduce(
+        (count, book) =>
+          count + (bookHasPendingBlob(book, blobStore) || hasFailedUpload(book) ? 1 : 0),
+        0,
+      );
     if (activeBooks.length === 0) {
       return { pendingCount: 0 };
     }
@@ -177,45 +191,53 @@ export function createBookBlobPass(blobStore: BookBlobStore): SyncBlobPassHook {
       if (signal.aborted) {
         break;
       }
+      const epubKey = `epub:${book.epubSha256}`;
       try {
         const localExists = blobStore.hasEpub(book.epubSha256);
         if (localExists) {
           if (!remoteEpubs.has(book.epubSha256)) {
             const bytes = readLocalFile(blobStore.getEpubPath(book.epubSha256));
-            await transport.putBlob?.({
+            const result = await transport.putBlob?.({
               kind: "epub",
               sha256: book.epubSha256,
               bytes,
             });
+            if (!result?.ok) {
+              failedUploadKeys.add(epubKey);
+            }
           }
         } else if (remoteEpubs.has(book.epubSha256)) {
           await copyRemoteToLocal("epub", book.epubSha256, "epub");
         }
       } catch {
-        // Per-item failure stays pending and retries on a later sync trigger.
+        failedUploadKeys.add(epubKey);
       }
       if (signal.aborted) {
         break;
       }
       if (book.coverSha256 !== null && book.coverExt !== null) {
+        const coverKey = `${book.coverSha256}.${book.coverExt}`;
+        const coverUploadKey = `cover:${coverKey}`;
         try {
-          const coverKey = `${book.coverSha256}.${book.coverExt}`;
           const localExists = blobStore.hasCover(book.coverSha256, book.coverExt);
           if (localExists) {
             if (!remoteCovers.has(coverKey)) {
               const bytes = readLocalFile(blobStore.getCoverPath(book.coverSha256, book.coverExt));
-              await transport.putBlob?.({
+              const result = await transport.putBlob?.({
                 kind: "cover",
                 sha256: book.coverSha256,
                 ext: book.coverExt,
                 bytes,
               });
+              if (!result?.ok) {
+                failedUploadKeys.add(coverUploadKey);
+              }
             }
           } else if (remoteCovers.has(coverKey)) {
             await copyRemoteToLocal("cover", book.coverSha256, book.coverExt);
           }
         } catch {
-          // Per-item failure stays pending and retries on a later sync trigger.
+          failedUploadKeys.add(coverUploadKey);
         }
       }
     }

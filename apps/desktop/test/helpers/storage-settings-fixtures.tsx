@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   DesktopAppState,
-  GoogleDriveRemoteFilesResult,
+  RemoteBooksResult,
   SyncFolderCandidate,
   SyncStateSnapshot,
   TranquilityBridge,
@@ -53,8 +53,8 @@ export function renderStorage(
     onPrepareRestore: vi.fn(async () => ({ status: "cancelled" as const })),
     onConfirmRestore: vi.fn(async () => ({ status: "restored" as const })),
     onCancelRestore: vi.fn(async () => undefined),
-    onListGoogleDriveRemoteFiles: vi.fn(
-      async (): Promise<GoogleDriveRemoteFilesResult> => ({ status: "listed", files: [] }),
+    onListRemoteBooks: vi.fn(
+      async (): Promise<RemoteBooksResult> => ({ status: "listed", books: [] }),
     ),
     ...overrides,
   };
@@ -145,9 +145,7 @@ export function createSyncBridgeMock(overrides: Partial<TranquilityBridge> = {})
       connectGoogleDrive: vi
         .fn()
         .mockResolvedValue({ status: "error", reason: "authorization-failed" }),
-      listGoogleDriveRemoteFiles: vi
-        .fn()
-        .mockResolvedValue({ status: "listed" as const, files: [] }),
+      listRemoteBooks: vi.fn().mockResolvedValue({ status: "listed" as const, books: [] }),
       disconnectSyncFolder: vi.fn().mockResolvedValue(NOT_CONNECTED),
       setSyncPaused: vi.fn().mockResolvedValue(NOT_CONNECTED),
       syncNow: vi.fn().mockResolvedValue(NOT_CONNECTED),
