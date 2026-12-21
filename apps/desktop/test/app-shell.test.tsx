@@ -417,7 +417,9 @@ describe("AppShell", () => {
         expect(iconAndName).toContainElement(
           within(row).getByRole("button", { name: "Change icon for Collection test" }),
         );
-        expect(iconAndName).toContainElement(within(row).getByRole("button", { name: /^test$/ }));
+        const nameButton = within(row).getByRole("button", { name: /^test$/ });
+        expect(iconAndName).toContainElement(nameButton);
+        expect(nameButton).toHaveClass("justify-start");
       }
 
       fireEvent.click(
@@ -2715,6 +2717,8 @@ describe("AppShell", () => {
         "true",
       );
       expect(screen.getByRole("button", { name: /All Books/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Voice Design/i })).toHaveClass("justify-start");
+      expect(screen.getByRole("button", { name: /^Settings$/ })).toHaveClass("justify-start");
     } finally {
       restore();
     }

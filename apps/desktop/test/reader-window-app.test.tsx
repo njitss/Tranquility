@@ -605,7 +605,7 @@ describe("ReaderWindowApp and ReadingRoomView cross-window sync", () => {
     }
   });
 
-  it("keeps document root owned by App Theme while Match macOS resolves only the Reading Room section", async () => {
+  it("keeps document root owned by App Theme while System resolves only the Reading Room section", async () => {
     const backendRepo = createTestLibraryRepository();
     await backendRepo.updateReaderFormatting({ matchSystemTheme: true });
     const originalTranquility = window.tranquility;

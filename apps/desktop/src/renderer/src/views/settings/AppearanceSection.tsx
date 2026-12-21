@@ -110,7 +110,6 @@ const READER_APPEARANCE_SEARCH_TERMS = [
   "Paper",
   "Warm",
   "Obsidian",
-  "Match macOS",
   "Light",
   "Dark",
   "System",

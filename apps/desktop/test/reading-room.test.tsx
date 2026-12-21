@@ -598,7 +598,7 @@ describe("ReadingRoomView", () => {
     }
   });
 
-  it("tracks live OS color-scheme changes when Match macOS is enabled and applies explicit resolved theme to the Reading Room section", async () => {
+  it("tracks live OS color-scheme changes when System is enabled and applies explicit resolved theme to the Reading Room section", async () => {
     const repository = createTestLibraryRepository();
     await repository.updateReaderFormatting({ matchSystemTheme: true });
     document.documentElement.dataset.theme = "light";

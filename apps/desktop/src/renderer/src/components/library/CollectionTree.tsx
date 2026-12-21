@@ -261,7 +261,7 @@ export function CollectionTree({
                       type="button"
                       onClick={() => onSelectCollection(collection.id)}
                       aria-current={isActive ? "page" : undefined}
-                      className="flex-1 min-w-0 pl-1 pr-gutter-sm py-1.5 rounded-r-sm inline-flex items-center text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+                      className="flex-1 min-w-0 pl-1 pr-gutter-sm py-1.5 rounded-r-sm inline-flex items-center justify-start text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                     >
                       <span className="font-ui text-ui-md truncate">{collection.name}</span>
                     </Button>
