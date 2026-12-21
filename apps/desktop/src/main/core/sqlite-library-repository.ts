@@ -209,7 +209,7 @@ interface CollectionRow {
 }
 
 function parseCollectionIcon(iconJson: string | null): CollectionIcon | null {
-  return iconJson === null ? null : CollectionIconSchema.parse(JSON.parse(iconJson) as unknown);
+  return iconJson === null ? null : CollectionIconSchema.parse(parseJsonColumn(iconJson));
 }
 
 function serializeCollectionIcon(icon: CollectionIcon | null | undefined): string | null {

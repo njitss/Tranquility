@@ -10,15 +10,12 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Switch,
-  Text,
-  cn,
 } from "@tranquility/design-system";
 import type {
   AppSettings,
   DesktopAppState,
   DockMode,
   PartialAppSettings,
-  PermissionStatus,
   UpdateStateSnapshot,
 } from "@tranquility/shared";
 import { useState } from "react";

@@ -534,8 +534,6 @@ export function HighlightColorsSection({
     }
   };
 
-  const addNameInvalid = addError?.field === "name";
-  const addHexInvalid = addError?.field === "hex";
   const remainingDeleteEntries = deletePrompt
     ? sortedEntries.filter((entry) => entry.id !== deletePrompt.entry.id)
     : [];

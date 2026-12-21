@@ -34,8 +34,6 @@ import {
   SyncSnapshotRecordsV3Schema,
   SyncSnapshotRecordsV4Schema,
   SyncSnapshotRecordsV5Schema,
-  type SyncSnapshotV4,
-  SyncSnapshotV4Schema,
   type SyncSnapshotV5,
   SyncSnapshotV5Schema,
   type SyncSpokenPlaceRecord,
