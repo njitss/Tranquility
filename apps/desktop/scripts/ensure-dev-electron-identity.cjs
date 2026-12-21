@@ -4,7 +4,15 @@
  * Electron's. Packaged builds get these from electron-builder already.
  */
 const { execFileSync } = require("node:child_process");
-const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} = require("node:fs");
 const path = require("node:path");
 
 const APP_NAME = "Tranquility";
@@ -33,10 +41,49 @@ function formatError(error) {
 
 function readElectronVersion(electronRoot) {
   try {
-    return readFileSync(path.join(electronRoot, "dist", "version"), "utf-8").trim();
+    const fromDist = readFileSync(path.join(electronRoot, "dist", "version"), "utf-8").trim();
+    if (fromDist) {
+      return fromDist;
+    }
   } catch {
-    return "";
+    // Fall through to package metadata.
   }
+  let fromPackage = "";
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(electronRoot, "package.json"), "utf-8"));
+    fromPackage = typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch {
+    fromPackage = "";
+  }
+  if (!fromPackage) {
+    throw new Error("Unable to determine the installed Electron version.");
+  }
+  return fromPackage;
+}
+
+function patchBundleContents(appDir, iconSource) {
+  const plistPath = path.join(appDir, "Contents", "Info.plist");
+  const currentPlist = readFileSync(plistPath, "utf-8");
+  let nextPlist = setPlistValue(currentPlist, "CFBundleDisplayName", APP_NAME);
+  nextPlist = setPlistValue(nextPlist, "CFBundleName", APP_NAME);
+  nextPlist = setPlistValue(nextPlist, "CFBundleIdentifier", DEV_BUNDLE_ID);
+  nextPlist = setPlistValue(nextPlist, "CFBundleIconFile", DEV_BUNDLE_ICON);
+  const plistChanged = nextPlist !== currentPlist;
+  if (plistChanged) {
+    writeFileSync(plistPath, nextPlist, "utf-8");
+  }
+
+  const iconPath = path.join(appDir, "Contents", "Resources", DEV_BUNDLE_ICON);
+  const iconChanged = !existsSync(iconPath) || !readFileSync(iconPath).equals(iconSource);
+  if (iconChanged) {
+    writeFileSync(iconPath, iconSource);
+  }
+
+  const executablePath = path.join(appDir, "Contents", "MacOS", "Electron");
+  if (!existsSync(executablePath)) {
+    throw new Error(`Dev Electron executable is missing at ${executablePath}.`);
+  }
+  return { plistChanged, iconChanged, executablePath };
 }
 
 function ensureDevElectronIdentity({
@@ -50,6 +97,7 @@ function ensureDevElectronIdentity({
     return { changed: false, reason: "not-darwin", executablePath: null };
   }
 
+  let stagingAppDir = null;
   try {
     const electronRoot =
       electronDir ??
@@ -67,44 +115,56 @@ function ensureDevElectronIdentity({
     }
 
     const version = readElectronVersion(electronRoot);
+    const iconSource = readFileSync(iconSourcePath);
     const devRoot = path.join(buildDir, "dev-electron");
     const targetAppDir = path.join(devRoot, `${APP_NAME}.app`);
     const versionFile = path.join(devRoot, "version");
     const markerPath = path.join(devRoot, REFRESH_MARKER);
     const targetPlistPath = path.join(targetAppDir, "Contents", "Info.plist");
-    const targetIconPath = path.join(targetAppDir, "Contents", "Resources", DEV_BUNDLE_ICON);
-    const executablePath = path.join(targetAppDir, "Contents", "MacOS", "Electron");
+    const targetExecutablePath = path.join(targetAppDir, "Contents", "MacOS", "Electron");
 
     const installedVersion = existsSync(versionFile)
       ? readFileSync(versionFile, "utf-8").trim()
       : "";
-    const bundleCopied = !existsSync(targetAppDir) || installedVersion !== version;
-    if (bundleCopied) {
-      rmSync(targetAppDir, { recursive: true, force: true });
+    const targetComplete =
+      existsSync(targetPlistPath) &&
+      existsSync(targetExecutablePath) &&
+      existsSync(path.join(targetAppDir, "Contents", "Resources", DEV_BUNDLE_ICON));
+    const needsCopy = !targetComplete || installedVersion !== version;
+
+    let announced = false;
+    const announce = () => {
+      if (!announced) {
+        log(`Branding dev Electron app as ${APP_NAME}...`);
+        announced = true;
+      }
+    };
+
+    let bundleCopied = false;
+    let plistChanged = false;
+    let iconChanged = false;
+
+    if (needsCopy) {
+      announce();
+      stagingAppDir = path.join(devRoot, `${APP_NAME}.app.staging-${process.pid}`);
+      rmSync(stagingAppDir, { recursive: true, force: true });
       mkdirSync(devRoot, { recursive: true });
-      cpSync(sourceAppDir, targetAppDir, { recursive: true });
+      cpSync(sourceAppDir, stagingAppDir, { recursive: true });
+      const staged = patchBundleContents(stagingAppDir, iconSource);
+      rmSync(targetAppDir, { recursive: true, force: true });
+      renameSync(stagingAppDir, targetAppDir);
+      stagingAppDir = null;
       writeFileSync(versionFile, `${version}\n`, "utf-8");
-    }
-
-    const currentPlist = readFileSync(targetPlistPath, "utf-8");
-    let nextPlist = setPlistValue(currentPlist, "CFBundleDisplayName", APP_NAME);
-    nextPlist = setPlistValue(nextPlist, "CFBundleName", APP_NAME);
-    nextPlist = setPlistValue(nextPlist, "CFBundleIdentifier", DEV_BUNDLE_ID);
-    nextPlist = setPlistValue(nextPlist, "CFBundleIconFile", DEV_BUNDLE_ICON);
-    const plistChanged = nextPlist !== currentPlist;
-    if (plistChanged) {
-      writeFileSync(targetPlistPath, nextPlist, "utf-8");
-    }
-
-    const iconSource = readFileSync(iconSourcePath);
-    const iconChanged =
-      !existsSync(targetIconPath) || !readFileSync(targetIconPath).equals(iconSource);
-    if (iconChanged) {
-      writeFileSync(targetIconPath, iconSource);
-    }
-
-    if (!existsSync(executablePath)) {
-      throw new Error(`Dev Electron executable is missing at ${executablePath}.`);
+      bundleCopied = true;
+      plistChanged = staged.plistChanged;
+      iconChanged = staged.iconChanged;
+    } else {
+      const patched = patchBundleContents(targetAppDir, iconSource);
+      plistChanged = patched.plistChanged;
+      iconChanged = patched.iconChanged;
+      if (plistChanged || iconChanged) {
+        announce();
+      }
     }
 
     const identityChanged = bundleCopied || plistChanged || iconChanged;
@@ -114,9 +174,6 @@ function ensureDevElectronIdentity({
 
     let refreshChanged = false;
     if (identityChanged || !existsSync(markerPath)) {
-      if (identityChanged) {
-        log(`Branding dev Electron app as ${APP_NAME}...`);
-      }
       try {
         exec(LSREGISTER_PATH, ["-f", targetAppDir], { stdio: "ignore" });
         exec("killall", ["Dock"], { stdio: "ignore" });
@@ -133,11 +190,15 @@ function ensureDevElectronIdentity({
     return {
       changed,
       reason: changed ? "patched" : "up-to-date",
-      executablePath,
+      executablePath: targetExecutablePath,
     };
   } catch (error) {
     log(`Tranquility dev app identity setup skipped (${formatError(error)}).`);
     return { changed: false, reason: "failed", executablePath: null };
+  } finally {
+    if (stagingAppDir) {
+      rmSync(stagingAppDir, { recursive: true, force: true });
+    }
   }
 }
 

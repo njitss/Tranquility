@@ -47,6 +47,7 @@ const DEFAULT_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 function makeFakeElectronInstall(options: { version?: string; plist?: string } = {}) {
+  const version = options.version ?? "34.5.8";
   const root = mkdtempSync(join(tmpdir(), "tranquility-electron-dev-"));
   tempDirs.push(root);
   const desktopDir = join(root, "desktop");
@@ -64,8 +65,8 @@ function makeFakeElectronInstall(options: { version?: string; plist?: string } =
   writeFileSync(sourcePlistPath, options.plist ?? DEFAULT_PLIST);
   writeFileSync(join(contentsDir, "MacOS", "Electron"), "electron-binary");
   writeFileSync(join(contentsDir, "Resources", "electron.icns"), "electron-icon");
-  writeFileSync(join(distDir, "version"), "34.5.8");
-  writeFileSync(join(electronDir, "package.json"), JSON.stringify({ version: "34.5.8" }));
+  writeFileSync(join(distDir, "version"), version);
+  writeFileSync(join(electronDir, "package.json"), JSON.stringify({ version }));
 
   const devElectronDir = join(buildDir, "dev-electron");
   const targetAppDir = join(devElectronDir, "Tranquility.app");
@@ -287,19 +288,179 @@ describe("dev Electron app identity", () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining("setup skipped"));
   });
 
-  it("reports a resolvable Electron failure without aborting dev", () => {
-    const desktopDir = mkdtempSync(join(tmpdir(), "tranquility-desktop-no-electron-"));
-    tempDirs.push(desktopDir);
+  it("fails safely when build/icon.icns is missing", () => {
+    const install = makeFakeElectronInstall();
+    rmSync(join(install.desktopDir, "build", "icon.icns"), { force: true });
+    const exec = vi.fn();
     const log = vi.fn();
 
     const result = devElectronIdentityScript.ensureDevElectronIdentity({
-      desktopDir,
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
       platform: "darwin",
+      exec,
       log,
     });
 
     expect(result).toEqual({ changed: false, reason: "failed", executablePath: null });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("setup skipped"));
+    expect(readFileSync(install.sourcePlistPath, "utf-8")).toBe(DEFAULT_PLIST);
+    expect(existsSync(install.targetAppDir)).toBe(false);
+    expect(exec).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("Missing build/icon.icns for the dev Electron bundle"),
+    );
+  });
+
+  it("fails safely when the Electron bundle has no executable", () => {
+    const install = makeFakeElectronInstall();
+    rmSync(join(install.electronDir, "dist", "Electron.app", "Contents", "MacOS", "Electron"), {
+      force: true,
+    });
+    const exec = vi.fn();
+    const log = vi.fn();
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log,
+    });
+
+    expect(result).toEqual({ changed: false, reason: "failed", executablePath: null });
+    expect(existsSync(install.targetAppDir)).toBe(false);
+    expect(exec).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Dev Electron executable is missing"));
+  });
+
+  it("refreshes the branded icon when build/icon.icns changes", () => {
+    const install = makeFakeElectronInstall();
+    devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+    writeFileSync(join(install.desktopDir, "build", "icon.icns"), "updated-brand-icon");
+    const exec = vi.fn();
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log: vi.fn(),
+    });
+
+    expect(result).toEqual({
+      changed: true,
+      reason: "patched",
+      executablePath: install.executablePath,
+    });
+    expect(readFileSync(install.targetIconPath, "utf-8")).toBe("updated-brand-icon");
+    expect(exec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.targetAppDir], {
+      stdio: "ignore",
+    });
+    expect(exec).toHaveBeenCalledWith("killall", ["Dock"], { stdio: "ignore" });
+  });
+
+  it("rebuilds a corrupted current-version target bundle", () => {
+    const install = makeFakeElectronInstall();
+    devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+    rmSync(install.executablePath, { force: true });
+    const exec = vi.fn();
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log: vi.fn(),
+    });
+
+    expect(result).toEqual({
+      changed: true,
+      reason: "patched",
+      executablePath: install.executablePath,
+    });
+    expect(existsSync(install.executablePath)).toBe(true);
+    expect(exec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.targetAppDir], {
+      stdio: "ignore",
+    });
+  });
+
+  it("preserves the previous bundle when a rebuild fails and succeeds on retry", () => {
+    const install = makeFakeElectronInstall();
+    devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+    writeFileSync(join(install.electronDir, "dist", "version"), "35.0.0");
+    writeFileSync(install.sourcePlistPath, "<broken>");
+
+    const failed = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+
+    expect(failed).toEqual({ changed: false, reason: "failed", executablePath: null });
+    expect(readFileSync(install.targetPlistPath, "utf-8")).toContain(
+      "<key>CFBundleName</key>\n\t<string>Tranquility</string>",
+    );
+    expect(readFileSync(install.versionFile, "utf-8").trim()).toBe("34.5.8");
+    expect(existsSync(install.executablePath)).toBe(true);
+
+    writeFileSync(install.sourcePlistPath, DEFAULT_PLIST);
+    const exec = vi.fn();
+    const retried = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log: vi.fn(),
+    });
+
+    expect(retried).toEqual({
+      changed: true,
+      reason: "patched",
+      executablePath: install.executablePath,
+    });
+    expect(readFileSync(install.versionFile, "utf-8").trim()).toBe("35.0.0");
+    expect(readFileSync(install.targetPlistPath, "utf-8")).toContain(
+      "<key>CFBundleDisplayName</key>\n\t<string>Tranquility</string>",
+    );
+    expect(exec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.targetAppDir], {
+      stdio: "ignore",
+    });
+  });
+
+  it("falls back to package.json when the Electron dist version file is absent", () => {
+    const install = makeFakeElectronInstall({ version: "36.1.2" });
+    rmSync(join(install.electronDir, "dist", "version"), { force: true });
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      desktopDir: install.desktopDir,
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: vi.fn(),
+      log: vi.fn(),
+    });
+
+    expect(result.changed).toBe(true);
+    expect(readFileSync(install.versionFile, "utf-8").trim()).toBe("36.1.2");
   });
 
   it("does nothing on non-macOS platforms", () => {

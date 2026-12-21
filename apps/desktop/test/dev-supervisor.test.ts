@@ -97,10 +97,40 @@ describe("dev supervisor", () => {
       electronExecPath: "/tmp/Tranquility.app/Contents/MacOS/Electron",
     });
     harness.supervisor.start();
-    const options = harness.spawnFn.mock.calls[0]?.[2] as {
-      env: Record<string, string>;
-    };
-    expect(options.env.ELECTRON_EXEC_PATH).toBe("/tmp/Tranquility.app/Contents/MacOS/Electron");
+    expect(harness.spawnFn).toHaveBeenCalledWith(
+      process.execPath,
+      ["electron-vite.js", "dev"],
+      expect.objectContaining({
+        env: expect.objectContaining({
+          ELECTRON_EXEC_PATH: "/tmp/Tranquility.app/Contents/MacOS/Electron",
+        }),
+      }),
+    );
+  });
+
+  it("omits ELECTRON_EXEC_PATH when dev Electron identity setup is unavailable", () => {
+    const child = new FakeChild();
+    const spawnFn = vi.fn(() => child);
+    const supervisor = createDevSupervisor({
+      spawnFn,
+      exit: vi.fn(),
+      log: vi.fn(),
+      env: {},
+      electronExecPath: null,
+      command: process.execPath,
+      commandArgs: ["electron-vite.js", "dev"],
+    });
+    supervisor.start();
+    expect(spawnFn).toHaveBeenCalledWith(
+      process.execPath,
+      ["electron-vite.js", "dev"],
+      expect.objectContaining({
+        env: {
+          TRANQUILITY_DEV_RESTART: "1",
+          TRANQUILITY_WORKER_PID_FILE: expect.any(String),
+        },
+      }),
+    );
   });
 
   it("resolves the local electron-vite dev CLI by default", () => {
