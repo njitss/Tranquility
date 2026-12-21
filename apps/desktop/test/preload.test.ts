@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TranquilityBridge } from "@tranquility/shared";
 import { IPC_CHANNELS } from "@tranquility/shared/ipc-channels";
 import { describe, expect, it, vi } from "vitest";
+import { traceModuleGraph } from "./helpers/module-graph.js";
 
 const electronPreloadMocks = vi.hoisted(() => {
   let exposedName: string | null = null;
@@ -50,10 +50,15 @@ import "../src/preload/index.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 describe("preload bridge", () => {
-  it("exposes Custom Voice and microphone permission methods without importing zod", async () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
+  it("keeps the preload dependency graph free of zod", () => {
+    const graph = traceModuleGraph(join(__dirname, "../src/preload/index.ts"), {
+      repoRoot: join(__dirname, "../../.."),
+    });
+    expect(graph.externalSpecifiers).not.toContain("zod");
+    expect(graph.modules.size).toBeGreaterThan(1);
+  });
 
+  it("exposes Custom Voice and microphone permission methods without runtime bridge regressions", async () => {
     const { name, bridge } = electronPreloadMocks.getExposed();
     expect(name).toBe("tranquility");
     expect(bridge).not.toBeNull();
@@ -248,9 +253,6 @@ describe("preload bridge", () => {
   });
 
   it("retrieves and subscribes to active-book TTS playback config", async () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
-
     const { bridge } = electronPreloadMocks.getExposed();
     expect(bridge).not.toBeNull();
 
@@ -293,9 +295,6 @@ describe("preload bridge", () => {
   });
 
   it("maps dedicated sync bridge methods to IPC channels and unsubscribes state listeners cleanly", async () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
-
     const { bridge } = electronPreloadMocks.getExposed();
     expect(bridge).not.toBeNull();
 
@@ -398,10 +397,7 @@ describe("preload bridge", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it("maps dedicated Library backup bridge methods to IPC channels and stays Zod-free", async () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
-
+  it("maps dedicated Library backup bridge methods to IPC channels", async () => {
     const { bridge } = electronPreloadMocks.getExposed();
     expect(bridge).not.toBeNull();
 
@@ -472,9 +468,6 @@ describe("preload bridge", () => {
   });
 
   it("delivers Read-Aloud commands through the IPC subscription and unsubscribes cleanly", () => {
-    const preloadSource = readFileSync(join(__dirname, "../src/preload/index.ts"), "utf-8");
-    expect(preloadSource).not.toMatch(/from\s+["']zod["']/);
-
     const { bridge } = electronPreloadMocks.getExposed();
     const listener = vi.fn();
     const unsubscribe = bridge?.onReadAloudCommand?.(listener);
