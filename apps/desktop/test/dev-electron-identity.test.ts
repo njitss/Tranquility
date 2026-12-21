@@ -24,15 +24,11 @@ const devElectronIdentityScript =
   require("../scripts/ensure-dev-electron-identity.cjs") as EnsureDevElectronIdentityScript;
 
 const tempDirs: string[] = [];
+const LSREGISTER_PATH =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
-function makeFakeElectronInstall(pathEntry = "Electron.app/Contents/MacOS/Electron") {
-  const electronDir = mkdtempSync(join(tmpdir(), "tranquility-electron-dev-"));
-  tempDirs.push(electronDir);
-  const contentsDir = join(electronDir, "dist", "Electron.app", "Contents");
-  mkdirSync(contentsDir, { recursive: true });
-  writeFileSync(
-    join(contentsDir, "Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?>
+function makeFakeElectronInstall({
+  plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -47,13 +43,22 @@ function makeFakeElectronInstall(pathEntry = "Electron.app/Contents/MacOS/Electr
 </dict>
 </plist>
 `,
-  );
-  writeFileSync(join(electronDir, "path.txt"), pathEntry);
+}: { plist?: string } = {}) {
+  const electronDir = mkdtempSync(join(tmpdir(), "tranquility-electron-dev-"));
+  tempDirs.push(electronDir);
+  const appDir = join(electronDir, "dist", "Electron.app");
+  const contentsDir = join(appDir, "Contents");
+  mkdirSync(contentsDir, { recursive: true });
+  const plistPath = join(contentsDir, "Info.plist");
+  writeFileSync(plistPath, plist);
+  const pathFile = join(electronDir, "path.txt");
+  writeFileSync(pathFile, "Electron.app/Contents/MacOS/Electron");
   return {
     electronDir,
-    brandedBundleDir: join(electronDir, "dist", "Tranquility.app"),
-    plistPath: join(electronDir, "dist", "Tranquility.app", "Contents", "Info.plist"),
-    pathFile: join(electronDir, "path.txt"),
+    appDir,
+    plistPath,
+    pathFile,
+    markerPath: join(electronDir, "dist", ".tranquility-dev-identity-refreshed"),
   };
 }
 
@@ -64,7 +69,7 @@ afterEach(() => {
 });
 
 describe("dev Electron app identity", () => {
-  it("renames the dev Electron bundle, patches its Info.plist, updates path.txt, and refreshes LaunchServices and Dock", () => {
+  it("patches Electron.app's Info.plist and refreshes LaunchServices and Dock without touching path.txt", () => {
     const install = makeFakeElectronInstall();
     const exec = vi.fn();
     const log = vi.fn();
@@ -77,8 +82,8 @@ describe("dev Electron app identity", () => {
     });
 
     expect(result).toEqual({ changed: true, reason: "patched" });
-    expect(existsSync(install.brandedBundleDir)).toBe(true);
-    expect(existsSync(join(install.electronDir, "dist", "Electron.app"))).toBe(false);
+    expect(existsSync(install.appDir)).toBe(true);
+    expect(readFileSync(install.pathFile, "utf-8")).toBe("Electron.app/Contents/MacOS/Electron");
     const plist = readFileSync(install.plistPath, "utf-8");
     expect(plist).toContain("<key>CFBundleDisplayName</key>\n\t<string>Tranquility</string>");
     expect(plist).toContain("<key>CFBundleName</key>\n\t<string>Tranquility</string>");
@@ -86,23 +91,50 @@ describe("dev Electron app identity", () => {
       "<key>CFBundleIdentifier</key>\n\t<string>dev.tranquility.app.dev</string>",
     );
     expect(plist).toContain("<key>CFBundleExecutable</key>\n\t<string>Electron</string>");
-    expect(readFileSync(install.pathFile, "utf-8")).toBe("Tranquility.app/Contents/MacOS/Electron");
-    expect(exec).toHaveBeenCalledWith(
-      "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
-      ["-f", install.brandedBundleDir],
-      { stdio: "ignore" },
-    );
+    expect(exec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.appDir], {
+      stdio: "ignore",
+    });
     expect(exec).toHaveBeenCalledWith("killall", ["Dock"], { stdio: "ignore" });
+    expect(existsSync(install.markerPath)).toBe(true);
     expect(log).toHaveBeenCalledWith("Branding dev Electron app as Tranquility...");
   });
 
-  it("is a no-op once the dev Electron bundle is already branded", () => {
+  it("inserts missing plist keys while keeping the existing Info.plist entries", () => {
+    const install = makeFakeElectronInstall({
+      plist: `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+\t<key>CFBundleExecutable</key>
+\t<string>Electron</string>
+</dict>
+</plist>
+`,
+    });
+    const exec = vi.fn();
+
+    const result = devElectronIdentityScript.ensureDevElectronIdentity({
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec,
+      log: vi.fn(),
+    });
+
+    expect(result).toEqual({ changed: true, reason: "patched" });
+    const plist = readFileSync(install.plistPath, "utf-8");
+    expect(plist).toContain("<key>CFBundleDisplayName</key>\n\t<string>Tranquility</string>");
+    expect(plist).toContain("<key>CFBundleName</key>\n\t<string>Tranquility</string>");
+    expect(plist).toContain(
+      "<key>CFBundleIdentifier</key>\n\t<string>dev.tranquility.app.dev</string>",
+    );
+    expect(plist).toContain("<key>CFBundleExecutable</key>\n\t<string>Electron</string>");
+  });
+
+  it("is a no-op once the dev Info.plist and LaunchServices/Dock refresh are complete", () => {
     const install = makeFakeElectronInstall();
-    const firstExec = vi.fn();
     devElectronIdentityScript.ensureDevElectronIdentity({
       electronDir: install.electronDir,
       platform: "darwin",
-      exec: firstExec,
+      exec: vi.fn(),
       log: vi.fn(),
     });
 
@@ -120,27 +152,60 @@ describe("dev Electron app identity", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("repairs a stale path.txt without re-running Dock refresh when identity is already patched", () => {
+  it("keeps dev launching and retries the LaunchServices/Dock refresh when exec fails", () => {
     const install = makeFakeElectronInstall();
-    devElectronIdentityScript.ensureDevElectronIdentity({
+    const failingExec = vi.fn(() => {
+      throw new Error("Dock unavailable");
+    });
+    const log = vi.fn();
+
+    const first = devElectronIdentityScript.ensureDevElectronIdentity({
       electronDir: install.electronDir,
       platform: "darwin",
-      exec: vi.fn(),
+      exec: failingExec,
+      log,
+    });
+
+    expect(first).toEqual({ changed: true, reason: "patched" });
+    expect(existsSync(install.markerPath)).toBe(false);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("LaunchServices/Dock refresh failed (Dock unavailable)"),
+    );
+
+    const retryExec = vi.fn();
+    const retry = devElectronIdentityScript.ensureDevElectronIdentity({
+      electronDir: install.electronDir,
+      platform: "darwin",
+      exec: retryExec,
       log: vi.fn(),
     });
-    writeFileSync(install.pathFile, "Electron.app/Contents/MacOS/Electron");
 
+    expect(retry).toEqual({ changed: true, reason: "patched" });
+    expect(retryExec).toHaveBeenCalledWith(LSREGISTER_PATH, ["-f", install.appDir], {
+      stdio: "ignore",
+    });
+    expect(retryExec).toHaveBeenCalledWith("killall", ["Dock"], { stdio: "ignore" });
+    expect(existsSync(install.markerPath)).toBe(true);
+  });
+
+  it("leaves Electron.app intact and reports failure when Info.plist cannot be patched", () => {
+    const install = makeFakeElectronInstall({ plist: "<not-a-plist>" });
     const exec = vi.fn();
+    const log = vi.fn();
+
     const result = devElectronIdentityScript.ensureDevElectronIdentity({
       electronDir: install.electronDir,
       platform: "darwin",
       exec,
-      log: vi.fn(),
+      log,
     });
 
-    expect(result).toEqual({ changed: true, reason: "patched" });
-    expect(readFileSync(install.pathFile, "utf-8")).toBe("Tranquility.app/Contents/MacOS/Electron");
+    expect(result).toEqual({ changed: false, reason: "failed" });
+    expect(existsSync(install.appDir)).toBe(true);
+    expect(readFileSync(install.plistPath, "utf-8")).toBe("<not-a-plist>");
+    expect(existsSync(install.markerPath)).toBe(false);
     expect(exec).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("setup skipped"));
   });
 
   it("does nothing on non-macOS platforms", () => {
@@ -155,7 +220,9 @@ describe("dev Electron app identity", () => {
 
     expect(result).toEqual({ changed: false, reason: "not-darwin" });
     expect(exec).not.toHaveBeenCalled();
-    expect(existsSync(join(install.electronDir, "dist", "Electron.app"))).toBe(true);
+    expect(readFileSync(install.plistPath, "utf-8")).toContain(
+      "<key>CFBundleName</key>\n\t<string>Electron</string>",
+    );
   });
 
   it("reports a missing Electron bundle without throwing", () => {
