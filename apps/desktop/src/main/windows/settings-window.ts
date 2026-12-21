@@ -8,6 +8,7 @@ export interface SettingsWindowOptions {
   rendererDevUrl?: string;
   isQuitting: () => boolean;
   skipTaskbar?: boolean;
+  appIconPath?: string;
   headlessE2e?: boolean;
   onShow?: () => void;
   onHide?: () => void;
@@ -55,6 +56,7 @@ export class SettingsWindowController {
       skipTaskbar: Boolean(this.options.skipTaskbar || this.options.headlessE2e),
       ...(this.options.headlessE2e ? { opacity: 0 } : {}),
       title: "Tranquility",
+      ...(this.options.appIconPath ? { icon: this.options.appIconPath } : {}),
       titleBarStyle: "hiddenInset",
       webPreferences: {
         preload: this.options.preloadPath,

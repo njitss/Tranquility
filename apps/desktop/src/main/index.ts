@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   app,
   dialog,
+  nativeImage,
   nativeTheme,
   powerMonitor,
   protocol,
@@ -19,12 +20,18 @@ import {
 } from "electron";
 import { GitHubReleasesChecker } from "./adapters/github-releases.js";
 import {
+  applyAppIdentity,
+  applyRuntimeAppIdentity,
+  migrateLegacyDevUserData,
+} from "./app-identity.js";
+import {
   createAdaptersForRuntime,
   createDictationEngineForRuntime,
   createNowPlayingAdapterForRuntime,
   resolveMacHelperPath,
   resolveRuntimeConfig,
 } from "./bootstrap.js";
+import { resolveAppIconPath, resolveTrayAssetDir } from "./brand-assets.js";
 import { AppController } from "./core/app-controller.js";
 import { AppLifecycleController, CleanupRunner } from "./core/app-lifecycle.js";
 import { resolveBlobProtocolRequest } from "./core/blob-protocol.js";
@@ -77,6 +84,16 @@ import { TrayController } from "./windows/tray-controller.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const appRootDir = resolve(__dirname, "../..");
 
+applyAppIdentity(app, process);
+migrateLegacyDevUserData({
+  isPackaged: app.isPackaged,
+  env: process.env,
+  appDataDir: app.getPath("appData"),
+  logError: (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+});
+
 if (process.env.TRANQUILITY_USER_DATA_DIR) {
   app.setPath("userData", process.env.TRANQUILITY_USER_DATA_DIR);
 }
@@ -123,6 +140,18 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 
 async function bootstrapApplication(): Promise<void> {
+  const brandAssetPaths = {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appRootDir,
+  };
+  const appIconPath = resolveAppIconPath(brandAssetPaths);
+  applyRuntimeAppIdentity({
+    platform: process.platform,
+    app,
+    iconPath: appIconPath,
+    loadImage: (path) => nativeImage.createFromPath(path),
+  });
   const runtime = resolveRuntimeConfig(app.getPath("userData"), appRootDir, app.isPackaged);
   const voicesDir = process.env.TRANQUILITY_VOICES_DIR || join(runtime.userDataDir, "voices");
   const settingsStore = new SettingsStore({ storageDir: runtime.userDataDir });
@@ -206,6 +235,7 @@ async function bootstrapApplication(): Promise<void> {
     rendererHtmlPath,
     rendererDevUrl,
     skipTaskbar: dockPolicy.shouldSkipTaskbarOnCreate(),
+    appIconPath,
     headlessE2e: runtime.headlessE2e,
     onShow: () => dockPolicy.onWindowShown(),
     onHide: () => dockPolicy.onWindowHidden(),
@@ -360,6 +390,7 @@ async function bootstrapApplication(): Promise<void> {
     rendererHtmlPath,
     rendererDevUrl,
     libraryRepository,
+    appIconPath,
     headlessE2e: runtime.headlessE2e,
     onWindowCountChange: (count) => {
       dockPolicy.setOpenReaderWindowCount(count);
@@ -431,9 +462,7 @@ async function bootstrapApplication(): Promise<void> {
     });
   }
 
-  const trayAssetDir = app.isPackaged
-    ? join(process.resourcesPath, "tray")
-    : join(appRootDir, "resources/tray");
+  const trayAssetDir = resolveTrayAssetDir(brandAssetPaths);
   const trayController = new TrayController(
     {
       onOpenLibrary: () => settingsWindow?.openRoute("library") ?? Promise.resolve(),

@@ -214,7 +214,7 @@ describe("AppShell", () => {
         sidebar.querySelector('[class*="absolute"][class*="-webkit-app-region:drag"]'),
       ).not.toBeNull();
       expect(within(sidebar).getByText("Tranquility")).toBeInTheDocument();
-      expect(within(sidebar).getByText("Reading Room")).toBeInTheDocument();
+      expect(within(sidebar).queryByText("Reading Room")).not.toBeInTheDocument();
       expect(within(sidebar).queryByText("E-Books")).not.toBeInTheDocument();
 
       const nav = within(sidebar).getByRole("navigation", { name: /library/i });

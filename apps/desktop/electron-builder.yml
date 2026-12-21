@@ -10,8 +10,11 @@ beforePack: ./scripts/before-pack.cjs
 extraResources:
   - from: resources/tray
     to: tray
+  - from: resources/icon.png
+    to: icon.png
 mac:
   category: public.app-category.productivity
+  icon: build/icon.icns
   identity: "-"
   hardenedRuntime: false
   notarize: false
@@ -31,8 +34,10 @@ mac:
     NSMicrophoneUsageDescription: "Tranquility needs microphone access for offline dictation."
     NSSpeechRecognitionUsageDescription: "Tranquility uses speech recognition to transcribe your dictation on this Mac."
 win:
+  icon: build/icon.ico
   target:
     - nsis
 linux:
+  icon: build/icons
   target:
     - AppImage
